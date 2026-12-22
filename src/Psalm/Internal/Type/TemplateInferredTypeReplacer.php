@@ -396,7 +396,7 @@ final class TemplateInferredTypeReplacer
             ) {
                 $parts = self::getIntersectionsOfInferredTemplates($type, $template_result, $codebase);
                 $distributed = $distributed || $parts !== [$type];
-            } elseif ($type instanceof TClassString && $type->as_type?->extra_types) {
+            } elseif ($type instanceof TClassString && $type->as_type && $type->as_type->extra_types) {
                 $parts = array_map(
                     static fn(TNamedObject $as_type): TClassString => $type->setAs($type->as, $as_type),
                     self::getIntersectionsOfInferredTemplates($type->as_type, $template_result, $codebase),
@@ -586,19 +586,7 @@ final class TemplateInferredTypeReplacer
                 || $atomic_type instanceof TTemplateValueOf
                 || $atomic_type instanceof TTemplatePropertiesOf
             ) {
-                $template_type = self::getReadBound(
-                    $inferred_lower_bounds,
-                    $atomic_type->param_name,
-                    $atomic_type->defining_class,
-                    $codebase,
-                );
-
-                $operator_types = match (true) {
-                    $template_type === null => [],
-                    $atomic_type instanceof TTemplatePropertiesOf
-                        => self::getPropertiesOfTypes($atomic_type, $template_type),
-                    default => array_filter([self::getKeyOrValueOfType($atomic_type, $template_type)]),
-                };
+                $operator_types = self::replaceTemplateOperator($codebase, $atomic_type, $inferred_lower_bounds);
 
                 if ($operator_types) {
                     $should_set = false;
@@ -1091,6 +1079,9 @@ final class TemplateInferredTypeReplacer
                     $atomic_type->defining_class,
                     $template_result,
                 ),
+            $atomic_type instanceof TClassString
+                => $atomic_type->as_type !== null
+                    && self::isIntersectedWithNeverAsInput($atomic_type->as_type, $template_result, $codebase),
             $atomic_type instanceof TTemplateIndexedAccess
                 => self::isNeverTemplateAsInput(
                     $atomic_type->array_param_name,
@@ -1124,12 +1115,15 @@ final class TemplateInferredTypeReplacer
     }
 
     /**
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function isNeverOffsetAsInput(Union $offset, TemplateResult $template_result): bool
     {
+        $template_collector = new TemplateTypeCollector();
+        $template_collector->traverse($offset);
+
         return array_any(
-            $offset->getTemplateTypes(),
+            $template_collector->getTemplateTypes(),
             static fn(TTemplateParam $template): bool => self::isNeverTemplateAsInput(
                 $template->param_name,
                 $template->defining_class,
@@ -1254,6 +1248,40 @@ final class TemplateInferredTypeReplacer
     }
 
     /**
+     * @param array<string, array<string, non-empty-list<TemplateBound>>> $inferred_lower_bounds
+     * @return list<Atomic>
+     * @psalm-external-mutation-free
+     */
+    private static function replaceTemplateOperator(
+        ?Codebase $codebase,
+        TTemplateKeyOf|TTemplateValueOf|TTemplatePropertiesOf $atomic_type,
+        array $inferred_lower_bounds,
+    ): array {
+        $template_type = self::getReadBound(
+            $inferred_lower_bounds,
+            $atomic_type->param_name,
+            $atomic_type->defining_class,
+            $codebase,
+        );
+
+        if ($template_type === null) {
+            return [];
+        }
+
+        if ($atomic_type instanceof TTemplatePropertiesOf) {
+            // the template of the operator is already bounded by what it was inferred as, through other templates
+            return self::getPropertiesOfTypes(
+                $atomic_type,
+                TypeVariableResolver::resolveTopLevel($atomic_type->as->as, $codebase),
+            );
+        }
+
+        $operator_type = self::getKeyOrValueOfType($atomic_type, $template_type);
+
+        return $operator_type ? [$operator_type] : [];
+    }
+
+    /**
      * `key-of<T>` or `value-of<T>` where T is $template_type, or null if that is no array
      *
      * @psalm-pure
@@ -1297,7 +1325,7 @@ final class TemplateInferredTypeReplacer
      * @return list<TPropertiesOf|TTemplatePropertiesOf|TArray>
      * @psalm-pure
      */
-    private static function getPropertiesOfTypes(TTemplatePropertiesOf $properties_of, Union $type): array
+    public static function getPropertiesOfTypes(TTemplatePropertiesOf $properties_of, Union $type): array
     {
         $properties_of_types = [];
 
@@ -1312,7 +1340,7 @@ final class TemplateInferredTypeReplacer
                     $properties_of->visibility_filter,
                 );
             } elseif ($atomic_type instanceof TObject || $atomic_type instanceof TObjectWithProperties) {
-                $properties_of_types[] = new TArray([Type::getString(), Type::getMixed()]);
+                $properties_of_types[] = new TArray([new Union([new TString()]), new Union([new TMixed()])]);
             } else {
                 return [];
             }

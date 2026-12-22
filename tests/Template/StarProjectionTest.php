@@ -4730,6 +4730,22 @@ final class StarProjectionTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'starProjectionClassStringOfAnIntersectionWithATemplateWrittenLastIsNever' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    final class Box {
+                        /** @param class-string<Countable&T> $class */
+                        public function set(string $class): void {}
+                    }
+
+                    /** @param Box<*> $any */
+                    function f(Box $any): void {
+                        $any->set(ArrayObject::class);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:35 - Argument 1 of Box::set expects never',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'starProjectionUnionWithATemplateIsTheOtherMember' => [
                 'code' => '<?php
                     /** @template T of object */

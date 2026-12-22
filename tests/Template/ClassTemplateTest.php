@@ -3212,6 +3212,35 @@ final class ClassTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'templateOfANewObjectIntersectedFirstOrSecondInAParam' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    final class CountableFoo extends Foo implements Countable {
+                        public function count(): int {
+                            return 0;
+                        }
+                    }
+
+                    /** @template T of object */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public object $value) {}
+
+                        /** @param T&Countable $value */
+                        public function first(object $value): void {}
+
+                        /** @param Countable&T $value */
+                        public function second(object $value): void {}
+                    }
+
+                    $box = new Box(new Foo());
+                    $box->first(new CountableFoo());
+                    $box->second(new CountableFoo());',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'returnTemplateIntersectionGenericObjectAndTemplate' => [
                 'code' => '<?php
                     /** @psalm-template Tp */

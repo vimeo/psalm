@@ -1737,11 +1737,6 @@
       <code><![CDATA[$key]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
-  <file src="src/Psalm/Internal/Type/TemplateInferredTypeReplacer.php">
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$classlike_storage->template_extended_params]]></code>
-    </RiskyTruthyFalsyComparison>
-  </file>
   <file src="src/Psalm/Internal/Type/TemplateStandinTypeReplacer.php">
     <ComplexMethod>
       <code><![CDATA[handleTemplateParamStandin]]></code>
@@ -2371,7 +2366,7 @@
   </file>
   <file src="src/Psalm/Type/Atomic/HasIntersectionTrait.php">
     <ImpureMethodCall>
-      <code><![CDATA[TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds(
+      <code><![CDATA[TemplateStandinTypeReplacer::getReadTypeFromBounds(
                     $template_result->lower_bounds[$extra_type->param_name][$extra_type->defining_class],
                     $codebase,
                 )]]></code>
