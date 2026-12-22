@@ -33,6 +33,9 @@ use function assert;
  */
 final class ArrayReplaceRecursiveReturnTypeProvider implements FunctionReturnTypeProviderInterface
 {
+    /** @var array<string, true> */
+    private static array $replacing = [];
+
     /**
      * How many more arrays of an unpacked argument are tried before giving up on a result they all fit
      */
@@ -290,6 +293,27 @@ final class ArrayReplaceRecursiveReturnTypeProvider implements FunctionReturnTyp
      */
     private static function replaceValue(Union $replaced, Union $replacement, Codebase $codebase): Union
     {
+        if ($replaced->getRecursiveParts() === null && $replacement->getRecursiveParts() === null) {
+            return self::replaceUnfoldedValue($replaced, $replacement, $codebase);
+        }
+
+        $pair = $replaced->getId() . ' ' . $replacement->getId();
+
+        if (isset(self::$replacing[$pair])) {
+            return Type::getMixed();
+        }
+
+        self::$replacing[$pair] = true;
+
+        try {
+            return self::replaceUnfoldedValue($replaced, $replacement, $codebase);
+        } finally {
+            unset(self::$replacing[$pair]);
+        }
+    }
+
+    private static function replaceUnfoldedValue(Union $replaced, Union $replacement, Codebase $codebase): Union
+    {
         $replaced_arrays = [];
         // a key the replaced array may not have, or a value that may not be an array, just takes the replacement
         $can_be_not_array = $replaced->possibly_undefined;
@@ -332,8 +356,21 @@ final class ArrayReplaceRecursiveReturnTypeProvider implements FunctionReturnTyp
      * $value_type, with the arrays it can be as any array of their keys and values (merged the same way): two arrays
      * under the same key are merged into one holding the keys of both
      */
-    private static function getMergedValueType(Union $value_type, Codebase $codebase): Union
-    {
+    private static function getMergedValueType(
+        Union $value_type,
+        Codebase $codebase,
+        array $seen = [],
+        bool $is_generic = true,
+    ): Union {
+        if ($value_type->getRecursiveParts() !== null) {
+            // merging arrays whose keys and values are the same at every depth gives them back
+            if (isset($seen[$value_type->getId()])) {
+                return $is_generic ? $value_type : Type::getMixed();
+            }
+
+            $seen[$value_type->getId()] = true;
+        }
+
         $key_types = [];
         $value_types = [];
         $other_atomics = [];
@@ -342,6 +379,7 @@ final class ArrayReplaceRecursiveReturnTypeProvider implements FunctionReturnTyp
         foreach ($value_type->getAtomicTypes() as $atomic) {
             if ($atomic instanceof TArray || $atomic instanceof TKeyedArray) {
                 if (!self::isEmptyArray($atomic)) {
+                    $is_generic = $is_generic && $atomic instanceof TArray;
                     [$key_types[], $value_types[]] = self::getGenericParams($atomic);
                     $all_lists = $all_lists && self::isList($atomic);
                 }
@@ -362,7 +400,12 @@ final class ArrayReplaceRecursiveReturnTypeProvider implements FunctionReturnTyp
             return $value_type;
         }
 
-        $merged_value_type = self::getMergedValueType(Type::combineUnionTypeArray($value_types, $codebase), $codebase);
+        $merged_value_type = self::getMergedValueType(
+            Type::combineUnionTypeArray($value_types, $codebase),
+            $codebase,
+            $seen,
+            $is_generic,
+        );
 
         // lists merged by their indexes are a list
         $other_atomics[] = $all_lists

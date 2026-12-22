@@ -588,7 +588,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             $statements_analyzer,
             $graph,
             'array_map',
-            new Union($callables),
+            (new Union($callables))->setParentNodes($callable_type->parent_nodes),
             $elements_node,
             $location,
         );
@@ -793,15 +793,23 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
      *
      * @psalm-pure
      */
-    private static function isPlainValue(Union $type): bool
+    private static function isPlainValue(Union $type, array $seen = []): bool
     {
+        if ($type->getRecursiveParts() !== null) {
+            if (isset($seen[$type->getId()])) {
+                return true;
+            }
+
+            $seen[$type->getId()] = true;
+        }
+
         foreach ($type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof Scalar || $atomic_type instanceof TNull) {
                 continue;
             }
 
             if ($atomic_type instanceof TArray) {
-                if (!self::isPlainValue($atomic_type->type_params[1])) {
+                if (!self::isPlainValue($atomic_type->type_params[1], $seen)) {
                     return false;
                 }
 
@@ -810,12 +818,14 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
 
             if ($atomic_type instanceof TKeyedArray) {
                 foreach ($atomic_type->properties as $property_type) {
-                    if (!self::isPlainValue($property_type)) {
+                    if (!self::isPlainValue($property_type, $seen)) {
                         return false;
                     }
                 }
 
-                if ($atomic_type->fallback_params !== null && !self::isPlainValue($atomic_type->fallback_params[1])) {
+                if ($atomic_type->fallback_params !== null
+                    && !self::isPlainValue($atomic_type->fallback_params[1], $seen)
+                ) {
                     return false;
                 }
 

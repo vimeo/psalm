@@ -10,6 +10,8 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Codebase\Analyzer;
 use Psalm\Internal\Codebase\CodeUseGraph;
+use Psalm\Internal\TypeVisitor\ContainsClassLikeVisitor;
+use Psalm\Storage\FunctionLikeStorage;
 use UnexpectedValueException;
 
 use function array_diff;
@@ -22,6 +24,7 @@ use function array_merge;
 use function array_unique;
 use function array_values;
 use function explode;
+use function ltrim;
 use function strtolower;
 
 use const ARRAY_FILTER_USE_KEY;
@@ -61,11 +64,6 @@ final class FileReferenceProvider
      * @var array<string, array<string, bool>>
      */
     private static array $method_dependencies = [];
-
-    /**
-     * @var array<string, array<string, bool>>
-     */
-    private static array $references_to_mixed_member_names = [];
 
     /**
      * @var array<string, string>
@@ -315,13 +313,174 @@ final class FileReferenceProvider
             }
         }
 
+        if ($done !== []) {
+            $nodes += $this->getNodesReferencingMembersWithClassLikeTypes($codebase, $done);
+        }
+
         return $nodes;
+    }
+
+    /**
+     * The code that references a member (method, property, constant or function) whose declared type mentions one of
+     * the given class-likes.
+     *
+     * @param array<lowercase-string, true> $changed_classlikes
+     * @return array<string, true> node ids of the code use graph
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private function getNodesReferencingMembersWithClassLikeTypes(
+        Codebase $codebase,
+        array $changed_classlikes,
+    ): array {
+        $nodes = [];
+        $finder = new ContainsClassLikeVisitor($changed_classlikes);
+
+        foreach ($codebase->classlike_storage_provider::getAll() as $fq_class_name_lc => $storage) {
+            $fq_class_name_lc = strtolower($fq_class_name_lc);
+
+            if ($this->code_use_graph->getNodesReferencingClass($fq_class_name_lc) === []) {
+                continue;
+            }
+
+            foreach ($storage->methods as $method_name_lc => $method_storage) {
+                $method_id = $fq_class_name_lc . '::' . $method_name_lc;
+                $referencing = $this->code_use_graph->getReferencingNodes(
+                    CodeUseGraph::functionLikeNode($method_id),
+                ) + $this->code_use_graph->getReferencingNodes(
+                    CodeUseGraph::functionLikeReturnNode($method_id),
+                );
+
+                if ($referencing !== [] && self::functionLikeMentionsClassLike($method_storage, $finder)) {
+                    $nodes += $referencing;
+                }
+            }
+
+            foreach ([
+                [$storage->pseudo_methods, $storage->pseudo_method_overloads],
+                [$storage->pseudo_static_methods, $storage->pseudo_static_method_overloads],
+            ] as [$pseudo_methods, $pseudo_method_overloads]) {
+                foreach ($pseudo_methods as $method_name_lc => $method_storage) {
+                    $method_id = $fq_class_name_lc . '::' . $method_name_lc;
+                    $referencing = $this->code_use_graph->getReferencingNodes(
+                        CodeUseGraph::functionLikeNode($method_id),
+                    ) + $this->code_use_graph->getReferencingNodes(
+                        CodeUseGraph::functionLikeReturnNode($method_id),
+                    ) + $this->code_use_graph->getReferencingNodes(
+                        CodeUseGraph::missingMethodNode($method_id),
+                    );
+
+                    if ($referencing === []) {
+                        continue;
+                    }
+
+                    foreach ($pseudo_method_overloads[$method_name_lc] ?? [$method_storage] as $overload_storage) {
+                        if (self::functionLikeMentionsClassLike($overload_storage, $finder)) {
+                            $nodes += $referencing;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            foreach ($storage->properties as $prop_name => $prop_storage) {
+                $referencing = $this->code_use_graph->getReferencingNodes(
+                    CodeUseGraph::propertyNode($fq_class_name_lc, $prop_name),
+                );
+
+                if ($referencing !== []
+                    && (($prop_storage->type !== null && $finder->isIn($prop_storage->type))
+                        || ($prop_storage->signature_type !== null && $finder->isIn($prop_storage->signature_type)))
+                ) {
+                    $nodes += $referencing;
+                }
+            }
+
+            foreach ([$storage->pseudo_property_get_types, $storage->pseudo_property_set_types] as $pseudo_properties) {
+                foreach ($pseudo_properties as $prop_name => $type) {
+                    $clean_prop_name = ltrim($prop_name, '$');
+                    $referencing = $this->code_use_graph->getReferencingNodes(
+                        CodeUseGraph::propertyNode($fq_class_name_lc, $clean_prop_name),
+                    ) + $this->code_use_graph->getReferencingNodes(
+                        CodeUseGraph::missingPropertyNode($fq_class_name_lc, $clean_prop_name),
+                    );
+
+                    if ($referencing !== [] && $finder->isIn($type)) {
+                        $nodes += $referencing;
+                    }
+                }
+            }
+
+            foreach ($storage->constants as $const_name => $const_storage) {
+                $referencing = $this->code_use_graph->getReferencingNodes(
+                    CodeUseGraph::classConstantNode($fq_class_name_lc, $const_name),
+                );
+
+                if ($referencing !== []
+                    && (($const_storage->type !== null && $finder->isIn($const_storage->type))
+                        || ($const_storage->signature_type !== null && $finder->isIn($const_storage->signature_type))
+                        || ($const_storage->inferred_type !== null && $finder->isIn($const_storage->inferred_type)))
+                ) {
+                    $nodes += $referencing;
+                }
+            }
+        }
+
+        foreach ($codebase->file_storage_provider::getAll() as $file_storage) {
+            foreach ($file_storage->functions as $function_id => $function_storage) {
+                $function_id_lc = strtolower($function_id);
+                $referencing = $this->code_use_graph->getReferencingNodes(
+                    CodeUseGraph::functionLikeNode($function_id_lc),
+                ) + $this->code_use_graph->getReferencingNodes(
+                    CodeUseGraph::functionLikeReturnNode($function_id_lc),
+                );
+
+                if ($referencing !== [] && self::functionLikeMentionsClassLike($function_storage, $finder)) {
+                    $nodes += $referencing;
+                }
+            }
+        }
+
+        return $nodes;
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-props
+     */
+    private static function functionLikeMentionsClassLike(
+        FunctionLikeStorage $storage,
+        ContainsClassLikeVisitor $finder,
+    ): bool {
+        if ($storage->return_type !== null && $finder->isIn($storage->return_type)) {
+            return true;
+        }
+
+        if ($storage->signature_return_type !== null && $finder->isIn($storage->signature_return_type)) {
+            return true;
+        }
+
+        foreach ($storage->params as $param) {
+            if (($param->type !== null && $finder->isIn($param->type))
+                || ($param->signature_type !== null && $finder->isIn($param->signature_type))
+            ) {
+                return true;
+            }
+        }
+
+        foreach ($storage->template_types ?? [] as $template_map) {
+            foreach ($template_map as $template_type) {
+                if ($finder->isIn($template_type)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
      * The files of the code of the nodes
      *
-     * @param array<string, true> $nodes
+     * @param array<string, mixed> $nodes node id => anything
      * @return array<string, string>
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-refs
      */
@@ -414,6 +573,21 @@ final class FileReferenceProvider
         unset($referenced_files[$file]);
 
         return array_values($referenced_files);
+    }
+
+    /**
+     * @return array<string, list<string>> code use graph node of a class member => the files referencing it
+     * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-refs
+     */
+    public function getFilesReferencingMembers(Codebase $codebase): array
+    {
+        $members = [];
+
+        foreach ($this->code_use_graph->getReferencesToMembers() as $member_node => $sources) {
+            $members[$member_node] = array_values($this->getFilesOfNodes($codebase, $sources));
+        }
+
+        return $members;
     }
 
     /**
@@ -562,15 +736,6 @@ final class FileReferenceProvider
     }
 
     /**
-     * @return array<string, array<string,bool>>
-     * @psalm-external-mutation-free
-     */
-    public function getAllReferencesToMixedMemberNames(): array
-    {
-        return self::$references_to_mixed_member_names;
-    }
-
-    /**
      * @return array<string, array<int, array<string, string>>>
      * @psalm-external-mutation-free
      */
@@ -599,7 +764,6 @@ final class FileReferenceProvider
             // nothing is kept unless every item is there, so that a missing one doesn't leave the others half loaded
             $file_references = $this->cache->getCachedFileReferences();
             $method_dependencies = $this->cache->getCachedMethodDependencies();
-            $references_to_mixed_member_names = $this->cache->getCachedMixedMemberNameReferences();
             $analyzed_methods = $this->cache->getAnalyzedMethodCache();
             $issues = $this->cache->getCachedIssues();
             $method_param_uses = $this->cache->getCachedMethodParamUses();
@@ -609,7 +773,6 @@ final class FileReferenceProvider
 
             if ($file_references === null
                 || $method_dependencies === null
-                || $references_to_mixed_member_names === null
                 || $analyzed_methods === false
                 || $issues === null
                 || $method_param_uses === null
@@ -622,7 +785,6 @@ final class FileReferenceProvider
 
             self::$file_references = $file_references;
             self::$method_dependencies = $method_dependencies;
-            self::$references_to_mixed_member_names = $references_to_mixed_member_names;
             self::$analyzed_methods = $analyzed_methods;
             self::$issues = $issues;
             self::$method_param_uses = $method_param_uses;
@@ -687,7 +849,6 @@ final class FileReferenceProvider
         if ($this->cache && !$codebase->server_mode) {
             $this->cache->setCachedFileReferences(self::$file_references);
             $this->cache->setCachedMethodDependencies(self::$method_dependencies);
-            $this->cache->setCachedMixedMemberNameReferences(self::$references_to_mixed_member_names);
             $this->cache->setCachedMethodParamUses(self::$method_param_uses);
             $this->cache->setCachedIssues(self::$issues);
             $this->cache->setCachedClassLikeFiles(self::$classlike_files);
@@ -773,15 +934,6 @@ final class FileReferenceProvider
     }
 
     /**
-     * @param array<string, array<string,bool>> $references
-     * @psalm-external-mutation-free
-     */
-    public function setReferencesToMixedMemberNames(array $references): void
-    {
-        self::$references_to_mixed_member_names = $references;
-    }
-
-    /**
      * @param array<string, array<int, array<string, string>>> $references
      * @psalm-external-mutation-free
      */
@@ -800,19 +952,20 @@ final class FileReferenceProvider
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @param array<string, array<int, IssueData>> $issues
+     * @psalm-capabilities write-globals
      */
-    public function clearExistingIssuesForFile(string $file_path): void
+    public function setExistingIssues(array $issues): void
     {
-        unset(self::$issues[$file_path]);
+        self::$issues = $issues;
     }
 
     /**
      * @psalm-external-mutation-free
      */
-    public function clearExistingFileMapsForFile(string $file_path): void
+    public function clearExistingIssuesForFile(string $file_path): void
     {
-        unset(self::$file_maps[$file_path]);
+        unset(self::$issues[$file_path]);
     }
 
     /**
@@ -903,7 +1056,6 @@ final class FileReferenceProvider
         self::$deleted_files = null;
         self::$file_references = [];
         self::$method_dependencies = [];
-        self::$references_to_mixed_member_names = [];
         self::$analyzed_methods = [];
         self::$issues = [];
         self::$file_maps = [];

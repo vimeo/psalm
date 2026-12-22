@@ -31,8 +31,10 @@ use Psalm\Issue\DeprecatedClass;
 use Psalm\Issue\DeprecatedInterface;
 use Psalm\Issue\DeprecatedSyntax;
 use Psalm\Issue\InaccessibleProperty;
+use Psalm\Issue\InheritorViolation;
 use Psalm\Issue\InternalClass;
 use Psalm\Issue\InvalidClass;
+use Psalm\Issue\InvalidDocblock;
 use Psalm\Issue\InvalidTemplateParam;
 use Psalm\Issue\MissingDependency;
 use Psalm\Issue\MissingTemplateParam;
@@ -54,10 +56,12 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function array_diff_key;
 use function array_fill_keys;
 use function array_keys;
 use function array_pop;
 use function array_search;
+use function array_slice;
 use function count;
 use function end;
 use function explode;
@@ -1224,6 +1228,19 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             IssueBuffer::maybeAdd($docblock_issue, $suppressed_issues);
         }
 
+        $location = $storage->location;
+
+        foreach ($storage->type_aliases as $alias_name => $_) {
+            $error = TypeExpander::getRecursiveAliasError($source->getCodebase(), $storage->name, $alias_name);
+
+            if ($error !== null && $location !== null) {
+                IssueBuffer::maybeAdd(
+                    new InvalidDocblock('Invalid type alias ' . $alias_name . ' provided: ' . $error, $location),
+                    $suppressed_issues,
+                );
+            }
+        }
+
         TemplateDefaults::checkBounds(
             $source,
             $storage->template_types ?? [],
@@ -1337,6 +1354,55 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         }
 
         return (new ContainsClassLikeVisitor(strtolower($trait_storage->name)))->isIn($mixin);
+    }
+
+    /**
+     * Reports the class-likes it extends or implements whose `@psalm-inheritors` leaves this one out
+     *
+     * @param string $message what the name of such a class-like is added to
+     * @param array<string, string> $parents
+     * @param array<string> $suppressed_issues
+     */
+    protected function checkInheritors(string $message, array $parents, array $suppressed_issues): void
+    {
+        $codebase = $this->getCodebase();
+        $type = new Union([new TNamedObject($this->fq_class_name)]);
+
+        foreach ($parents as $parent) {
+            $inheritors = $codebase->classlikes->getStorageFor($parent)?->inheritors;
+
+            if ($inheritors && !UnionTypeComparator::isContainedBy($codebase, $type, $inheritors)) {
+                IssueBuffer::maybeAdd(
+                    new InheritorViolation($message . $parent, new CodeLocation($this, $this->class)),
+                    $suppressed_issues,
+                );
+            }
+        }
+    }
+
+    /**
+     * Analyses the values of the constants and the properties
+     *
+     * @param array<PhpParser\Node\Stmt> $member_stmts
+     */
+    protected function analyzeMemberStatements(
+        array $member_stmts,
+        Context $context,
+        ?Context $global_context,
+    ): void {
+        $statements_analyzer = new StatementsAnalyzer($this, new NodeDataProvider(), true);
+        $added_suppressions = array_diff_key(
+            $this->storage->suppressed_issues,
+            $statements_analyzer->getSuppressedIssues(),
+        );
+        $statements_analyzer->addSuppressedIssues($added_suppressions);
+
+        // no member depends on the value of another one
+        while ($statements_analyzer->analyze($member_stmts, $context, $global_context) === false) {
+            $member_stmts = array_slice($statements_analyzer->unanalyzed_statements, 1);
+        }
+
+        $statements_analyzer->removeSuppressedIssues($added_suppressions);
     }
 
     protected function renameClassConstant(Codebase $codebase, PhpParser\Node\Const_ $const): void

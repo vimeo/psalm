@@ -19,6 +19,7 @@ use Psalm\Internal\ReferenceConstraint;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\ImpureGlobalVariable;
 use Psalm\Issue\InvalidGlobal;
+use Psalm\Issue\InvalidScope;
 use Psalm\IssueBuffer;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeStorage;
@@ -106,6 +107,16 @@ final class GlobalAnalyzer
 
             $var_name = $var->name;
             $var_id = '$' . $var_name;
+
+            if ($var_id === '$this' && IssueBuffer::acceptsOrRecords(
+                new InvalidScope(
+                    'Cannot use ' . $var_id . ' as global variable',
+                    new CodeLocation($statements_analyzer, $var),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            )) {
+                continue;
+            }
 
             FunctionLikeAnalyzer::unbindByRefParam($codebase, $context, $var_id);
 
@@ -266,9 +277,17 @@ final class GlobalAnalyzer
                 continue;
             }
 
-            $global_node = self::getGlobalNode($taint_flow_graph, substr($var_id, 1));
+            $name = substr($var_id, 1);
+            $parent_nodes = $context->vars_in_scope[$var_id]->parent_nodes;
 
-            foreach ($context->vars_in_scope[$var_id]->parent_nodes as $parent_node) {
+            // most variables hold what they did after the previous statement
+            if ($taint_flow_graph->hasPlainPaths($parent_nodes, DataFlowNode::getForGlobalVariable($name))) {
+                continue;
+            }
+
+            $global_node = self::getGlobalNode($taint_flow_graph, $name);
+
+            foreach ($parent_nodes as $parent_node) {
                 $taint_flow_graph->addPath($parent_node, $global_node, '=');
             }
         }

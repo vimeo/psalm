@@ -5059,6 +5059,38 @@ final class PropertyTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'selfOfATraitPropertyWrittenByAMethodIsTheClassUsingTheTrait' => [
+                'code' => '<?php
+                    trait Linked {
+                        public ?self $next = null;
+
+                        public function advance(): void {
+                            $this->next = $this->next?->next;
+                        }
+                    }
+
+                    /** @template T */
+                    final class Box {
+                        use Linked;
+
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /** @return Box<int> */
+                    function box(): Box {
+                        return new Box(1);
+                    }
+
+                    $box = box();
+                    $box->advance();
+                    $next = $box->next;',
+                'assertions' => [
+                    '$next===' => 'Box|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'itemsOfAPropertyWrittenByAMethodOfAClassInBetweenHaveTheTypeTheReceiverBinds' => [
                 'code' => '<?php
                     /** @template T */
@@ -7979,6 +8011,28 @@ final class PropertyTypeTest extends TestCase
                         public function __construct() { }
                     }',
             ],
+            'perPropertySuppressAmongOtherIssues' => [
+                'code' => '<?php
+                    class A {
+                        /** @psalm-suppress MissingPropertyType, PropertyNotSetInConstructor */
+                        public int $a;
+
+                        /**
+                         * @psalm-suppress MissingPropertyType
+                         * @psalm-suppress PropertyNotSetInConstructor
+                         */
+                        public int $b;
+
+                        public function __construct() { }
+                    }',
+            ],
+            'propertyTagNamedInTheDescriptionOfAProperty' => [
+                'code' => '<?php
+                    class A {
+                        /** Replaces the @property tag of the class */
+                        public int $a = 0;
+                    }',
+            ],
             'analyzePropertyMappedClass' => [
                 'code' => '<?php
                     namespace PhpParser\Node\Stmt;
@@ -8327,13 +8381,13 @@ final class PropertyTypeTest extends TestCase
                     }
 
                     class B extends A {
-                        public static function aa(): ?string {
+                        public function aa(): ?string {
                             return rand(0, 1) ? "bar" : null;
                         }
                     }
 
                     class C extends A {
-                        public static function aa(): ?string {
+                        public function aa(): ?string {
                             return "bar";
                         }
                     }',
@@ -13264,6 +13318,18 @@ final class PropertyTypeTest extends TestCase
                 'error_message' => 'MissingPropertyType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32 - Property A::$foo does not have a ' .
                     'declared type - consider int|null',
             ],
+            'missingTypeOfTheSecondPropertyOfAStatement' => [
+                'code' => '<?php
+                    class P {
+                        /** @var int */
+                        public $bar = 1;
+                    }
+                    class A extends P {
+                        public $bar = 2, $baz = "";
+                    }',
+                'error_message' => 'MissingPropertyType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:42 - Property A::$baz does not have a '
+                    . 'declared type - consider string',
+            ],
             'missingPropertyTypeWithConstructorInit' => [
                 'code' => '<?php
                     class A {
@@ -13968,6 +14034,14 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'MissingConstructor',
                 'error_levels' => ['PropertyNotSetInConstructor'],
+            ],
+            'redeclaredPropertyOfABuiltInClassWithoutAConstructorIsNotInitializedByItsConstructor' => [
+                'code' => '<?php
+                    final class X extends \\Exception {
+                        /** @var string */
+                        public $message;
+                    }',
+                'error_message' => 'MissingConstructor - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - X has an uninitialized property X::$message',
             ],
             'abstractClassInheritsNoConstructor' => [
                 'code' => '<?php

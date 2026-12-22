@@ -576,6 +576,13 @@ Set the php version Psalm should assume when checking and/or fixing the project.
 
 This can be overridden on the command-line using the `--php-version=` flag which takes the highest precedence over both the `phpVersion` setting and the version derived from `composer.json`.
 
+Psalm reads the `composer.json` next to the config file, or else the nearest one above it. The plugins and the extensions of the project come from the same file:
+
+```
+composer.json      {"require": {"php": "^8.1"}}
+build/psalm.xml    PHP 8.1
+```
+
 #### skipChecksOnUnresolvableIncludes
 ```xml
 <psalm
@@ -666,6 +673,22 @@ Describe the behavior of trigger_error. `always` means it always exits, `never` 
 >
 ```
 If your application registers one or more custom autoloaders, and/or declares universal constants/functions, this autoloader script will be executed by Psalm before scanning starts. Psalm always registers composer's autoloader by default.
+
+To find the file of a class only a custom autoloader knows, Psalm runs that autoloader, and so the file. If the file calls `exit()`, Psalm stops with an error. Define what the file checks in the autoloader script:
+
+```php
+<?php
+// lib/Child.php starts with: if (!defined('BASEPATH')) { exit; }
+define('BASEPATH', __DIR__);
+
+spl_autoload_register(static function (string $class): void {
+    if (is_file(__DIR__ . "/lib/$class.php")) {
+        require __DIR__ . "/lib/$class.php";
+    }
+});
+```
+
+A plugin that implements `ClassFilePathProviderInterface` can also give Psalm the path of the file, which is then not run.
 
 #### throwExceptionOnError
 ```xml
@@ -1074,7 +1097,7 @@ Psalm also ships stubs for some libraries, loaded when your code uses them (see 
 Psalm also ships stubs for some extensions, loaded when your code uses them (see [disableExtensions](#disableextensions)).
 
 #### &lt;ignoreExceptions&gt;
-Optional. A list of exceptions to not report for `checkForThrowsDocblock` or `checkForThrowsInGlobalScope`. The `class` tag will make Psalm ignore only instances of the specified class, while `classAndDescendants` will make Psalm also ignore subclasses. If an exception has `onlyGlobalScope` set to `true`, only `checkForThrowsInGlobalScope` is ignored for that exception, e.g.
+Optional. A list of exceptions to not report for `checkForThrowsDocblock` or `checkForThrowsInGlobalScope`. The `class` tag will make Psalm ignore only instances of the specified class, while `classAndDescendants` will make Psalm also ignore subclasses, and the classes that implement it if it is an interface. If an exception has `onlyGlobalScope` set to `true`, only `checkForThrowsInGlobalScope` is ignored for that exception, e.g.
 ```xml
 <ignoreExceptions>
   <class name="fully\qualified\path\Exc" onlyGlobalScope="true" />

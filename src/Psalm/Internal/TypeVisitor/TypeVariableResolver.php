@@ -102,7 +102,22 @@ final class TypeVariableResolver extends MutableTypeVisitor
             return $type;
         }
 
-        return $type->getBuilder()->setTypes(self::keyAtomics($resolved_types, $codebase))->freeze();
+        return $type->setTypes(self::keyAtomics($resolved_types, $codebase));
+    }
+
+    /**
+     * The type an assertion compares a value with: a variable stands for the values given to it so far. It is null if
+     * nothing is known of them, where the assertion says nothing.
+     *
+     * @psalm-external-mutation-free
+     */
+    public static function resolveAsserted(Union $type, ?Codebase $codebase): ?Union
+    {
+        $resolved_type = self::resolveTopLevel($type, $codebase);
+
+        return $resolved_type !== $type && ($resolved_type->hasMixed() || $resolved_type->isNever())
+            ? null
+            : $resolved_type;
     }
 
     /**
@@ -326,7 +341,7 @@ final class TypeVariableResolver extends MutableTypeVisitor
             // a `list<T>` is a keyed array whose first entry is a *possibly
             // undefined* `T`, and constructing a bare `new Union` here would drop
             // that flag and silently turn the list into a non-empty-list
-            $type = $type->getBuilder()->setTypes(self::keyAtomics($atomic_types, $this->codebase))->freeze();
+            $type = $type->setTypes(self::keyAtomics($atomic_types, $this->codebase));
         }
 
         return self::DONT_TRAVERSE_CHILDREN;

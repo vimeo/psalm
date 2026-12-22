@@ -45,6 +45,7 @@ use function preg_replace;
 use function reset;
 use function str_contains;
 use function str_ends_with;
+use function strpos;
 use function strrpos;
 use function strtolower;
 use function substr;
@@ -608,6 +609,26 @@ final class WrittenCode
         }
 
         return $this->functions[$function_id] ?? null;
+    }
+
+    /**
+     * The id of the method a class inherits, or has from a trait, as $id: $id itself if it declares it, or if $id is
+     * the id of anything else
+     *
+     * @psalm-capabilities read-props
+     */
+    public function getDeclaringId(string $id): string
+    {
+        $pos = strpos($id, '::');
+        $class = $pos === false ? '' : substr($id, 0, $pos);
+        if ($pos === false || !$this->codebase->classlike_storage_provider->has($class)) {
+            return $id;
+        }
+
+        $storage = $this->codebase->classlike_storage_provider->get($class);
+        $method_id = $storage->declaring_method_ids[substr($id, $pos + 2)] ?? null;
+
+        return $method_id === null ? $id : strtolower((string) $method_id);
     }
 
     /**

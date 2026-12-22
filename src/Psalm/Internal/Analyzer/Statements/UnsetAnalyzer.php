@@ -19,6 +19,7 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Issue\InvalidArrayAssignment;
+use Psalm\Issue\InvalidScope;
 use Psalm\Issue\PossiblyInvalidArrayAssignment;
 use Psalm\IssueBuffer;
 use Psalm\Type;
@@ -29,7 +30,6 @@ use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
-use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNonEmptyMixed;
 use Psalm\Type\Atomic\TNull;
@@ -91,6 +91,19 @@ final class UnsetAnalyzer
         $context->inside_unset = true;
 
         foreach ($stmt->vars as $var) {
+            if ($var instanceof PhpParser\Node\Expr\Variable
+                && $var->name === 'this'
+                && IssueBuffer::acceptsOrRecords(
+                    new InvalidScope(
+                        'Cannot unset $this',
+                        new CodeLocation($statements_analyzer, $var),
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
+                )
+            ) {
+                continue;
+            }
+
             AssignmentAnalyzer::checkConstantObjectWrite($statements_analyzer, $var);
             AssignmentAnalyzer::checkGlobalsWrite($statements_analyzer, $var);
 
@@ -404,6 +417,7 @@ final class UnsetAnalyzer
                     $properties = $atomic_root_type->properties;
                     $is_list = $atomic_root_type->is_list;
                     $list_key = null;
+                    $next_key = $atomic_root_type->next_key;
                     if ($atomic_root_type->fallback_params) {
                         $is_list = false;
                     } elseif (isset($properties[$key_value])) {
@@ -411,6 +425,11 @@ final class UnsetAnalyzer
                             && $key_value !== count($properties)-1
                         ) {
                             $is_list = false;
+                        }
+                        if ($atomic_root_type->is_list) {
+                            $next_key = $atomic_root_type->getNextKey();
+                        } elseif (is_int($key_value)) {
+                            $next_key = false;
                         }
                     }
                     unset($properties[$key_value]);
@@ -440,12 +459,7 @@ final class UnsetAnalyzer
                                 ])
                             ;
                         } else {
-                            $root_types [] =
-                                new TArray([
-                                    new Union([new TNever]),
-                                    new Union([new TNever]),
-                                ])
-                            ;
+                            $root_types [] = Type::getEmptyArrayAtomic()->setNextKey($next_key);
                         }
                     } else {
                         $root_types []= TKeyedArray::make(
@@ -456,7 +470,7 @@ final class UnsetAnalyzer
                                 $atomic_root_type->fallback_params[1],
                             ] : null,
                             $is_list,
-                        );
+                        )->setNextKey($next_key);
                     }
                 } else {
                     $properties = [];
@@ -612,7 +626,7 @@ final class UnsetAnalyzer
                     $fallback_params,
                     $atomic_type->is_list,
                     $atomic_type->from_docblock,
-                );
+                )->setNextKey($atomic_type->next_key);
 
                 // an element of a callable array is an object or a string, which unsetting through keeps
                 $atomic_type = $atomic_type->is_callable && $new_atomic_type instanceof TKeyedArray
@@ -633,7 +647,7 @@ final class UnsetAnalyzer
             $atomic_types[] = $atomic_type;
         }
 
-        return $changed ? $array_type->getBuilder()->setTypes($atomic_types)->freeze() : null;
+        return $changed ? $array_type->setTypes($atomic_types) : null;
     }
 
     /**
@@ -669,7 +683,7 @@ final class UnsetAnalyzer
         $key_type = array_shift($path);
 
         if ($path === []) {
-            return $type->getBuilder()->setTypes(self::removeOffset($codebase, $type, $key_type))->freeze();
+            return $type->setTypes(self::removeOffset($codebase, $type, $key_type));
         }
 
         return self::replaceElement($codebase, $type, $key_type, null, $path) ?? $type;

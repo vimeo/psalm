@@ -52,6 +52,63 @@ final class UnionTest extends TestCase
         $union->getSingleFloatLiteral();
     }
 
+    public function testPredicatesReadTheBoundOfATemplateBoundByAnotherTemplate(): void
+    {
+        $nest = static fn(Union $bound): Union => new Union([
+            new TTemplateParam('U', new Union([new TTemplateParam('T', $bound, 'fn-f')]), 'fn-f'),
+        ]);
+
+        self::assertTrue($nest(Type::getInt())->isInt(true));
+        self::assertTrue($nest(Type::getString())->isString(true));
+        self::assertTrue($nest(Type::getNonEmptyString())->isNonEmptyString(true));
+        self::assertTrue($nest(Type::getMixed())->isMixed(true));
+
+        self::assertFalse($nest(Type::getInt())->isInt());
+        self::assertFalse($nest(Type::getString())->isString());
+        self::assertFalse($nest(Type::getNonEmptyString())->isNonEmptyString());
+        self::assertFalse($nest(Type::getMixed())->isMixed());
+        self::assertFalse($nest(Type::getString())->isNonEmptyString(true));
+    }
+
+    public function testClassStringIsANonEmptyString(): void
+    {
+        self::assertTrue(Type::parseString('class-string|non-empty-string')->isNonEmptyString());
+        self::assertFalse(Type::parseString('class-string|string')->isNonEmptyString());
+    }
+
+    /**
+     * @psalm-pure
+     * @return iterable<string, array{string, int, string|null}>
+     */
+    public static function nativeDeclarations(): iterable
+    {
+        yield 'single type' => ['int', 7_00_00, 'int'];
+        yield 'nullable before PHP 7.1' => ['int|null', 7_00_00, null];
+        yield 'nullable' => ['int|null', 7_01_00, '?int'];
+        yield 'nullable as of PHP 8' => ['int|null', 8_00_00, 'int|null'];
+        yield 'union before PHP 8' => ['int|string', 7_04_00, null];
+        yield 'falsable before PHP 8' => ['int|false', 7_04_00, null];
+        yield 'falsable' => ['int|false', 8_00_00, 'int|false'];
+        yield 'falsable and nullable' => ['null|false|int', 8_00_00, 'int|false|null'];
+    }
+
+    #[DataProvider('nativeDeclarations')]
+    public function testNativeDeclaration(string $type, int $php_version_id, ?string $declaration): void
+    {
+        $union = Type::parseString($type);
+
+        self::assertSame($declaration, $union->toPhpString(null, [], null, $php_version_id));
+        self::assertSame($declaration !== null, $union->canBeFullyExpressedInPhp($php_version_id));
+    }
+
+    public function testTemplateTypesOfABuilder(): void
+    {
+        $template = new TTemplateParam('T', Type::getMixed(), 'fn-f');
+
+        self::assertSame([], Type::getInt()->getBuilder()->getTemplateTypes());
+        self::assertSame([$template], (new Union([$template]))->getBuilder()->getTemplateTypes());
+    }
+
     public function testStaticObjectIsNotEqualToItsClass(): void
     {
         self::assertEquality(
@@ -349,6 +406,14 @@ final class UnionTest extends TestCase
         self::assertTrue($union->from_property);
     }
 
+    public function testConstructorIsFromDocblockWhenOneTypeIs(): void
+    {
+        self::assertTrue((new Union([new TInt(true), new TNever()]))->from_docblock);
+        self::assertTrue((new Union([new TNever(), new TInt(true)]))->from_docblock);
+        self::assertTrue((new Union([new TInt()], ['from_docblock' => true]))->from_docblock);
+        self::assertFalse((new Union([new TInt(), new TNever()]))->from_docblock);
+    }
+
     public function testBuilderAndFreezeDeriveTheFlagsOfTheTypes(): void
     {
         self::assertTrue((new Union([new TNever()]))->getBuilder()->freeze()->explicit_never);
@@ -397,7 +462,7 @@ final class UnionTest extends TestCase
     }
 
     /**
-     * @psalm-capabilities read-props
+     * @psalm-pure
      */
     private static function makeList(Union $first, Union $rest): Union
     {

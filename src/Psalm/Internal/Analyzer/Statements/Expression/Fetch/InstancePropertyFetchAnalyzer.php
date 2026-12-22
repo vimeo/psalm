@@ -683,7 +683,7 @@ final class InstancePropertyFetchAnalyzer
             return null;
         }
 
-        return $type->getBuilder()->setTypes($array_types)->freeze();
+        return $type->setTypes($array_types);
     }
 
     private static function handleScopedProperty(

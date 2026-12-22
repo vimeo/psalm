@@ -170,6 +170,9 @@ trait HasIntersectionTrait
     }
 
     /**
+     * The intersected types once their templates are replaced, null if none changes: a template that says nothing more
+     * of an object, as one that stands for `object` or `mixed`, is left out
+     *
      * @return array<string, TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject>|null
      */
     protected function replaceIntersectionTemplateTypesWithArgTypes(
@@ -186,7 +189,7 @@ trait HasIntersectionTrait
             if ($extra_type instanceof TTemplateParam
                 && isset($template_result->lower_bounds[$extra_type->param_name][$extra_type->defining_class])
             ) {
-                $template_type = TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds(
+                $template_type = TemplateStandinTypeReplacer::getReadTypeFromBounds(
                     $template_result->lower_bounds[$extra_type->param_name][$extra_type->defining_class],
                     $codebase,
                 );
@@ -194,8 +197,16 @@ trait HasIntersectionTrait
                 foreach ($template_type->getAtomicTypes() as $template_type_part) {
                     if ($template_type_part instanceof TNamedObject
                         || $template_type_part instanceof TTemplateParam
+                        || ($template_type->isSingleAtomic()
+                            && ($template_type_part instanceof TIterable
+                                || $template_type_part instanceof TObjectWithProperties
+                                || $template_type_part instanceof TCallableObject))
                     ) {
                         $new_types[$template_type_part->getKey()] = $template_type_part;
+                    } elseif (!$template_type_part instanceof TObject
+                        && !TemplateStandinTypeReplacer::canOnlyBeIntersectedWithAnObject($template_type_part, [])
+                    ) {
+                        $new_types[$extra_type->getKey()] = $extra_type;
                     }
                 }
             } else {

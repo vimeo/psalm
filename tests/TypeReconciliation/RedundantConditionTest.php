@@ -3785,6 +3785,47 @@ final class RedundantConditionTest extends TestCase
                         }
                     }',
             ],
+            'assigningThePropertyOfAnotherObjectByItsNameForgetsWhatIsKnownOfItsAlias' => [
+                'code' => '<?php
+                    final class C {
+                        public string $p = "";
+                        public ?string $q = null;
+                        /** @var array<string, int> */
+                        public array $items = [];
+
+                        public function clause(C $other): void {
+                            if ($this->p === "a") {
+                                return;
+                            }
+
+                            $other->{"p"} = "a"; // $other may be $this
+
+                            if ($this->p === "a") {
+                                echo 1;
+                            }
+                        }
+
+                        public function type(C $other): void {
+                            if ($this->q !== null) {
+                                $name = "q";
+                                $other->$name = null;
+
+                                if ($this->q === null) {
+                                    echo 1;
+                                }
+                            }
+                        }
+
+                        public function item(C $other): void {
+                            $this->items["k"] = 1;
+                            $other->{"items"}["k"] = 2;
+
+                            if ($this->items["k"] === 2) {
+                                echo 1;
+                            }
+                        }
+                    }',
+            ],
             'concatenatingToThePropertyOfAnotherObjectForgetsWhatTheClausesSayOfItsAlias' => [
                 'code' => '<?php
                     final class C {
@@ -5573,6 +5614,399 @@ final class RedundantConditionTest extends TestCase
                 'ignored_issues' => ['UnusedFunctionCall'],
                 'php_version' => '8.1',
             ],
+            'assigningThePropertyOfAnotherObjectAddsTheValueToTheTypeOfItsAlias' => [
+                'code' => '<?php
+                    final class C {
+                        public ?string $p = null;
+                        public int $n = 0;
+                        public ?C $next = null;
+                        /** @var list<int> */
+                        public array $items = [];
+                    }
+                    function f(C $c, C $other): void {
+                        if ($c->p !== null) {
+                            $other->p = null; // $other may be $c
+
+                            if ($c->p === null) {
+                                echo 1;
+                            }
+                        }
+                    }
+                    function sameObject(C $c): void {
+                        $other = $c;
+                        $c->p = "a";
+                        $other->p = "b";
+
+                        if ($c->p === "b") {
+                            echo 1;
+                        }
+                    }',
+            ],
+            'coalesceAssigningThePropertyOfAnotherObjectAddsTheValueToTheTypeOfItsAlias' => [
+                'code' => '<?php
+                    final class C {
+                        public ?string $p = null;
+                        public int $n = 0;
+                        public ?C $next = null;
+                        /** @var list<int> */
+                        public array $items = [];
+                    }
+                    function f(C $c, C $other): void {
+                        if ($c->p === null) {
+                            $other->p ??= "a";
+
+                            if ($c->p !== null) {
+                                echo 1;
+                            }
+                        }
+                    }',
+            ],
+            'writingAnItemOfThePropertyOfAnotherObjectAddsItToTheTypeOfItsAlias' => [
+                'code' => '<?php
+                    final class C {
+                        public ?string $p = null;
+                        public int $n = 0;
+                        public ?C $next = null;
+                        /** @var list<int> */
+                        public array $items = [];
+                    }
+                    function f(C $c, C $other): void {
+                        if ($c->items === []) {
+                            $other->items[] = 1;
+
+                            if ($c->items !== []) {
+                                echo 1;
+                            }
+                        }
+                    }',
+            ],
+            'assigningThePropertyOfOtherObjectsInALoopWidensTheTypeOfItsAlias' => [
+                'code' => '<?php
+                    final class C {
+                        public ?string $p = null;
+                        public int $n = 0;
+                        public ?C $next = null;
+                        /** @var list<int> */
+                        public array $items = [];
+                    }
+                    /** @param list<C> $others */
+                    function f(C $c, array $others): void {
+                        $c->n = 0;
+
+                        foreach ($others as $other) {
+                            $other->n = $c->n + 1;
+                        }
+
+                        if ($c->n === 50) {
+                            echo 1;
+                        }
+                    }',
+            ],
+            'assigningThePropertyOfAnotherObjectKeepsTheTypeThatHoldsForTheValueToo' => [
+                'code' => '<?php
+                    final class C {
+                        public ?string $p = null;
+                        public int $n = 0;
+                        public ?C $next = null;
+                        /** @var list<int> */
+                        public array $items = [];
+                    }
+                    function f(C $c, C $other): int {
+                        if ($c->p === null) {
+                            return 0;
+                        }
+
+                        $other->p = "a";
+
+                        return strlen($c->p);
+                    }
+                    function sameValue(C $c, C $other): int {
+                        if ($c->next === null || $c->next->p === null) {
+                            return 0;
+                        }
+
+                        $other->next = $c->next;
+
+                        return strlen($c->next->p);
+                    }',
+            ],
+            'assigningThePropertyOfAnObjectThatIsAnotherOneKeepsTheType' => [
+                'code' => '<?php
+                    final class C {
+                        public ?string $p = null;
+                        public int $n = 0;
+                        public ?C $next = null;
+                        /** @var list<int> */
+                        public array $items = [];
+                    }
+                    final class D {
+                        public ?string $p = null;
+                    }
+                    final class Copied {
+                        public ?string $p = null;
+
+                        public function __construct(?Copied $from = null) {
+                            if ($from !== null && $from->p !== null) {
+                                $this->p = null;
+                                echo strlen($from->p);
+                            }
+                        }
+                    }
+                    function otherClass(C $c, D $other): int {
+                        if ($c->p === null) {
+                            return 0;
+                        }
+
+                        $other->p = null;
+
+                        return strlen($c->p);
+                    }
+                    function created(C $c): int {
+                        if ($c->p === null) {
+                            return 0;
+                        }
+
+                        $other = new C();
+                        $other->p = null;
+
+                        return strlen($c->p);
+                    }
+                    function cloned(C $c): int {
+                        $other = clone $c;
+
+                        if ($other->p === null) {
+                            return 0;
+                        }
+
+                        $c->p = null;
+
+                        return strlen($other->p);
+                    }
+                    function held(C $c): int {
+                        if ($c->next === null) {
+                            return 0;
+                        }
+
+                        $c->next->next = null;
+
+                        return $c->next->n;
+                    }',
+            ],
+            'assigningAPropertyToAValueItsAliasCannotHoldKeepsTheTypeOfTheAlias' => [
+                'code' => '<?php
+                    interface Strategy {
+                        public function decide(): bool;
+                    }
+                    class Decision {
+                        public string|Strategy $strategy = "";
+                    }
+                    class Manager {
+                        public function __construct(private Strategy $strategy) {}
+
+                        public function decide(Decision $decision): bool {
+                            $decision->strategy = get_class($this->strategy);
+
+                            return $this->strategy->decide();
+                        }
+                    }
+                    final class Text extends stdClass {
+                        public string $p = "";
+                    }
+                    function f(Text $text, stdClass $other): int {
+                        $text->p = "a";
+                        $other->p = null;
+
+                        return strlen($text->p);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'assigningThePropertyOfTwoObjectsInALoopKeepsWhatBothValuesAre' => [
+                'code' => '<?php
+                    final class C {
+                        public ?string $p = null;
+                        public ?string $q = null;
+                        public ?C $next = null;
+                        /** @var array<string, ?string> */
+                        public array $map = [];
+                    }
+                    /** @param list<array{C, C}> $pairs */
+                    function f(array $pairs): void {
+                        foreach ($pairs as [$a, $b]) {
+                            $a->p = "a";
+                            $b->p = "b";
+                            echo strlen($a->p);
+                        }
+                    }',
+            ],
+            'writingAnItemOfThePropertyOfAnotherObjectKeepsWhatHoldsForTheValueToo' => [
+                'code' => '<?php
+                    final class C {
+                        public ?string $p = null;
+                        public ?string $q = null;
+                        public ?C $next = null;
+                        /** @var array<string, ?string> */
+                        public array $map = [];
+                    }
+                    function f(C $c, C $other): int {
+                        if (!isset($c->map["a"], $c->map["b"])) {
+                            return 0;
+                        }
+
+                        $other->map["a"] = "x";
+
+                        return strlen($c->map["a"]) + strlen($c->map["b"]);
+                    }',
+            ],
+            'assigningThePropertyOfACopyOfANewObjectForgetsWhatTheClausesSayOfItsAlias' => [
+                'code' => '<?php
+                    final class C {
+                        public ?string $p = null;
+                        public ?string $q = null;
+                        public ?C $next = null;
+                        /** @var array<string, ?string> */
+                        public array $map = [];
+                    }
+                    function load(C $c): void {
+                        $c->p = rand(0, 1) ? "p" : null;
+                        $c->q = rand(0, 1) ? "q" : null;
+                    }
+                    function f(): void {
+                        $c = new C();
+                        $other = $c;
+                        load($c);
+
+                        if ($c->p === null || $c->q === null) {
+                            $other->p = "x";
+                            $other->q = "y";
+
+                            if ($c->p !== null && $c->q !== null) {
+                                echo 1;
+                            }
+                        }
+                    }',
+            ],
+            'appendingToThePropertyOfAnotherObjectKeepsItsAliasAnArray' => [
+                'code' => '<?php
+                    final class C {
+                        public ?string $p = null;
+                        /** @var "a"|"b" */
+                        public string $letter = "a";
+                        /** @var ?list<int> */
+                        public ?array $ints = null;
+                        /** @var array<string, list<string>> */
+                        public array $lists = [];
+                        public ?C $next = null;
+
+                        public function __construct() {
+                            echo "new";
+                        }
+                    }
+                    function f(C $c, C $other): void {
+                        $c->ints = [1];
+                        $other->ints[] = 2;
+
+                        foreach ($c->ints as $int) {
+                            echo $int;
+                        }
+                    }
+                    function nested(C $c, C $other): void {
+                        if (!isset($c->lists["k"])) {
+                            return;
+                        }
+
+                        $other->lists["k"][] = "a";
+
+                        foreach ($c->lists["k"] as $string) {
+                            echo $string;
+                        }
+                    }',
+            ],
+            'assigningThePropertyOfTwoObjectsInALoopKeepsWhatItIsDeclaredToHold' => [
+                'code' => '<?php
+                    final class C {
+                        public ?string $p = null;
+                        /** @var "a"|"b" */
+                        public string $letter = "a";
+                        /** @var ?list<int> */
+                        public ?array $ints = null;
+                        /** @var array<string, list<string>> */
+                        public array $lists = [];
+                        public ?C $next = null;
+
+                        public function __construct() {
+                            echo "new";
+                        }
+                    }
+                    /** @param "a"|"b" $letter */
+                    function letter(string $letter): void {
+                        echo $letter;
+                    }
+                    /** @param list<array{C, C}> $pairs */
+                    function f(array $pairs): void {
+                        foreach ($pairs as [$a, $b]) {
+                            $a->letter = "a";
+                            $b->letter = "b";
+                            letter($a->letter);
+                            $a->ints = [1];
+                            $b->ints = [2];
+                            echo count($a->ints);
+                        }
+                    }',
+            ],
+            'assigningThePropertyOfAnotherObjectTheFunctionCreatesKeepsTheType' => [
+                'code' => '<?php
+                    final class C {
+                        public ?string $p = null;
+                        /** @var "a"|"b" */
+                        public string $letter = "a";
+                        /** @var ?list<int> */
+                        public ?array $ints = null;
+                        /** @var array<string, list<string>> */
+                        public array $lists = [];
+                        public ?C $next = null;
+
+                        public function __construct() {
+                            echo "new";
+                        }
+                    }
+                    function f(C $given): int {
+                        $a = new C();
+                        $b = new C();
+                        $all = [$a, $b];
+                        $a->p = "a";
+                        $given->p = "g";
+                        $b->p = null;
+
+                        return strlen($a->p) + strlen($given->p) + count($all);
+                    }',
+            ],
+            'assigningACapturedVariableANewObjectForgetsWhatTheClausesSayOfItsAlias' => [
+                'code' => '<?php
+                    final class C {
+                        public ?string $p = null;
+                        public ?string $q = null;
+                        /** @var array<string, array<string, ?string>> */
+                        public array $items = [];
+                    }
+                    function f(C $c, bool $b): Closure {
+                        return function (C $other) use ($c, $b): void {
+                            if ($b) {
+                                $c = new C();
+                            }
+
+                            if ($c->p === null || $c->q === null) {
+                                $other->p = "x";
+                                $other->q = "y";
+
+                                if ($c->p !== null && $c->q !== null) {
+                                    echo 1;
+                                }
+                            }
+                        };
+                    }',
+            ],
             'assigningAPropertyKeepsTheClausesAfterOneOnAnItemOfIt' => [
                 'code' => '<?php
                     final class C {
@@ -5904,6 +6338,296 @@ final class RedundantConditionTest extends TestCase
                         }
                     }',
                 'error_message' => 'ParadoxicalCondition',
+            ],
+            'assigningNullToThePropertyOfAnotherObjectMayMakeItsAliasNull' => [
+                'code' => '<?php
+                    final class C {
+                        public ?string $p = null;
+                        public int $n = 0;
+                        public ?C $next = null;
+                        /** @var list<int> */
+                        public array $items = [];
+                    }
+                    function f(C $c, C $other, bool $b): int {
+                        if ($c->p === null) {
+                            return 0;
+                        }
+
+                        $other->p = null;
+
+                        return strlen($c->p);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'assigningNullToThePropertyOfAnotherObjectInABranchMayMakeItsAliasNull' => [
+                'code' => '<?php
+                    final class C {
+                        public ?string $p = null;
+                        public int $n = 0;
+                        public ?C $next = null;
+                        /** @var list<int> */
+                        public array $items = [];
+                    }
+                    function f(C $c, C $other, bool $b): int {
+                        if ($c->p === null) {
+                            return 0;
+                        }
+
+                        if ($b) {
+                            $other->p = null;
+                        }
+
+                        return strlen($c->p);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'destructuringNullIntoThePropertyOfAnotherObjectMayMakeItsAliasNull' => [
+                'code' => '<?php
+                    final class C {
+                        public ?string $p = null;
+                        public int $n = 0;
+                        public ?C $next = null;
+                        /** @var list<int> */
+                        public array $items = [];
+                    }
+                    function f(C $c, C $other, bool $b): int {
+                        if ($c->p === null) {
+                            return 0;
+                        }
+
+                        [$other->p] = [null];
+
+                        return strlen($c->p);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'assigningMixedToThePropertyOfAnotherObjectGivesTheDeclaredTypeToItsAlias' => [
+                'code' => '<?php
+                    final class C {
+                        public ?string $p = null;
+                        public int $n = 0;
+                        public ?C $next = null;
+                        /** @var list<int> */
+                        public array $items = [];
+                    }
+                    /** @param mixed $v */
+                    function f(C $c, C $other, $v): int {
+                        if ($c->p === null) {
+                            return 0;
+                        }
+
+                        $other->p = $v;
+
+                        return strlen($c->p);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => ['MixedAssignment'],
+            ],
+            'assigningThePropertyOfAnotherObjectInALoopMayMakeItsAliasNullInTheNextIteration' => [
+                'code' => '<?php
+                    final class C {
+                        public ?string $p = null;
+                        public int $n = 0;
+                        public ?C $next = null;
+                        /** @var list<int> */
+                        public array $items = [];
+                    }
+                    /** @param list<C> $others */
+                    function f(C $c, array $others): void {
+                        if ($c->p === null) {
+                            return;
+                        }
+
+                        foreach ($others as $other) {
+                            echo strlen($c->p);
+                            $other->p = null;
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'assigningAnObjectToThePropertyOfAnotherObjectForgetsWhatItsAliasHolds' => [
+                'code' => '<?php
+                    final class C {
+                        public ?string $p = null;
+                        public int $n = 0;
+                        public ?C $next = null;
+                        /** @var list<int> */
+                        public array $items = [];
+                    }
+                    function f(C $c, C $other): int {
+                        if ($c->next === null || $c->next->p === null) {
+                            return 0;
+                        }
+
+                        $other->next = new C();
+
+                        return strlen($c->next->p);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'assigningNullToThePropertyOfACopyOfANewObjectMayMakeItsAliasNull' => [
+                'code' => '<?php
+                    final class C {
+                        public ?string $p = null;
+                        public ?string $q = null;
+                        public ?C $next = null;
+                        /** @var array<string, ?string> */
+                        public array $map = [];
+                    }
+                    function f(): int {
+                        $c = new C();
+                        $other = $c;
+                        $c->p = "a";
+                        $other->p = null;
+
+                        return strlen($c->p);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'assigningNullToThePropertyOfACopyOfThisInAConstructorMayMakeItsAliasNull' => [
+                'code' => '<?php
+                    final class D {
+                        public ?string $p = null;
+
+                        public function __construct() {
+                            $self = $this;
+                            $this->p = "a";
+                            $self->p = null;
+                            echo strlen($this->p);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'writingNullToAnItemOfThePropertyOfAnotherObjectMayMakeTheItemOfItsAliasNull' => [
+                'code' => '<?php
+                    final class C {
+                        public ?string $p = null;
+                        public ?string $q = null;
+                        public ?C $next = null;
+                        /** @var array<string, ?string> */
+                        public array $map = [];
+                    }
+                    function f(C $c, C $other): int {
+                        if (!isset($c->map["a"])) {
+                            return 0;
+                        }
+
+                        $other->map["a"] = null;
+
+                        return strlen($c->map["a"]);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'assigningThePropertyOfAnotherObjectKeepsTheReferencesToItsAlias' => [
+                'code' => '<?php
+                    final class C {
+                        public ?string $p = null;
+                        public ?string $q = null;
+                        public ?C $next = null;
+                        /** @var array<string, ?string> */
+                        public array $map = [];
+                    }
+                    /** @param mixed $v */
+                    function f(C $c, C $other, $v): int {
+                        $ref = &$c->p;
+                        $c->p = "a";
+                        $other->p = $v;
+                        $c->p = "x";
+                        $ref = null;
+
+                        return strlen($c->p);
+                    }',
+                'error_message' => 'NullArgument',
+                'error_levels' => ['MixedAssignment'],
+            ],
+            'assigningNullToThePropertyOfAnObjectThatMayBeTheCreatedOneMayMakeItsAliasNull' => [
+                'code' => '<?php
+                    final class C {
+                        public ?string $p = null;
+                        /** @var "a"|"b" */
+                        public string $letter = "a";
+                        /** @var ?list<int> */
+                        public ?array $ints = null;
+                        /** @var array<string, list<string>> */
+                        public array $lists = [];
+                        public ?C $next = null;
+
+                        public function __construct() {
+                            echo "new";
+                        }
+                    }
+                    function f(C $c): int {
+                        $c->next = new C();
+                        $c->next->p = "a";
+                        $next = $c->next;
+                        $next->p = null;
+
+                        return strlen($c->next->p);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'assigningNullToThePropertyOfAReassignedParameterMayMakeItsAliasNull' => [
+                'code' => '<?php
+                    final class C {
+                        public ?string $p = null;
+                        /** @var "a"|"b" */
+                        public string $letter = "a";
+                        /** @var ?list<int> */
+                        public ?array $ints = null;
+                        /** @var array<string, list<string>> */
+                        public array $lists = [];
+                        public ?C $next = null;
+
+                        public function __construct() {
+                            echo "new";
+                        }
+                    }
+                    function f(C $c, C $other): int {
+                        $new = new C();
+                        $new->p = "a";
+                        $other = $new;
+                        $other->p = null;
+
+                        return strlen($new->p);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'writingNullToANestedItemOfThePropertyOfAnotherObjectMayMakeTheItemOfItsAliasNull' => [
+                'code' => '<?php
+                    final class C {
+                        public ?string $p = null;
+                        public ?string $q = null;
+                        /** @var array<string, array<string, ?string>> */
+                        public array $items = [];
+                    }
+                    function f(C $c, C $other): int {
+                        if (!isset($c->items["a"]["b"])) {
+                            return 0;
+                        }
+
+                        $other->items["a"]["b"] = null;
+
+                        return strlen($c->items["a"]["b"]);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'assigningNullToThePropertyOfAByReferenceParameterMayMakeItsAliasNull' => [
+                'code' => '<?php
+                    final class C {
+                        public ?string $p = null;
+                        public ?string $q = null;
+                        /** @var array<string, array<string, ?string>> */
+                        public array $items = [];
+                    }
+                    function f(C &$c, callable $replace): int {
+                        $new = new C();
+                        $new->p = "a";
+                        $replace($new); // may assign it to $c
+                        $c->p = null;
+
+                        return strlen($new->p);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
             ],
             'notIdenticalToTrueOfATemplateBoundedByInt' => [
                 'code' => '<?php

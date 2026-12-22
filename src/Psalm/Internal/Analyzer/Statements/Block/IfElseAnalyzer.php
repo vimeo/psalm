@@ -28,6 +28,8 @@ use Psalm\IssueBuffer;
 use Psalm\Storage\Assertion\ArrayKeyExists;
 use Psalm\Type;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Reconciler;
@@ -671,12 +673,12 @@ final class IfElseAnalyzer
     /**
      * After `if (!isset($a[$k])) { $a[$k] = []; }`, the items of the array but `$a[$k]` are those it had before the
      * write in the branches that write to the item, and those it has in the other branches. An item known before that a
-     * branch forgot is not known after the `if` either.
+     * branch forgot is not known after the `if` either. The same holds where a try and its catches meet.
      *
      * @param list<Context> $end_contexts
      * @param array<string, Union> $vars_before
      */
-    private static function mergeArraysBeforeItemWrites(
+    public static function mergeArraysBeforeItemWrites(
         Context $context,
         array $end_contexts,
         array $vars_before,
@@ -707,7 +709,8 @@ final class IfElseAnalyzer
             $merged_array_before = null;
 
             foreach ($end_contexts as $i => $end_context) {
-                $array_before = $arrays_before[$i][$item_var_id] ?? $end_context->vars_in_scope[$array_var_id] ?? null;
+                $array_before = $arrays_before[$i][$item_var_id]
+                    ?? self::getArrayHeldAsItem($end_context->vars_in_scope, $array_var_id, $array_var_ids, $codebase);
 
                 if ($array_before === null
                     || (isset($vars_before[$item_var_id]) && !isset($end_context->vars_in_scope[$item_var_id]))
@@ -718,15 +721,62 @@ final class IfElseAnalyzer
                 $merged_array_before = Type::combineUnionTypes($merged_array_before, $array_before, $codebase);
             }
 
-            if ($merged_array_before !== null && isset($context->vars_in_scope[$array_var_id])) {
+            $array_type = self::getArrayHeldAsItem($context->vars_in_scope, $array_var_id, $array_var_ids, $codebase);
+
+            if ($merged_array_before !== null && $array_type !== null) {
                 $context->arrays_before_item_writes[$item_var_id] = [
                     $merged_array_before,
-                    $context->vars_in_scope[$array_var_id]->getId(),
+                    $array_type->getId(),
                     $array_var_id,
                     $context->parent_remove_vars,
                 ];
             }
         }
+    }
+
+    /**
+     * An array the scope doesn't hold on its own but as an item of another one is any item of that one
+     *
+     * @param array<string, Union> $vars_in_scope
+     * @param array<string, string> $holding_array_var_ids
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public static function getArrayHeldAsItem(
+        array $vars_in_scope,
+        string $array_var_id,
+        array $holding_array_var_ids,
+        Codebase $codebase,
+    ): ?Union {
+        if (isset($vars_in_scope[$array_var_id])) {
+            return $vars_in_scope[$array_var_id];
+        }
+
+        $holding_array = isset($holding_array_var_ids[$array_var_id])
+            ? self::getArrayHeldAsItem(
+                $vars_in_scope,
+                $holding_array_var_ids[$array_var_id],
+                $holding_array_var_ids,
+                $codebase,
+            )
+            : null;
+
+        if ($holding_array === null) {
+            return null;
+        }
+
+        $items = [];
+
+        foreach ($holding_array->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TKeyedArray) {
+                $items[] = $atomic->getGenericValueType();
+            } elseif ($atomic instanceof TArray) {
+                $items[] = $atomic->type_params[1];
+            } else {
+                return null;
+            }
+        }
+
+        return Type::combineUnionTypeArray($items, $codebase);
     }
 
     /**

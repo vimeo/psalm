@@ -1210,6 +1210,54 @@ final class EnumTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'backedEnumFromAndTryFromOfAValueOfEveryCaseReturnTheEnum' => [
+                'code' => '<?php
+                    enum Status: int {
+                        case Open = 1;
+                        case Closed = 2;
+                    }
+
+                    enum Empty_: int {}
+
+                    $from = Status::from(rand(1, 10));
+                    $tryFrom = Status::tryFrom(rand(1, 10));
+                    $literals = Status::from(rand(0, 1) ? 1 : 2);
+                    $empty = Empty_::tryFrom(rand(1, 10));
+                ',
+                'assertions' => [
+                    '$from===' => 'Status',
+                    '$tryFrom===' => 'Status|null',
+                    '$literals===' => 'Status',
+                    '$empty===' => 'null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'backedEnumFromOfAValueOfEveryCaseKeepsMatchAndComparisonPrecision' => [
+                'code' => '<?php
+                    enum Status: int {
+                        case Open = 1;
+                        case Closed = 2;
+                        case Busted = 3;
+                    }
+
+                    $status = Status::from(rand(1, 10));
+                    $label = match ($status) {
+                        Status::Open => "open",
+                        Status::Closed => "closed",
+                        Status::Busted => "busted",
+                    };
+                    $value = $status->value;
+                    $other = $status === Status::Open ? null : $status;
+                ',
+                'assertions' => [
+                    '$label===' => "'busted'|'closed'|'open'",
+                    '$value===' => '1|2|3',
+                    '$other===' => 'enum(Status::Busted)|enum(Status::Closed)|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'InterfacesWithProperties' => [
                 'code' => '<?php
 
@@ -1913,6 +1961,63 @@ final class EnumTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'interfaceGivenWhereAnEnumImplementingItIsExpected' => [
+                'code' => '<?php
+                    interface HasLabel {}
+
+                    enum Suit implements HasLabel {
+                        case Hearts;
+                        case Spades;
+                    }
+
+                    /** @param Suit $suit */
+                    function play(Suit $suit): void {}
+
+                    function f(HasLabel $value): void {
+                        play($value);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'unitEnumGivenWhereAnEnumIsExpected' => [
+                'code' => '<?php
+                    interface HasLabel {}
+
+                    enum Suit implements HasLabel {
+                        case Hearts;
+                        case Spades;
+                    }
+
+                    /** @param Suit $suit */
+                    function play(Suit $suit): void {}
+
+                    function f(UnitEnum $value): void {
+                        play($value);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'interfaceGivenWhereACaseOfAnEnumImplementingItIsExpected' => [
+                'code' => '<?php
+                    interface HasLabel {}
+
+                    enum Suit implements HasLabel {
+                        case Hearts;
+                        case Spades;
+                    }
+
+                    /** @param Suit::Hearts $suit */
+                    function play(Suit $suit): void {}
+
+                    function f(HasLabel $value): void {
+                        play($value);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'genericOfOneCaseGivenWhereTheGenericOfTwoCasesIsExpected' => [
                 'code' => '<?php
                     enum Id {
@@ -2206,7 +2311,7 @@ final class EnumTest extends TestCase
                         }
                     }
                 ',
-                'error_message' => 'Trace - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:29 - $suit: enum(Suit::Hearts)|enum(Suit::Spades)|null',
+                'error_message' => 'Trace - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:29 - $suit: Suit|null',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
@@ -2230,7 +2335,7 @@ final class EnumTest extends TestCase
                         }
                     }
                 ',
-                'error_message' => 'Trace - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:29 - $suit: enum(Suit::Hearts)|enum(Suit::Spades',
+                'error_message' => 'Trace - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:29 - $suit: Suit',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
@@ -2419,6 +2524,38 @@ final class EnumTest extends TestCase
                         }
                     }',
                 'error_message' => 'UnhandledMatchCondition',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'insufficientMatchesForBackedEnumFromOfAValueOfEveryCase' => [
+                'code' => '<?php
+                    enum Status: int {
+                        case Open = 1;
+                        case Closed = 2;
+                        case Busted = 3;
+                    }
+
+                    echo match (Status::from(rand(1, 10))) {
+                        Status::Open => "open",
+                        Status::Closed => "closed",
+                    };',
+                'error_message' => 'UnhandledMatchCondition',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'backedEnumFromOfAValueOfEveryCaseIsCoercedToFewerCases' => [
+                'code' => '<?php
+                    enum Status: int {
+                        case Open = 1;
+                        case Closed = 2;
+                        case Busted = 3;
+                    }
+
+                    /** @param Status::Open|Status::Closed $status */
+                    function close(Status $status): void {}
+
+                    close(Status::from(rand(1, 10)));',
+                'error_message' => 'ArgumentTypeCoercion',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
@@ -2884,6 +3021,23 @@ final class EnumTest extends TestCase
                     }',
                 'error_message' => 'InvalidEnumCaseValue - src' . DIRECTORY_SEPARATOR
                     . 'somefile.php:7:25 - Enum case value type should be int',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'enumDeclaredAfterAReturn' => [
+                'code' => '<?php
+                    if (rand(0, 1)) {
+                        return;
+
+                        enum E {
+                            case A;
+
+                            public function f(): int {
+                                return "a";
+                            }
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],

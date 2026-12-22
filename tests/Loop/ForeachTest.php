@@ -1609,6 +1609,208 @@ final class ForeachTest extends TestCase
                         return count($l);
                     }',
             ],
+            'foreachLinkedListBuiltByNestingIsWidened' => [
+                'code' => '<?php
+                    /** @param list<string> $names */
+                    function f(array $names): string {
+                        $node = null;
+                        foreach ($names as $name) {
+                            $node = ["name" => $name, "next" => $node];
+                        }
+                        if ($node !== null && $node["next"] !== null && $node["next"]["next"] !== null) {
+                            return $node["next"]["next"]["name"];
+                        }
+                        return "";
+                    }',
+            ],
+            'foreachLinkedListWithAPayloadKeepsThePayloadType' => [
+                'code' => '<?php
+                    /** @param list<int> $ids */
+                    function f(array $ids): int {
+                        $node = null;
+                        foreach ($ids as $id) {
+                            $node = ["data" => ["k" => $id], "next" => $node];
+                        }
+                        if ($node !== null && $node["next"] !== null && $node["next"]["next"] !== null) {
+                            $k = $node["next"]["next"]["data"]["k"];
+                            /** @psalm-check-type-exact $k = int */;
+                            return $k;
+                        }
+                        return 0;
+                    }',
+            ],
+            'foreachTreeNestedPastTheAnalysedDepthTakesTheTypesOfTheLaterNodes' => [
+                'code' => '<?php
+                    /** @param list<string> $names */
+                    function h(array $names): string {
+                        $tree = ["children" => [], "name" => ""];
+                        foreach ($names as $name) {
+                            $tree = ["children" => [$tree], "name" => $name];
+                        }
+                        $t4 = $tree["children"][0]["children"][0]["children"][0]["children"][0] ?? null;
+                        /** @psalm-check-type-exact $t4 = array{children: array<array-key, mixed>, name: string}|null */;
+                        if ($t4 !== null && $t4["name"] !== "") {
+                            return $t4["name"];
+                        }
+                        return "";
+                    }',
+            ],
+            'foreachLinkedListNestedPastTheAnalysedDepthTakesTheTypesOfTheLaterNodes' => [
+                'code' => '<?php
+                    /** @param list<string> $names */
+                    function h(array $names): string {
+                        $node = ["name" => "", "next" => null];
+                        foreach ($names as $name) {
+                            $node = ["name" => $name, "next" => $node];
+                        }
+                        $n4 = $node["next"]["next"]["next"]["next"] ?? null;
+                        /** @psalm-check-type-exact $n4 = array{name: string, next: array<array-key, mixed>|null}|null */;
+                        if ($n4 !== null && $n4["name"] !== "") {
+                            return $n4["name"];
+                        }
+                        return "";
+                    }',
+            ],
+            'foreachListNodesNestedPastTheAnalysedDepthTakeTheTypesOfTheLaterNodes' => [
+                'code' => '<?php
+                    /** @param list<string> $names */
+                    function h(array $names): void {
+                        $node = ["", null];
+                        foreach ($names as $name) {
+                            $node = [$name, $node];
+                        }
+                        $n4 = $node[1][1][1][1] ?? null;
+                        /** @psalm-check-type-exact $n4 = list{string, array<array-key, mixed>|null}|null */;
+                    }',
+            ],
+            'foreachNodesOfTwoShapesNestedPastTheAnalysedDepthTakeTheKeysOfBoth' => [
+                'code' => '<?php
+                    /** @param list<string> $names */
+                    function h(array $names): void {
+                        $node = ["name" => "", "next" => null];
+                        foreach ($names as $i => $name) {
+                            $node = $i % 2
+                                ? ["name" => $name, "next" => $node]
+                                : ["name" => $name, "next" => $node, "odd" => true];
+                        }
+                        $n4 = $node["next"]["next"]["next"]["next"] ?? null;
+                        /** @psalm-check-type-exact $n4 = array{name: string, next: array<array-key, mixed>|null, odd?: true}|null */;
+                    }',
+            ],
+            'foreachListNodesOfADifferentSizeThanTheStartNestedPastTheAnalysedDepth' => [
+                'code' => '<?php
+                    /** @param list<string> $xs */
+                    function c(array $xs): string {
+                        $node = [null];
+                        foreach ($xs as $x) {
+                            $node = [$node, $x];
+                        }
+                        $n4 = $node[0][0][0][0] ?? null;
+                        /** @psalm-check-type-exact $n4 = list{0: array<array-key, mixed>|null, 1?: string}|null */;
+                        if ($n4 !== null && isset($n4[1])) {
+                            return $n4[1];
+                        }
+                        return "";
+                    }',
+            ],
+            'foreachNodesStartingFromAUnionOfShapesNestedPastTheAnalysedDepth' => [
+                'code' => '<?php
+                    /** @param list<string> $names */
+                    function u(array $names, bool $b): string {
+                        $node = $b ? ["name" => "", "next" => null] : ["next" => ["id" => 1], "id" => 2];
+                        foreach ($names as $name) {
+                            $node = ["name" => $name, "next" => $node];
+                        }
+                        $n4 = $node["next"]["next"]["next"]["next"] ?? null;
+                        /** @psalm-check-type-exact $n4 = array{id?: 1|2, name?: string, next?: array<array-key, mixed>|null}|null */;
+                        if (is_array($n4) && isset($n4["name"]) && $n4["name"] !== "") {
+                            return $n4["name"];
+                        }
+                        return "";
+                    }',
+            ],
+            'foreachShapeReplacedByOneOfTheSameDepthIsNotWidened' => [
+                'code' => '<?php
+                    /** @param list<string> $a */
+                    function f(array $a): void {
+                        $x = null;
+                        foreach ($a as $v) {
+                            $x = ["k" => $v];
+                        }
+                        /** @psalm-check-type-exact $x = array{k: string}|null */;
+                    }',
+            ],
+            'foreachListOfListsFilledFromAnEmptyListIsNotWidened' => [
+                'code' => '<?php
+                    /** @param list<array{0: string, 1: list<int>, 2?: bool}> $tokens */
+                    function f(array $tokens): void {
+                        $items = [];
+                        $item = [];
+                        $depth = 0;
+                        foreach ($tokens as $token) {
+                            if ($token[0] === "(") {
+                                $depth++;
+                            } elseif ($token[0] === "," && $depth === 0) {
+                                $items[] = $item;
+                                $item = [];
+                                continue;
+                            }
+                            $item[] = $token;
+                        }
+                        $items[] = $item;
+                        /** @psalm-check-type-exact $items = non-empty-list<list<array{0: string, 1: list<int>, 2?: bool}>> */;
+                    }',
+            ],
+            'foreachInTheScopeOfAValueOfARecursiveTypeAlias' => [
+                'code' => '<?php
+                    /** @psalm-type Tree = array{value: int, children: list<Tree>} */
+                    final class Forest {
+                        /** @param Tree $tree */
+                        public static function sum(array $tree): int {
+                            $sum = $tree["value"];
+                            foreach ($tree["children"] as $child) {
+                                $sum += self::sum($child);
+                            }
+                            return $sum;
+                        }
+                    }',
+            ],
+            'foreachNestingAValueOfARecursiveTypeAliasKeepsItsType' => [
+                'code' => '<?php
+                    /** @psalm-type Tree = array{value: int, children: list<Tree>} */
+                    final class Forest {
+                        /**
+                         * @param Tree $tree
+                         * @param list<int> $values
+                         * @return Tree
+                         */
+                        public static function wrap(array $tree, array $values): array {
+                            foreach ($values as $value) {
+                                $tree = ["value" => $value, "children" => [$tree]];
+                            }
+                            return $tree;
+                        }
+                    }',
+            ],
+            'foreachNestingAShapeHoldingAValueOfARecursiveTypeAlias' => [
+                'code' => '<?php
+                    /** @psalm-type Tree = array{value: int, children: list<Tree>} */
+                    final class Forest {
+                        /**
+                         * @param Tree $tree
+                         * @param list<string> $names
+                         */
+                        public static function name(array $tree, array $names): string {
+                            $node = ["tree" => $tree, "name" => "", "next" => null];
+                            foreach ($names as $name) {
+                                $node = ["tree" => $tree, "name" => $name, "next" => $node];
+                            }
+                            $value = $node["tree"]["value"];
+                            /** @psalm-check-type-exact $value = int */;
+                            return $node["name"];
+                        }
+                    }',
+            ],
             'foreachCounterIncrementedFromACoalesceIsNotAUnionOfLiterals' => [
                 'code' => '<?php
                     /** @param list<string> $words */
@@ -3495,6 +3697,99 @@ final class ForeachTest extends TestCase
                         foreach ($object as $foo) {}
                     }',
             ],
+            'intersectionWithATemplateOfATraversable' => [
+                'code' => '<?php
+                    interface Named {}
+
+                    /**
+                     * @template T of Traversable<int, string>
+                     * @template TShape of object{size: int}
+                     * @param Named&T $a
+                     * @param Countable&T $b
+                     * @param TShape&Traversable<int, string> $c
+                     */
+                    function f($a, $b, $c): void {
+                        foreach ($a as $k => $v) {
+                            /** @psalm-check-type-exact $k = int */;
+                            /** @psalm-check-type-exact $v = string */;
+                        }
+                        foreach ($b as $v) {
+                            /** @psalm-check-type-exact $v = string */;
+                        }
+                        foreach ($c as $v) {
+                            /** @psalm-check-type-exact $v = string */;
+                        }
+                    }',
+            ],
+            'templateIntersectedWithATraversable' => [
+                'code' => '<?php
+                    /**
+                     * @template T of Countable
+                     * @template TAny
+                     * @param T&Traversable<int, string> $a
+                     * @param TAny&Traversable<int, string> $b
+                     */
+                    function f($a, $b): void {
+                        foreach ($a as $v) {
+                            /** @psalm-check-type-exact $v = string */;
+                        }
+                        foreach ($b as $v) {
+                            /** @psalm-check-type-exact $v = string */;
+                        }
+                    }',
+            ],
+            'intersectionWithAPureTraversableIsPure' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-pure
+                     * @param Countable&Traversable[pure]<int, int> $a
+                     * @param Traversable[pure]<int, int>&Countable $b
+                     */
+                    function sum($a, $b): int {
+                        $sum = 0;
+                        foreach ($a as $v) {
+                            $sum += $v;
+                        }
+                        foreach ($b as $v) {
+                            $sum += $v;
+                        }
+                        return $sum;
+                    }',
+            ],
+            'aggregateReturningAnInterfaceOtherThanIterator' => [
+                'code' => '<?php
+                    final class Item {}
+                    /** @psalm-suppress MissingTemplateParam */
+                    interface ItemIterator extends Iterator {
+                        public function current(): Item;
+                    }
+                    /** @psalm-suppress MissingTemplateParam */
+                    abstract class Items implements IteratorAggregate {
+                        abstract public function getIterator(): ItemIterator;
+                    }
+                    /** @psalm-suppress MissingTemplateParam */
+                    abstract class Names implements IteratorAggregate {
+                        /** @return SeekableIterator<int, string> */
+                        abstract public function getIterator(): SeekableIterator;
+                    }
+
+                    function f(Items $items, Names $names): void {
+                        foreach ($items as $item) {
+                            /** @psalm-check-type-exact $item = Item */;
+                        }
+                        foreach ($names as $name) {
+                            /** @psalm-check-type-exact $name = string */;
+                        }
+                    }',
+            ],
+            'aggregateReturningItself' => [
+                'code' => '<?php
+                    /** @psalm-suppress MissingTemplateParam */
+                    class Loop implements IteratorAggregate {
+                        public function getIterator(): Loop { return $this; }
+                    }
+                    foreach (new Loop() as $_) {}',
+            ],
             'rawIteratorIteration' => [
                 'code' => '<?php
                     class Item {
@@ -4948,6 +5243,59 @@ final class ForeachTest extends TestCase
                     function f($a): void {
                         foreach ($a as $v) {
                             /** @psalm-check-type-exact $v = int|string */
+                        }
+                    }
+                    PHP,
+            ],
+            'foreachOverAnArrayOrAnAggregateTakesTheValuesOfBoth' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @implements IteratorAggregate<int, string> */
+                    final class Names implements IteratorAggregate {
+                        public function getIterator(): Traversable { return new ArrayIterator(['a']); }
+                    }
+                    /** @psalm-suppress MissingTemplateParam */
+                    final class Data implements IteratorAggregate {
+                        public function getIterator(): Traversable { return new ArrayIterator(['a']); }
+                    }
+                    /** @psalm-suppress MissingTemplateParam */
+                    abstract class Letters implements IteratorAggregate {
+                        /** @return SeekableIterator<int, string> */
+                        abstract public function getIterator(): SeekableIterator;
+                    }
+
+                    /** @psalm-suppress MissingTemplateParam */
+                    abstract class Numbered implements Iterator {
+                        abstract public function key(): int;
+                    }
+                    /** @psalm-suppress MissingTemplateParam */
+                    abstract class Rows implements IteratorAggregate {
+                        abstract public function getIterator(): Numbered;
+                    }
+
+                    /**
+                     * @param list<int>|IteratorAggregate<int, string> $a
+                     * @param list<int>|Names $b
+                     * @param list<int>|Letters $c
+                     */
+                    function f($a, $b, $c, ?Data $data, ?Rows $rows): void {
+                        foreach ($a as $v) {
+                            /** @psalm-check-type-exact $v = int|string */
+                        }
+                        foreach ($b as $v) {
+                            /** @psalm-check-type-exact $v = int|string */
+                        }
+                        foreach ($c as $v) {
+                            /** @psalm-check-type-exact $v = int|string */
+                        }
+                        /** @psalm-suppress MixedAssignment */
+                        foreach ($data ?? [] as $v) {
+                            /** @psalm-check-type-exact $v = mixed */
+                        }
+                        /** @psalm-suppress MixedAssignment */
+                        foreach ($rows ?? [] as $k => $v) {
+                            /** @psalm-check-type-exact $k = int */;
+                            /** @psalm-check-type-exact $v = mixed */;
                         }
                     }
                     PHP,
@@ -6607,6 +6955,72 @@ final class ForeachTest extends TestCase
                         bar($a);
                     }',
                 'error_message' => 'PossibleRawObjectIteration',
+            ],
+            'possibleRawObjectIterationInAUnionWithAnIterator' => [
+                'code' => '<?php
+                    final class A {}
+
+                    /** @param Iterator<int, string>|A $a */
+                    function f($a): void {
+                        foreach ($a as $_) {}
+                    }',
+                'error_message' => 'PossibleRawObjectIteration',
+            ],
+            'possiblyInvalidIteratorInAUnionWithAnIterator' => [
+                'code' => '<?php
+                    /** @param Iterator<int, string>|int $a */
+                    function f($a): void {
+                        /** @psalm-suppress MixedAssignment */
+                        foreach ($a as $_) {}
+                    }',
+                'error_message' => 'PossiblyInvalidIterator',
+            ],
+            'possiblyInvalidIteratorInAUnionWithATraversable' => [
+                'code' => '<?php
+                    /** @param Traversable<int, string>|int $a */
+                    function f($a): void {
+                        foreach ($a as $_) {}
+                    }',
+                'error_message' => 'PossiblyInvalidIterator',
+            ],
+            'intersectionWithATemplateMayBeAnyTypeOfItsBound' => [
+                'code' => '<?php
+                    interface Named {}
+                    /** @implements Iterator<int, int> */
+                    abstract class Ints implements Iterator {
+                        /** @psalm-mutation-free */
+                        abstract public function current(): int;
+                        /** @psalm-mutation-free */
+                        abstract public function key(): int;
+                        /** @psalm-mutation-free */
+                        abstract public function valid(): bool;
+                        /** @psalm-mutation-free */
+                        abstract public function next(): void;
+                        /** @psalm-mutation-free */
+                        abstract public function rewind(): void;
+                    }
+                    /** @implements Iterator<int, int> */
+                    abstract class Printed implements Iterator {
+                        public function current(): int { echo 1; return 1; }
+                        public function key(): int { echo 1; return 1; }
+                        public function valid(): bool { echo 1; return false; }
+                        public function next(): void { echo 1; }
+                        public function rewind(): void { echo 1; }
+                    }
+
+                    /**
+                     * @template T of Ints|Printed
+                     * @param Named&T $a
+                     * @psalm-pure
+                     */
+                    function sum($a): int {
+                        $sum = 0;
+                        foreach ($a as $v) {
+                            $sum += $v;
+                        }
+                        return $sum;
+                    }',
+                'error_message' => 'ImpureMethodCall',
             ],
             'possibleRawObjectIterationFromIsset' => [
                 'code' => '<?php
