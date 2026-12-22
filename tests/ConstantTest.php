@@ -7,6 +7,7 @@ namespace Psalm\Tests;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Context;
+use Psalm\Exception\CodeException;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
@@ -519,6 +520,73 @@ final class ConstantTest extends TestCase
 
     //     $this->analyzeFile($file_path, new Context());
     // }
+
+    /**
+     * Not cases of providerInvalidCodeParse(), which runs in server mode, where no type is marked as checked
+     */
+    #[DataProvider('providerMemberOfATraitIsCheckedForEachClass')]
+    public function testMemberOfATraitIsCheckedForEachClass(string $member, string $error_message): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage($error_message);
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                trait T {
+                    ' . $member . '
+                }
+
+                final class Good {
+                    use T;
+
+                    public const KEY = "id";
+                    public const MIN = 1;
+                }
+
+                final class Bad {
+                    use T;
+
+                    public const KEY = "name";
+                    public const MIN = 2;
+                }',
+        );
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    /**
+     * @return array<string, array{member: string, error_message: string}>
+     * @psalm-pure
+     */
+    public static function providerMemberOfATraitIsCheckedForEachClass(): array
+    {
+        $empty_intersection = 'No value has all the types of the intersection';
+        $missing_offset = 'array{id: int} has no offset \'name\'';
+
+        return [
+            'intersectionAsParam' => [
+                'member' => '/** @param self::MIN&1 $v */ public function f(int $v): void {}',
+                'error_message' => $empty_intersection,
+            ],
+            'intersectionAsReturnType' => [
+                'member' => '/** @return self::MIN&1 */ public function f(): int { return 1; }',
+                'error_message' => $empty_intersection,
+            ],
+            'intersectionAsProperty' => [
+                'member' => '/** @var self::MIN&1 */ public int $p = 1;',
+                'error_message' => $empty_intersection,
+            ],
+            'offsetAccessAsParam' => [
+                'member' => '/** @param array{id: int}[self::KEY] $v */ public function f($v): void {}',
+                'error_message' => $missing_offset,
+            ],
+            'offsetAccessAsProperty' => [
+                'member' => '/** @var array{id: int}[self::KEY] */ public $p = 1;',
+                'error_message' => $missing_offset,
+            ],
+        ];
+    }
 
     public function testUseObjectConstant(): void
     {
@@ -4031,6 +4099,105 @@ final class ConstantTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'classConstantWildcardOfInheritedPrivateAndEnumConstants' => [
+                'code' => '<?php
+                    interface I {
+                        public const I_A = 1;
+                    }
+
+                    abstract class P implements I {
+                        protected const P_A = 2;
+                    }
+
+                    final class C extends P {
+                        private const C_A = 3;
+
+                        /**
+                         * @param self::I_* $i
+                         * @param self::P_* $p
+                         * @param self::C_* $c
+                         * @return array{1, 2, 3}
+                         */
+                        public function f(int $i, int $p, int $c): array {
+                            return [$i, $p, $c];
+                        }
+
+                        public function g(): int {
+                            return self::C_A;
+                        }
+                    }
+
+                    enum E {
+                        case CASE_A;
+                    }
+
+                    /** @param E::CASE_* $e */
+                    function f(E $e): E {
+                        return $e;
+                    }
+
+                    trait T {
+                        /** @param self::T_* $t */
+                        public function t(int $t): int {
+                            return $t;
+                        }
+                    }
+
+                    final class D {
+                        use T;
+
+                        private const T_A = 1;
+
+                        public function u(): int {
+                            return self::T_A;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'classConstantWildcardOfStaticMatchingTheConstantsOfSubclasses' => [
+                'code' => '<?php
+                    interface HasKind {
+                        /** @return static::KIND_* */
+                        public function kind();
+                    }
+
+                    trait MakesLevel {
+                        /** @param static::LEVEL_* $level */
+                        public static function level($level): void {}
+                    }
+
+                    abstract class Named {
+                        use MakesLevel;
+
+                        /** @param static::TYPE_* $type */
+                        public static function make($type): void {}
+                    }
+
+                    final class User extends Named {
+                        public const TYPE_A = "a";
+                        public const LEVEL_A = "a";
+                    }
+
+                    User::make("a");
+                    User::level("a");',
+            ],
+            'constantOfAMissingClassGuardedOrSuppressed' => [
+                'code' => '<?php
+                    if (class_exists(\Missing::class)) {
+                        /** @var \Missing::A $a */
+                        $a = $_GET["a"];
+                        /** @var \Missing::B_* $b */
+                        $b = $_GET["b"];
+                    }
+
+                    /**
+                     * @psalm-suppress UndefinedDocblockClass
+                     * @param \Missing::A $a
+                     */
+                    function f($a): void {}',
+            ],
             'globalConstantWildcard' => [
                 'code' => '<?php
                     namespace Ns;
@@ -6848,6 +7015,26 @@ final class ConstantTest extends TestCase
                         }
                     }',
                 'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:29 - Constant App\\Flags::MISSING is not defined',
+            ],
+            'classConstantWildcardWithoutConstants' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class Flags {
+                        public const FLAG_A = 1;
+                    }
+
+                    /** @param Flags::FLGA_* $flag */
+                    function f($flag): void {}',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:32 - No constant matches App\\Flags::FLGA_',
+            ],
+            'classConstantWildcardOfStaticWithoutConstantsInAFinalClass' => [
+                'code' => '<?php
+                    final class Flags {
+                        /** @param static::FLGA_* $flag */
+                        public static function f($flag): void {}
+                    }',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:36 - No constant matches Flags::FLGA_',
             ],
             'undefinedClassConstantAsShapeKey' => [
                 'code' => '<?php
