@@ -843,7 +843,6 @@ final class ForeachAnalyzer
             || !$stmt->keyVar instanceof PhpParser\Node\Expr\Variable
             || !is_string($stmt->keyVar->name)
             || $iterator_type === null
-            || $value_type->isNever()
             || !SimpleAssertionReconciler::withTemplatesAsTheirBounds($iterator_type)->isArray()
         ) {
             return;
@@ -852,11 +851,16 @@ final class ForeachAnalyzer
         $this_class_name = $statements_analyzer->getFQCLN();
         $array_id = ExpressionIdentifier::getExtendedVarId($stmt->expr, $this_class_name, $statements_analyzer);
 
-        if ($array_id === null) {
+        $key_id = '$' . $stmt->keyVar->name;
+
+        // nothing is iterated when the key or the value is never
+        if ($array_id === null
+            || $value_type->isNever()
+            || ($foreach_context->vars_in_scope[$key_id] ?? null)?->isNever() === true
+        ) {
             return;
         }
 
-        $key_id = '$' . $stmt->keyVar->name;
         $written = array_keys(
             AssignmentAnalyzer::getTargetVarIds($statements_analyzer, $stmt->valueVar) + [$key_id => true],
         );
