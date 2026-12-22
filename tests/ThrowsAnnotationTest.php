@@ -218,6 +218,26 @@ final class ThrowsAnnotationTest extends TestCase
         );
     }
 
+    public function testIntersectionWithAnAliasAsThrows(): void
+    {
+        $this->assertSame(
+            [],
+            $this->analyzeThrows('<?php
+                interface Marker {}
+                class NewError extends Exception {}
+                class Both extends NewError implements Marker {}
+                class_alias(NewError::class, OldError::class);
+
+                /** @throws OldError&Marker */
+                function callee(): void {
+                    throw new Both();
+                }
+                function catchesTheClass(): void {
+                    try { callee(); } catch (NewError $_) {}
+                }'),
+        );
+    }
+
     public function testTemplateBoundByAnAliasAsThrows(): void
     {
         $this->assertSame(

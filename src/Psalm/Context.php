@@ -3408,6 +3408,8 @@ final class Context
      */
     private static function isThrowable(Codebase $codebase, string $fq_class_name): bool
     {
+        $fq_class_name = $codebase->classlikes->getUnAliasedName($fq_class_name);
+
         return $codebase->classlike_storage_provider->has($fq_class_name)
             && (strtolower($fq_class_name) === 'throwable'
                 || $codebase->classExtendsOrImplements($fq_class_name, 'Throwable'));
