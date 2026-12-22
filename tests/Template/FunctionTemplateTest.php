@@ -10576,6 +10576,189 @@ final class FunctionTemplateTest extends TestCase
                     '$b===' => 'array{id?: never, ...<string, string>}',
                 ],
             ],
+            'templateOfTheItemsAShapeDoesNotList' => [
+                'code' => '<?php
+                    /**
+                     * @template V
+                     * @param array{id: int, ...<string, V>} $row
+                     * @return array<string, V>
+                     */
+                    function options(array $row): array {
+                        unset($row["id"]);
+                        return $row;
+                    }
+
+                    $options = options(["id" => 1, "name" => "x"]);
+                    $none = options(["id" => 1]);',
+                'assertions' => [
+                    '$options===' => "array<string, 'x'>",
+                    '$none===' => 'array<string, mixed>',
+                ],
+            ],
+            'templateOfTheKeysAShapeDoesNotList' => [
+                'code' => '<?php
+                    /**
+                     * @template K of array-key
+                     * @template V
+                     * @param array{id: int, ...<K, V>} $row
+                     * @return array{K, V}
+                     */
+                    function firstOption(array $row): array {
+                        throw new RuntimeException();
+                    }
+
+                    /** @var array{id: int, name: string, ...<int, float>} */
+                    $row = ["id" => 1, "name" => "x"];
+                    $first = firstOption($row);',
+                'assertions' => [
+                    '$first===' => "list{'name'|int, float|string}",
+                ],
+            ],
+            'templateOfTheStringKeysAShapeDoesNotListMayBeAnInt' => [
+                'code' => '<?php
+                    /**
+                     * @template K of array-key
+                     * @param array{id: int, ...<K, mixed>} $row
+                     * @return K
+                     */
+                    function firstKey(array $row) {
+                        throw new RuntimeException();
+                    }
+
+                    /** @var array{id: int, ...<string, float>} */
+                    $row = ["id" => 1];
+                    $key = firstKey($row);
+                    if (is_int($key)) {
+                        echo "int";
+                    }',
+                'assertions' => [
+                    '$key===' => 'string',
+                ],
+            ],
+            'templateOfTheItemsAShapeDoesNotListGivenDisjointShapes' => [
+                'code' => '<?php
+                    /**
+                     * @template V
+                     * @param array{id: int, kind: string, ...<string, V>} $row
+                     * @return V
+                     */
+                    function firstOption(array $row) {
+                        throw new RuntimeException();
+                    }
+
+                    /** @var array{id: int, kind: "a", x: float}|array{id: int, kind: "b", y: string} */
+                    $row = ["id" => 1, "kind" => "a", "x" => 1.5];
+                    $first = firstOption($row);',
+                'assertions' => [
+                    '$first===' => 'float|string',
+                ],
+            ],
+            'templateOfTheItemsAShapeDoesNotListGivenAnImpossibleItem' => [
+                'code' => '<?php
+                    /**
+                     * @template V
+                     * @param array{id: int, ...<string, V>} $row
+                     * @return array<string, V>
+                     */
+                    function options(array $row): array {
+                        unset($row["id"]);
+                        return $row;
+                    }
+
+                    /** @var array{id: int, name?: never} */
+                    $row = ["id" => 1];
+                    $options = options($row);',
+                'assertions' => [
+                    '$options===' => 'array<string, mixed>',
+                ],
+            ],
+            'templateOfTheItemsAShapeDoesNotListGivenAGenericArray' => [
+                'code' => '<?php
+                    /**
+                     * @template V
+                     * @param array{id?: int, ...<string, V>} $row
+                     * @return V
+                     */
+                    function firstOption(array $row) {
+                        throw new RuntimeException();
+                    }
+
+                    /** @var array<string, int> */
+                    $row = [];
+                    $first = firstOption($row);',
+                'assertions' => [
+                    '$first===' => 'int',
+                ],
+            ],
+            'templateOfTheItemsAListDoesNotList' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param list{int, ...<T>} $list
+                     * @return T
+                     */
+                    function second(array $list) {
+                        throw new RuntimeException();
+                    }
+
+                    $second = second([1, "a", true]);',
+                'assertions' => [
+                    '$second===' => "'a'|true",
+                ],
+            ],
+            'templateOfTheItemsAShapeReturnedByAClosureDoesNotList' => [
+                'code' => '<?php
+                    /**
+                     * @template V
+                     * @param Closure(): array{id: int, ...<string, V>} $row
+                     * @return V
+                     */
+                    function firstOption(Closure $row) {
+                        throw new RuntimeException();
+                    }
+
+                    $first = firstOption(fn() => ["id" => 1, "name" => "x"]);',
+                'assertions' => [
+                    '$first===' => "'x'",
+                ],
+            ],
+            'templateOfAListGivenAGenericArray' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param list<T> $list
+                     * @return T
+                     */
+                    function pick(array $list) {
+                        throw new RuntimeException();
+                    }
+
+                    /** @var array<int, string> */
+                    $array = [];
+                    $item = pick($array);',
+                'assertions' => [
+                    '$item===' => 'string',
+                ],
+                'ignored_issues' => ['ArgumentTypeCoercion'],
+            ],
+            'templateOfAListGivenAnUnsealedListWithSeveralItems' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param list<T> $list
+                     * @return T
+                     */
+                    function pick(array $list) {
+                        throw new RuntimeException();
+                    }
+
+                    /** @var list{int, string, ...<float>} */
+                    $list = [1, "a"];
+                    $item = pick($list);',
+                'assertions' => [
+                    '$item===' => 'float|int|string',
+                ],
+            ],
             'templateIntersectedWithArrayShapes' => [
                 'code' => '<?php
                     /**
