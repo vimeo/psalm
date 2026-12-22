@@ -9,9 +9,6 @@ use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
-use Psalm\Overlay\OverlayException;
-use Psalm\Overlay\OverlayOptions;
-use Psalm\Overlay\OverlaySession;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use SplFileInfo;
@@ -108,6 +105,9 @@ final class OverlayEndToEndTest extends TestCase
             }
         }
         PHP;
+
+    /** The options of a PHP that cannot fork, as on Windows */
+    private const NO_FORK = ['-d', 'disable_functions=pcntl_fork'];
 
     private const USE_FN = '<?php namespace App; final class UseFn { public function f(): int { return helper(1); } }';
 
@@ -284,58 +284,21 @@ final class OverlayEndToEndTest extends TestCase
         return json_decode($line, true, 512, JSON_THROW_ON_ERROR);
     }
 
-    public function testSessionAnswersLikeTheCommand(): void
+    public function testAPhpThatCannotForkIsRefusedByTheServerAndAnsweredByTheCommand(): void
     {
         $this->writeFiles(['A.php' => self::A, 'B.php' => self::B]);
         $this->recordReferences();
         $overlay = ['src/A.php' => str_replace('public function', 'private function', self::A)];
-        [, $expected] = $this->overlay($overlay);
+        $expected = $this->overlay($overlay);
 
-        $session = OverlaySession::open(new OverlayOptions($this->project, command: [PHP_BINARY, $this->psalm]));
-
-        try {
-            $result = $session->analyze($overlay);
-
-            $this->assertTrue($result->hasNewErrors());
-            $this->assertSame(
-                $expected,
-                json_decode(json_encode($result, JSON_THROW_ON_ERROR), true, 512, JSON_THROW_ON_ERROR),
-            );
-
-            try {
-                $session->analyze(['src/A.php' => null]);
-                $this->fail('a deleted file is not supported yet');
-            } catch (OverlayException $e) {
-                $this->assertSame('unsupported', $e->kind);
-            }
-        } finally {
-            $session->close();
-        }
-    }
-
-    public function testServerWithoutForkAnswersUnsupportedAndTheSessionRunsTheCommand(): void
-    {
-        $this->writeFiles(['A.php' => self::A, 'B.php' => self::B]);
-        $this->recordReferences();
-        $overlay = ['src/A.php' => str_replace('public function', 'private function', self::A)];
-        [, $expected] = $this->overlay($overlay);
-        // a PHP that cannot fork, as on Windows
-        $command = [PHP_BINARY, '-d', 'disable_functions=pcntl_fork', $this->psalm];
-
-        [$server, $input] = $this->startServer([...$command, '--overlay-server']);
+        [$server, $input] = $this->startServer([PHP_BINARY, ...self::NO_FORK, $this->psalm, '--overlay-server']);
         $initialized = $this->ask($server, $input, ['id' => 1, 'method' => 'initialize', 'params' => ['protocol' => 1]]);
         $this->assertSame('unsupported', $initialized['error']['data']['kind'] ?? null);
         $this->stopServer($server, $input);
 
-        $session = OverlaySession::open(new OverlayOptions($this->project, command: $command));
-        try {
-            $this->assertSame(
-                $expected,
-                json_decode(json_encode($session->analyze($overlay), JSON_THROW_ON_ERROR), true, 512, JSON_THROW_ON_ERROR),
-            );
-        } finally {
-            $session->close();
-        }
+        // the caches are keyed on the functions PHP has
+        $this->recordReferences([], self::NO_FORK);
+        $this->assertSame($expected, $this->overlay($overlay, [], false, [], self::NO_FORK));
     }
 
     public function testSignatureChangeAnalysesTheDependentsTheIndexNames(): void
@@ -581,7 +544,7 @@ final class OverlayEndToEndTest extends TestCase
 
     /**
      * Where it cannot fork, `--overlay-server` answers every request with `unsupported`, see
-     * testServerWithoutForkAnswersUnsupportedAndTheSessionRunsTheCommand()
+     * testAPhpThatCannotForkIsRefusedByTheServerAndAnsweredByTheCommand()
      */
     private function skipWithoutServer(): void
     {
@@ -1505,11 +1468,14 @@ final class OverlayEndToEndTest extends TestCase
         }
     }
 
-    /** @param list<string> $options */
-    private function recordReferences(array $options = []): void
+    /**
+     * @param list<string> $options
+     * @param list<string> $php_options
+     */
+    private function recordReferences(array $options = [], array $php_options = []): void
     {
         $process = self::newProcess(
-            [PHP_BINARY, $this->psalm, '--record-references', '--no-progress', '--threads=1', ...$options],
+            [PHP_BINARY, ...$php_options, $this->psalm, '--record-references', '--no-progress', '--threads=1', ...$options],
             $this->project,
             self::agentEnvVarsToUnset(),
         );
@@ -1521,6 +1487,7 @@ final class OverlayEndToEndTest extends TestCase
      * @param array<string, string> $overlays original path => new contents
      * @param array<string, string|false> $env
      * @param list<string> $options
+     * @param list<string> $php_options
      * @return array{int|null, array<string, mixed>, string} exit code, envelope, STDERR
      */
     private function overlay(
@@ -1528,6 +1495,7 @@ final class OverlayEndToEndTest extends TestCase
         array $env = [],
         bool $whole_project = false,
         array $options = [],
+        array $php_options = [],
     ): array {
         $manifest = [];
         foreach ($overlays as $path => $contents) {
@@ -1536,7 +1504,7 @@ final class OverlayEndToEndTest extends TestCase
 
         $process = self::newProcess(
             // with assertions, as CI runs Psalm
-            [PHP_BINARY, '-d', 'zend.assertions=1', $this->psalm, '--overlays-from=-', '--output-format=json',
+            [PHP_BINARY, '-d', 'zend.assertions=1', ...$php_options, $this->psalm, '--overlays-from=-', '--output-format=json',
                 '--no-progress', '--threads=1', ...$options],
             $this->project,
             [...self::agentEnvVarsToUnset(), ...$env],
