@@ -39,6 +39,9 @@ final class FuncGetArgsVisitor extends PhpParser\NodeVisitorAbstract
         return $visitor->found;
     }
 
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
     #[Override]
     public function enterNode(PhpParser\Node $node): ?int
     {

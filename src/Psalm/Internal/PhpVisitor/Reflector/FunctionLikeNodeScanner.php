@@ -6,6 +6,11 @@ namespace Psalm\Internal\PhpVisitor\Reflector;
 
 use LogicException;
 use PhpParser;
+use PhpParser\Node\Identifier;
+use PhpParser\Node\IntersectionType;
+use PhpParser\Node\Name;
+use PhpParser\Node\NullableType;
+use PhpParser\Node\UnionType;
 use Psalm\Aliases;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
@@ -67,7 +72,9 @@ use function array_all;
 use function array_any;
 use function array_fill_keys;
 use function array_keys;
+use function array_merge;
 use function array_pop;
+use function array_values;
 use function count;
 use function end;
 use function in_array;
@@ -239,7 +246,7 @@ final class FunctionLikeNodeScanner
             && $stmt->stmts
             && str_starts_with($stmt->name->name, 'assert')
         ) {
-            $storage->assertions = $this->inferAssertions($stmt->stmts, $existing_params);
+            $storage->assertions = $this->inferAssertions($stmt->stmts, $storage, $existing_params);
         }
 
         // the calls in the body of a file to analyze are scanned, see ExpressionScanner
@@ -289,6 +296,7 @@ final class FunctionLikeNodeScanner
         // private methods are only called by their class, except in traits where the using classes call them
         if ($classlike_storage
             && ($classlike_storage->named_arguments === NamedArguments::NOT_ALLOWED
+                || !$stmt instanceof PhpParser\Node\Stmt\ClassMethod
                 || !$stmt->isPrivate()
                 || $classlike_storage->is_trait)
         ) {
@@ -647,7 +655,7 @@ final class FunctionLikeNodeScanner
         ?ClassLikeStorage $classlike_storage,
     ): void {
         $docblock_has_mutations_annotation = $storage->has_mutations_annotation;
-        $internal_to = $classlike_storage->name ?? $this->aliases->namespace;
+        $internal_to = $classlike_storage->name ?? $this->aliases->namespace ?? '';
 
         foreach ($this->getAttributes($stmt->getAttrGroups()) as $attribute) {
             // like `@pure`, the PhpStorm attribute gives way to a purity tag of the docblock
@@ -672,7 +680,7 @@ final class FunctionLikeNodeScanner
                 $storage->deprecated = true;
             }
 
-            if ($attribute->fq_class_name === 'Psalm\\Internal' && !$storage->internal && $internal_to) {
+            if ($attribute->fq_class_name === 'Psalm\\Internal' && !$storage->internal && $internal_to !== '') {
                 $storage->internal = [NamespaceAnalyzer::getNameSpaceRoot($internal_to)];
             }
 
@@ -712,7 +720,7 @@ final class FunctionLikeNodeScanner
     }
 
     /**
-     * @param PhpParser\Node\Identifier|PhpParser\Node\Name|PhpParser\Node\ComplexType $hint
+     * @param Identifier|IntersectionType|Name|NullableType|UnionType $hint
      */
     private function resolveTypeHint(
         PhpParser\NodeAbstract $hint,
@@ -731,6 +739,9 @@ final class FunctionLikeNodeScanner
         );
     }
 
+    /**
+     * @psalm-pure
+     */
     private static function getDocblockIssue(
         DocblockParseException $e,
         string $cased_function_id,
@@ -808,7 +819,7 @@ final class FunctionLikeNodeScanner
 
             $param_names[$param->var->name] = true;
 
-            if ($param->isPromoted()) {
+            if ($param->flags !== 0) {
                 $assigned[] = $param->var->name;
             }
         }
@@ -1035,15 +1046,39 @@ final class FunctionLikeNodeScanner
      * @param array<string, int> $existing_params the offsets of the parameters by variable id
      * @return list<Possibilities>
      */
-    private function inferAssertions(array $stmts, array $existing_params): array
+    private function inferAssertions(array $stmts, FunctionLikeStorage $storage, array $existing_params): array
     {
-        $if_stmts = [];
+        // `elseif (...) { throw ...; }` proves the same as another `if`
+        $conditions = [];
+        $has_other_branch = false;
 
         foreach ($stmts as $stmt) {
-            if ($stmt instanceof PhpParser\Node\Stmt\If_ && self::alwaysThrows($stmt->stmts)) {
-                $if_stmts[] = $stmt;
-            } elseif (!$stmt instanceof PhpParser\Node\Stmt\Nop) {
+            if ($stmt instanceof PhpParser\Node\Stmt\Nop) {
+                continue;
+            }
+
+            if (!$stmt instanceof PhpParser\Node\Stmt\If_ || !self::alwaysThrows($stmt->stmts)) {
                 return [];
+            }
+
+            // it may return before the next conditions
+            if ($has_other_branch) {
+                continue;
+            }
+
+            $conditions[] = $stmt->cond;
+
+            foreach ($stmt->elseifs as $elseif) {
+                if (!self::alwaysThrows($elseif->stmts)) {
+                    $has_other_branch = true;
+                    break;
+                }
+
+                $conditions[] = $elseif->cond;
+            }
+
+            if ($stmt->else && !self::alwaysThrows($stmt->else->stmts)) {
+                $has_other_branch = true;
             }
         }
 
@@ -1054,24 +1089,25 @@ final class FunctionLikeNodeScanner
         $assigned_var_ids = [];
         $class_name = $this->classlike_storage->name ?? null;
 
-        foreach ($if_stmts as $if_stmt) {
-            $cond_id = spl_object_id($if_stmt->cond);
+        foreach ($conditions as $condition) {
+            $cond_id = spl_object_id($condition);
 
             $if_clauses = FormulaGenerator::getFormula(
                 $cond_id,
                 $cond_id,
-                $if_stmt->cond,
+                $condition,
                 $class_name,
                 $this->file_scanner,
                 null,
             );
 
-            $assigned_var_ids += FormulaGenerator::getAssignedVarIds($if_stmt->cond, $class_name, null);
+            $assigned_by_condition = FormulaGenerator::getAssignedVarIds($condition, $class_name, null);
+            $assigned_var_ids += $assigned_by_condition;
 
             try {
                 $negated_formula = FormulaGenerator::getNegatedFormula(
                     $if_clauses,
-                    $if_stmt->cond,
+                    $condition,
                     $cond_id,
                     $class_name,
                     $this->file_scanner,
@@ -1081,7 +1117,11 @@ final class FunctionLikeNodeScanner
                 $negated_formula = [];
             }
 
-            foreach (Algebra::getTruthsFromFormula($negated_formula) as $var_id => $rule) {
+            $truths = Algebra::getTruthsFromFormula($negated_formula);
+            $is_understood = $truths !== [];
+            $new_assertions = [];
+
+            foreach ($truths as $var_id => $rule) {
                 $param_offset = $existing_params[$var_id] ?? null;
 
                 if ($param_offset !== null
@@ -1092,18 +1132,57 @@ final class FunctionLikeNodeScanner
                 }
 
                 foreach ($rule as $rule_part) {
-                    // one of several assertions is true, but not which one
-                    if (count($rule_part) === 1) {
-                        $assertions[] = new Possibilities($param_offset ?? $var_id, $rule_part);
+                    if (count($rule_part) > 1) {
+                        // one of several assertions is true, but not which one
+                        $is_understood = false;
+                    } else {
+                        $new_assertions[$var_id][] = new Possibilities($param_offset ?? $var_id, $rule_part);
                     }
                 }
             }
 
-            // the other branches may return before the next statements, or change what they check
-            foreach ([...$if_stmt->elseifs, ...($if_stmt->else ? [$if_stmt->else] : [])] as $branch) {
-                if (!self::alwaysThrows($branch->stmts)) {
-                    return $assertions;
-                }
+            $assertions = self::getLastingAssertions(
+                $assertions,
+                $storage,
+                $existing_params,
+                $is_understood ? $assigned_by_condition : null,
+            );
+
+            foreach ($new_assertions as $var_id => $var_assertions) {
+                $assertions[$var_id] = [...$assertions[$var_id] ?? [], ...$var_assertions];
+            }
+        }
+
+        if ($has_other_branch) {
+            $assertions = self::getLastingAssertions($assertions, $storage, $existing_params, null);
+        }
+
+        return array_merge(...array_values($assertions));
+    }
+
+    /**
+     * The assertions that still hold after code that assigns $assigned_var_ids, or that may do anything if it is null:
+     * the caller sees the changes of the properties and of the parameters taken by reference
+     *
+     * @param array<string, list<Possibilities>> $assertions
+     * @param array<string, int> $existing_params
+     * @param array<string, true>|null $assigned_var_ids
+     * @return array<string, list<Possibilities>>
+     * @psalm-capabilities read-props
+     */
+    private static function getLastingAssertions(
+        array $assertions,
+        FunctionLikeStorage $storage,
+        array $existing_params,
+        ?array $assigned_var_ids,
+    ): array {
+        foreach ($assertions as $var_id => $_) {
+            $param_offset = $existing_params[$var_id] ?? null;
+
+            if (($param_offset === null || $storage->params[$param_offset]->by_ref)
+                && ($assigned_var_ids === null || FormulaGenerator::isChangedByAnyAssigned($var_id, $assigned_var_ids))
+            ) {
+                unset($assertions[$var_id]);
             }
         }
 
@@ -1384,7 +1463,7 @@ final class FunctionLikeNodeScanner
 
         // the body of a hook is analysed as a closure bound to the object, see ClassAnalyzer::analyzePropertyHooks()
         $function_id = strtolower($this->file_path)
-            . ':' . $stmt->getLine()
+            . ':' . $stmt->getStartLine()
             . ':' . (int)$stmt->getAttribute('startFilePos') . ':-:closure';
 
         $storage = $this->storage = $this->file_storage->functions[$function_id] = new FunctionStorage();
@@ -1543,7 +1622,7 @@ final class FunctionLikeNodeScanner
             if (!$this->codebase->register_stub_files) {
                 IssueBuffer::maybeAdd(
                     new DuplicateMethod(
-                        'Method ' . $method_id . ' has already been defined'
+                        'Method ' . (string) $method_id . ' has already been defined'
                         . ($declared_storage->location
                             ? ' in ' . $declared_storage->location->file_path
                             : ''),
