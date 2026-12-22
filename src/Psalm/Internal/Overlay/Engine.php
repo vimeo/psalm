@@ -42,6 +42,7 @@ final class Engine
         public readonly ProjectAnalyzer $project_analyzer,
         public readonly array $project_files,
         public readonly ReferenceIndex $index,
+        public readonly ProjectState $state,
         private readonly array $baseline,
         private readonly array $registry_files,
         private readonly array $not_checked,

@@ -175,7 +175,7 @@ The envelope, the issues in it and the server's answers can gain keys without a 
 
 ```text
 → {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol":1}}
-← {"jsonrpc":"2.0","id":1,"result":{"protocol":1,"psalm_version":"...","root":"...","capabilities":{"whole_project":true,"new_files":false,"deleted_files":false,"cancel":true}}}
+← {"jsonrpc":"2.0","id":1,"result":{"protocol":1,"psalm_version":"...","root":"...","identity":"9d3c…","capabilities":{"whole_project":true,"new_files":false,"deleted_files":false,"cancel":true}}}
 → {"jsonrpc":"2.0","id":2,"method":"analyze","params":{"overlays":[{"path":"src/A.php","contents":"<?php ..."}]}}
 ← {"jsonrpc":"2.0","id":2,"result":{"protocol":1,"new_issues":[...],"analyzed_files":[...],"not_checked":[...],"not_modelled":[...],"strategy":"S1"}}
 → {"jsonrpc":"2.0","id":3,"method":"projectChanged","params":{}}
@@ -185,6 +185,8 @@ The envelope, the issues in it and the server's answers can gain keys without a 
 ```
 
 Up to `--threads` requests run at once, and answers may come out of order. The id of a request must not be the id of another one that has no answer yet: such a request is answered with `invalid_request`. After files change on disk, send `projectChanged`.
+
+`identity` is another one when the config, the version of Psalm or a recorded file is another one: until then, also after a restart of the server with the same options, the same request has the same answer.
 
 When the snapshot process cannot start (a config error or a baseline it cannot read, for example), every request is answered with the kind of the failure (`config`), and the server tries again after a few seconds, or at once after `projectChanged`. Without pcntl (Windows) the server answers every request with `unsupported`: run `psalm --overlays-from=-` for each request there.
 

@@ -177,13 +177,14 @@ final class SnapshotServer
 
         switch ($message['method']) {
             case 'initialize':
-                if ($this->failure !== null) {
-                    $this->sendError($id, $this->failure);
+                if ($this->failure !== null || $this->engine === null) {
+                    $this->sendError($id, $this->failure ?? new OverlayFailure(OverlayFailure::CONFIG, 'No engine'));
                 } else {
                     $this->send(['jsonrpc' => '2.0', 'id' => $id, 'result' => [
                         'protocol' => Protocol::VERSION,
                         'psalm_version' => PSALM_VERSION,
                         'root' => $this->root,
+                        'identity' => $this->engine->state->identity,
                         'capabilities' => [
                             'whole_project' => true,
                             'new_files' => false,

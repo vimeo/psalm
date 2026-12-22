@@ -254,6 +254,33 @@ final class OverlayEndToEndTest extends TestCase
         $this->assertSame(0, $server->getExitCode(), $server->getErrorOutput());
     }
 
+    public function testTheIdentityOfTheProjectChangesWithItsFiles(): void
+    {
+        $this->skipWithoutServer();
+        $this->writeFiles(['A.php' => self::A, 'B.php' => self::B]);
+        $this->recordReferences();
+        [$server, $input] = $this->startServer([PHP_BINARY, $this->psalm, '--overlay-server']);
+        $get_identity = function () use ($server, $input): string {
+            $answer = $this->ask($server, $input, ['id' => 1, 'method' => 'initialize', 'params' => ['protocol' => 1]]);
+            $identity = $answer['result']['identity'] ?? null;
+            $this->assertIsString($identity, json_encode($answer, JSON_THROW_ON_ERROR));
+            $this->assertMatchesRegularExpression('/^[0-9a-f]{32}$/', $identity);
+
+            return $identity;
+        };
+
+        $identity = $get_identity();
+        // a new snapshot of the same project
+        $this->ask($server, $input, ['id' => 2, 'method' => 'projectChanged', 'params' => []]);
+        $this->assertSame($identity, $get_identity());
+
+        $this->writeFiles(['B.php' => self::B . "\n"]);
+        $this->recordReferences();
+        $this->ask($server, $input, ['id' => 3, 'method' => 'projectChanged', 'params' => []]);
+        $this->assertNotSame($identity, $get_identity());
+        $this->stopServer($server, $input);
+    }
+
     /**
      * The next message of the server
      *

@@ -973,6 +973,7 @@ final class PreloaderList {
         \Psalm\Internal\Overlay\Job::class,
         \Psalm\Internal\Overlay\OverlayFailure::class,
         \Psalm\Internal\Overlay\Pass::class,
+        \Psalm\Internal\Overlay\ProjectState::class,
         \Psalm\Internal\Overlay\Protocol::class,
         \Psalm\Internal\Overlay\ReferenceIndex::class,
         \Psalm\Internal\Overlay\Request::class,

@@ -137,7 +137,7 @@ final class OverlayServer
      */
     private static function getSnapshotCommand(array $argv): array
     {
-        return [PHP_BINARY, (string) realpath($argv[0] ?? ''), ...array_values(array_slice($argv, 1))];
+        return [PHP_BINARY, (string) realpath($argv[0] ?? ''), ...array_slice($argv, 1)];
     }
 
     private function serve(): never

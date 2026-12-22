@@ -15,6 +15,7 @@ use Psalm\Internal\Overlay\Engine;
 use Psalm\Internal\Overlay\IssueDiff;
 use Psalm\Internal\Overlay\Job;
 use Psalm\Internal\Overlay\OverlayFailure;
+use Psalm\Internal\Overlay\ProjectState;
 use Psalm\Internal\Overlay\Protocol;
 use Psalm\Internal\Overlay\ReferenceIndex;
 use Psalm\Internal\Overlay\Request;
@@ -277,13 +278,16 @@ final class OverlayCommand
             );
         }
 
-        $stale = $index->getStaleReason($project_analyzer->initProjectFiles());
+        $project_files = $project_analyzer->initProjectFiles();
+        $stale = $index->getStaleReason($project_files);
         if ($stale !== null) {
             throw new OverlayFailure(
                 OverlayFailure::REFERENCES_STALE,
                 'The reference index is out of date (' . $stale . '): run `psalm --record-references` again',
             );
         }
+
+        $state = ProjectState::take($config, $index, $project_files);
 
         $fresh = getenv(self::FRESH_ENV) === '1' && $fresh_request !== null;
         [$project_files, $taint] = $fresh
@@ -314,6 +318,7 @@ final class OverlayCommand
             $project_analyzer,
             $project_files,
             $index,
+            $state,
             $baseline,
             $registry_files,
             $not_checked,
