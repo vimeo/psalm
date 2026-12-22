@@ -383,6 +383,44 @@ final class WhileTest extends TestCase
                     '$s===' => 'literal-string',
                 ],
             ],
+            'whileStringOfAnArrayConcatenatedOnEveryIteration' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $written = ['s' => ''];
+                    $rebuilt = ['n' => ['s' => 'x']];
+                    /** @var array<int, 'a'> $map */
+                    $map = [];
+                    $kept = ['s' => 'a'];
+                    while (rand(0, 1)) {
+                        $written['s'] .= 'a';
+                        $rebuilt = ['n' => ['s' => $rebuilt['n']['s'] . 'a']];
+                        $map[rand()] = ($map[0] ?? 'a') . 'b';
+                        $kept['s'] = 'b';
+                    }
+                    PHP,
+                'assertions' => [
+                    '$written===' => 'array{s: literal-string}',
+                    '$rebuilt===' => 'array{n: array{s: literal-string&non-falsy-string}}',
+                    '$map===' => 'array<int, non-empty-literal-string>',
+                    '$kept===' => "array{s: 'a'|'b'}",
+                ],
+            ],
+            'whileStringBesideARecursiveAliasIsWidened' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-type Tree = array{name: 'a'|'b', children: list<Tree>} */
+                    final class Walker {
+                        /** @param Tree $tree */
+                        public function path(array $tree): string {
+                            $state = ['path' => '', 'tree' => $tree];
+                            while ($state['tree']['children'] !== []) {
+                                $state = ['path' => $state['path'] . 'a', 'tree' => $state['tree']['children'][0]];
+                            }
+                            return $state['path'] === 'aaaaaa' ? 'deep' : $state['path'];
+                        }
+                    }
+                    PHP,
+            ],
             'compoundAssignmentInTheConditionIsNarrowedByIt' => [
                 'code' => '<?php
                     $try = 8;
@@ -2156,6 +2194,75 @@ final class WhileTest extends TestCase
                         return $value;
                     }',
             ],
+            'variableAssignedAnywhereInTheWhileConditionIsDefinedAfterTheLoop' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function next_string(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    /** @return array{int, int}|null */
+                    function pair(): ?array {
+                        return rand(0, 1) ? [1, 2] : null;
+                    }
+
+                    function thrown(): ?object {
+                        return rand(0, 1) ? new Exception() : null;
+                    }
+
+                    function f(): void {
+                        while (is_string($argument = next_string())) {
+                            if (rand(0, 1)) {
+                                break;
+                            }
+                        }
+                        /** @psalm-check-type-exact $argument = string|null */;
+
+                        while (($tested = thrown()) instanceof Exception) {
+                            echo 1;
+                        }
+                        /** @psalm-check-type-exact $tested = object|null */;
+
+                        while (($tested_with_break = thrown()) instanceof Exception) {
+                            if (rand(0, 1)) {
+                                break;
+                            }
+                        }
+                        /** @psalm-check-type-exact $tested_with_break = object|null */;
+
+                        while ([$first, $second] = pair()) {
+                            echo 1;
+                        }
+                        /** @psalm-check-type-exact $first = int|null */;
+                        /** @psalm-check-type-exact $second = int|null */;
+
+                        while (@($silenced = rand(0, 1))) {
+                            echo 1;
+                        }
+                        /** @psalm-check-type-exact $silenced = int<0, 1> */;
+
+                        while (!(($left = rand(0, 1)) && ($right = rand(2, 3)))) {
+                            echo 1;
+                        }
+                        /** @psalm-check-type-exact $left = 1 */;
+                        /** @psalm-check-type-exact $right = int<2, 3> */;
+                    }
+                    PHP,
+            ],
+            'variableAssignedInTheWhileConditionHoldsWhatTheBodyAssignedBeforeABreak' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(): void {
+                        while ($value = rand(0, 5)) {
+                            if (rand(0, 1)) {
+                                $value = 'found';
+                                break;
+                            }
+                        }
+                        /** @psalm-check-type-exact $value = 'found'|int<0, 5> */;
+                    }
+                    PHP,
+            ],
             'variableAssignedInTheConditionOfAnIfThatBreaks' => [
                 'code' => '<?php
                     final class Link {
@@ -3860,6 +3967,41 @@ final class WhileTest extends TestCase
 
                     echo $value;',
                 'error_message' => 'PossiblyUndefinedGlobalVariable',
+            ],
+            'variableAssignedOnlyInABranchOfATernaryOfTheConditionIsPossiblyUndefined' => [
+                'code' => '<?php
+                    while (rand(0, 1) ? ($value = rand(0, 1)) : false) {
+                        echo "again";
+                    }
+
+                    echo $value;',
+                'error_message' => 'PossiblyUndefinedGlobalVariable',
+            ],
+            'variableAssignedInTheConditionAndUnsetBeforeABreakIsPossiblyUndefined' => [
+                'code' => '<?php
+                    while ($value = rand(0, 1)) {
+                        unset($value);
+                        break;
+                    }
+
+                    echo $value;',
+                'error_message' => 'PossiblyUndefinedGlobalVariable',
+            ],
+            'conditionIsNotAssumedWithAClauseTheBodyMadeFalse' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function takesObject(stdClass $o): void {}
+
+                    function f(?stdClass $a, ?stdClass $b): void {
+                        if ($a || $b) {
+                            while (!$a) {
+                                takesObject($b);
+                                $b = null;
+                            }
+                        }
+                    }
+                    PHP,
+                'error_message' => 'PossiblyNullArgument',
             ],
             'offsetOfAVariableOnlyDefinedInAWhileIsNotEmptyAfterTheLoop' => [
                 'code' => <<<'PHP'
