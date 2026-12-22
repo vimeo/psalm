@@ -41,7 +41,6 @@ use function array_pop;
 use function ceil;
 use function class_exists;
 use function count;
-use function defined;
 use function enum_exists;
 use function error_reporting;
 use function explode;
@@ -995,7 +994,7 @@ final class Scanner
                 // known in every file, and a declaration that doesn't tell its type doesn't replace the constant
                 // defined in this process (native, or by the autoloader)
                 if ((!$all_constants_global && !str_contains($name, '\\'))
-                    || ($type->isMixed() && defined($name))
+                    || ($type->isMixed() && $this->config->isTakenFromProcess($name))
                 ) {
                     continue;
                 }

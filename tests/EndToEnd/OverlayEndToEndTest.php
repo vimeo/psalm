@@ -11,11 +11,16 @@ use PHPUnit\Framework\TestCase;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use SplFileInfo;
+use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Filesystem\Path;
 
 use function array_column;
+use function array_filter;
+use function array_intersect_key;
 use function array_keys;
+use function array_values;
 use function assert;
+use function basename;
 use function dirname;
 use function fclose;
 use function file_put_contents;
@@ -23,13 +28,16 @@ use function function_exists;
 use function getenv;
 use function glob;
 use function hash_file;
+use function in_array;
 use function is_dir;
 use function is_resource;
+use function is_string;
 use function json_decode;
 use function json_encode;
 use function ksort;
 use function microtime;
 use function mkdir;
+use function preg_replace;
 use function proc_close;
 use function proc_open;
 use function realpath;
@@ -824,6 +832,286 @@ final class OverlayEndToEndTest extends TestCase
             ['src/k.php' => '<?php $x = [];'],
             [['InvalidArgument', 'src/i.php', 'error']],
         ];
+    }
+
+    /**
+     * The answer has the errors that a run of the changed project reports and one of the project does not
+     *
+     * @param list<string> $autoloaded_files the `files` of the autoloader, in the order it includes them
+     * @param array<string, string> $files
+     * @param array<string, string> $overlays
+     * @param list<string>|string $expected the types of the new errors, or a part of the message of an answer that is
+     *      `unsupported`
+     */
+    #[DataProvider('provideProjects')]
+    public function testAnswersLikeTwoRuns(
+        array $autoloaded_files,
+        array $files,
+        array $overlays,
+        array|string $expected,
+    ): void {
+        $this->writeProject($autoloaded_files, $files);
+        $this->recordReferences();
+
+        if (is_string($expected)) {
+            $arguments = [];
+            foreach ($overlays as $path => $contents) {
+                $replacement = $this->project . '/replacement-' . basename($path);
+                file_put_contents($replacement, $contents);
+                $arguments[] = '--overlay=' . $path . '=' . $replacement;
+            }
+            [$kind, $message] = $this->failure($arguments);
+            $this->assertSame('unsupported', $kind);
+            $this->assertStringContainsString($expected, $message);
+
+            return;
+        }
+
+        [$code, $envelope] = $this->overlay($overlays);
+        $new_errors = $this->getNewErrorsOfTwoRuns($files, $overlays);
+        $this->assertSame($expected, array_column($new_errors, 0));
+        /** @var list<array<string, mixed>> $new_issues */
+        $new_issues = $envelope['new_issues'];
+        $this->assertSame($new_errors, self::describeErrors($new_issues));
+        $this->assertSame($expected ? 2 : 0, $code);
+    }
+
+    /**
+     * @return iterable<string, array{list<string>, array<string, string>, array<string, string>, list<string>|string}>
+     * @psalm-pure
+     */
+    public static function provideProjects(): iterable
+    {
+        $invalid_return = ['InvalidReturnStatement', 'InvalidReturnType'];
+        $returns_derived = '<?php namespace App;
+            final class U { /** @return 1 */ public function f(): int { return \DERIVED; } }';
+
+        yield 'constant of a constant of another autoloaded file' => [
+            ['src/base.php', 'src/derived.php'],
+            [
+                'src/base.php' => '<?php const BASE = 1;',
+                'src/derived.php' => '<?php const DERIVED = BASE;',
+                'src/U.php' => $returns_derived,
+            ],
+            ['src/base.php' => '<?php const BASE = 2;'],
+            $invalid_return,
+        ];
+
+        yield 'constant of a constant of an autoloaded file scanned later' => [
+            ['src/z_base.php', 'src/a_derived.php'],
+            [
+                'src/z_base.php' => '<?php const BASE = 1;',
+                'src/a_derived.php' => '<?php const DERIVED = BASE;',
+                'src/U.php' => $returns_derived,
+            ],
+            ['src/z_base.php' => '<?php const BASE = 2;'],
+            $invalid_return,
+        ];
+
+        yield 'constant computed with a constant of an autoloaded file scanned later' => [
+            ['src/z_base.php', 'src/a_derived.php'],
+            [
+                'src/z_base.php' => '<?php const BASE = 1;',
+                'src/a_derived.php' => '<?php define("DERIVED", BASE + 1);',
+                'src/U.php' => $returns_derived,
+            ],
+            ['src/z_base.php' => '<?php const BASE = 2;'],
+            'src/a_derived.php tells the value of the constant DERIVED',
+        ];
+
+        $defines_in_method = '<?php namespace App;
+            final class Boot { public static function run(): void { define("BASE", 1); } }
+            Boot::run();';
+        yield 'constant of a constant that a method of an autoloaded file scanned later defines' => [
+            ['src/z_base.php', 'src/a_derived.php'],
+            [
+                'src/z_base.php' => $defines_in_method,
+                'src/a_derived.php' => '<?php const DERIVED = BASE;',
+                'src/U.php' => $returns_derived,
+            ],
+            ['src/z_base.php' => str_replace('1', '2', $defines_in_method)],
+            $invalid_return,
+        ];
+
+        yield 'constant of a namespace in a file that is not autoloaded' => [
+            [],
+            [
+                'src/A.php' => '<?php namespace App; const BASE = 1;',
+                'src/z.php' => '<?php namespace App; final class Z {
+                    public const X = \App\BASE;
+                    /** @return 1 */
+                    public function f(): int { return self::X; }
+                }',
+            ],
+            ['src/A.php' => '<?php namespace App; const BASE = 2;'],
+            $invalid_return,
+        ];
+
+        yield 'deprecated constant of an autoloaded file' => [
+            ['src/base.php'],
+            [
+                'src/base.php' => '<?php const DERIVED = 1;',
+                'src/U.php' => $returns_derived,
+            ],
+            ['src/base.php' => '<?php /** @deprecated */ const DERIVED = 1;'],
+            ['DeprecatedConstant'],
+        ];
+
+        $defines_result = '<?php namespace App; function val(): int { return 1; } define("App\DERIVED", val());';
+        yield 'constant with the result of a function' => [
+            ['src/base.php'],
+            ['src/base.php' => $defines_result, 'src/U.php' => $returns_derived],
+            ['src/base.php' => str_replace('return 1', 'return 2', $defines_result)],
+            'src/base.php tells the value of the constant App\DERIVED',
+        ];
+
+        yield 'constant with the result of a function of the overlaid file' => [
+            ['src/functions.php', 'src/base.php'],
+            [
+                'src/functions.php' => '<?php function val(): int { return 1; }',
+                'src/base.php' => '<?php function define_derived(int $value): void { define("DERIVED", $value); }
+                    define_derived(val());',
+                'src/U.php' => $returns_derived,
+            ],
+            ['src/functions.php' => '<?php function val(): int { return 2; }'],
+            'src/base.php tells the value of the constant DERIVED',
+        ];
+
+        yield 'new constant with the result of a function' => [
+            ['src/base.php'],
+            ['src/base.php' => '<?php function val(): int { return 1; }'],
+            ['src/base.php' => '<?php function val(): int { return 1; } define("DERIVED", val());'],
+            'src/base.php tells the value of the constant DERIVED',
+        ];
+
+        $body = '<?php namespace App;
+            const CUR = E::A->value;
+            const NUMBER = 1;
+            function helper(int $i): int { return $i; }';
+        yield 'function body beside constants the scan resolves later and a constant of a library' => [
+            ['vendor/acme/lib/boot.php', 'src/functions.php'],
+            [
+                'vendor/acme/lib/boot.php' => '<?php define("ACME_ID", uniqid());',
+                'src/functions.php' => $body,
+                'src/E.php' => '<?php namespace App; enum E: string { case A = "a"; case B = "b"; }',
+                'src/U.php' => '<?php namespace App;
+                    final class U { /** @return "a" */ public function f(): string { return CUR; } }',
+            ],
+            ['src/functions.php' => str_replace('return $i', 'return -$i', $body)],
+            [],
+        ];
+
+        yield 'constant beside constants the scan resolves later and a constant of a library' => [
+            ['vendor/acme/lib/boot.php', 'src/functions.php', 'src/current.php'],
+            [
+                'vendor/acme/lib/boot.php' => '<?php define("ACME_ID", uniqid()); define("ACME_LEVEL", random_int(1, 9));',
+                'src/functions.php' => $body,
+                'src/current.php' => '<?php const CURRENT = \App\E::A->value; defined("ACME_LEVEL") || define("ACME_LEVEL", 1);',
+                'src/E.php' => '<?php namespace App; enum E: string { case A = "a"; case B = "b"; }',
+                'src/U.php' => '<?php namespace App;
+                    final class U {
+                        /** @return "a" */
+                        public function f(): string { return CUR; }
+                        /** @return "a" */
+                        public function current(): string { return CURRENT; }
+                        public function level(): int { return ACME_LEVEL; }
+                        /** @return 1 */
+                        public function g(): int { return NUMBER; }
+                    }',
+            ],
+            ['src/functions.php' => str_replace('NUMBER = 1', 'NUMBER = 2', $body)],
+            $invalid_return,
+        ];
+
+        // the process has one of the two values the scan knows
+        $either = '<?php
+            if (getenv("PSALM_TEST_MODE") === "a") { define("MODE", 1); } else { define("MODE", 2); }
+            final class K { public static function k(): int { return 1; } }';
+        yield 'signature in an autoloaded file with a constant that has one of two values' => [
+            ['src/base.php'],
+            [
+                'src/base.php' => $either,
+                'src/U.php' => '<?php namespace App; final class U {
+                    public function f(): int { return \K::k(); }
+                    public function g(): bool { return MODE === 1; }
+                }',
+            ],
+            ['src/base.php' => str_replace('k(): int { return 1;', 'k(): string { return "1";', $either)],
+            $invalid_return,
+        ];
+    }
+
+    /**
+     * @param list<string> $autoloaded_files
+     * @param array<string, string> $files
+     */
+    private function writeProject(array $autoloaded_files, array $files): void
+    {
+        $filesystem = new Filesystem();
+        foreach ($files as $path => $contents) {
+            $filesystem->dumpFile($this->project . '/' . $path, $contents);
+        }
+
+        file_put_contents(
+            $this->project . '/composer.json',
+            json_encode(['autoload' => ['psr-4' => ['App\\' => 'src/'], 'files' => $autoloaded_files]], JSON_THROW_ON_ERROR),
+        );
+        self::newProcess(['composer', 'dump-autoload', '--quiet'], $this->project)->mustRun();
+    }
+
+    /**
+     * @param array<string, string> $files
+     * @param array<string, string> $overlays
+     * @return list<array{string, string, string}> see describeErrors()
+     */
+    private function getNewErrorsOfTwoRuns(array $files, array $overlays): array
+    {
+        $errors = [];
+        foreach ([$overlays, array_intersect_key($files, $overlays)] as $written) {
+            foreach ($written as $path => $contents) {
+                file_put_contents($this->project . '/' . $path, $contents);
+            }
+
+            $process = self::newProcess(
+                [PHP_BINARY, $this->psalm, '--no-cache', '--output-format=json', '--no-progress', '--threads=1'],
+                $this->project,
+                self::agentEnvVarsToUnset(),
+            );
+            $process->run();
+            $this->assertContains($process->getExitCode(), [0, 2], $process->getErrorOutput());
+            /** @var list<array<string, mixed>> $issues */
+            $issues = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+            $errors[] = self::describeErrors($issues);
+        }
+
+        return array_values(array_filter(
+            $errors[0],
+            static fn(array $error): bool => !in_array($error, $errors[1], true),
+        ));
+    }
+
+    /**
+     * The type, file and message of the errors, without the position that the name of an anonymous class contains
+     *
+     * @param list<array<string, mixed>> $issues
+     * @return list<array{string, string, string}>
+     * @psalm-pure
+     */
+    private static function describeErrors(array $issues): array
+    {
+        $errors = [];
+        foreach ($issues as $issue) {
+            if ($issue['severity'] === 'error') {
+                $errors[] = [
+                    (string) $issue['type'],
+                    (string) $issue['file_name'],
+                    (string) preg_replace('/_php_\d+_\d+/', '_php', (string) $issue['message']),
+                ];
+            }
+        }
+        sort($errors);
+
+        return $errors;
     }
 
     /** @param array<string, string> $files */

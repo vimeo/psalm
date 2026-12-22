@@ -261,8 +261,13 @@ final class OverlayCommand
 
         $fresh = getenv(self::FRESH_ENV) === '1' && $fresh_request !== null;
         [$project_files, $taint] = $fresh
-            ? Engine::scanSnapshot($project_analyzer, $fresh_request->overlays, RuntimeDeclarations::fromEnvironment())
-            : Engine::scanSnapshot($project_analyzer);
+            ? Engine::scanSnapshot(
+                $project_analyzer,
+                $index,
+                $fresh_request->overlays,
+                RuntimeDeclarations::fromEnvironment(),
+            )
+            : Engine::scanSnapshot($project_analyzer, $index);
 
         $codebase = $project_analyzer->getCodebase();
         $not_checked = [];

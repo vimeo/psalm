@@ -44,6 +44,7 @@ final class Pass
         $codebase = $project_analyzer->getCodebase();
         $scanned_files = $codebase->scanner->getScannedFiles();
 
+        $autoloaded_files = [];
         $signatures = [];
         foreach ($overlays as $path => $contents) {
             $signatures[$path] = [StorageFingerprint::getSignature($codebase, $path), null];
@@ -56,13 +57,18 @@ final class Pass
 
             $codebase->invalidateInformationForFile($path);
 
-            if ($scanned_files[$path]) {
+            if (isset($codebase->getAutoloadedFiles()[$path])) {
+                $autoloaded_files[$path] = $path;
+            } elseif ($scanned_files[$path]) {
                 $codebase->scanner->addFileToDeepScan($path);
             } else {
                 $codebase->scanner->addFileToShallowScan($path);
             }
         }
 
+        if ($autoloaded_files) {
+            $codebase->scanAutoloadedFiles($autoloaded_files);
+        }
         $codebase->scanFilesWithoutPopulating();
 
         foreach ($signatures as $path => [$before]) {
@@ -124,8 +130,13 @@ final class Pass
         bool $is_registry_file,
         array &$members,
     ): string {
-        // a function or a constant registered globally stays registered as it was
-        if ($is_registry_file && preg_match('#^/file/(functions|constants)/#', $leaf)) {
+        // a function or a constant registered globally stays registered as it was, and other files have the values of
+        // such constants since they were scanned; the constants of a namespace are global whatever file has them
+        if (preg_match('#^/file/\w*constants/[^/]*\\\\#', $leaf)
+            || ($is_registry_file
+                && (preg_match('#^/file/(functions|\w*constants)/#', $leaf)
+                    || preg_match('#^/classlikes/[^/]+/methods/[^/]+/defined_constants/#', $leaf)))
+        ) {
             return Strategy::FRESH;
         }
 

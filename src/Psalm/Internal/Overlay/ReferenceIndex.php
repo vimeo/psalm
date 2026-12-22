@@ -28,6 +28,7 @@ use function hash_file;
  *     members: array<string, list<string>>,
  *     stamps: array<string, ?string>,
  *     project_files: list<string>,
+ *     constants: array<string, list<string>>,
  * }
  * @internal
  */
@@ -39,12 +40,14 @@ final class ReferenceIndex
      * @param array<string, list<string>> $members code use graph node of a class member => the files referencing it
      * @param array<string, ?string> $stamps file => its content hash, null if it did not exist
      * @param list<string> $project_files
+     * @param array<string, list<string>> $constants file the autoloader loads => the constants it defines
      */
     public function __construct(
         public readonly array $files,
         public readonly array $members,
         public readonly array $stamps,
         public readonly array $project_files,
+        public readonly array $constants,
     ) {
     }
 
@@ -70,7 +73,14 @@ final class ReferenceIndex
 
         $members = $file_reference_provider->getFilesReferencingMembers($codebase);
 
-        return new self($files, $members, $stamps, $project_files);
+        $constants = [];
+        foreach ($codebase->getAutoloadedFiles() as $file_path) {
+            foreach (RuntimeDeclarations::getConstants($codebase, $file_path) as [$name]) {
+                $constants[$file_path][] = $name;
+            }
+        }
+
+        return new self($files, $members, $stamps, $project_files, $constants);
     }
 
     public function save(FileReferenceCacheProvider $cache): void
@@ -80,6 +90,7 @@ final class ReferenceIndex
             'members' => $this->members,
             'stamps' => $this->stamps,
             'project_files' => $this->project_files,
+            'constants' => $this->constants,
         ]);
     }
 
@@ -91,7 +102,7 @@ final class ReferenceIndex
             return null;
         }
 
-        return new self($data['files'], $data['members'], $data['stamps'], $data['project_files']);
+        return new self($data['files'], $data['members'], $data['stamps'], $data['project_files'], $data['constants']);
     }
 
     /**

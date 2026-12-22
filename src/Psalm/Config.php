@@ -99,6 +99,7 @@ use function class_implements;
 use function class_parents;
 use function clearstatcache;
 use function count;
+use function defined;
 use function dirname;
 use function explode;
 use function fclose;
@@ -677,6 +678,13 @@ final class Config
      * @var array<string, mixed>
      */
     private array $collected_constants = [];
+
+    /**
+     * The constants forgetPredefined() removed, their namespace in lowercase
+     *
+     * @var array<string, true>
+     */
+    private array $constants_of_scan = [];
 
     /** @var array<callable-string, bool> */
     private array $predefined_functions = [];
@@ -4025,8 +4033,8 @@ final class Config
     }
 
     /**
-     * Functions and constants this process defines, which the analysed code no longer declares: they are not taken
-     * from the process
+     * Functions and constants this process defines, which the analysed code no longer declares, or declares otherwise:
+     * they are not taken from the process
      *
      * @param list<string> $functions lowercase ids
      * @param list<string> $constants
@@ -4040,11 +4048,24 @@ final class Config
         }
 
         foreach ($constants as $constant) {
+            $lowercase_namespace_constant = self::withLowercaseNamespace($constant);
             unset(
                 $this->predefined_constants[$constant],
-                $this->predefined_constants[self::withLowercaseNamespace($constant)],
+                $this->predefined_constants[$lowercase_namespace_constant],
             );
+            $this->constants_of_scan[$lowercase_namespace_constant] = true;
         }
+    }
+
+    /**
+     * Whether a constant has the value it has in this process where the scan can't tell its type
+     *
+     * @internal
+     * @psalm-capabilities read-props
+     */
+    public function isTakenFromProcess(string $constant): bool
+    {
+        return defined($constant) && !isset($this->constants_of_scan[self::withLowercaseNamespace($constant)]);
     }
 
     /**
@@ -4259,8 +4280,10 @@ final class Config
     /**
      * The directory Composer installs the project's packages in: COMPOSER_VENDOR_DIR, or the vendor-dir of its
      * composer.json, or vendor
+     *
+     * @internal
      */
-    private function getProjectVendorDir(): string
+    public function getProjectVendorDir(): string
     {
         $vendor_dir = Composer::getVendorDirFromEnvironment();
 

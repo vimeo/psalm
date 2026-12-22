@@ -6,6 +6,7 @@ namespace Psalm;
 
 use Amp\Sync\Channel;
 use AssertionError;
+use Closure;
 use Exception;
 use InvalidArgumentException;
 use LanguageServerProtocol\Command;
@@ -203,6 +204,14 @@ final class Codebase
      * @var array<string, string>
      */
     private array $autoloaded_files = [];
+
+    /**
+     * Runs once the autoloader included its files, before they are scanned
+     *
+     * @internal
+     * @var (Closure(): void)|null
+     */
+    public ?Closure $before_autoloaded_files_scan = null;
 
     /**
      * @var array<string, mixed>|null
@@ -1305,6 +1314,9 @@ final class Codebase
     {
         $this->autoloaded_files += $file_paths;
         ksort($this->autoloaded_files, SORT_STRING);
+        if ($this->before_autoloaded_files_scan !== null) {
+            ($this->before_autoloaded_files_scan)();
+        }
         $this->register_autoload_files = true;
 
         // what the plugins queued is scanned with the project's files, in parallel, not here
@@ -1315,6 +1327,16 @@ final class Codebase
         $this->scanner->restoreQueue($queued);
 
         $this->register_autoload_files = false;
+    }
+
+    /**
+     * @internal
+     * @return array<string, string>
+     * @psalm-mutation-free
+     */
+    public function getAutoloadedFiles(): array
+    {
+        return $this->autoloaded_files;
     }
 
     /**

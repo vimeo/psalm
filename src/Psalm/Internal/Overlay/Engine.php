@@ -58,9 +58,11 @@ final class Engine
      * @param array<string, string> $overlays registered before anything is scanned (a fresh run of the overlays)
      * @param Removed $removed what the overlays no longer declare, see RuntimeDeclarations
      * @return array{array<string, string>, bool} the project files, and whether the configuration runs taints
+     * @throws OverlayFailure
      */
     public static function scanSnapshot(
         ProjectAnalyzer $project_analyzer,
+        ReferenceIndex $index,
         array $overlays = [],
         array $removed = ['functions' => [], 'constants' => []],
     ): array {
@@ -73,7 +75,11 @@ final class Engine
             $codebase->addTemporaryFileChanges($path, $contents);
         }
 
+        $codebase->before_autoloaded_files_scan = static function () use ($codebase, $overlays, $index): void {
+            RuntimeDeclarations::takeConstantsFromScan($codebase, $overlays, $index->constants);
+        };
         $project_files = $project_analyzer->scanWithoutPopulating();
+        RuntimeDeclarations::requireKnownConstants($codebase, $overlays);
         RuntimeDeclarations::forget($project_analyzer->getConfig(), $removed);
 
         return [$project_files, $taint];
@@ -112,6 +118,7 @@ final class Engine
      * The overlay pass up to the choice of the files to analyse, in a process that is not usable afterwards
      *
      * @return array{Strategy::*, list<string>, Removed} and what a fresh run forgets, see RuntimeDeclarations
+     * @throws OverlayFailure
      */
     public function chooseFiles(Request $request): array
     {
@@ -119,6 +126,7 @@ final class Engine
         $codebase = $this->project_analyzer->getCodebase();
         $declarations = RuntimeDeclarations::getDeclarations($codebase, $paths);
         $signatures = Pass::applyOverlays($this->project_analyzer, $request->overlays);
+        RuntimeDeclarations::requireKnownConstants($codebase, $request->overlays);
         $removed = RuntimeDeclarations::getRemoved(
             $declarations,
             RuntimeDeclarations::getDeclarations($codebase, $paths),
@@ -238,7 +246,7 @@ final class Engine
         // the reset Psalm's own tests make between two analyses, with a new config, new providers and new caches
         RuntimeCaches::clearAll();
         $project_analyzer = ($this->rebootstrap)();
-        self::scanSnapshot($project_analyzer, $overlays, $removed);
+        self::scanSnapshot($project_analyzer, $this->index, $overlays, $removed);
 
         return $project_analyzer;
     }

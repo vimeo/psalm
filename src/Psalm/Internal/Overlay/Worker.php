@@ -98,6 +98,8 @@ final class Worker
 
             try {
                 $work($send);
+            } catch (OverlayFailure $e) {
+                $send(['error' => $e->getMessage(), 'kind' => $e->kind]);
             } catch (Throwable $e) {
                 $send(['error' => (string) $e]);
             }

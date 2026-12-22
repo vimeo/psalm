@@ -182,7 +182,7 @@ final class Job
             $frame = $worker->frames[0];
 
             if (isset($frame['error'])) {
-                $this->fail(new OverlayFailure(OverlayFailure::WORKER_FAILED, (string) $frame['error']));
+                $this->fail(self::getFailure($frame['kind'] ?? null, $frame['error']));
 
                 return;
             }
@@ -274,7 +274,7 @@ final class Job
 
         foreach ($worker->frames as $frame) {
             if (isset($frame['error'])) {
-                $this->fail(new OverlayFailure(OverlayFailure::WORKER_FAILED, (string) $frame['error']));
+                $this->fail(self::getFailure($frame['kind'] ?? null, $frame['error']));
 
                 return null;
             }
@@ -314,14 +314,7 @@ final class Job
         $answer = $lines ? json_decode($lines[0], true) : null;
 
         if (is_array($answer) && isset($answer['error']) && is_array($answer['error'])) {
-            $this->fail(new OverlayFailure(
-                isset($answer['error']['kind']) && in_array($answer['error']['kind'], OverlayFailure::KINDS, true)
-                    ? $answer['error']['kind']
-                    : OverlayFailure::WORKER_FAILED,
-                isset($answer['error']['message']) && is_string($answer['error']['message'])
-                    ? $answer['error']['message']
-                    : 'The fresh run failed',
-            ));
+            $this->fail(self::getFailure($answer['error']['kind'] ?? null, $answer['error']['message'] ?? null));
 
             return;
         }
@@ -336,6 +329,19 @@ final class Job
          *     not_checked: list<string>} $answer */
         $this->envelope = $answer;
         $this->stop();
+    }
+
+    /**
+     * The failure another process sent
+     *
+     * @psalm-pure
+     */
+    private static function getFailure(mixed $kind, mixed $message): OverlayFailure
+    {
+        return new OverlayFailure(
+            in_array($kind, OverlayFailure::KINDS, true) ? $kind : OverlayFailure::WORKER_FAILED,
+            is_string($message) ? $message : 'A process failed without a message',
+        );
     }
 
     private function stop(): void
