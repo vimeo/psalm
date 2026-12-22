@@ -1166,6 +1166,36 @@ final class MatchTest extends TestCase
         );
     }
 
+    public function testOnlyValueOfTheSubjectRepeatedInAMatchArmIsReportedOnce(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                enum One { case Only; }
+
+                function f(One $one): int {
+                    return match ($one) {
+                        One::Only,
+                        One::Only => 1,
+                    };
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            [[7, 'ParadoxicalCondition']],
+            array_map(
+                static fn(IssueData $issue): array => [$issue->line_from, $issue->type],
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testValueRepeatedInAMatchArmIsReportedAtTheRepetition(): void
     {
         $this->testConfig->throw_exception = false;
