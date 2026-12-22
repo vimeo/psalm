@@ -276,6 +276,25 @@ final class AsymmetricVisibilityTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.5',
             ],
+            'staticPrivateSetObjectUnsetOffsetFromOutsideOnPhp85' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var ArrayObject<int, int> */
+                        public private(set) static ArrayObject $list;
+
+                        public static function init(): void {
+                            self::$list = new ArrayObject([1]);
+                        }
+                    }
+
+                    A::init();
+                    unset(A::$list[0]);
+                    echo count(A::$list);
+                    unset(A::$list[1]);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.5',
+            ],
             'privateStaticInTraitPassedByReference' => [
                 'code' => '<?php
                     trait Registry {
@@ -762,6 +781,19 @@ final class AsymmetricVisibilityTest extends TestCase
                         public private(set) static array $list = [];
                     }
 
+                    unset(A::$list[0]);',
+                'error_message' => 'InaccessibleProperty',
+                'error_levels' => [],
+                'php_version' => '8.5',
+            ],
+            'staticPrivateSetUnsetElementFromOutsideAfterAReadOnPhp85' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var array<int, int> */
+                        public private(set) static array $list = [];
+                    }
+
+                    echo count(A::$list);
                     unset(A::$list[0]);',
                 'error_message' => 'InaccessibleProperty',
                 'error_levels' => [],

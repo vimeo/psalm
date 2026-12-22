@@ -14,7 +14,6 @@ use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\StaticPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\PropertyAccessAnalyzer;
-use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\PropertyTypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
@@ -94,19 +93,8 @@ final class StaticPropertyAssignmentAnalyzer
         $is_converted = false;
 
         foreach ($fq_class_names as $fq_class_name) {
+            // the fetch of the target analysed the name
             if (!$prop_name instanceof PhpParser\Node\Identifier) {
-                $was_inside_general_use = $context->inside_general_use;
-
-                $context->inside_general_use = true;
-
-                if (ExpressionAnalyzer::analyze($statements_analyzer, $prop_name, $context) === false) {
-                    $context->inside_general_use = $was_inside_general_use;
-
-                    return false;
-                }
-
-                $context->inside_general_use = $was_inside_general_use;
-
                 if (!$context->ignore_variable_property) {
                     $codebase->analyzer->addMixedMemberName(
                         strtolower($fq_class_name) . '::$',
@@ -114,7 +102,7 @@ final class StaticPropertyAssignmentAnalyzer
                     );
                 }
 
-                return null;
+                continue;
             }
 
             $property_id = $fq_class_name . '::$' . $prop_name;

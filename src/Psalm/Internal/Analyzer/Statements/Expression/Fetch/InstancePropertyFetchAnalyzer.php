@@ -67,7 +67,7 @@ final class InstancePropertyFetchAnalyzer
      */
     public static function getPropertyName(
         StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Expr\PropertyFetch $stmt,
+        PhpParser\Node\Expr\PropertyFetch|PhpParser\Node\Expr\StaticPropertyFetch $stmt,
     ): ?string {
         if ($stmt->name instanceof PhpParser\Node\Identifier) {
             return $stmt->name->name;
