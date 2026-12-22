@@ -641,6 +641,25 @@ final class MagicMethodAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'returnTypeAfterTheParamsKeepsMoreThanThreeLiterals' => [
+                'code' => '<?php
+                    /**
+                     * @method mode(): \'a\'|\'b\'|\'c\'|\'d\'
+                     * @method level(): 1|2|3|4
+                     */
+                    final class Foo {
+                        public function __call(string $name, array $args) {
+                            return null;
+                        }
+                    }
+
+                    $mode = (new Foo())->mode();
+                    $level = (new Foo())->level();',
+                'assertions' => [
+                    '$mode===' => "'a'|'b'|'c'|'d'",
+                    '$level===' => '1|2|3|4',
+                ],
+            ],
             'returnTypeAfterTheParamsNamesAClassInANamespaceNamedLikeATemplateAnImportShadows' => [
                 'code' => '<?php
                     namespace Vendor\\Package\\Item {
@@ -2344,6 +2363,23 @@ final class MagicMethodAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'methodTagOfAnInterfaceWithoutReturnTypeKeepsTheTypeOfTheOtherMembers' => [
+                'code' => '<?php
+                    /** @method foo() */
+                    interface I {}
+
+                    interface A {
+                        public function foo(): int;
+                    }
+
+                    /**
+                     * @param I&A $a
+                     * @param A&I $b
+                     */
+                    function f(object $a, object $b): int {
+                        return $a->foo() + $b->foo();
+                    }',
+            ],
             'firstClassCallableForwardedToTheMagicCallOfSeveralClasses' => [
                 'code' => '<?php
                     /** @psalm-no-seal-methods */
@@ -4035,6 +4071,48 @@ final class MagicMethodAnnotationTest extends TestCase
 
                     (new C())->m([], "s");',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:38 - Argument 2 of m expects int, but \'s\' provided',
+            ],
+            'methodParamWithMoreThanThreeStringLiteralsIsEnforced' => [
+                'code' => '<?php
+                    /**
+                     * @method void lock(\'none\'|\'shared\'|\'default\'|\'exclusive\' $mode)
+                     */
+                    final class Foo {
+                        public function __call(string $name, array $args) {
+                            return null;
+                        }
+                    }
+
+                    (new Foo())->lock(\'other\');',
+                'error_message' => 'Argument 1 of lock expects \'default\'|\'exclusive\'|\'none\'|\'shared\', but \'other\' provided',
+            ],
+            'methodParamWithMoreThanThreeIntLiteralsIsEnforced' => [
+                'code' => '<?php
+                    /**
+                     * @method void level(1|2|3|4 $level)
+                     */
+                    final class Foo {
+                        public function __call(string $name, array $args) {
+                            return null;
+                        }
+                    }
+
+                    (new Foo())->level(5);',
+                'error_message' => 'Argument 1 of level expects 1|2|3|4, but 5 provided',
+            ],
+            'methodParamWithMoreThanThreeLiteralsInAShapeIsEnforced' => [
+                'code' => '<?php
+                    /**
+                     * @method void set(array{mode: \'a\'|\'b\'|\'c\'|\'d\'} $options)
+                     */
+                    final class Foo {
+                        public function __call(string $name, array $args) {
+                            return null;
+                        }
+                    }
+
+                    (new Foo())->set(["mode" => "e"]);',
+                'error_message' => 'InvalidArgument',
             ],
             'staticInTheParamsOfAMethodTagRejectsAnotherClass' => [
                 'code' => '<?php
