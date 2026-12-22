@@ -43,16 +43,19 @@ use ReflectionParameter;
 use Stringable;
 use Traversable;
 
+use function array_column;
 use function array_keys;
 use function array_map;
 use function function_exists;
 use function gc_collect_cycles;
+use function implode;
 use function is_int;
 use function mb_substr;
 use function print_r;
 use function serialize;
 use function str_repeat;
 use function stripos;
+use function strpos;
 use function unserialize;
 
 use const PHP_INT_MAX;
@@ -2711,6 +2714,56 @@ final class TypeParseTest extends TestCase
             'callable[impure](array{a: int}...):void',
             (string) Type::parseString('callable(array{a: int}...): void'),
         );
+    }
+
+    public function testTokensKeepSpacesOnRequest(): void
+    {
+        $type = 'array<int, \Foo>';
+
+        $without_spaces = TypeTokenizer::tokenize($type);
+        $with_spaces = TypeTokenizer::tokenize($type, false);
+
+        $this->assertSame('array<int,\Foo>', implode('', array_column($without_spaces, 0)));
+        $this->assertSame($type, implode('', array_column($with_spaces, 0)));
+        $this->assertSame($without_spaces, TypeTokenizer::tokenize($type));
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function typeAfterKeywordProvider(): iterable
+    {
+        yield 'is' => ['(T is Foo ? int : string)', 'Foo'];
+        yield 'is not' => ['(T is  not  Foo ? int : string)', 'Foo'];
+        yield 'as' => ['class-string-map<T as Foo, T>', 'Foo'];
+        yield 'of' => ['callable<T of Foo>(T): T', 'Foo'];
+        yield 'super' => ['callable<T super Foo>(T): T', 'Foo'];
+        yield '$this' => ['(T is $this ? int : string)', '$this'];
+        yield 'literal' => ["(T is 'a' ? int : string)", "'a'"];
+    }
+
+    #[DataProvider('typeAfterKeywordProvider')]
+    public function testTokenAfterKeywordHasItsOffset(string $type, string $token): void
+    {
+        $this->assertContains([$token, strpos($type, $token)], TypeTokenizer::tokenize($type));
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function keywordWithoutTypeProvider(): iterable
+    {
+        yield 'at the end' => ['T is '];
+        yield 'before a parameter name' => ['(T is $x ? int : string)'];
+    }
+
+    #[DataProvider('keywordWithoutTypeProvider')]
+    public function testKeywordWithoutType(string $type): void
+    {
+        $this->expectExceptionObject(new TypeParseTreeException('Missing type after is'));
+        TypeTokenizer::getFullyQualifiedTokens($type, new Aliases());
     }
 
     public function testBadFullStop(): void
