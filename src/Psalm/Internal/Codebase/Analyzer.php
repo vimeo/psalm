@@ -92,7 +92,6 @@ use const PHP_INT_MAX;
  *
  * @psalm-type  WorkerData = array{
  *      issues: array<string, list<IssueData>>,
- *      fixable_issue_counts: array<string, int>,
  *      mixed_counts: array<string, array{0: int, 1: int}>,
  *      mixed_member_names: array<string, array<string, bool>>,
  *      file_manipulations: array<string, FileManipulation[]>,
@@ -599,7 +598,6 @@ final class Analyzer
         Perf\Collector::addWorkerData($pool_data['perf'] ?? null);
 
         IssueBuffer::addIssues($pool_data['issues']);
-        IssueBuffer::addFixableIssues($pool_data['fixable_issue_counts']);
 
         if ($codebase->track_unused_suppressions) {
             IssueBuffer::addUnusedSuppressions($pool_data['unused_suppressions']);

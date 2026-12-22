@@ -34,6 +34,7 @@ use Psalm\Tests\Progress\EchoProgress;
 use Psalm\Type\Union;
 
 use function array_map;
+use function explode;
 use function file_put_contents;
 use function get_class;
 use function getcwd;
@@ -47,6 +48,7 @@ use function realpath;
 use function rmdir;
 use function sort;
 use function str_replace;
+use function strlen;
 use function sys_get_temp_dir;
 use function uniqid;
 use function unlink;
@@ -1182,6 +1184,36 @@ final class Bat
         $this->assertSame($fixable_before + 1, IssueBuffer::getFixableIssues()['MissingParamType'] ?? 0);
     }
 
+    public function testASuppressedMissingParamTypeIsNotCountedAsFixable(): void
+    {
+        $this->file_provider->registerFile(
+            self::fixturePath('DummyProject/SuppressedTarget.php'),
+            '<?php
+
+namespace Vimeo\Test\DummyProject;
+
+final class SuppressedTarget
+{
+    /** @psalm-suppress MissingParamType */
+    public function suppressed($a): void {}
+
+    public function reported($a): void {}
+}
+
+function callSuppressedTarget(SuppressedTarget $target): void
+{
+    $target->suppressed("hello");
+    $target->reported("hello");
+}
+',
+        );
+        $this->project_analyzer = $this->createParamTypeInferenceProjectAnalyzer();
+
+        $this->project_analyzer->check('tests/fixtures/DummyProject');
+
+        $this->assertSame(1, IssueBuffer::getFixableIssues()['MissingParamType'] ?? 0);
+    }
+
     /**
      * A plugin hook can make a file of the project directories reportable (an include that the project files don't
      * list: LateTarget.inc) before or while the analysis runs, in the main process or in a worker. Which arguments
@@ -1262,7 +1294,7 @@ function callAfterTheExpansion(LateTarget $target): void
         $codebase = $this->project_analyzer->getCodebase();
         $codebase->scanner->addFilesToDeepScan([$late_file => $late_file]);
         $this->project_analyzer->getConfig()->eventDispatcher->registerClass(ReportabilityExpandingHook::class);
-        $fixable_before = IssueBuffer::getFixableIssues()['MissingParamType'] ?? 0;
+        $this->addMissingParamTypes($late_file);
 
         ReportabilityExpandingHook::$enabled = true;
         ReportabilityExpandingHook::$api = $api;
@@ -1277,8 +1309,39 @@ function callAfterTheExpansion(LateTarget $target): void
 
         return [
             $codebase->analyzer->possible_method_param_types,
-            (IssueBuffer::getFixableIssues()['MissingParamType'] ?? 0) - $fixable_before,
+            IssueBuffer::getFixableIssues()['MissingParamType'] ?? 0,
         ];
+    }
+
+    /**
+     * Adds the issues that the analysis of the file reports, for the types inferred for them to mark as fixable
+     */
+    private function addMissingParamTypes(string $file_path): void
+    {
+        $issues = [];
+
+        foreach (explode('$a)', $this->file_provider->getContents($file_path), -1) as $index => $code_before) {
+            $from = ($issues[$index - 1]->to ?? -1) + 1 + strlen($code_before);
+            $issues[$index] = new IssueData(
+                IssueData::SEVERITY_ERROR,
+                $index,
+                $index,
+                'MissingParamType',
+                'Parameter $a has no provided type',
+                'LateTarget.inc',
+                $file_path,
+                '',
+                '$a',
+                $from,
+                $from + strlen('$a'),
+                $from,
+                $from + strlen('$a'),
+                1,
+                1,
+            );
+        }
+
+        IssueBuffer::addIssues([$file_path => $issues]);
     }
 
     public function testCheckPathsRecordsParamTypesOnlyOfMethodsTheReaderCanUse(): void

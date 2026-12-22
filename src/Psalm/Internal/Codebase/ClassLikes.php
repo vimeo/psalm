@@ -2724,7 +2724,6 @@ final class ClassLikes
                     $method_storage->location->file_path,
                     $method_storage->suppressed_issues,
                 )) {
-                    IssueBuffer::addFixableIssue('MissingParamType');
                     IssueBuffer::markIssueFixable('MissingParamType', $param->location);
                     continue;
                 }
