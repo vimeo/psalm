@@ -2145,11 +2145,16 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         $included_file_path = $this->getFilePath();
 
-        $method_already_analyzed = $codebase->analyzer->isMethodAlreadyAnalyzed(
-            $included_file_path,
-            $fq_class_name_lc . '::__construct',
-            true,
-        );
+        $method_already_analyzed = $codebase->diff_methods
+            ? $codebase->analyzer->isMethodAlreadyAnalyzed(
+                $included_file_path,
+                $fq_class_name_lc . '::__construct',
+                true,
+            )
+            : $codebase->analyzer->isConstructorAnalyzedWithFile(
+                $included_file_path,
+                $fq_class_name_lc . '::__construct',
+            );
 
         if ($method_already_analyzed && !$codebase->diff_methods) {
             // this can happen when re-analysing a class that has been include()d inside another

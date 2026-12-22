@@ -209,6 +209,13 @@ final class Analyzer
     private array $analyzed_methods = [];
 
     /**
+     * The constructors analysed with the file being analysed: file path => method id => true
+     *
+     * @var array<string, array<string, true>>
+     */
+    private array $constructors_of_unit = [];
+
+    /**
      * @var array<string, array<int, IssueData>>
      */
     private array $existing_issues = [];
@@ -1925,6 +1932,9 @@ final class Analyzer
         \Psalm\Internal\UnitLog::$unit === null
             || \Psalm\Internal\UnitLog::add('methods', __FUNCTION__, \func_get_args());
         $this->analyzed_methods[$file_path][$method_id] = $is_constructor ? 2 : 1;
+        if ($is_constructor) {
+            $this->constructors_of_unit[$file_path][$method_id] = true;
+        }
         unset($this->removed_analyzed_methods[$file_path][$method_id]);
     }
 
@@ -1962,6 +1972,17 @@ final class Analyzer
     }
 
     /**
+     * Whether the analysis of the current file did it already, for a class of a file included twice. Not whether that of
+     * another file did: what a file reports must not depend on the files analysed before
+     *
+     * @psalm-mutation-free
+     */
+    public function isConstructorAnalyzedWithFile(string $file_path, string $method_id): bool
+    {
+        return isset($this->constructors_of_unit[$file_path][$method_id]);
+    }
+
+    /**
      * @internal
      */
     public static function analysisWorker(Config $config, Progress $progress, string $file_path): int
@@ -1993,6 +2014,7 @@ final class Analyzer
         InheritedMethodTaints::clearCache();
         $codebase->global_constant_types_by_wildcard = [];
         TypeExpander::clearCache();
+        $codebase->analyzer->constructors_of_unit = [];
 
         \Psalm\Internal\UnitLog::begin($file_path);
 
