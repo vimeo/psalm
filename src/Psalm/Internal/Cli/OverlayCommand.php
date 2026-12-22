@@ -175,7 +175,7 @@ final class OverlayCommand
      *
      * @param array<int, string> $argv
      * @param string $cwd where the server started: relative overlay paths are relative to it
-     * @param Closure(): array<string, array<string, array{o: int, s: array<int, string>}>> $read_baseline
+     * @param array<string, array<string, array{o: int, s: array<int, string>}>> $baseline
      * @param array<string, ?string> $loaded_stamps see ProjectState
      * @param positive-int $threads
      */
@@ -184,19 +184,12 @@ final class OverlayCommand
         string $cwd,
         ProjectAnalyzer $project_analyzer,
         IncludeCollector $include_collector,
-        Closure $read_baseline,
+        array $baseline,
         array $loaded_stamps,
         int $threads,
     ): never {
         try {
-            $engine = self::createEngine(
-                $project_analyzer,
-                $include_collector,
-                $read_baseline(),
-                $loaded_stamps,
-            );
-        } catch (ProjectBootstrapException $e) {
-            OverlayExitGuard::fail(OverlayFailure::CONFIG, $e->getMessage());
+            $engine = self::createEngine($project_analyzer, $include_collector, $baseline, $loaded_stamps);
         } catch (OverlayFailure $e) {
             OverlayExitGuard::fail($e->kind, $e->getMessage());
         }
