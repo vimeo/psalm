@@ -126,6 +126,16 @@ final class TryAnalyzer
 
         $context->finally_scope = $try_context->finally_scope;
 
+        // a break leaving a switch around the try runs the finally first: what the breaks in the try hold is set
+        // aside until the finally is analyzed
+        $case_scopes = [];
+
+        for ($case_scope = $stmt->finally ? $context->case_scope : null; $case_scope;) {
+            $case_scopes[] = [$case_scope, $case_scope->break_vars];
+            $case_scope->break_vars = null;
+            $case_scope = $case_scope->outer_case_scope;
+        }
+
         if ($statements_analyzer->analyze($stmt->stmts, $context) === false) {
             return false;
         }
@@ -817,6 +827,14 @@ final class TryAnalyzer
                 $context->intersectNullArrayOffsets($finally_context);
                 $context->intersectReleasedReferences($finally_context);
                 $context->removeClausesOfVarsChangedIn($finally_context);
+
+                foreach ($case_scopes as [$case_scope, $break_vars_before_try]) {
+                    if (!$finally_context->has_returned) {
+                        $case_scope->applyFinallyToBreaks($finally_context, $codebase);
+                    }
+
+                    $case_scope->addEarlierBreakVars($break_vars_before_try);
+                }
 
                 foreach ($try_context->finally_scope->returns as $pending_return) {
                     $pending_return = $pending_return->afterFinally(

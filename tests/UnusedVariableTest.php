@@ -92,6 +92,23 @@ final class UnusedVariableTest extends TestCase
     public static function providerValidCodeParse(): array
     {
         return [
+            'finallyAssignmentUsedAfterABreakOutOfASwitch' => [
+                'code' => '<?php
+                    function f(string $s): void {
+                        switch ($s) {
+                            case "A":
+                                try {
+                                    break;
+                                } finally {
+                                    $fin = 1;
+                                }
+                            default:
+                                $fin = 2;
+                        }
+
+                        echo $fin;
+                    }',
+            ],
             'assignmentAfterAClosureCapturesTheVariableByReferenceIsUsed' => [
                 'code' => '<?php
                     function f(): void {
