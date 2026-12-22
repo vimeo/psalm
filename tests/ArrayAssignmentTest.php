@@ -7028,10 +7028,15 @@ final class ArrayAssignmentTest extends TestCase
                             if ($key === 0) {
                             }
                         }
+
+                        $after_int_key = [10 => "a", ...$positive];
+                        /** @psalm-check-type-exact $after_int_key = array{10: "a", ...<int<11, max>, string>} */;
+                        $after_negative_key = [-5 => "a", ...$positive];
+                        /** @psalm-check-type-exact $after_negative_key = array{-5: "a", ...<int<-4, max>, string>} */;
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
-                'php_version' => '8.1',
+                'php_version' => '8.3',
             ],
             'unpackKeepsClassStringKeys' => [
                 'code' => '<?php
