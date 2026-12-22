@@ -548,7 +548,11 @@ final class TypeExpander
         $fleshed_out_type->from_static_property = $return_type->from_static_property;
         $fleshed_out_type->from_global_state = $return_type->from_global_state;
         $fleshed_out_type->explicit_never = $return_type->explicit_never;
-        $fleshed_out_type->had_template = $return_type->had_template;
+        // the union of the branches of a conditional is not a type argument to match exactly: the type is one of them
+        $fleshed_out_type->had_template = $return_type->had_template
+            || ($evaluate_conditional_types
+                && $return_type->hasConditional()
+                && $fleshed_out_type->hasTemplate());
         $fleshed_out_type->parent_nodes = $return_type->parent_nodes;
         $fleshed_out_type->int_mask_bits = $int_mask_bits !== null && IntMask::fits($fleshed_out_type, $int_mask_bits)
             ? $int_mask_bits
@@ -1367,6 +1371,41 @@ final class TypeExpander
                 $expand_templates,
                 $throw_on_unresolvable_constant,
             );
+        }
+
+        // the bound of key-of<T> and value-of<T> is that of T, a class constant or an alias in it included
+        if ($return_type instanceof TTemplateKeyOf || $return_type instanceof TTemplateValueOf) {
+            $as = self::expandUnion(
+                $codebase,
+                $return_type->as,
+                $self_class,
+                $static_class_type,
+                $parent_class,
+                $evaluate_class_constants,
+                $evaluate_conditional_types,
+                $final,
+                $expand_generic,
+                false,
+                $throw_on_unresolvable_constant,
+            );
+
+            if ($as === $return_type->as) {
+                return [$return_type];
+            }
+
+            return [$return_type instanceof TTemplateKeyOf
+                ? new TTemplateKeyOf(
+                    $return_type->param_name,
+                    $return_type->defining_class,
+                    $as,
+                    $return_type->from_docblock,
+                )
+                : new TTemplateValueOf(
+                    $return_type->param_name,
+                    $return_type->defining_class,
+                    $as,
+                    $return_type->from_docblock,
+                )];
         }
 
         if ($return_type instanceof TTemplateIndexedAccess) {
@@ -3007,10 +3046,11 @@ final class TypeExpander
                 array_values($constant_type->getAtomicTypes()),
             );
         }
+        $type = new Union(TypeCombiner::combineSharingKey($type_atomics, $codebase));
         if ($return_type instanceof TKeyOf) {
-            $new_return_types = TKeyOf::getArrayKeyType(new Union($type_atomics));
+            $new_return_types = TKeyOf::getArrayKeyType($type);
         } else {
-            $new_return_types = TValueOf::getValueType(new Union($type_atomics), $codebase);
+            $new_return_types = TValueOf::getValueType($type, $codebase);
         }
 
         if ($new_return_types === null) {

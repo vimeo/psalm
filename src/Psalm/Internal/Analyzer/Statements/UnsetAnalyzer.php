@@ -19,6 +19,7 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Issue\InvalidArrayAssignment;
+use Psalm\Issue\InvalidScope;
 use Psalm\Issue\PossiblyInvalidArrayAssignment;
 use Psalm\IssueBuffer;
 use Psalm\Type;
@@ -91,6 +92,19 @@ final class UnsetAnalyzer
         $context->inside_unset = true;
 
         foreach ($stmt->vars as $var) {
+            if ($var instanceof PhpParser\Node\Expr\Variable
+                && $var->name === 'this'
+                && IssueBuffer::acceptsOrRecords(
+                    new InvalidScope(
+                        'Cannot unset $this',
+                        new CodeLocation($statements_analyzer, $var),
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
+                )
+            ) {
+                continue;
+            }
+
             AssignmentAnalyzer::checkConstantObjectWrite($statements_analyzer, $var);
             AssignmentAnalyzer::checkGlobalsWrite($statements_analyzer, $var);
 
