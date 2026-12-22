@@ -1173,6 +1173,8 @@ abstract class CallAnalyzer
                                 $atomic_type->param_name,
                                 $calling_class_storage->template_extended_params,
                                 $class_template_params + $template_types,
+                                // not bound yet, by the arguments of a `new`
+                                $atomic_type->as,
                             );
                         } else {
                             // the templates of the calling class in it are what the receiver bound them to, or
@@ -1250,6 +1252,7 @@ abstract class CallAnalyzer
         string $template_name,
         array $template_extended_params,
         array $found_generic_params,
+        ?Union $default = null,
     ): Union {
         if (isset($found_generic_params[$template_name][$fq_class_name])) {
             return $found_generic_params[$template_name][$fq_class_name];
@@ -1267,13 +1270,14 @@ abstract class CallAnalyzer
                             $extended_template_name,
                             $template_extended_params,
                             $found_generic_params,
+                            $default,
                         );
                     }
                 }
             }
         }
 
-        return Type::getMixed();
+        return $default ?? Type::getMixed();
     }
 
     /**
