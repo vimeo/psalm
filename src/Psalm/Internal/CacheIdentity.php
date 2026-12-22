@@ -55,6 +55,7 @@ final class CacheIdentity
         'global_cache_directory' => 'where the caches are',
         'searched_cache_directory' => 'where the caches are',
         'cache_directory_initialized' => 'where the caches are',
+        'read_only_cache' => 'whether the run writes to the caches',
 
         'array_cache' => 'whether the caches keep their items in memory',
         'use_igbinary' => 'the serializer, a component of every cache',

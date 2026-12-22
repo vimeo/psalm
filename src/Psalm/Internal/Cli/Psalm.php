@@ -307,6 +307,8 @@ final class Psalm
             $config->cache_directory = null;
         }
 
+        $config->read_only_cache = isset($options['read-only-cache']);
+
         $config->min_type_coverage = $min_type_coverage ?? $config->min_type_coverage;
 
         $config->setIncludeCollector($include_collector);
@@ -422,12 +424,12 @@ final class Psalm
             $options,
             $config,
             $current_dir,
-            isset($options['read-only-cache']) ? CacheMode::ReadOnly : CacheMode::Persistent,
+            $config->read_only_cache ? CacheMode::ReadOnly : CacheMode::Persistent,
         );
 
         $stdout_report_options = self::initStdoutReportOptions($options, $show_info, $output_format, $in_ci);
 
-        if (isset($options['read-only-cache'])) {
+        if ($config->read_only_cache) {
             self::reportMissingCache($config, $providers);
         }
 
@@ -1139,10 +1141,7 @@ final class Psalm
         $ini_handler = CliUtils::createRestarter('PSALM', false);
         $ini_handler->enableJit = $force_jit;
 
-        // it creates the cache directory
-        if (!isset($options['read-only-cache'])) {
-            $ini_handler->file_cache_directory = self::getFileCacheDirectory($config);
-        }
+        $ini_handler->file_cache_directory = self::getFileCacheDirectory($config);
 
         if (isset($options['disable-extension'])) {
             if (is_array($options['disable-extension'])) {

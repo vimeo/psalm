@@ -359,6 +359,13 @@ final class Config
     private bool $cache_directory_initialized = false;
 
     /**
+     * Whether the run only reads its caches: getCacheDirectory() then has no directory to write to
+     *
+     * @internal
+     */
+    public bool $read_only_cache = false;
+
+    /**
      * The directory to store all Psalm project caches
      */
     public ?string $global_cache_directory = null;
@@ -3912,9 +3919,12 @@ final class Config
         }
     }
 
+    /**
+     * The directory to write caches to, which this creates. Null when there is no cache, or it is only read.
+     */
     public function getCacheDirectory(): ?string
     {
-        if ($this->cache_directory === null) {
+        if ($this->cache_directory === null || $this->read_only_cache) {
             return null;
         }
 

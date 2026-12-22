@@ -113,6 +113,29 @@ final class PsalmReadOnlyCacheEndToEndTest extends TestCase
         $this->assertDirectoryDoesNotExist($this->project . '/cache');
     }
 
+    public function testAPluginThatAsksForTheCacheDirectoryDoesNotCreateIt(): void
+    {
+        $this->writeConfig('cacheDirectory="cache"', '<plugins><plugin filename="Asking.php"/></plugins>');
+        file_put_contents(
+            $this->project . '/Asking.php',
+            <<<'PHP'
+                <?php
+
+                if (Psalm\Config::getInstance()->getCacheDirectory() !== null) {
+                    throw new LogicException('There is a cache directory to write to');
+                }
+
+                final class Asking {}
+                PHP,
+        );
+
+        $process = $this->psalm(['--read-only-cache']);
+
+        $this->assertStringContainsString('InvalidReturnStatement', $process->getOutput());
+        $this->assertSame(2, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertDirectoryDoesNotExist($this->project . '/cache');
+    }
+
     public function testRunsWithALayerItCannotList(): void
     {
         $this->skipWithoutPermissions();
@@ -228,7 +251,7 @@ final class PsalmReadOnlyCacheEndToEndTest extends TestCase
         }
     }
 
-    private function writeConfig(string $attributes): void
+    private function writeConfig(string $attributes, string $elements = ''): void
     {
         file_put_contents(
             $this->project . '/psalm.xml',
@@ -243,6 +266,7 @@ final class PsalmReadOnlyCacheEndToEndTest extends TestCase
                     xmlns="https://getpsalm.org/schema/config"
                 >
                     <projectFiles><directory name="src"/></projectFiles>
+                    $elements
                 </psalm>
                 XML,
         );
