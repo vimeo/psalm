@@ -3958,11 +3958,12 @@ final class Config
      */
     public function forgetPredefinedConstants(array $const_names): void
     {
-        $user_constants = get_defined_constants(true)['user'] ?? [];
-
         foreach ($const_names as $const_name) {
-            if (array_key_exists($const_name, $user_constants)) {
-                unset($this->predefined_constants[$const_name]);
+            if (self::isUserConstant($const_name)) {
+                unset(
+                    $this->predefined_constants[$const_name],
+                    $this->predefined_constants[self::withLowercaseNamespace($const_name)],
+                );
             }
         }
     }
@@ -4004,29 +4005,6 @@ final class Config
         }
         foreach ($defined_functions['internal'] as $function_name) {
             $this->predefined_functions[$function_name] = true;
-        }
-    }
-
-    /**
-     * Functions and constants this process defines, which the analysed code no longer declares: they are not taken
-     * from the process
-     *
-     * @param list<string> $functions lowercase ids
-     * @param list<string> $constants
-     * @internal
-     * @psalm-capabilities read-props|write-this-props|write-refs
-     */
-    public function forgetPredefined(array $functions, array $constants): void
-    {
-        foreach ($functions as $function) {
-            unset($this->predefined_functions[$function]);
-        }
-
-        foreach ($constants as $constant) {
-            unset(
-                $this->predefined_constants[$constant],
-                $this->predefined_constants[self::withLowercaseNamespace($constant)],
-            );
         }
     }
 

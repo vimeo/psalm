@@ -13,6 +13,7 @@ use Symfony\Component\Filesystem\Path;
 
 use function array_keys;
 use function array_map;
+use function array_values;
 use function file_get_contents;
 use function fwrite;
 use function getenv;
@@ -143,11 +144,12 @@ final class Engine
             $class_aliases,
             RuntimeDeclarations::getClassAliases($codebase, $paths),
         );
-        RuntimeConstants::requireSameValues($codebase, $declarations, $signatures);
-        $removed = RuntimeDeclarations::getRemoved(
-            $declarations,
-            RuntimeDeclarations::getDeclarations($codebase, $paths),
+        $declarations_after = RuntimeDeclarations::getDeclarations(
+            $codebase,
+            $declarations ? [...$paths, ...array_values($codebase->getAutoloadedFiles())] : [],
         );
+        RuntimeConstants::requireSameValues($codebase, $declarations, $declarations_after, $signatures);
+        $removed = RuntimeDeclarations::getRemoved($declarations, $declarations_after);
         RuntimeDeclarations::forget($this->project_analyzer->getConfig(), $removed);
 
         if (getenv(Strategy::DEBUG_ENV) === '1') {

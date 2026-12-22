@@ -12,6 +12,7 @@ use function array_diff_key;
 use function array_fill_keys;
 use function array_filter;
 use function array_flip;
+use function array_intersect;
 use function array_intersect_key;
 use function array_keys;
 use function array_values;
@@ -22,6 +23,7 @@ use function is_array;
 use function is_string;
 use function json_decode;
 use function json_encode;
+use function str_contains;
 
 use const JSON_THROW_ON_ERROR;
 
@@ -33,8 +35,8 @@ use const JSON_THROW_ON_ERROR;
  * @psalm-type Declarations = array{
  *     functions: array<string, true>,
  *     classlikes: array<string, true>,
- *     constants: array<string, true>
- * }
+ *     constants: array<string, string>
+ * } the constants with their types
  * @psalm-type Removed = array{functions: list<string>, constants: list<string>}
  * @internal
  */
@@ -44,8 +46,8 @@ final class RuntimeDeclarations
     public const REMOVED_ENV = 'PSALM_OVERLAY_REMOVED';
 
     /**
-     * What the scans of the files this process loaded declare: lowercase function ids, class-likes with the names
-     * class_alias() gives them, and constants
+     * What the scans of the files this process loaded declare: lowercase ids of named functions, class-likes with the
+     * names class_alias() gives them, and constants
      *
      * @param list<string> $paths
      * @return array<string, Declarations> by path
@@ -62,11 +64,15 @@ final class RuntimeDeclarations
 
             $file_storage = $codebase->file_storage_provider->get($path);
             $constants = [];
-            foreach ($codebase->getConstantsOfFile($file_storage) as $constant => $_) {
-                $constants[$constant] = true;
+            foreach ($codebase->getConstantsOfFile($file_storage) as $constant => $type) {
+                $constants[$constant] ??= $type->getId();
             }
             $declarations[$path] = [
-                'functions' => array_fill_keys(array_keys($file_storage->functions), true),
+                // the id of a closure has the path of the file
+                'functions' => array_fill_keys(array_filter(
+                    array_keys($file_storage->functions),
+                    static fn(string $function): bool => !str_contains($function, ':'),
+                ), true),
                 'classlikes' => array_fill_keys($file_storage->classlikes_in_file, true)
                     + array_fill_keys(array_keys($file_storage->possible_class_aliases), true),
                 'constants' => $constants,
@@ -80,7 +86,7 @@ final class RuntimeDeclarations
      * The class_alias() calls of the files. The scan skips one behind `!class_exists()` if this process ran it.
      *
      * @param list<string> $paths
-     * @return array<string, array{array<string, string>, array<string, list<string>>}> path => those the scan ran, all
+     * @return array<string, array{array<string, string>, array<string, true>}> path => those it ran, names of all
      */
     public static function getClassAliases(Codebase $codebase, array $paths): array
     {
@@ -96,8 +102,8 @@ final class RuntimeDeclarations
     }
 
     /**
-     * @param array<string, array{array<string, string>, array<string, list<string>>}> $before see getClassAliases()
-     * @param array<string, array{array<string, string>, array<string, list<string>>}> $after
+     * @param array<string, array{array<string, string>, array<string, true>}> $before see getClassAliases()
+     * @param array<string, array{array<string, string>, array<string, true>}> $after
      * @throws OverlayFailure if this process ran a class_alias() that changes: PHP finds the class under that name
      */
     public static function requireSameClassAliases(array $before, array $after): void
@@ -113,37 +119,32 @@ final class RuntimeDeclarations
     }
 
     /**
-     * @param array<string, Declarations> $before see getDeclarations()
-     * @param array<string, Declarations> $after
+     * What no loaded file declares any more, and the constants with another type
+     *
+     * @param array<string, Declarations> $before of the overlaid files, see getDeclarations()
+     * @param array<string, Declarations> $after of all files
      * @return Removed
      * @psalm-pure
      */
     public static function getRemoved(array $before, array $after): array
     {
-        [$functions, $constants] = self::merge($before);
-        [$functions_after, $constants_after] = self::merge($after);
-
-        return [
-            'functions' => array_keys(array_diff_key($functions, $functions_after)),
-            'constants' => array_keys(array_diff_key($constants, $constants_after)),
-        ];
-    }
-
-    /**
-     * @param array<string, Declarations> $declarations
-     * @return array{array<string, true>, array<string, true>} the functions and the constants of all the files
-     * @psalm-pure
-     */
-    private static function merge(array $declarations): array
-    {
         $functions = [];
         $constants = [];
-        foreach ($declarations as $file_declarations) {
-            $functions += $file_declarations['functions'];
-            $constants += $file_declarations['constants'];
+        foreach ($before as $declarations) {
+            $functions += $declarations['functions'];
+            $constants += $declarations['constants'];
+        }
+        foreach ($after as $path => $declarations) {
+            $functions = array_diff_key($functions, $declarations['functions']);
+            foreach ($declarations['constants'] as $constant => $type) {
+                // the process tells the value of a constant whose type the scan can't tell
+                if (!isset($before[$path]) || $type === 'mixed' || $type === ($constants[$constant] ?? null)) {
+                    unset($constants[$constant]);
+                }
+            }
         }
 
-        return [$functions, $constants];
+        return ['functions' => array_keys($functions), 'constants' => array_keys($constants)];
     }
 
     /**
@@ -153,15 +154,9 @@ final class RuntimeDeclarations
      */
     public static function forget(Config $config, array $removed): void
     {
-        $user_functions = array_flip(get_defined_functions()['user']);
-
-        $config->forgetPredefined(
-            array_values(array_filter(
-                $removed['functions'],
-                static fn(string $function): bool => isset($user_functions[$function]),
-            )),
-            array_values(array_filter($removed['constants'], Config::isUserConstant(...))),
-        );
+        $functions = array_intersect(get_defined_functions()['user'], $removed['functions']);
+        $config->forgetPredefinedFunctions(array_values($functions));
+        $config->forgetPredefinedConstants($removed['constants']);
     }
 
     /**
