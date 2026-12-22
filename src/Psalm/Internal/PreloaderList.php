@@ -969,6 +969,7 @@ final class PreloaderList {
         \Psalm\Internal\Mcp\Worker::class,
         \Psalm\Internal\Mcp\WorkerTools::class,
         \Psalm\Internal\MethodIdentifier::class,
+        \Psalm\Internal\Overlay\CalledFunctions::class,
         \Psalm\Internal\Overlay\Engine::class,
         \Psalm\Internal\Overlay\IssueDiff::class,
         \Psalm\Internal\Overlay\Job::class,

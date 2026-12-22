@@ -7,13 +7,16 @@ namespace Psalm\Internal\Cli;
 use Closure;
 use Psalm\Internal\ErrorHandler;
 
+use function array_map;
 use function ceil;
 use function error_get_last;
+use function explode;
 use function fclose;
 use function function_exists;
 use function fwrite;
 use function getenv;
 use function getmypid;
+use function intval;
 use function is_numeric;
 use function is_string;
 use function json_encode;
@@ -125,7 +128,7 @@ final class OverlayExitGuard
     /** Set for a process that leads a process group, which the process that started it stops at once */
     public const GROUP_ENV = 'PSALM_OVERLAY_GROUP';
 
-    /** The process that started a process group: when it is gone, so is the group */
+    /** The processes a process group works for, separated by commas: when one of them is gone, so is the group */
     public const OWNER_ENV = 'PSALM_OVERLAY_OWNER';
 
     /** The time the first process of a one-shot run started, for the processes it starts */
@@ -156,11 +159,11 @@ final class OverlayExitGuard
 
     private static ?float $deadline = null;
 
-    /** The process that interrupts this one at the deadline, and stops its group when its owner is gone */
+    /** The process that interrupts this one at the deadline, and stops its group when an owner is gone */
     private static ?int $watchdog = null;
 
-    /** The process that started this one, which stops it with what it started */
-    private static ?int $owner = null;
+    /** @var list<int> the processes this one works for: it stops with what it started when one of them is gone */
+    private static array $owners = [];
 
     private static bool $leads_group = false;
 
@@ -255,10 +258,10 @@ final class OverlayExitGuard
         // the process Psalm restarts into, and a fresh process, keep the time this one started
         putenv(self::STARTED_ENV . '=' . (string) self::$started);
 
-        // a process started for a run: it stops with the process that started it
-        $owner = getenv(self::OWNER_ENV);
-        if (is_string($owner) && is_numeric($owner) && self::canWatch()) {
-            self::$owner = (int) $owner;
+        // a process started for a run: it stops with the processes it works for
+        $owners = getenv(self::OWNER_ENV);
+        if (is_string($owners) && $owners !== '' && self::canWatch()) {
+            self::$owners = array_map(intval(...), explode(',', $owners));
             self::startWatchdog();
         }
 
@@ -431,7 +434,7 @@ final class OverlayExitGuard
         $parent = (int) getmypid();
         $group = self::$leads_group ? $parent : null;
         $deadline = self::$deadline;
-        $owner = self::$owner;
+        $owners = self::$owners;
 
         $watchdog = pcntl_fork();
         if ($watchdog === 0) {
@@ -445,10 +448,12 @@ final class OverlayExitGuard
 
             while (posix_getppid() === $parent) {
                 $now = microtime(true);
+                $kill = $deadline !== null && $now >= $deadline + self::KILL_DELAY;
+                foreach ($owners as $owner) {
+                    $kill = $kill || !posix_kill($owner, 0);
+                }
 
-                if (($owner !== null && !posix_kill($owner, 0))
-                    || ($deadline !== null && $now >= $deadline + self::KILL_DELAY)
-                ) {
+                if ($kill) {
                     posix_kill($parent, SIGKILL);
                     break;
                 }
@@ -477,6 +482,14 @@ final class OverlayExitGuard
     public static function getStartTime(): float
     {
         return self::$started;
+    }
+
+    /**
+     * The process that answers: this one, or the one it was forked from
+     */
+    public static function getAnsweringProcess(): int
+    {
+        return self::$pid ?? (int) getmypid();
     }
 
     public static function isInstalled(): bool
