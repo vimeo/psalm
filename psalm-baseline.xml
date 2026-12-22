@@ -107,8 +107,6 @@
   <file src="src/Psalm/Config/FileFilter.php">
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$e->directory]]></code>
-      <code><![CDATA[glob($parts[0], GLOB_NOSORT)]]></code>
-      <code><![CDATA[glob($parts[0], GLOB_ONLYDIR | GLOB_NOSORT)]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Config/IssueHandler.php">
@@ -132,17 +130,6 @@
     <ComplexMethod>
       <code><![CDATA[getFormula]]></code>
     </ComplexMethod>
-  </file>
-  <file src="src/Psalm/Internal/Analyzer/AlgebraAnalyzer.php">
-    <ImplicitToStringCast>
-      <code><![CDATA[$clause_1]]></code>
-      <code><![CDATA[$clause_1]]></code>
-      <code><![CDATA[$clause_1]]></code>
-      <code><![CDATA[$formula_2_clause]]></code>
-      <code><![CDATA[$formula_2_clause]]></code>
-      <code><![CDATA[$mini_formula_2[0]]]></code>
-      <code><![CDATA[$negated_clause_2]]></code>
-    </ImplicitToStringCast>
   </file>
   <file src="src/Psalm/Internal/Analyzer/ClassAnalyzer.php">
     <ImplicitToStringCast>
@@ -392,7 +379,6 @@
   <file src="src/Psalm/Internal/Analyzer/Statements/Expression/Assignment/ArrayAssignmentAnalyzer.php">
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$parent_var_id]]></code>
-      <code><![CDATA[$object_id]]></code>
       <code><![CDATA[$parent_var_id]]></code>
       <code><![CDATA[$parent_var_id]]></code>
       <code><![CDATA[$root_var_id]]></code>
@@ -705,21 +691,13 @@
     </PossiblyInvalidOperand>
   </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/Expression/ExpressionIdentifier.php">
-    <ImplicitToStringCast>
-      <code><![CDATA[$stmt->dim->name]]></code>
-      <code><![CDATA[$stmt->dim->name]]></code>
-      <code><![CDATA[$stmt->dim->name]]></code>
-    </ImplicitToStringCast>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$lhs_var_name]]></code>
       <code><![CDATA[!$object_id]]></code>
       <code><![CDATA[!$object_id]]></code>
       <code><![CDATA[!$this_class_name]]></code>
-      <code><![CDATA[$object_id]]></code>
       <code><![CDATA[$property_root]]></code>
       <code><![CDATA[$resolved_name]]></code>
-      <code><![CDATA[$resolved_name]]></code>
-      <code><![CDATA[$root_var_id]]></code>
       <code><![CDATA[$this_class_name]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
@@ -2060,10 +2038,7 @@
   </file>
   <file src="src/Psalm/Storage/EnumCaseStorage.php">
     <ImpureMethodCall>
-      <code><![CDATA[ConstantTypeResolver::resolve(
-                $classlikes,
-                $case_value,
-            )]]></code>
+      <code><![CDATA[ConstantTypeResolver::resolveUnion($classlikes, $this->value)]]></code>
     </ImpureMethodCall>
   </file>
   <file src="src/Psalm/Storage/FunctionLikeStorage.php">

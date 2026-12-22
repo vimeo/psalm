@@ -1723,10 +1723,7 @@ final class ArrayFetchAnalyzer
         }
 
         foreach ($offsets as $offset) {
-            $int_offset = ArrayAnalyzer::getLiteralArrayKeyInt($offset->value);
-            $item_var_id = $array_var_id . '['
-                . ($int_offset === false ? ExpressionIdentifier::quoteOffset((string) $offset->value) : $int_offset)
-                . ']';
+            $item_var_id = $array_var_id . '[' . ExpressionIdentifier::getLiteralOffsetId($offset->value) . ']';
 
             if (!isset($context->vars_in_scope[$item_var_id])
                 || $context->vars_in_scope[$item_var_id]->possibly_undefined
