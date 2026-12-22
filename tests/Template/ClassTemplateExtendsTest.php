@@ -2656,6 +2656,64 @@ final class ClassTemplateExtendsTest extends TestCase
                 'ignored_issues' => ['MissingReturnType'],
                 'php_version' => '8.0',
             ],
+            'assertionOfAnOverriddenMethodWithoutReturnTypeInsideTheClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Checker {
+                        /** @psalm-assert T $value */
+                        public function check(mixed $value);
+                    }
+
+                    /**
+                     * @template V
+                     * @implements Checker<V>
+                     */
+                    class GenericChecker implements Checker {
+                        public function check(mixed $value) {}
+
+                        /** @return V */
+                        public function checked(mixed $value): mixed {
+                            $this->check($value);
+
+                            return $value;
+                        }
+                    }
+
+                    /** @extends GenericChecker<string> */
+                    class StringChecker extends GenericChecker {
+                        public function parentChecked(mixed $value): string {
+                            parent::check($value);
+
+                            return $value;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingReturnType'],
+                'php_version' => '8.0',
+            ],
+            'missingTypeArgumentIsMixedInTheUnionOfAnExtendedClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Base {
+                        /** @return T */
+                        abstract public function get();
+                    }
+
+                    /**
+                     * @template A
+                     * @template B
+                     * @extends Base<B|null>
+                     */
+                    abstract class Pair extends Base {}
+
+                    /** @param Pair<int> $pair */
+                    function test(Pair $pair): void {
+                        $value = $pair->get();
+                        /** @psalm-check-type-exact $value = mixed */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingTemplateParam', 'MissingTypeArguments', 'MixedAssignment'],
+            ],
             'extendedIntersectionWithATemplateOfTwoParentsOfAnInterface' => [
                 'code' => '<?php
                     interface Marked {
