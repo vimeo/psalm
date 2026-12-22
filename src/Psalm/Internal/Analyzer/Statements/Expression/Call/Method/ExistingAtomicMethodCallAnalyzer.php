@@ -422,7 +422,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         }
 
         if ($is_first_class_callable) {
-            MethodCallPurityAnalyzer::markCallableReturningThis($codebase, $stmt, $method_id, $method_storage);
+            ReturnsThisAnalyzer::markCallableReturningThis($codebase, $stmt, $method_id, $method_storage);
 
             return $return_type_candidate;
         }
@@ -897,7 +897,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
 
             $receiver_capabilities = MethodCallPurityAnalyzer::getCapabilitiesForReceiver(
                 $closure_capabilities & (Capabilities::WRITE_THIS_PROPS | Capabilities::WRITE_PROPS),
-                MethodCallPurityAnalyzer::isReceiverThis($new_this),
+                ReturnsThisAnalyzer::isReceiverThis($new_this),
                 MethodCallPurityAnalyzer::isFromGlobalState($statements_analyzer, $new_this),
             ) & ~$closure_capabilities;
 

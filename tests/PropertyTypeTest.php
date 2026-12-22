@@ -5059,6 +5059,38 @@ final class PropertyTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'selfOfATraitPropertyWrittenByAMethodIsTheClassUsingTheTrait' => [
+                'code' => '<?php
+                    trait Linked {
+                        public ?self $next = null;
+
+                        public function advance(): void {
+                            $this->next = $this->next?->next;
+                        }
+                    }
+
+                    /** @template T */
+                    final class Box {
+                        use Linked;
+
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /** @return Box<int> */
+                    function box(): Box {
+                        return new Box(1);
+                    }
+
+                    $box = box();
+                    $box->advance();
+                    $next = $box->next;',
+                'assertions' => [
+                    '$next===' => 'Box|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'itemsOfAPropertyWrittenByAMethodOfAClassInBetweenHaveTheTypeTheReceiverBinds' => [
                 'code' => '<?php
                     /** @template T */
@@ -8349,13 +8381,13 @@ final class PropertyTypeTest extends TestCase
                     }
 
                     class B extends A {
-                        public static function aa(): ?string {
+                        public function aa(): ?string {
                             return rand(0, 1) ? "bar" : null;
                         }
                     }
 
                     class C extends A {
-                        public static function aa(): ?string {
+                        public function aa(): ?string {
                             return "bar";
                         }
                     }',

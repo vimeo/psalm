@@ -22,6 +22,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ReturnsThisAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CloneAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
@@ -558,7 +559,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         // after the arguments, which may themselves give back `$this`
-        MethodCallPurityAnalyzer::markFuncCallReturningThis(
+        ReturnsThisAnalyzer::markFuncCallReturningThis(
             $codebase,
             $real_stmt,
             $function_call_info->function_storage,

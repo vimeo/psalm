@@ -16,7 +16,7 @@ use Psalm\Exception\InvalidMethodOverrideException;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ReturnsThisAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\NewAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ReturnAnalyzer;
 use Psalm\Internal\Codebase\DatabaseTaints;
@@ -1513,7 +1513,7 @@ final class FunctionLikeDocblockScanner
                     && $storage->return_type->getSingleAtomic() instanceof TConditional
                     && array_any($tokens, static fn(array $token): bool => $token[0] === '$this')
                 ) {
-                    $receiver_template = MethodCallPurityAnalyzer::RECEIVER_TEMPLATE;
+                    $receiver_template = ReturnsThisAnalyzer::RECEIVER_TEMPLATE;
                     $conditional_this_return_type = TypeParser::parseTokens(
                         array_map(
                             static function (array $token) use ($receiver_template): array {
