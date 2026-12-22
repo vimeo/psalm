@@ -400,6 +400,7 @@ final class TraitTest extends TestCase
                 private const MAP = ["a" => [1]];
                 private static string $key = "a";
                 private static array $defaults = [];
+                private static array $lists = [];
                 private static ArrayObject $object;
                 public static function reset(): void {
                     ' . $code . '
@@ -452,6 +453,30 @@ final class TraitTest extends TestCase
             'class named in the trait' => [
                 'if (is_array(AmpClient::$list)) { self::$defaults = []; }',
                 ['Type array<array-key, mixed> for AmpClient::$list is always array<array-key, mixed>'],
+            ],
+            'class named in the trait, offset of self' => [
+                'AmpClient::$list = ["a" => [1]]; if (is_array(AmpClient::$list[self::$key])) { self::$defaults = []; }',
+                ['Type list{1} for AmpClient::$list[HasDefaults::$key] is always array<array-key, mixed>'],
+            ],
+            'ternary' => [
+                'self::$defaults = is_array(self::$defaults) ? [1] : [2];',
+                [
+                    'Type array<array-key, mixed> for HasDefaults::$defaults is always array<array-key, mixed>',
+                    'Type array<array-key, mixed> for HasDefaults::$defaults is always array<array-key, mixed>'
+                        . ', so its negation can never be true',
+                ],
+            ],
+            'match' => [
+                'self::$defaults = match (true) { is_array(self::$defaults) => [1], default => [2] };',
+                [
+                    'Type array<array-key, mixed> for HasDefaults::$defaults is always array<array-key, mixed>'
+                        . ', so its negation can never be true',
+                ],
+            ],
+            'literal key that looks like a member' => [
+                'self::$lists = [\'see AmpClient::$defaults\' => [1]];
+                if (is_array(self::$lists[\'see AmpClient::$defaults\'])) { self::$defaults = []; }',
+                ["Type list{1} for HasDefaults::\$lists['see AmpClient::\$defaults'] is always array<array-key, mixed>"],
             ],
         ];
 

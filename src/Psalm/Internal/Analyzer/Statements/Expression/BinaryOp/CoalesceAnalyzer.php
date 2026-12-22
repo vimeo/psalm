@@ -23,8 +23,8 @@ use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
+use function explode;
 use function is_string;
-use function preg_match;
 use function preg_replace;
 use function preg_replace_callback;
 use function str_contains;
@@ -68,8 +68,8 @@ final class CoalesceAnalyzer
     /**
      * The name of a variable as issue messages show it: the temporary variable of a left operand that is not a
      * variable is shown as the code of the operand, and that of the receiver of a nullsafe operator as the code of the
-     * receiver. What the code of a trait calls `self` is shown as the trait, so that the issue is the same for each
-     * class using it.
+     * receiver. The code of a trait shows the trait as the class of the members it declares, so that the issue is
+     * the same for each class using it.
      *
      * @return ($var_id is null ? null : string)
      */
@@ -78,7 +78,7 @@ final class CoalesceAnalyzer
         if ($var_id === null || !str_starts_with($var_id, self::TEMPORARY_VAR_PREFIX)) {
             $name = NullsafeAnalyzer::getDisplayName($var_id, $code_location->file_path);
 
-            return $name === null ? null : self::nameTraitForSelf($name, $code_location);
+            return $name === null ? null : self::nameTraitOfMembers($name, $code_location);
         }
 
         $offset = (int) substr($var_id, strlen(self::TEMPORARY_VAR_PREFIX));
@@ -87,28 +87,39 @@ final class CoalesceAnalyzer
     }
 
     /**
-     * In the code of a trait, `self` is the class using it: names the trait instead
+     * In the code of a trait, `self` is the class using it: names the trait instead for the members it declares
      */
-    private static function nameTraitForSelf(string $name, CodeLocation $code_location): string
+    private static function nameTraitOfMembers(string $name, CodeLocation $code_location): string
     {
-        if (!str_contains($name, '::')
-            || preg_match('/\b(?:self|parent)\s*::/i', $code_location->getSelectedText()) !== 1
-        ) {
+        if (!str_contains($name, '::')) {
             return $name;
         }
 
         return (string) preg_replace_callback(
-            '/(?<![\w\\\\$\'"])[a-z_\x80-\xff][\w\\\\\x80-\xff]*(?=::)/i',
-            static fn(array $match): string => self::getTraitUsedBy($match[0], $code_location) ?? $match[0],
+            // skips the literal keys
+            '/\'(?:[^\'\\\\]|\\\\.)*\'(*SKIP)(*FAIL)'
+                . '|(?<![\w\\\\$])[a-z_\x80-\xff][\w\\\\\x80-\xff]*::\$?[\w\x80-\xff]+/i',
+            static function (array $match) use ($code_location): string {
+                $member = $match[0] ?? '';
+                [$class_name, $member_name] = explode('::', $member, 2) + ['', ''];
+                $trait_name = self::getTraitDeclaring($class_name, $member_name, $code_location);
+
+                return $trait_name === null ? $member : $trait_name . '::' . $member_name;
+            },
             $name,
         );
     }
 
     /**
-     * The trait the location is in, if the class uses it, directly or through another trait
+     * The trait the location is in, if it declares the member and the class uses it, directly or through another trait
+     *
+     * @psalm-capabilities read-props
      */
-    private static function getTraitUsedBy(string $class_name, CodeLocation $code_location): ?string
-    {
+    private static function getTraitDeclaring(
+        string $class_name,
+        string $member_name,
+        CodeLocation $code_location,
+    ): ?string {
         $codebase = ProjectAnalyzer::getInstance()->getCodebase();
 
         if (!$codebase->classlike_storage_provider->has($class_name)) {
@@ -126,7 +137,11 @@ final class CoalesceAnalyzer
                 && $location->raw_file_start <= $code_location->raw_file_start
                 && $location->raw_file_end >= $code_location->raw_file_end
             ) {
-                return $storage->name;
+                $is_declared = str_starts_with($member_name, '$')
+                    ? isset($storage->declaring_property_ids[substr($member_name, 1)])
+                    : isset($storage->constants[$member_name]);
+
+                return $is_declared ? $storage->name : null;
             }
         }
 
