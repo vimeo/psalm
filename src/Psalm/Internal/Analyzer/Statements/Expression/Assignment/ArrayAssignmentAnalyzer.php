@@ -279,8 +279,7 @@ final class ArrayAssignmentAnalyzer
 
         if ($keeps_types || self::isUnderAKeyThatCannotBe($statements_analyzer, $context, $child_stmts)) {
             $root_type = self::restoreKeptTypes($context, $types_before_write, $new_child_type);
-        } elseif (!$root_type->hasObjectType() || $root_type->hasArray()) {
-            // an object the root may be is written through its offsetSet() and stays as it is in the new type
+        } elseif (self::writeMakesAnArrayOf($root_type)) {
             $root_type = $new_child_type;
         }
 
@@ -815,6 +814,20 @@ final class ArrayAssignmentAnalyzer
                 $context->parent_remove_vars,
             ];
         }
+    }
+
+    /**
+     * Whether a write into a value of this type gives the written array as its new type: an object it may be is
+     * written through its offsetSet() and stays as it is, while an array or a null (unless ignored) it may be is
+     * replaced by the array
+     *
+     * @psalm-pure
+     */
+    private static function writeMakesAnArrayOf(Union $type): bool
+    {
+        return !$type->hasObjectType()
+            || $type->hasArray()
+            || ($type->isNullable() && !$type->ignore_nullable_issues);
     }
 
     /**
@@ -3249,8 +3262,7 @@ final class ArrayAssignmentAnalyzer
                 $new_child_type->possibly_missing_offset = false;
                 $new_child_type = $new_child_type->freeze();
             }
-            // an object the item may be is written through its offsetSet() and stays as it is in the new type
-            if (!$child_stmt_type->hasObjectType() || $child_stmt_type->hasArray()) {
+            if (self::writeMakesAnArrayOf($child_stmt_type)) {
                 $child_stmt_type = $new_child_type;
                 $statements_analyzer->node_data->setType($child_stmt, $new_child_type);
             }

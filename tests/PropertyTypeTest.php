@@ -13981,6 +13981,14 @@ final class PropertyTypeTest extends TestCase
                 'error_message' => 'MissingConstructor',
                 'error_levels' => ['PropertyNotSetInConstructor'],
             ],
+            'redeclaredPropertyOfABuiltInClassWithoutAConstructorIsNotInitializedByItsConstructor' => [
+                'code' => '<?php
+                    final class X extends \\Exception {
+                        /** @var string */
+                        public $message;
+                    }',
+                'error_message' => 'MissingConstructor - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - X has an uninitialized property X::$message',
+            ],
             'abstractClassInheritsNoConstructor' => [
                 'code' => '<?php
                     abstract class A {

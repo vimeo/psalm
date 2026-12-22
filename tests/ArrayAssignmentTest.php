@@ -1353,6 +1353,64 @@ final class ArrayAssignmentTest extends TestCase
                     '$r===' => 'ArrayObject<string, int>|array{n: 2}',
                 ],
             ],
+            'writeIntoANullableArrayAccessObjectMakesAnArrayOfTheNull' => [
+                'code' => '<?php
+                    /** @return ArrayObject<string, string>|null */
+                    function get(): ?ArrayObject {
+                        return null;
+                    }
+
+                    $r = get();
+                    $r["class"] = "x";
+                    $u = get();
+                    unset($u["class"]);',
+                'assertions' => [
+                    '$r===' => "ArrayObject<string, string>|array{class: 'x'}",
+                    '$u===' => 'ArrayObject<string, string>|null',
+                ],
+            ],
+            'writeIntoAnArrayAccessObjectWhoseNullIsIgnoredKeepsTheObject' => [
+                'code' => '<?php
+                    /**
+                     * @return ArrayObject<string, int>|null
+                     * @psalm-ignore-nullable-return
+                     */
+                    function get(): ?ArrayObject {
+                        return rand(0, 1) ? new ArrayObject() : null;
+                    }
+
+                    function count_items(): int {
+                        $r = get();
+                        $r["x"] = 1;
+                        return $r->count();
+                    }
+
+                    /** @return ArrayObject<string, int>|null */
+                    function written(): ?ArrayObject {
+                        $r = get();
+                        $r["x"] = 1;
+                        return $r;
+                    }
+
+                    final class A {
+                        /** @var ArrayObject<string, int>|null */
+                        public ?ArrayObject $p = null;
+
+                        public function w(): void {
+                            $this->p = get();
+                            $this->p["x"] = 1;
+                        }
+                    }',
+            ],
+            'writeIntoANullableArrayAccessItemMakesAnArrayOfTheNull' => [
+                'code' => '<?php
+                    /** @var array{o: ArrayObject<string, int>|null} $a */
+                    $a = ["o" => null];
+                    $a["o"]["x"] = 1;',
+                'assertions' => [
+                    '$a===' => "array{o: ArrayObject<string, int>|array{x: 1}}",
+                ],
+            ],
             'nestedWriteUnderAnUnknownKeyOfAnItemThatMayAlsoBeAnArrayAccessObjectLeavesTheObject' => [
                 'code' => '<?php
                     /** @var array{x: ArrayObject<string, int>|array{n: int}} $u */
@@ -9086,7 +9144,38 @@ final class ArrayAssignmentTest extends TestCase
                         $m["a"]["b"]["c"] = 1;
                         return $m["a"]["b"]->count();
                     }',
-                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:25',
+                'error_message' => 'PossiblyInvalidMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:46',
+            ],
+            'methodCallAfterAWriteIntoANullableArrayAccessObject' => [
+                'code' => '<?php
+                    /** @param ArrayObject<string, string>|null $r */
+                    function f(?ArrayObject $r): int {
+                        $r["x"] = "y";
+                        return $r->count();
+                    }',
+                'error_message' => 'PossiblyInvalidMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:36',
+            ],
+            'objectKeyWrittenIntoTheNullPartOfAnArrayAccessObject' => [
+                'code' => '<?php
+                    /** @param WeakMap<stdClass, int>|null $w */
+                    function f(?WeakMap $w, stdClass $k): void {
+                        $w[$k] = 1;
+                    }',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'writeIntoANullableArrayAccessObjectProperty' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var ArrayObject<string, int>|null */
+                        public ?ArrayObject $p = null;
+
+                        public function w(): void {
+                            $this->p["x"] = 1;
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidPropertyAssignmentValue',
             ],
             'missingKeyReadAfterNestedAssignmentUnderMixed' => [
                 'code' => '<?php

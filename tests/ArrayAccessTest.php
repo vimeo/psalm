@@ -1376,12 +1376,45 @@ final class ArrayAccessTest extends TestCase
 
         $this->assertSame(
             [
-                '10 PossiblyNullReference',
                 '2 PossiblyInvalidArrayAccess',
                 '3 PossiblyInvalidArrayAccess',
                 '6 PossiblyInvalidArrayAssignment',
                 '7 PossiblyNullArrayAccess',
                 '8 PossiblyNullArrayAccess',
+            ],
+            $issues,
+        );
+    }
+
+    public function testAWriteIntoTheNullPartOfAnIndexableObjectCallsNoOffsetMethodOnIt(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.3', 'tests');
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param ArrayObject<string, array<string, int>>|null $s */
+                function nested(?ArrayObject $s): void { $s["a"]["b"] = 1; }
+                /** @param ArrayObject<string, string>|null $s */
+                function inPlace(?ArrayObject $s): void { $s["a"] .= "b"; }
+                /** @param ArrayObject<int, int>|null $s */
+                function append(?ArrayObject $s): void { $s[] = 1; }',
+        );
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->line_from . ' ' . $issue->type;
+        }
+        sort($issues);
+
+        $this->assertSame(
+            [
+                '3 PossiblyNullArrayAssignment',
+                '5 PossiblyNullArrayAccess',
+                '5 PossiblyNullOperand',
             ],
             $issues,
         );

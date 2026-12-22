@@ -2805,8 +2805,10 @@ final class ClassLikes
     private function checkMethodParamReferences(ClassLikeStorage $classlike_storage): void
     {
         foreach ($this->getOwnMethods($classlike_storage) as $method_name => [$method_id, $method_storage]) {
+            // the body of a stubbed trait method is not what runs
             if ($method_storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE
                 && !$classlike_storage->is_interface
+                && !$method_storage->stubbed
             ) {
                 foreach ($method_storage->params as $offset => $param_storage) {
                     if (empty($classlike_storage->overridden_method_ids[$method_name])
