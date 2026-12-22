@@ -358,6 +358,7 @@ final class ReturnAnalyzer
                         $codebase,
                         $storage->return_type,
                         $context,
+                        $source,
                     );
                 }
 

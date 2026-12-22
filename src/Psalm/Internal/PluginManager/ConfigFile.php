@@ -102,15 +102,14 @@ final class ConfigFile
         $psalm_root = $config_xml->getElementsByTagName('psalm')->item(0);
         $plugins_elements = $psalm_root->getElementsByTagName('plugins');
         if (!$plugins_elements->length) {
-            $plugins_element = $config_xml->createElement('plugins');
+            $plugins_element = $config_xml->createElementNS($psalm_root->namespaceURI, 'plugins');
             self::appendIndented($psalm_root, $plugins_element);
         } else {
             /** @var DOMElement */
             $plugins_element = $plugins_elements->item(0);
         }
 
-        $plugin_class_element = $config_xml->createElement('pluginClass');
-        $plugin_class_element->setAttribute('xmlns', Config::CONFIG_NAMESPACE);
+        $plugin_class_element = $config_xml->createElementNS($psalm_root->namespaceURI, 'pluginClass');
         $plugin_class_element->setAttribute('class', $plugin_class);
         self::appendIndented($plugins_element, $plugin_class_element);
 

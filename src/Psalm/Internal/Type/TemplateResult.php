@@ -56,6 +56,14 @@ final class TemplateResult
     public ?Union $conditional_return_context = null;
 
     /**
+     * The templates of the called function that are the type of a single parameter, by the template generated for that
+     * parameter: `T` for the `@param T $value` of `($value is null ? never : T)`, if nothing else gives `T` a type
+     *
+     * @var array<string, array<string, string>>
+     */
+    public array $templates_of_one_param = [];
+
+    /**
      * The bindings are in the caller's terms (the type arguments of the receiver of a call, or bounds inferred from
      * the arguments): they replace the templates of the declared parameter types, even in code of the receiver's
      * class, and their own templates are not replaced again. The argument types stay rigid.
