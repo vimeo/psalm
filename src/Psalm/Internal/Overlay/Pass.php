@@ -54,11 +54,6 @@ final class Pass
         foreach ($overlays as $path => $contents) {
             $codebase->addTemporaryFileChanges($path, $contents);
 
-            if (!isset($scanned_files[$path])) {
-                // nothing scanned depends on it
-                continue;
-            }
-
             $codebase->invalidateInformationForFile($path);
 
             if (isset($codebase->getAutoloadedFiles()[$path])) {

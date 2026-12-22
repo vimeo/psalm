@@ -99,11 +99,21 @@ final class Engine
         }
         $snapshot_inputs = array_map(self::canonical(...), $snapshot_inputs);
 
+        $scanned_files = $this->project_analyzer->getCodebase()->scanner->getScannedFiles();
+
         foreach (array_keys($request->overlays) as $path) {
             if (in_array(self::canonical($path), $snapshot_inputs, true)) {
                 throw new OverlayFailure(
                     OverlayFailure::INVALID_OVERLAY,
                     $path . ' configures the analysis: it cannot be overlaid',
+                );
+            }
+
+            // also a file given in another case than the one it has, where the file system ignores the case
+            if (!isset($scanned_files[$path])) {
+                throw new OverlayFailure(
+                    OverlayFailure::INVALID_OVERLAY,
+                    $path . ' is not a file Psalm analyses or scans in this project',
                 );
             }
         }

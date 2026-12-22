@@ -24,6 +24,7 @@ use function basename;
 use function dirname;
 use function explode;
 use function fclose;
+use function file_exists;
 use function file_get_contents;
 use function file_put_contents;
 use function function_exists;
@@ -772,6 +773,21 @@ final class OverlayEndToEndTest extends TestCase
             . '; }';
     }
 
+    /**
+     * A file system that ignores the case finds the file, and Psalm would analyse nothing
+     */
+    public function testAFileInAnotherCaseIsNoFileOfTheProject(): void
+    {
+        $this->writeFiles(['A.php' => self::A, 'B.php' => self::B]);
+        $this->recordReferences();
+        $exists = file_exists($this->project . '/src/a.php');
+
+        [$kind, $message] = $this->failure(['--overlay=src/a.php=src/B.php']);
+
+        $this->assertSame($exists ? 'invalid_overlay' : 'unsupported', $kind);
+        $this->assertStringContainsString('a.php', $message);
+    }
+
     public function testAColdCacheIsNotRecorded(): void
     {
         $this->writeFiles(['A.php' => self::A, 'B.php' => self::B]);
@@ -887,6 +903,7 @@ final class OverlayEndToEndTest extends TestCase
         yield 'path argument' => ['invalid_request', true, ['--overlay=src/A.php=src/A.php', 'src']];
         yield 'baseline update' => ['invalid_request', true, ['--overlay=src/A.php=src/A.php', '--update-baseline']];
         yield 'overlay of the config' => ['invalid_overlay', true, ['--overlay=psalm.xml=psalm.xml']];
+        yield 'file Psalm does not scan' => ['invalid_overlay', true, ['--overlay=vendor/composer/LICENSE=src/A.php']];
         yield 'deadline' => ['timeout', true, ['--overlay=src/A.php=src/B.php', '--overlay-timeout=0.001']];
         yield 'global cache removal' => ['invalid_request', true, ['--overlay=src/A.php=src/A.php', '--clear-global-cache']];
         yield 'cache consolidation' => ['invalid_request', true, ['--overlay=src/A.php=src/A.php', '--consolidate-cache']];
