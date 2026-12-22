@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Overlay;
 
+use Psalm\Internal\Cli\OverlayExitGuard;
 use Psalm\Internal\CliUtils;
 use Psalm\Internal\Json\Json;
 use Symfony\Component\Filesystem\Path;
@@ -32,7 +33,7 @@ use const JSON_UNESCAPED_UNICODE;
  */
 final class Protocol
 {
-    public const VERSION = 1;
+    public const VERSION = OverlayExitGuard::PROTOCOL_VERSION;
 
     /**
      * @param mixed $params the params of `analyze`, which `--overlays-from` reads too

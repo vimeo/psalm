@@ -25,8 +25,10 @@ use function ini_get_all;
 use function intdiv;
 use function is_dir;
 use function is_int;
+use function is_resource;
 use function is_writable;
 use function max;
+use function microtime;
 use function mkdir;
 use function pcntl_signal;
 use function preg_quote;
@@ -34,6 +36,7 @@ use function preg_replace;
 use function proc_close;
 use function proc_get_status;
 use function proc_open;
+use function proc_terminate;
 use function putenv;
 use function sapi_windows_set_ctrl_handler;
 use function serialize;
@@ -51,6 +54,8 @@ use const PHP_BINARY;
 use const PHP_EOL;
 use const PHP_OS_FAMILY;
 use const SIGINT;
+use const SIGKILL;
+use const SIGTERM;
 
 /**
  * @internal
@@ -223,6 +228,8 @@ final class PsalmRestarter extends XdebugHandler
     #[Override]
     protected function restart($command): void
     {
+        $opcache_loaded = extension_loaded('opcache') || extension_loaded('Zend OPcache');
+
         if ($this->tmpIni) {
             $content = file_get_contents($this->tmpIni);
             assert($content !== false);
@@ -242,15 +249,15 @@ final class PsalmRestarter extends XdebugHandler
                 }
             }
 
+            // not an option of the command: overlay mode starts processes with this file, to have the same extensions
+            if (!$opcache_loaded) {
+                $content .= 'zend_extension=opcache' . PHP_EOL;
+            }
+
             file_put_contents($this->tmpIni, $content);
         }
 
-        $opcache_loaded = extension_loaded('opcache') || extension_loaded('Zend OPcache');
-
-        // executed in the parent process (before restart)
-        // if it wasn't loaded then we apparently don't have opcache installed and there's no point trying
-        // to tweak it
-        $additional_options = $opcache_loaded ? [] : ['-dzend_extension=opcache'];
+        $additional_options = [];
         $settings = $opcache_loaded ? $this->getOpcacheSettingsToPass() : $this->getEffectiveOpcacheSettings();
 
         // On Windows, the file cache is turned off below
@@ -262,7 +269,8 @@ final class PsalmRestarter extends XdebugHandler
                 // php.ini or -d can change, when it compiles a file. On PHP 8.2 and 8.3 the file cache then gives
                 // a later run with other such settings (disable_functions, ...) the results of the first one
                 $directory = $this->file_cache_directory . DIRECTORY_SEPARATOR . self::hashSystemSettings();
-                if (self::isUsableDirectory($directory)) {
+                // overlay analysis uses the one that the run recording the references created
+                if ((!OverlayExitGuard::isInstalled() || is_dir($directory)) && self::isUsableDirectory($directory)) {
                     $file_cache = $directory;
                 }
             }
@@ -340,17 +348,29 @@ final class PsalmRestarter extends XdebugHandler
         set_time_limit(0);
         OverlayExitGuard::answered(255);
 
-        // Ctrl-C ends the restarted process, and this one answers for it. The restarted process would inherit SIG_IGN,
-        // but no handler
-        /** @psalm-pure */
-        $keep_running = static function (int $_): void {
-        };
-        if (function_exists('pcntl_signal')) {
-            pcntl_signal(SIGINT, $keep_running);
+        // The restarted process answers a signal, and this one passes on what it gets. It would inherit SIG_IGN, but
+        // no handler
+        $process = null;
+        /** @var ?float $kill_at */
+        $kill_at = null;
+        if (OverlayExitGuard::canHandleSignals()) {
+            $forward = static function (int $signal) use (&$process, &$kill_at): void {
+                if (!is_resource($process)) {
+                    OverlayExitGuard::failBySignal($signal);
+                }
+
+                proc_terminate($process, $signal);
+                $kill_at ??= microtime(true) + OverlayExitGuard::KILL_DELAY;
+            };
+            pcntl_signal(SIGINT, $forward);
+            pcntl_signal(SIGTERM, $forward);
         } elseif (function_exists('sapi_windows_set_ctrl_handler')) {
-            sapi_windows_set_ctrl_handler($keep_running);
+            sapi_windows_set_ctrl_handler(/** @psalm-pure */ static function (int $_): void {
+            });
         }
 
+        // it stops once this process is gone: the caller may kill only the process it started
+        putenv(OverlayExitGuard::OWNER_ENV . '=' . implode(',', OverlayExitGuard::getOwners()));
         $process = @proc_open($command, [], $pipes);
         if ($process === false) {
             @unlink((string) $this->tmpIni);
@@ -360,6 +380,9 @@ final class PsalmRestarter extends XdebugHandler
         // before PHP 8.3, only the first status after the end has the exit code
         do {
             usleep(10_000);
+            if ($kill_at !== null && microtime(true) >= $kill_at) {
+                proc_terminate($process, SIGKILL);
+            }
             $status = proc_get_status($process);
         } while ($status['running']);
 
@@ -367,7 +390,11 @@ final class PsalmRestarter extends XdebugHandler
         @unlink((string) $this->tmpIni);
 
         if ($status['signaled']) {
-            OverlayExitGuard::fail('worker_failed', 'Psalm was stopped by signal ' . $status['termsig']);
+            if ($kill_at !== null) {
+                // it may have answered the first signal, and then hung
+                OverlayExitGuard::leaveOutput();
+            }
+            OverlayExitGuard::failBySignal($status['termsig']);
         }
 
         // Windows has no signals: a process that was stopped or crashed has another exit code

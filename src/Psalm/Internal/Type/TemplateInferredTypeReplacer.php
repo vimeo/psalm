@@ -295,7 +295,7 @@ final class TemplateInferredTypeReplacer
             }
         }
 
-        return $changed ? $type->getBuilder()->setTypes($atomic_types)->freeze() : $type;
+        return $changed ? $type->setTypes($atomic_types) : $type;
     }
 
     /**
@@ -410,7 +410,7 @@ final class TemplateInferredTypeReplacer
             $types = [...$types, ...$parts];
         }
 
-        return $distributed ? $union->getBuilder()->setTypes($types)->freeze() : $union;
+        return $distributed ? $union->setTypes($types) : $union;
     }
 
     /**
@@ -695,12 +695,12 @@ final class TemplateInferredTypeReplacer
             throw new UnexpectedValueException('This array should be full');
         }
 
-        return $union->getBuilder()->setTypes(
+        return $union->setTypes(
             TypeCombiner::combine(
                 $atomic_types,
                 $codebase,
             )->getAtomicTypes(),
-        )->freeze()->setProperties([
+        )->setProperties([
             'from_array_key' => $from_array_key || $union->from_array_key,
         ]);
     }
@@ -1272,7 +1272,7 @@ final class TemplateInferredTypeReplacer
                     }
                 }
 
-                $template_type = $template_type->getBuilder()->setTypes($resolved_template_types)->freeze();
+                $template_type = $template_type->setTypes($resolved_template_types);
 
                 $types = [];
                 foreach ($template_type->getAtomicTypes() as $atomic_template_type) {
@@ -1303,7 +1303,7 @@ final class TemplateInferredTypeReplacer
                         $types []= $atomic_template_type;
                     }
                 }
-                $template_type = $template_type->getBuilder()->setTypes($types)->freeze();
+                $template_type = $template_type->setTypes($types);
             }
         } elseif ($codebase) {
             foreach ($inferred_lower_bounds as $template_type_map) {
@@ -1524,9 +1524,19 @@ final class TemplateInferredTypeReplacer
             )
             : null;
 
+        $live_type = null;
+
         if ($template_type) {
             // the condition is on what the result of a call holds
             $template_type = TypeVariableResolver::resolveTopLevel($template_type, $codebase, from_call: true);
+
+            // and on what a new object holds, or may hold when nothing bound its template
+            $resolved_type = TypeVariableResolver::resolveTopLevel($template_type, $codebase);
+
+            if ($resolved_type !== $template_type) {
+                $live_type = $template_type;
+                $template_type = $resolved_type;
+            }
 
             // the condition is decided on the values the variables of an array hold so far, not on a variable that
             // accepts any type
@@ -1534,7 +1544,7 @@ final class TemplateInferredTypeReplacer
         }
 
         $subject_type = $atomic_type->subject_type;
-        $from_type_variable = $template_type?->containsFromTypeVariable() === true;
+        $from_type_variable = $live_type !== null || $template_type?->containsFromTypeVariable() === true;
 
         if ($template_type && $subject_type !== null) {
             $template_type = TypeExpander::expandUnion(
@@ -1565,7 +1575,8 @@ final class TemplateInferredTypeReplacer
         $has_unresolved_branch = false;
 
         $as_type = $atomic_type->as_type;
-        $conditional_type = $atomic_type->conditional_type;
+        // a condition in `@extends` is not expanded yet
+        $conditional_type = TypeExpander::expandUnion($codebase, $atomic_type->conditional_type, null, null, null);
 
         if ($template_type) {
             $as_type = self::replace(
@@ -1713,6 +1724,19 @@ final class TemplateInferredTypeReplacer
         // Failure to refine an unresolved generic is not proof that its branch is impossible.
         if ($has_overlapping_candidate && $has_unresolved_branch) {
             return [$as_type, null, null, $from_type_variable];
+        }
+
+        // a branch all of the values may take keeps the variable of the new object, which later code may still widen
+        if ($live_type !== null && $template_type !== null && $subject_type === null) {
+            $resolved_id = $template_type->getId();
+
+            if ($if_candidate_type?->getId() === $resolved_id) {
+                $if_candidate_type = $live_type;
+            }
+
+            if ($else_branch_candidate_type?->getId() === $resolved_id) {
+                $else_branch_candidate_type = $live_type;
+            }
         }
 
         return [$as_type, $if_candidate_type, $else_branch_candidate_type, $from_type_variable];

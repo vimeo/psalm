@@ -145,27 +145,45 @@ final class UnionTypeComparator
     }
 
     /**
-     * Which of every int, string, numeric string and float a union takes: the class must match exactly, as int ranges
-     * and literals have other keys, but non-empty-string, lowercase-string… share the `string` key
+     * Whether a union takes every int and every string: the class must match exactly, as int ranges and literals have
+     * other keys, but non-empty-string, lowercase-string… share the `string` key
      *
-     * @return array{int: bool, string: bool, numeric-string: bool, float: bool}
      * @psalm-pure
      */
-    private static function getWholeScalarTypes(Union $union): array
+    private static function takesEveryArrayKey(Union $union): bool
     {
         $types = $union->getAtomicTypes();
-        $array_key = isset($types['array-key']) && $types['array-key']::class === TArrayKey::class;
-        $string = $array_key || (isset($types['string']) && $types['string']::class === TString::class);
 
-        return [
-            'int' => $array_key || (isset($types['int']) && $types['int']::class === TInt::class),
-            'string' => $string,
+        return (isset($types['array-key']) && $types['array-key']::class === TArrayKey::class)
+            || (isset($types['int'], $types['string'])
+                && $types['int']::class === TInt::class
+                && $types['string']::class === TString::class);
+    }
+
+    /**
+     * Whether a union takes every int, float and numeric string, see takesEveryArrayKey()
+     *
+     * @psalm-pure
+     */
+    private static function takesEveryNumeric(Union $union): bool
+    {
+        $types = $union->getAtomicTypes();
+
+        if (!isset($types['float']) || $types['float']::class !== TFloat::class) {
+            return false;
+        }
+
+        if (isset($types['array-key']) && $types['array-key']::class === TArrayKey::class) {
+            return true;
+        }
+
+        return isset($types['int'])
+            && $types['int']::class === TInt::class
             // numeric strings are never empty
-            'numeric-string' => $string
-                || (isset($types['string']) && $types['string']::class === TNonEmptyString::class)
-                || (isset($types['numeric-string']) && $types['numeric-string']::class === TNumericString::class),
-            'float' => isset($types['float']) && $types['float']::class === TFloat::class,
-        ];
+            && ((isset($types['string'])
+                    && ($types['string']::class === TString::class
+                        || $types['string']::class === TNonEmptyString::class))
+                || (isset($types['numeric-string']) && $types['numeric-string']::class === TNumericString::class));
     }
 
     private static function isRecursiveContainedBy(
@@ -319,7 +337,6 @@ final class UnionTypeComparator
 
 
         $container_type_parts = self::getTypeParts($codebase, $container_type);
-        $compare_iterable_directly = self::hasIterableOrSymbolicPart($container_type_parts);
 
         // the container's int and string literals, and its enum cases, by key and its other parts: split once an
         // input literal or enum case needs them
@@ -353,8 +370,6 @@ final class UnionTypeComparator
         $skip_null = $ignore_null && !$has_type_variable_part && $input_type->isNullable();
         $skip_false = $ignore_false && !$has_type_variable_part && $input_type->isFalsable();
 
-        $container_whole_types = self::getWholeScalarTypes($container_type);
-
         foreach ($input_atomic_types as $input_type_part) {
             if ($input_type_part instanceof TNull && $skip_null) {
                 continue;
@@ -385,7 +400,7 @@ final class UnionTypeComparator
                     $codebase,
                     $input_type_part,
                     $container_type,
-                    $compare_iterable_directly,
+                    self::hasIterableOrSymbolicPart($container_type_parts),
                     $ignore_null,
                     $ignore_false,
                     $union_comparison_result,
@@ -418,10 +433,7 @@ final class UnionTypeComparator
             // gave none or there are several such parts
             $part_reasons = [];
 
-            if ($input_type_part instanceof TArrayKey
-                && $container_whole_types['int']
-                && $container_whole_types['string']
-            ) {
+            if ($input_type_part instanceof TArrayKey && self::takesEveryArrayKey($container_type)) {
                 continue;
             }
 
@@ -557,11 +569,7 @@ final class UnionTypeComparator
                     }
                 }
 
-                if ($input_type_part instanceof TNumeric
-                    && $container_whole_types['numeric-string']
-                    && $container_whole_types['int']
-                    && $container_whole_types['float']
-                ) {
+                if ($input_type_part instanceof TNumeric && self::takesEveryNumeric($container_type)) {
                     $scalar_type_match_found = false;
                     $is_atomic_contained_by = true;
                 }
@@ -947,9 +955,10 @@ final class UnionTypeComparator
             return array_values($input_type->getAtomicTypes());
         }
 
+        $expand_template_projections = !self::hasTemplateProjection($container_type);
         $input_parts = self::withDependentGetClassesOfUnionsSplit(self::withConditionalsSplit(
             $codebase,
-            self::getTypeParts($codebase, $input_type, !self::hasTemplateProjection($container_type)),
+            self::getTypeParts($codebase, $input_type, $expand_template_projections),
         ));
 
         if ($container_type->hasTemplateOrStatic()) {
@@ -959,6 +968,20 @@ final class UnionTypeComparator
         $parts = [];
 
         while ($input_part = array_shift($input_parts)) {
+            // key-of<T>, value-of<T> or T[K] a template stands for are within their bound as they are in the input
+            if ($expand_template_projections
+                && ($input_part instanceof TTemplateKeyOf
+                    || $input_part instanceof TTemplateValueOf
+                    || $input_part instanceof TTemplateIndexedAccess)
+            ) {
+                $bound_parts = self::getTypeParts($codebase, new Union([$input_part]), true);
+
+                if ($bound_parts !== [$input_part]) {
+                    $input_parts = [...$input_parts, ...$bound_parts];
+                    continue;
+                }
+            }
+
             // a rigid template of a callable type with no bound is no stand-in for mixed, see AtomicTypeComparator
             if ($input_part instanceof TTemplateParam
                 && !$input_part->extra_types

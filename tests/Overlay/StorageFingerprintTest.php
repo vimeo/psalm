@@ -89,6 +89,11 @@ final class StorageFingerprintTest extends TestCase
             Strategy::SIGNATURE,
         ];
 
+        yield 'an interface' => [
+            str_replace("class B\n", "class B implements \\Countable\n", self::ORIGINAL),
+            Strategy::DECLARATIONS,
+        ];
+
         yield 'a parameter default naming a constant of another class' => [
             str_replace('int $i = B::Y', 'int $i = 2', self::ORIGINAL),
             Strategy::SIGNATURE,
@@ -101,7 +106,7 @@ final class StorageFingerprintTest extends TestCase
 
         yield 'a removed class' => [
             str_replace("class B\n{\n    public const Y = 1;\n}\n", '', self::ORIGINAL),
-            Strategy::DECLARATIONS,
+            Strategy::FRESH,
         ];
 
         yield 'the value of a class constant' => [

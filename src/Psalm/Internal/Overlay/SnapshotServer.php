@@ -13,7 +13,6 @@ use function array_values;
 use function count;
 use function feof;
 use function fread;
-use function fwrite;
 use function implode;
 use function intdiv;
 use function is_array;
@@ -406,7 +405,7 @@ final class SnapshotServer
     private function send(array $message): void
     {
         // nobody reads the answers any more: the supervisor stopped this snapshot
-        if (@fwrite(OverlayProcess::getAnswers(), Protocol::encode($message) . "\n") === false) {
+        if (!OverlayProcess::write(OverlayProcess::getAnswers(), Protocol::encode($message) . "\n")) {
             $this->stopAll();
 
             exit(0);

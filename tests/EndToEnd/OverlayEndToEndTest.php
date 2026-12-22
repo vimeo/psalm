@@ -17,19 +17,24 @@ use Symfony\Component\Process\InputStream;
 use Symfony\Component\Process\Process;
 
 use function array_column;
+use function array_combine;
 use function array_fill;
 use function array_keys;
+use function array_map;
 use function assert;
+use function basename;
 use function count;
 use function defined;
 use function dirname;
 use function explode;
 use function extension_loaded;
 use function fclose;
+use function file_exists;
 use function file_get_contents;
 use function file_put_contents;
 use function flock;
 use function fopen;
+use function fread;
 use function function_exists;
 use function fwrite;
 use function getenv;
@@ -44,8 +49,11 @@ use function json_encode;
 use function ksort;
 use function microtime;
 use function mkdir;
+use function php_ini_loaded_file;
+use function php_ini_scanned_files;
 use function posix_geteuid;
 use function posix_kill;
+use function posix_mkfifo;
 use function preg_match;
 use function preg_replace;
 use function proc_close;
@@ -54,16 +62,19 @@ use function proc_open;
 use function realpath;
 use function rmdir;
 use function sort;
+use function sprintf;
 use function str_contains;
 use function str_repeat;
 use function str_replace;
 use function stream_get_contents;
 use function stream_select;
+use function stream_set_blocking;
 use function substr;
 use function sys_get_temp_dir;
 use function tempnam;
 use function time;
 use function touch;
+use function trim;
 use function unlink;
 use function usleep;
 use function var_export;
@@ -75,6 +86,7 @@ use const JSON_UNESCAPED_SLASHES;
 use const LOCK_EX;
 use const LOCK_UN;
 use const PHP_BINARY;
+use const PHP_VERSION_ID;
 
 /**
  * `psalm --overlay`, run as a process the way Infection runs it
@@ -157,7 +169,7 @@ final class OverlayEndToEndTest extends TestCase
             ['protocol', 'new_issues', 'analyzed_files', 'not_checked', 'not_modelled', 'strategy'],
             array_keys($envelope),
         );
-        $this->assertSame(1, $envelope['protocol']);
+        $this->assertSame(0, $envelope['protocol']);
         $this->assertSame(['src/A.php', 'src/B.php'], $envelope['analyzed_files']);
         $this->assertSame(['unused_code'], $envelope['not_checked']);
         $this->assertSame([], $envelope['not_modelled']);
@@ -240,8 +252,8 @@ final class OverlayEndToEndTest extends TestCase
             return $this->readMessage($server);
         };
 
-        $initialized = $ask(['id' => 1, 'method' => 'initialize', 'params' => ['protocol' => 1]]);
-        $this->assertSame(1, $initialized['result']['protocol'] ?? null, json_encode($initialized, JSON_THROW_ON_ERROR));
+        $initialized = $ask(['id' => 1, 'method' => 'initialize', 'params' => ['protocol' => 0]]);
+        $this->assertSame(0, $initialized['result']['protocol'] ?? null, json_encode($initialized, JSON_THROW_ON_ERROR));
 
         $this->assertSame($expected, $ask(['id' => 2, 'method' => 'analyze', 'params' => $params])['result'] ?? null);
 
@@ -273,7 +285,7 @@ final class OverlayEndToEndTest extends TestCase
         $this->recordReferences();
         [$server, $input] = $this->startServer([PHP_BINARY, $this->psalm, '--overlay-server']);
         $get_identity = function () use ($server, $input): string {
-            $answer = $this->ask($server, $input, ['id' => 1, 'method' => 'initialize', 'params' => ['protocol' => 1]]);
+            $answer = $this->ask($server, $input, ['id' => 1, 'method' => 'initialize', 'params' => ['protocol' => 0]]);
             $identity = $answer['result']['identity'] ?? null;
             $this->assertIsString($identity, json_encode($answer, JSON_THROW_ON_ERROR));
             $this->assertMatchesRegularExpression('/^[0-9a-f]{32}$/', $identity);
@@ -321,8 +333,8 @@ final class OverlayEndToEndTest extends TestCase
         $this->recordReferences($options);
 
         [$server, $input] = $this->startServer([PHP_BINARY, $this->psalm, '--overlay-server', ...$options]);
-        $initialized = $this->ask($server, $input, ['id' => 1, 'method' => 'initialize', 'params' => ['protocol' => 1]]);
-        $this->assertSame(1, $initialized['result']['protocol'] ?? $initialized);
+        $initialized = $this->ask($server, $input, ['id' => 1, 'method' => 'initialize', 'params' => ['protocol' => 0]]);
+        $this->assertSame(0, $initialized['result']['protocol'] ?? $initialized);
 
         $overlays = [
             'S0' => ['src/UseFn.php' => str_replace('helper(1)', 'helper(2)', self::USE_FN)],
@@ -340,7 +352,7 @@ final class OverlayEndToEndTest extends TestCase
     /**
      * The next message of the server
      *
-     * @return array{id?: int|string|null, result?: array<array-key, mixed>, error?: array{data: array{kind: string}}}
+     * @return array{id?: int|string|null, result?: array<array-key, mixed>, error?: array{message: string, data: array{kind: string}}}
      */
     private function readMessage(Process $server): array
     {
@@ -352,7 +364,7 @@ final class OverlayEndToEndTest extends TestCase
 
         [$line, $this->server_output] = explode("\n", $this->server_output, 2) + ['', ''];
 
-        /** @var array{id?: int|string|null, result?: array<array-key, mixed>, error?: array{data: array{kind: string}}} */
+        /** @var array{id?: int|string|null, result?: array<array-key, mixed>, error?: array{message: string, data: array{kind: string}}} */
         return json_decode($line, true, 512, JSON_THROW_ON_ERROR);
     }
 
@@ -364,7 +376,7 @@ final class OverlayEndToEndTest extends TestCase
         $expected = [$this->overlay($overlay), $this->overlay($overlay, [], true)];
 
         [$server, $input] = $this->startServer([PHP_BINARY, ...self::FORKLESS, $this->psalm, '--overlay-server']);
-        $initialized = $this->ask($server, $input, ['id' => 1, 'method' => 'initialize', 'params' => ['protocol' => 1]]);
+        $initialized = $this->ask($server, $input, ['id' => 1, 'method' => 'initialize', 'params' => ['protocol' => 0]]);
         $this->assertSame('unsupported', $initialized['error']['data']['kind'] ?? null);
         $this->stopServer($server, $input);
 
@@ -496,6 +508,64 @@ final class OverlayEndToEndTest extends TestCase
         $this->assertSame($envelope['new_issues'], $all_files['new_issues']);
     }
 
+    public function testNoCacheIsCreated(): void
+    {
+        $this->writeFiles(['A.php' => self::A]);
+
+        [$kind] = $this->failure(['--overlay=src/A.php=src/A.php']);
+        $this->assertSame('references_not_recorded', $kind);
+        if (self::serverRuns()) {
+            $answer = $this->askNewServer(self::analyzeMessage(1, ['src/A.php' => self::A]));
+            $this->assertSame('references_not_recorded', $answer['error']['data']['kind'] ?? $answer);
+        }
+        $this->assertDirectoryDoesNotExist($this->project . '/cache');
+
+        // PHP keeps the compiled code of Psalm in the directory the recording run created, if it did
+        $this->recordReferences();
+        foreach ((array) glob($this->project . '/cache/*/opcache', GLOB_ONLYDIR) as $directory) {
+            self::removeDirectory((string) $directory);
+        }
+        $this->overlay(['src/A.php' => self::A]);
+        if (self::serverRuns()) {
+            $answer = $this->askNewServer(self::analyzeMessage(1, ['src/A.php' => self::A]));
+            $this->assertSame([], $answer['result']['new_issues'] ?? $answer);
+        }
+        $this->assertSame([], glob($this->project . '/cache/*/opcache'));
+    }
+
+    /**
+     * Psalm checks the return type of a dependency where it is called, and reports it at the first call of the project
+     */
+    public function testAnIssueReportedOnceForAllCallsIsNotNewAtAnotherCall(): void
+    {
+        file_put_contents($this->project . '/psalm.xml', str_replace(
+            '</projectFiles>',
+            '</projectFiles><extraFiles><directory name="lib" /></extraFiles>',
+            self::CONFIG,
+        ));
+        mkdir($this->project . '/lib');
+        file_put_contents(
+            $this->project . '/lib/V.php',
+            '<?php namespace Lib; class V { /** @return Missing */ public function get() { return $GLOBALS["x"]; } }',
+        );
+        $caller = '<?php namespace App; final class %s { public function f(\Lib\V $v): void { %s } }';
+        $this->writeFiles([
+            'A.php' => sprintf($caller, 'A', '$v->get();'),
+            'B.php' => sprintf($caller, 'B', ''),
+        ]);
+        $this->recordReferences();
+
+        $overlay = ['src/B.php' => sprintf($caller, 'B', '$v->get();')];
+        [$code, $envelope] = $this->overlay($overlay);
+
+        $this->assertSame(['src/B.php'], $envelope['analyzed_files']);
+        $this->assertSame([0, []], [$code, $envelope['new_issues']]);
+        if (self::serverRuns()) {
+            $answer = $this->askNewServer(self::analyzeMessage(1, $overlay));
+            $this->assertSame($envelope, $answer['result'] ?? $answer);
+        }
+    }
+
     public function testCacheIsNotWritten(): void
     {
         $this->writeFiles(['A.php' => self::A, 'B.php' => self::B]);
@@ -557,6 +627,127 @@ final class OverlayEndToEndTest extends TestCase
         $this->assertStringContainsString('stub.phpstub changed', $message);
     }
 
+    /**
+     * @param string $file what changes after the recording, outside the project files
+     */
+    #[DataProvider('provideFilesOutsideTheProject')]
+    public function testAChangeOutsideTheProjectFilesMakesTheIndexStale(string $file, string $reason): void
+    {
+        file_put_contents($this->project . '/psalm.xml', str_replace(
+            ['</projectFiles>', '</psalm>'],
+            [
+                '</projectFiles><extraFiles><directory name="lib" /></extraFiles>',
+                '<stubs><directory name="stubs" /></stubs></psalm>',
+            ],
+            self::CONFIG,
+        ));
+        file_put_contents(
+            $this->project . '/composer.json',
+            '{"autoload": {"psr-4": {"App\\\\": "src/", "Shared\\\\": "shared/"}, "files": ["shared/helpers.php"]}}',
+        );
+        foreach (['lib', 'stubs', 'shared'] as $directory) {
+            mkdir($this->project . '/' . $directory);
+        }
+        file_put_contents($this->project . '/lib/V.php', '<?php namespace Lib; class V {}');
+        file_put_contents($this->project . '/stubs/a.phpstub', '<?php class StubBase {}');
+        file_put_contents($this->project . '/shared/helpers.php', '<?php function shared(): int { return 1; }');
+        file_put_contents($this->project . '/shared/S.php', '<?php namespace Shared; class S {}');
+        self::newProcess(['composer', 'dump-autoload', '--quiet'], $this->project)->mustRun();
+        $this->writeFiles(['A.php' => self::A, 'UsesS.php' => '<?php namespace App; final class UsesS extends \Shared\S {}']);
+        $this->recordReferences();
+        // it answers before
+        $this->overlay(['src/A.php' => self::A]);
+        $server = $input = null;
+        if (self::serverRuns()) {
+            [$server, $input] = $this->startServer([PHP_BINARY, $this->psalm, '--overlay-server']);
+            $answer = $this->ask($server, $input, self::analyzeMessage(1, ['src/A.php' => self::A]));
+            $this->assertSame([], $answer['result']['new_issues'] ?? $answer);
+        }
+
+        file_put_contents($this->project . '/' . $file, '<?php class Added {}');
+
+        [$kind, $message] = $this->failure(['--overlay=src/A.php=src/A.php']);
+        $this->assertSame('references_stale', $kind);
+        $this->assertStringContainsString($file . ' ' . $reason, str_replace('\\', '/', $message));
+
+        if ($server !== null && $input !== null) {
+            $this->assertProjectChanged($server, $input, basename($file), ['src/A.php' => self::A]);
+            $this->stopServer($server, $input);
+        }
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function provideFilesOutsideTheProject(): iterable
+    {
+        yield 'an autoloaded file' => ['shared/helpers.php', 'changed'];
+        yield 'a class the autoloader finds' => ['shared/S.php', 'changed'];
+        yield 'an added extra file' => ['lib/W.php', 'was added'];
+        yield 'an added stub file' => ['stubs/b.phpstub', 'was added'];
+    }
+
+    public function testRecordingAgainAfterAConsolidationReplacesTheIndex(): void
+    {
+        $this->writeFiles(['A.php' => self::A, 'B.php' => self::B]);
+        $this->recordReferences();
+        self::newProcess(
+            [PHP_BINARY, $this->psalm, '--consolidate-cache'],
+            $this->project,
+            self::agentEnvVarsToUnset(),
+        )->mustRun();
+
+        $this->writeFiles(['A.php' => str_replace('return 1;', 'return 2;', self::A)]);
+        $this->recordReferences();
+
+        [$code] = $this->overlay(['src/A.php' => self::A]);
+        $this->assertSame(0, $code);
+    }
+
+    /**
+     * An answer that compares a file as it was with one as it is now is none
+     *
+     * @param list<string> $php_options
+     */
+    #[TestWith([[]])]
+    #[TestWith([self::FORKLESS])]
+    public function testAFileThatChangesDuringAFreshRunIsNoAnswer(array $php_options): void
+    {
+        $this->writeSlowProject();
+        file_put_contents($this->project . '/psalm.xml', str_replace(
+            '</psalm>',
+            '<plugins><plugin filename="EditingPlugin.php" /></plugins></psalm>',
+            self::CONFIG,
+        ));
+        file_put_contents($this->project . '/EditingPlugin.php', '<?php
+            use Psalm\Plugin\EventHandler\AfterFileAnalysisInterface;
+            use Psalm\Plugin\EventHandler\Event\AfterFileAnalysisEvent;
+            final class EditingPlugin implements AfterFileAnalysisInterface {
+                public static function afterAnalyzeFile(AfterFileAnalysisEvent $event): void {
+                    if (getenv("PSALM_OVERLAY_PASS") === "1") {
+                        file_put_contents(__DIR__ . "/src/UseFn.php", " ", FILE_APPEND);
+                    }
+                }
+            }');
+        $this->recordReferences([], $php_options);
+
+        $process = self::newProcess(
+            [PHP_BINARY, ...$php_options, $this->psalm, '--overlays-from=-', '--output-format=json', '--no-progress',
+                '--threads=1'],
+            $this->project,
+            self::agentEnvVarsToUnset(),
+            json_encode(['overlays' => [[
+                'path' => 'src/functions.php',
+                'contents' => self::slowFunctions('string'),
+            ]]], JSON_THROW_ON_ERROR),
+        );
+        $process->run();
+
+        $this->assertSame(255, $process->getExitCode(), $process->getErrorOutput() . $process->getOutput());
+        $this->assertSame('project_changed', self::decodeError($process->getOutput()), $process->getOutput());
+    }
+
     public function testConfigInASubdirectory(): void
     {
         mkdir($this->project . '/cfg');
@@ -608,7 +799,7 @@ final class OverlayEndToEndTest extends TestCase
         // relative paths name the same files on every transport
         if (self::serverRuns()) {
             [$server, $input] = $this->startServer([...$command, '--overlay-server']);
-            $this->ask($server, $input, ['id' => 1, 'method' => 'initialize', 'params' => ['protocol' => 1]]);
+            $this->ask($server, $input, ['id' => 1, 'method' => 'initialize', 'params' => ['protocol' => 0]]);
             $answer = $this->ask($server, $input, ['id' => 2, 'method' => 'analyze', 'params' => $params]);
             $this->assertSame($envelope, $answer['result'] ?? $answer);
             $this->stopServer($server, $input);
@@ -659,6 +850,7 @@ final class OverlayEndToEndTest extends TestCase
 
         $this->assertSame(255, $process->getExitCode(), $process->getErrorOutput());
         $this->assertSame('timeout', self::decodeError($process->getOutput()), $process->getOutput());
+        $this->assertStringNotContainsString('Psalm stopped while', $process->getErrorOutput());
     }
 
     /**
@@ -773,7 +965,9 @@ final class OverlayEndToEndTest extends TestCase
         $this->stopServer($server, $input);
     }
 
-    public function testNothingOutlivesAServerThatWasKilled(): void
+    #[TestWith([9])]
+    #[TestWith([15])]
+    public function testNothingOutlivesAServerThatWasKilled(int $signal): void
     {
         $this->skipWithoutServer();
         $this->writeSlowProject();
@@ -782,13 +976,43 @@ final class OverlayEndToEndTest extends TestCase
         // the configuration given by its absolute path, so that the processes of the server can be found
         $config = $this->project . '/psalm.xml';
         [$server, $input] = $this->startServer([PHP_BINARY, $this->psalm, '-c', $config, '--overlay-server'], 'fresh');
-        $this->ask($server, $input, ['id' => 1, 'method' => 'initialize', 'params' => ['protocol' => 1]]);
+        $this->ask($server, $input, ['id' => 1, 'method' => 'initialize', 'params' => ['protocol' => 0]]);
         $input->write(self::encodeMessage(self::analyzeMessage(2, ['src/functions.php' => self::slowFunctions('string')])));
         $this->waitForProcessesOf($config, true, $server, '--overlays-from=-');
 
-        $server->signal(9);
+        $server->signal($signal);
         $this->waitForProcessesOf($config, false);
         $this->assertSame('', $this->getProcessesOf($config));
+    }
+
+    /**
+     * It reads nothing while it scans, so the end of its input does not stop it
+     *
+     * @param string|false $allow_xdebug see startServer()
+     */
+    #[TestWith([2, false])]
+    #[TestWith([15, false])]
+    #[TestWith([9, false])]
+    #[TestWith([15, '1'])]
+    #[TestWith([9, '1'])]
+    public function testASignalStopsTheServerWithTheProcessThatScans(int $signal, string|false $allow_xdebug): void
+    {
+        $this->skipWithoutServer();
+        $this->writeSlowProject();
+        $this->recordReferences();
+
+        [$server] = $this->startServer([PHP_BINARY, $this->psalm, '--overlay-server'], 'hangs', $allow_xdebug);
+        $scanning = $this->waitForTheProject($server);
+        $server->signal($signal);
+        while ($server->isRunning()) {
+            usleep(10_000);
+        }
+
+        if ($signal !== 9) {
+            $this->assertSame(255, $server->getExitCode(), $server->getErrorOutput());
+        }
+        $this->assertSame('', $server->getOutput());
+        $this->assertEnds($scanning);
     }
 
     /**
@@ -816,7 +1040,7 @@ final class OverlayEndToEndTest extends TestCase
         $overlay = $this->writeProjectWithLongAnswers() . '// ' . str_repeat('x', 200_000);
         $requests = 8;
         [$server, $input] = $this->startServer([PHP_BINARY, $this->psalm, '--overlay-server', '--threads=2']);
-        $lines = self::encodeMessage(['id' => 0, 'method' => 'initialize', 'params' => ['protocol' => 1]]);
+        $lines = self::encodeMessage(['id' => 0, 'method' => 'initialize', 'params' => ['protocol' => 0]]);
         for ($id = 1; $id <= $requests; $id++) {
             $lines .= self::encodeMessage(['id' => $id, 'method' => 'analyze', 'params' => [
                 'overlays' => [['path' => 'src/A.php', 'contents' => $overlay]],
@@ -842,7 +1066,7 @@ final class OverlayEndToEndTest extends TestCase
         file_put_contents($this->project . '/psalm.xml', '<?xml version="1.0"?><psalm><notAnOption /></psalm>');
 
         [$server, $input] = $this->startServer([PHP_BINARY, $this->psalm, '--overlay-server']);
-        $initialized = $this->ask($server, $input, ['id' => 1, 'method' => 'initialize', 'params' => ['protocol' => 1]]);
+        $initialized = $this->ask($server, $input, ['id' => 1, 'method' => 'initialize', 'params' => ['protocol' => 0]]);
         $this->assertSame('config', $initialized['error']['data']['kind'] ?? null);
 
         $analyzed = $this->ask($server, $input, ['id' => 2, 'method' => 'analyze', 'params' => [
@@ -881,7 +1105,7 @@ final class OverlayEndToEndTest extends TestCase
         $this->writeFiles(['A.php' => self::A, 'B.php' => self::B]);
         $this->recordReferences();
         [$server, $input] = $this->startServer([PHP_BINARY, $this->psalm, '--overlay-server']);
-        $this->ask($server, $input, ['id' => 1, 'method' => 'initialize', 'params' => ['protocol' => 1]]);
+        $this->ask($server, $input, ['id' => 1, 'method' => 'initialize', 'params' => ['protocol' => 0]]);
         $analyze = ['method' => 'analyze', 'params' => ['overlays' => [
             ['path' => 'src/A.php', 'contents' => str_replace('public function', 'private function', self::A)],
         ]]];
@@ -904,6 +1128,55 @@ final class OverlayEndToEndTest extends TestCase
 
         $this->assertSame($before, $this->ask($server, $input, ['id' => 3, ...$analyze])['result'] ?? null);
         $this->assertSame($expected_b, $this->ask($server, $input, ['id' => 4, ...$analyze_b])['result'] ?? null);
+        $this->stopServer($server, $input);
+    }
+
+    /**
+     * The passes have read the project by then
+     */
+    public function testAFileThatChangesAfterThePassesLeavesTheAnswerAndTheServer(): void
+    {
+        $this->skipWithoutServer();
+        // the pass with the overlay stops the snapshot, which goes on after the pass has ended and the file has changed
+        file_put_contents($this->project . '/LateEditPlugin.php', '<?php
+            use Psalm\Plugin\EventHandler\Event\AfterCodebasePopulatedEvent;
+            final class LateEditPlugin implements \Psalm\Plugin\EventHandler\AfterCodebasePopulatedInterface {
+                public static function afterCodebasePopulated(AfterCodebasePopulatedEvent $event): void {
+                    if (!$event->getCodebase()->methodExists("App\\\\A::added")) {
+                        return;
+                    }
+                    $pass = posix_getpid();
+                    $snapshot = posix_getppid();
+                    posix_kill($snapshot, SIGSTOP);
+                    if (pcntl_fork() === 0) {
+                        pcntl_alarm(0);
+                        while (posix_getppid() === $pass) {
+                            usleep(1_000);
+                        }
+                        file_put_contents(__DIR__ . "/src/A.php", " ", FILE_APPEND);
+                        posix_kill($snapshot, SIGCONT);
+                        posix_kill(posix_getpid(), SIGKILL);
+                    }
+                }
+            }');
+        file_put_contents($this->project . '/psalm.xml', str_replace(
+            '</psalm>',
+            '<plugins><plugin filename="LateEditPlugin.php" /></plugins></psalm>',
+            self::CONFIG,
+        ));
+        $this->writeFiles(['A.php' => self::A, 'B.php' => self::B]);
+        $this->recordReferences();
+        [$server, $input] = $this->startServer([PHP_BINARY, $this->psalm, '--overlay-server']);
+        $add = static fn(string $method): array => [
+            'src/A.php' => str_replace('public function foo', "public function $method(): void {} public function foo", self::A),
+        ];
+        // the server keeps the pass without the overlay, so the second request only runs the other one
+        foreach (['other', 'added'] as $id => $method) {
+            $answer = $this->ask($server, $input, self::analyzeMessage($id, $add($method)));
+            $this->assertSame([], $answer['result']['new_issues'] ?? $answer, $method);
+        }
+
+        $this->assertProjectChanged($server, $input, 'A.php changed', $add('other'));
         $this->stopServer($server, $input);
     }
 
@@ -1012,7 +1285,7 @@ final class OverlayEndToEndTest extends TestCase
         $this->writePassLogProject();
         [$server, $input] = $this->startServer([PHP_BINARY, $this->psalm, '--overlay-server', '--memory-limit=256M']);
 
-        $initialized = $this->ask($server, $input, ['id' => 0, 'method' => 'initialize', 'params' => ['protocol' => 1]]);
+        $initialized = $this->ask($server, $input, ['id' => 0, 'method' => 'initialize', 'params' => ['protocol' => 0]]);
         $this->assertSame('memory_limit', $initialized['error']['data']['kind'] ?? $initialized);
         $answer = $this->ask($server, $input, self::analyzeMessage(1, ['src/A.php' => self::A]));
         $this->assertSame('memory_limit', $answer['error']['data']['kind'] ?? $answer);
@@ -1027,7 +1300,7 @@ final class OverlayEndToEndTest extends TestCase
     {
         $this->writePassLogProject();
         $command = [PHP_BINARY, $this->psalm, '--overlay-server', '--threads=3'];
-        $initialize = ['id' => 0, 'method' => 'initialize', 'params' => ['protocol' => 1]];
+        $initialize = ['id' => 0, 'method' => 'initialize', 'params' => ['protocol' => 0]];
 
         // the server says how much it needs
         [$server, $input] = $this->startServer([...$command, '--memory-limit=256M']);
@@ -1335,6 +1608,21 @@ final class OverlayEndToEndTest extends TestCase
         }
     }
 
+    /**
+     * A process that ended stays a zombie where nothing reaps it, as in a container without an init process
+     */
+    private function assertEnds(int $pid, float $seconds = 1.5): void
+    {
+        $give_up = microtime(true) + $seconds;
+        do {
+            $ps = self::newProcess(['ps', '-o', 'stat=', '-p', (string) $pid], $this->project);
+            $ps->run();
+            $state = trim($ps->getOutput());
+        } while ($state !== '' && $state[0] !== 'Z' && microtime(true) < $give_up);
+
+        $this->assertMatchesRegularExpression('/^(Z.*)?$/', $state);
+    }
+
     public function testNotCheckedListsWhatTheConfigRuns(): void
     {
         file_put_contents($this->project . '/psalm.xml', str_replace(
@@ -1375,7 +1663,7 @@ final class OverlayEndToEndTest extends TestCase
         $this->recordReferences();
 
         [$server, $input] = $this->startServer([PHP_BINARY, $this->psalm, '--overlay-server', '--threads=1'], 'fresh');
-        $this->ask($server, $input, ['id' => 1, 'method' => 'initialize', 'params' => ['protocol' => 1]]);
+        $this->ask($server, $input, ['id' => 1, 'method' => 'initialize', 'params' => ['protocol' => 0]]);
 
         // a new function signature takes a fresh process, which starts slowly, and the only thread
         $input->write(self::encodeMessage(['id' => 2, 'method' => 'analyze', 'params' => [
@@ -1429,7 +1717,7 @@ final class OverlayEndToEndTest extends TestCase
             [PHP_BINARY, $this->psalm, '-c', $config, '--overlay-server', '--threads=1'],
             'fresh',
         );
-        $this->ask($server, $input, ['id' => 1, 'method' => 'initialize', 'params' => ['protocol' => 1]]);
+        $this->ask($server, $input, ['id' => 1, 'method' => 'initialize', 'params' => ['protocol' => 0]]);
 
         $input->write(self::encodeMessage(['id' => 2, 'method' => 'analyze', 'params' => [
             'overlays' => [['path' => 'src/functions.php', 'contents' => self::slowFunctions('string')]],
@@ -1503,26 +1791,312 @@ final class OverlayEndToEndTest extends TestCase
     {
         $this->writeFiles(['A.php' => self::A, 'B.php' => self::B]);
         $this->recordReferences();
+        $before = $this->cacheInventory();
 
-        $env = getenv();
-        foreach (self::agentEnvVarsToUnset() as $name => $_) {
-            unset($env[$name]);
-        }
-        $process = proc_open(
-            [PHP_BINARY, $this->psalm, '--overlay=src/A.php=src/A.php', '--output-format=json', '--no-progress'],
-            [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
-            $pipes,
-            $this->project,
-            $env,
-        );
-        assert(is_resource($process));
+        [$process, $pipes] = $this->open(['pipe', 'w'], ['--overlay=src/A.php=src/A.php']);
         // nobody reads the answer
-        fclose($pipes[0]);
         fclose($pipes[1]);
         $stderr = (string) stream_get_contents($pipes[2]);
         fclose($pipes[2]);
 
         $this->assertSame(255, proc_close($process), $stderr);
+        // no report of a crash either
+        $this->assertSame($before, $this->cacheInventory());
+    }
+
+    /**
+     * The answer is larger than a pipe holds
+     */
+    public function testTheDeadlineCountsUntilTheAnswerIsRead(): void
+    {
+        if (!self::hasWatchdog()) {
+            $this->markTestSkipped('The time limit of PHP does not count the time a process waits');
+        }
+
+        $this->writeLargeAnswer();
+
+        $start = microtime(true);
+        [$process, $pipes] = $this->open(
+            ['pipe', 'w'],
+            ['--overlay=src/A.php=mutant.php', '--overlay-timeout=4'],
+        );
+        do {
+            usleep(50_000);
+            $status = proc_get_status($process);
+        } while ($status['running'] && microtime(true) < $start + 10.0);
+        $stderr = (string) stream_get_contents($pipes[2]);
+
+        $this->assertFalse($status['running'], 'It waits for a reader');
+        $this->assertSame(255, $status['exitcode'], $stderr);
+        $this->assertStringContainsString('(timeout)', $stderr);
+    }
+
+    /**
+     * As the pipes of Node.js are: a write takes what fits
+     */
+    public function testAnAnswerIsWrittenWholeToANonBlockingOutput(): void
+    {
+        if (!function_exists('posix_mkfifo')) {
+            $this->markTestSkipped('Needs a named pipe as the output of a process');
+        }
+
+        $this->writeLargeAnswer();
+
+        posix_mkfifo($this->project . '/answer', 0600);
+        // neither waits for the other end
+        $reader = fopen($this->project . '/answer', 'r+n');
+        $output = fopen($this->project . '/answer', 'w+n');
+        assert($reader !== false && $output !== false);
+        stream_set_blocking($reader, false);
+        [$process, $pipes] = $this->open($output, ['--overlay=src/A.php=mutant.php']);
+        $answer = '';
+        do {
+            usleep(1_000);
+            $status = proc_get_status($process);
+            $chunk = (string) fread($reader, 65_536);
+            $answer .= $chunk;
+        } while ($status['running'] || $chunk !== '');
+        fclose($pipes[2]);
+
+        $this->assertSame(2, $status['exitcode']);
+        /** @var array{new_issues: list<array<string, mixed>>} $envelope */
+        $envelope = json_decode($answer, true, 512, JSON_THROW_ON_ERROR);
+        $this->assertCount(400, $envelope['new_issues']);
+    }
+
+    private function writeLargeAnswer(): void
+    {
+        $a = '<?php namespace App; final class A { public function f(): void { %s } }';
+        $this->writeFiles(['A.php' => sprintf($a, '')]);
+        file_put_contents($this->project . '/mutant.php', sprintf($a, str_repeat("\n echo strlen([]);", 400)));
+        $this->recordReferences();
+    }
+
+    /**
+     * @param resource|array{string, string} $output
+     * @param list<string> $arguments
+     * @return array{resource, array<int, resource>}
+     */
+    private function open(mixed $output, array $arguments): array
+    {
+        $env = getenv();
+        foreach (self::agentEnvVarsToUnset() as $name => $_) {
+            unset($env[$name]);
+        }
+        $process = proc_open(
+            [PHP_BINARY, $this->psalm, ...$arguments, '--output-format=json', '--no-progress', '--threads=1'],
+            [0 => ['pipe', 'r'], 1 => $output, 2 => ['pipe', 'w']],
+            $pipes,
+            $this->project,
+            $env,
+        );
+        assert(is_resource($process));
+        fclose($pipes[0]);
+        unset($pipes[0]);
+        /** @var array<int, resource> $pipes */
+
+        return [$process, $pipes];
+    }
+
+    /**
+     * The caller stops the process it started, which may only wait for the one it restarted into
+     *
+     * @param list<string> $php_options
+     */
+    #[DataProvider('provideSignalsToTheCommand')]
+    public function testASignalStopsTheCommandWithWhatItStarted(
+        int $signal,
+        bool $restarts,
+        string $slow = 'hangs',
+        array $php_options = [],
+    ): void {
+        if (!self::hasWatchdog()) {
+            $this->markTestSkipped('Needs signals');
+        }
+
+        $this->writeSlowProject();
+        $this->recordReferences();
+
+        $process = self::newProcess(
+            // without opcache for the command line, Psalm restarts with it
+            [PHP_BINARY, '-d', 'opcache.enable_cli=0', ...$php_options, $this->psalm,
+                '--overlay=src/UseFn.php=src/UseFn.php', '--output-format=json', '--no-progress', '--threads=1'],
+            $this->project,
+            [
+                ...self::agentEnvVarsToUnset(),
+                'PSALM_ALLOW_XDEBUG' => $restarts ? false : '1',
+                'PSALM_TEST_SLOW' => $slow,
+            ],
+        );
+        $process->start();
+        $running = $this->waitForTheProject($process);
+
+        $this->assertSame($restarts, $running !== $process->getPid());
+        $process->signal($signal);
+        $process->wait();
+
+        if ($signal !== 9) {
+            // proc_close() returns the number of the signal for a process that one ended: 2 is not Ctrl-C then
+            $this->assertSame(255, $process->getExitCode(), $process->getErrorOutput());
+            if ($slow === 'ignores-signals') {
+                // it had to be killed, which may be after it answered
+                $this->assertSame('', $process->getOutput());
+            } else {
+                $this->assertSame('worker_failed', self::decodeError($process->getOutput()), $process->getOutput());
+            }
+        }
+
+        $give_up = microtime(true) + 3.0;
+        while (posix_kill($running, 0) && microtime(true) < $give_up) {
+            usleep(50_000);
+        }
+        $is_running = posix_kill($running, 0);
+        posix_kill($running, 9);
+        $this->assertFalse($is_running, 'The process that analyses is still running');
+    }
+
+    /**
+     * @return iterable<string, array{0: int, 1: bool, 2?: string, 3?: list<string>}>
+     * @psalm-pure
+     */
+    public static function provideSignalsToTheCommand(): iterable
+    {
+        // the numbers, as Windows has no constants for them
+        yield 'SIGINT' => [2, false];
+        yield 'SIGTERM' => [15, false];
+        yield 'SIGINT, restarted' => [2, true];
+        yield 'SIGTERM, restarted' => [15, true];
+        yield 'SIGKILL, restarted' => [9, true];
+        yield 'SIGTERM that the project ignores, restarted' => [15, true, 'ignores-signals'];
+        yield 'SIGTERM, restarted, with a shutdown function that hangs' => [15, true, 'hangs-in-shutdown'];
+        yield 'SIGINT, without pcntl_fork()' => [2, false, 'hangs', ['-d', 'disable_functions=pcntl_fork']];
+        yield 'SIGTERM, restarted without pcntl_fork()' => [
+            15, true, 'hangs', ['-d', 'disable_functions=pcntl_fork'],
+        ];
+    }
+
+    #[DataProvider('provideWhetherPsalmRestarts')]
+    public function testASignalStopsAProcessThatWaitsForItsInput(bool $restarts): void
+    {
+        if (!self::hasWatchdog()) {
+            $this->markTestSkipped('Needs signals');
+        }
+
+        $this->writeFiles(['A.php' => self::A]);
+        $this->recordReferences();
+
+        $process = self::newProcess(
+            [PHP_BINARY, '-d', 'opcache.enable_cli=0', $this->psalm, '--overlays-from=-', '--output-format=json',
+                '--no-progress', '--threads=1'],
+            $this->project,
+            [...self::agentEnvVarsToUnset(), 'PSALM_ALLOW_XDEBUG' => $restarts ? false : '1'],
+        );
+        // which nobody closes
+        $process->setInput(new InputStream());
+        $process->setTimeout(15.0);
+        $process->start();
+        // it reads the request after it loaded the project
+        usleep(2_000_000);
+        $process->signal(15);
+        $process->wait();
+
+        $this->assertSame(255, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertSame('worker_failed', self::decodeError($process->getOutput()), $process->getOutput());
+    }
+
+    /**
+     * A shell with job control makes the first command of a pipeline the leader of its process group
+     */
+    public function testTheDeadlineDoesNotStopTheOtherCommandsOfAPipeline(): void
+    {
+        if (!self::hasWatchdog() || !function_exists('pcntl_exec')) {
+            $this->markTestSkipped('Needs signals');
+        }
+
+        $this->writeSlowProject();
+        $this->recordReferences();
+
+        $process = self::newProcess(
+            [PHP_BINARY, '-r', 'posix_setpgid(0, 0);
+                if (pcntl_fork() === 0) {
+                    fclose(STDOUT);
+                    fclose(STDERR);
+                    sleep(4);
+                    file_put_contents("other.txt", "ended");
+                    exit;
+                }
+                pcntl_exec(PHP_BINARY, array_slice($argv, 1));', $this->psalm,
+                '--overlay=src/UseFn.php=src/UseFn.php', '--overlay-timeout=1', '--no-progress', '--threads=1'],
+            $this->project,
+            [...self::agentEnvVarsToUnset(), 'PSALM_ALLOW_XDEBUG' => '1', 'PSALM_TEST_SLOW' => 'ignores-signals'],
+        );
+        $process->start();
+        while ($process->isRunning()) {
+            usleep(20_000);
+        }
+        $this->assertNotContains($process->getExitCode(), [0, 2]);
+
+        $give_up = microtime(true) + 6.0;
+        while (!file_exists($this->project . '/other.txt') && microtime(true) < $give_up) {
+            usleep(50_000);
+        }
+        $this->assertFileExists($this->project . '/other.txt');
+    }
+
+    #[DataProvider('provideWhetherPsalmRestarts')]
+    public function testTheDeadlineStopsAProcessThatWaitsForItsInput(bool $restarts): void
+    {
+        if (!self::hasWatchdog()) {
+            $this->markTestSkipped('The time limit of PHP does not count the time a process waits');
+        }
+
+        $this->writeFiles(['A.php' => self::A]);
+        $this->recordReferences();
+
+        $process = self::newProcess(
+            [PHP_BINARY, '-d', 'opcache.enable_cli=0', $this->psalm, '--overlays-from=-', '--overlay-timeout=1',
+                '--output-format=json', '--no-progress', '--threads=1'],
+            $this->project,
+            [...self::agentEnvVarsToUnset(), 'PSALM_ALLOW_XDEBUG' => $restarts ? false : '1'],
+        );
+        // which nobody closes
+        $process->setInput(new InputStream());
+        $process->setTimeout(10.0);
+        $start = microtime(true);
+        $process->start();
+        // wait() throws for a process that a signal ended
+        while ($process->isRunning()) {
+            usleep(20_000);
+        }
+
+        $this->assertLessThan(4.0, microtime(true) - $start);
+        $this->assertSame(255, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertSame('timeout', self::decodeError($process->getOutput()), $process->getOutput());
+    }
+
+    /**
+     * @return iterable<string, array{bool}>
+     * @psalm-pure
+     */
+    public static function provideWhetherPsalmRestarts(): iterable
+    {
+        yield 'restarted' => [true];
+        yield 'not restarted' => [false];
+    }
+
+    /**
+     * @return int the process that loads the project, see slowFunctions()
+     */
+    private function waitForTheProject(Process $process): int
+    {
+        $file = $this->project . '/running.txt';
+        $give_up = microtime(true) + 10.0;
+        while (!file_exists($file) && $process->isRunning() && microtime(true) < $give_up) {
+            usleep(20_000);
+        }
+        $this->assertFileExists($file, $process->getErrorOutput());
+
+        return (int) file_get_contents($file);
     }
 
     /**
@@ -1573,9 +2147,12 @@ final class OverlayEndToEndTest extends TestCase
         $this->assertJson($process->getOutput(), $process->getOutput() . $process->getErrorOutput());
         $this->assertSame('timeout', self::decodeError($process->getOutput()));
         $this->assertLessThan(1.5 + 0.5, microtime(true) - $start);
-        // nothing it started outlives it
-        $ps = self::newProcess(['ps', '-axww', '-o', 'command='], $this->project);
-        $ps->mustRun();
+        // nothing it started outlives it, but for the moment a fresh process takes to find that its owner is gone
+        $give_up = microtime(true) + 1.0;
+        do {
+            $ps = self::newProcess(['ps', '-axww', '-o', 'command='], $this->project);
+            $ps->mustRun();
+        } while (str_contains($ps->getOutput(), $config) && microtime(true) < $give_up);
         $this->assertStringNotContainsString($config, $ps->getOutput());
     }
 
@@ -1604,6 +2181,163 @@ final class OverlayEndToEndTest extends TestCase
         $this->assertSame(255, $process->getExitCode(), $process->getErrorOutput());
         // what the fresh process was doing when it failed, if it could say so
         $this->assertSame($kind, self::decodeError($process->getOutput()), $process->getOutput());
+    }
+
+    public function testTheFreshProcessUsesTheThreadsOfTheCommand(): void
+    {
+        $this->writeSlowProject();
+        $this->recordReferences();
+        $overlay = ['src/functions.php' => self::slowFunctions('string')];
+
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalm, '--overlays-from=-', '--output-format=json', '--no-progress', '--threads=1'],
+            $this->project,
+            [...self::agentEnvVarsToUnset(), 'PSALM_TEST_SLOW' => 'fresh-arguments'],
+            json_encode(self::analyzeMessage(1, $overlay)['params'], JSON_THROW_ON_ERROR),
+        );
+        $process->run();
+
+        $this->assertSame(2, $process->getExitCode(), $process->getErrorOutput() . $process->getOutput());
+        $this->assertStringContainsString(
+            '--threads=1',
+            (string) file_get_contents($this->project . '/arguments.txt'),
+        );
+    }
+
+    /**
+     * A one-byte é in a string literal, in a file larger than a pipe holds
+     */
+    public function testTheFreshProcessGetsTheContentsAsTheyAre(): void
+    {
+        $a = "<?php namespace App;\nfinal class A { public const X = %d; /** @return 1 */ public function f(): int {"
+            . " return strlen(\"\xE9\"); } }\n// " . str_repeat('x', 200_000);
+        $this->writeFiles(['A.php' => sprintf($a, 1)]);
+        file_put_contents($this->project . '/mutant.php', sprintf($a, 2));
+        $this->recordReferences();
+
+        // nothing comes after the terminator, but it is allowed
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalm, '--overlay=src/A.php=mutant.php', '--output-format=json', '--no-progress',
+                '--threads=1', '--'],
+            $this->project,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $this->assertSame(0, $process->getExitCode(), $process->getErrorOutput() . $process->getOutput());
+        $this->assertStringContainsString('"strategy":"S3-fresh"', $process->getOutput());
+
+        if (self::serverRuns()) {
+            $params = ['overlays' => [['path' => 'src/A.php', 'replacement' => 'mutant.php']]];
+            $answer = $this->askNewServer(['id' => 1, 'method' => 'analyze', 'params' => $params]);
+            $this->assertSame(['S3-fresh', []], [
+                $answer['result']['strategy'] ?? $answer,
+                $answer['result']['new_issues'] ?? $answer,
+            ]);
+        }
+    }
+
+    /**
+     * The request is larger than a pipe holds, and the process stops before it reads it
+     */
+    public function testAFreshProcessThatDoesNotReadTheRequestKeepsItsKind(): void
+    {
+        $this->writeSlowProject();
+        $this->recordReferences();
+
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalm, '--overlays-from=-', '--output-format=json', '--no-progress', '--threads=1'],
+            $this->project,
+            [...self::agentEnvVarsToUnset(), 'PSALM_TEST_SLOW' => 'fresh-fails'],
+            json_encode(['overlays' => [[
+                'path' => 'src/functions.php',
+                'contents' => self::slowFunctions('string') . '// ' . str_repeat('x', 200_000),
+            ]]], JSON_THROW_ON_ERROR),
+        );
+        $process->run();
+
+        $this->assertSame(255, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertSame('config', self::decodeError($process->getOutput()), $process->getOutput());
+    }
+
+    /**
+     * The restart loads opcache where php.ini doesn't. The caches are keyed on the functions of PHP, so a fresh process
+     * with other extensions finds nothing recorded.
+     */
+    public function testTheFreshProcessHasTheExtensionsOfTheRestartedOne(): void
+    {
+        if (PHP_VERSION_ID >= 80_500 || !extension_loaded('Zend OPcache')) {
+            $this->markTestSkipped('Needs opcache as an extension that php.ini can leave out: PHP 8.5 always has it');
+        }
+
+        $this->writeSlowProject();
+        // not options of PHP, nor an empty variable: neither reaches the processes that Psalm starts
+        $env = ['PHPRC' => $this->writeIniWithoutOpcache(), 'PHP_INI_SCAN_DIR' => $this->project . '/src'];
+        $this->recordReferences(env: $env);
+
+        [, $envelope] = $this->overlay(
+            ['src/functions.php' => self::slowFunctions('string')],
+            [...$env, 'PSALM_TEST_SLOW' => 'extensions'],
+        );
+
+        $this->assertSame('S3-fresh', $envelope['strategy']);
+        $extensions = (string) file_get_contents($this->project . '/extensions.txt');
+        $this->assertStringContainsString('Zend OPcache', $extensions);
+        $this->assertSame($extensions, file_get_contents($this->project . '/fresh-extensions.txt'));
+    }
+
+    /**
+     * The settings of this PHP, which can load opcache but doesn't
+     */
+    private function writeIniWithoutOpcache(): string
+    {
+        $ini = '';
+        foreach ([(string) php_ini_loaded_file(), ...explode(',', (string) php_ini_scanned_files())] as $file) {
+            $ini .= trim($file) !== '' ? (string) file_get_contents(trim($file)) . "\n" : '';
+        }
+
+        $opcache = '/^\s*zend_extension\s*=\s*"?([^"\n]*opcache[^"\n]*).*$/mi';
+        if (preg_match($opcache, $ini, $matches) === 1 && Path::isAbsolute($matches[1])) {
+            $ini .= 'extension_dir="' . dirname($matches[1]) . "\"\n";
+        }
+        $file = $this->project . '/php.ini';
+        file_put_contents($file, preg_replace($opcache, '', $ini) . "display_startup_errors=0\n");
+
+        return $file;
+    }
+
+    public function testTheFreshProcessOfTheServerUsesOneThread(): void
+    {
+        $this->skipWithoutServer();
+        $this->writeSlowProject();
+        $this->recordReferences();
+
+        // up to three requests at once
+        [$server, $input] = $this->startServer(
+            [PHP_BINARY, $this->psalm, '--overlay-server', '--threads=3', '--scan-threads=3'],
+            'fresh-arguments',
+        );
+        $answer = $this->ask($server, $input, self::analyzeMessage(1, ['src/functions.php' => self::slowFunctions('string')]));
+        $this->assertSame('S3-fresh', $answer['result']['strategy'] ?? $answer);
+        $this->stopServer($server, $input);
+
+        $arguments = (string) file_get_contents($this->project . '/arguments.txt');
+        $this->assertStringContainsString('--threads=1', $arguments);
+        $this->assertStringNotContainsString('threads=3', $arguments);
+    }
+
+    public function testAPathThatLooksLikeAnOverlayOptionIsAPath(): void
+    {
+        file_put_contents($this->project . '/--overlay=A.php', '<?php namespace App; function f(): int { return ""; }');
+
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalm, '--no-cache', '--no-progress', '--threads=1', '--', '--overlay=A.php'],
+            $this->project,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $this->assertStringContainsString('InvalidReturnStatement', $process->getOutput(), $process->getErrorOutput());
     }
 
     #[DataProvider('provideSignals')]
@@ -1735,7 +2469,7 @@ final class OverlayEndToEndTest extends TestCase
     }
 
     /**
-     * Composer loads functions.php into every Psalm process: it sleeps in those that PSALM_TEST_SLOW names
+     * Composer loads functions.php into every Psalm process: it does what PSALM_TEST_SLOW names, mostly sleep
      */
     private function writeSlowProject(): void
     {
@@ -1761,7 +2495,32 @@ final class OverlayEndToEndTest extends TestCase
             if ($slow === "fresh-dies" && $fresh) {
                 posix_kill(posix_getpid(), 9);
             }
+            if ($slow === "fresh-arguments" && $fresh) {
+                file_put_contents(dirname(__DIR__) . "/arguments.txt", implode(" ", $_SERVER["argv"]));
+            }
+            if ($slow === "extensions") {
+                // the process that restarts writes them first, the restarted one after it
+                file_put_contents(
+                    dirname(__DIR__) . ($fresh ? "/fresh-extensions.txt" : "/extensions.txt"),
+                    implode(" ", get_loaded_extensions()),
+                );
+            }
             $restarted = str_starts_with((string) getenv("PSALM_ALLOW_XDEBUG"), "internal|");
+            if ($slow === "hangs-in-shutdown") {
+                register_shutdown_function(static fn() => sleep(5));
+            }
+            if (in_array($slow, ["hangs", "ignores-signals", "hangs-in-shutdown"], true)
+                && ($restarted || getenv("PSALM_ALLOW_XDEBUG") === "1")
+            ) {
+                if ($slow === "ignores-signals") {
+                    foreach ([SIGINT, SIGALRM, SIGTERM] as $signal) {
+                        pcntl_signal($signal, SIG_IGN);
+                    }
+                }
+                file_put_contents(dirname(__DIR__) . "/running.tmp", (string) getmypid());
+                rename(dirname(__DIR__) . "/running.tmp", dirname(__DIR__) . "/running.txt");
+                sleep(30);
+            }
             if ($slow === "restarted-exits" && $restarted) {
                 pcntl_exec("/bin/sh", ["-c", "exit 1"]);
             }
@@ -1873,13 +2632,26 @@ final class OverlayEndToEndTest extends TestCase
 
     /**
      * @param array<string, mixed> $message
-     * @return array{id?: int|string|null, result?: array<array-key, mixed>, error?: array{data: array{kind: string}}}
+     * @return array{id?: int|string|null, result?: array<array-key, mixed>, error?: array{message: string, data: array{kind: string}}}
      */
     private function ask(Process $server, InputStream $input, array $message): array
     {
         $input->write(self::encodeMessage($message));
 
         return $this->readMessage($server);
+    }
+
+    /**
+     * @param array<string, mixed> $message
+     * @return array{id?: int|string|null, result?: array<array-key, mixed>, error?: array{message: string, data: array{kind: string}}}
+     */
+    private function askNewServer(array $message): array
+    {
+        [$server, $input] = $this->startServer([PHP_BINARY, $this->psalm, '--overlay-server']);
+        $answer = $this->ask($server, $input, $message);
+        $this->stopServer($server, $input);
+
+        return $answer;
     }
 
     private function stopServer(Process $server, InputStream $input): void
@@ -1992,6 +2764,13 @@ final class OverlayEndToEndTest extends TestCase
         [, $envelope] = $this->overlay($overlays, [], $whole_project);
 
         $this->assertSame($expected, self::summarize($envelope));
+
+        if (self::serverRuns()) {
+            $message = self::analyzeMessage(1, $overlays);
+            $message['params']['whole_project'] = $whole_project;
+            $answer = $this->askNewServer($message);
+            $this->assertSame($envelope, $answer['result'] ?? $answer);
+        }
     }
 
     /**
@@ -2013,6 +2792,79 @@ final class OverlayEndToEndTest extends TestCase
             [['InaccessibleMethod', 'src/T.php', 'error']],
         ];
 
+        yield 'issue in a trait that another class has already' => [
+            [
+                'T.php' => '<?php namespace App; trait T { public function t(): int { return strlen($this->v()); } }',
+                'A.php' => '<?php namespace App; final class A { use T; public function v(): int { return 1; } }',
+                'B.php' => '<?php namespace App; final class B { use T; public function v(): string { return ""; } }',
+            ],
+            ['src/B.php' => '<?php namespace App; final class B { use T; public function v(): int { return 1; } }'],
+            [],
+        ];
+
+        yield 'issue in an included file that another file including it has already' => [
+            [
+                'k.php' => '<?php echo strlen($x);',
+                'a.php' => '<?php $x = []; require __DIR__ . "/k.php";',
+                'b.php' => '<?php $x = ""; require __DIR__ . "/k.php";',
+            ],
+            ['src/b.php' => '<?php $x = []; require __DIR__ . "/k.php";'],
+            [],
+        ];
+
+        // the scan reports them, which reads the files as they are on disk and then the overlays
+        $scan_issues = [
+            'A.php' => 'final class A { public function f(): int { return 1; } public function f(): int { return 2; } }',
+            'DuplicateOfA.php' => 'final class A { public function g(): int { return 1; } }',
+            'functions_twice.php' => 'function twice(): int { return 1; } function twice(): int { return 2; }',
+            'E.php' => 'enum E: float { case One = 1.0; }',
+            'Promoted.php' => 'final class Promoted { public int $p = 1; public function __construct(public int $p) {} }',
+            'Alias.php' => 'use Countable as Alias; final class Alias {}',
+            'Syntax.php' => 'final class Syntax { public function f(): int { return 1 } }',
+        ];
+        yield 'issues of the scan, on another line' => [
+            array_map(static fn(string $code): string => '<?php namespace App; ' . $code, $scan_issues),
+            array_combine(
+                array_map(static fn(string $file): string => 'src/' . $file, array_keys($scan_issues)),
+                array_map(static fn(string $code): string => "<?php namespace App;\n\n" . $code, $scan_issues),
+            ),
+            [],
+        ];
+
+        yield 'method body in an autoloaded file with functions' => [
+            [
+                'functions.php' => '<?php namespace App; function helper(int $i): int { return $i; }
+                    abstract class Base { public function twice(int $i): int { return $i * 2; } }',
+                'Child.php' => '<?php namespace App;
+                    final class Child extends Base { public function f(): int { return helper(1); } }',
+            ],
+            ['src/functions.php' => '<?php namespace App; function helper(int $i): int { return $i; }
+                    abstract class Base { public function twice(int $i): int { return $i * 3; } }'],
+            [],
+        ];
+
+        $x = 'final class X { public function f(): int { return 1; } }';
+        yield 'removed class that another file declares too' => [
+            [
+                'A.php' => '<?php namespace App; final class A {} ' . $x,
+                'B.php' => '<?php namespace App; ' . $x,
+                'C.php' => '<?php namespace App;
+                    final class C { public function g(X $x): int { return $x->f(); } }',
+            ],
+            ['src/A.php' => '<?php namespace App; final class A {}'],
+            [],
+        ];
+
+        yield 'removed class of an autoloaded file' => [
+            [
+                'functions.php' => '<?php namespace App; function helper(int $i): int { return $i; } ' . $x,
+                'C.php' => '<?php namespace App;
+                    final class C { public function g(): bool { return new \stdClass() instanceof X; } }',
+            ],
+            ['src/functions.php' => '<?php namespace App; function helper(int $i): int { return $i; }'],
+            [['UndefinedClass', 'src/C.php', 'error']],
+        ];
+
         yield 'constant expression of another class' => [
             [
                 'A.php' => $a,
@@ -2021,6 +2873,50 @@ final class OverlayEndToEndTest extends TestCase
             ],
             ['src/A.php' => str_replace('Y = 10', 'Y = 11', $a)],
             [['TypeDoesNotContainType', 'src/D.php', 'error']],
+        ];
+
+        $d = '<?php namespace App; final class D { public static function make(): E { return new E(); } }';
+        foreach ([
+            'interface' => ['implements I {}', '{}', 'I', 'I'],
+            'signature of __invoke()' => [
+                '{ public function __invoke(): string { return ""; } }',
+                '{ public function __invoke(): int { return 1; } }',
+                'callable',
+                'callable(): string',
+            ],
+            'visibility of a property' => [
+                '{ public int $p = 1; }',
+                '{ protected int $p = 1; }',
+                'object',
+                'object{p: int}',
+            ],
+        ] as $name => [$old, $new, $native_type, $type]) {
+            yield $name . ' of a class the file only gets from another one' => [
+                [
+                    'B.php' => '<?php namespace App; final class B { /** @return ' . $type . ' */
+                        public function f(): ' . $native_type . ' { return D::make(); } }',
+                    'D.php' => $d,
+                    'E.php' => '<?php namespace App; final class E ' . $old,
+                    'I.php' => '<?php namespace App; interface I {}',
+                ],
+                ['src/E.php' => '<?php namespace App; final class E ' . $new],
+                [['InvalidReturnStatement', 'src/B.php', 'error'], ['InvalidReturnType', 'src/B.php', 'error']],
+            ];
+        }
+
+        yield 'removed type of a property of a class the file only gets from another one' => [
+            [
+                'B.php' => '<?php namespace App; final class B { /** @return object{p: int} */
+                    public function f(): object { return D::make(); } }',
+                'D.php' => $d,
+                'E.php' => '<?php namespace App; final class E { public int $p = 1; }',
+            ],
+            ['src/E.php' => '<?php namespace App; final class E { public $p = 1; }'],
+            [
+                ['LessSpecificReturnStatement', 'src/B.php', 'error'],
+                ['MissingPropertyType', 'src/E.php', 'error'],
+                ['MoreSpecificReturnType', 'src/B.php', 'error'],
+            ],
         ];
 
         yield 'imported type alias' => [
@@ -2200,13 +3096,14 @@ final class OverlayEndToEndTest extends TestCase
     /**
      * @param list<string> $options
      * @param list<string> $php_options
+     * @param array<string, string> $env
      */
-    private function recordReferences(array $options = [], array $php_options = []): void
+    private function recordReferences(array $options = [], array $php_options = [], array $env = []): void
     {
         $process = self::newProcess(
             [PHP_BINARY, ...$php_options, $this->psalm, '--record-references', '--no-progress', '--threads=1', ...$options],
             $this->project,
-            self::agentEnvVarsToUnset(),
+            [...self::agentEnvVarsToUnset(), ...$env],
         );
         $process->run();
         $this->assertContains($process->getExitCode(), [0, 2], $process->getErrorOutput());

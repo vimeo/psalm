@@ -9,6 +9,7 @@ use Psalm\Internal\Composer;
 use Symfony\Component\Filesystem\Path;
 
 use function array_diff_key;
+use function array_key_exists;
 use function array_keys;
 use function clearstatcache;
 use function file_exists;
@@ -31,7 +32,7 @@ final class ProjectState
      * @param string $identity the same in every process for the same project, config and version of Psalm
      * @param array<string, ?string> $stamps see ReferenceIndex
      * @param array<string, int> $change_times of the files that changed last before they were verified
-     * @param array<string, string> $project_files
+     * @param array<string, string> $project_files with the extra files
      * @param list<string> $loaded_files the config, the baseline and composer.lock
      */
     private function __construct(
@@ -45,7 +46,7 @@ final class ProjectState
 
     /**
      * @param ReferenceIndex $index verified to describe the project as it is
-     * @param array<string, string> $project_files
+     * @param array<string, string> $project_files with the extra files
      * @param int $verified_at when the verification started
      * @param array<string, ?string> $loaded_stamps of the config, the baseline and composer.lock, taken before Psalm
      *      read them: older than what it read is a change, newer would be a stale answer
@@ -124,9 +125,9 @@ final class ProjectState
     /**
      * How the project differs from what it was, null if it does not
      *
-     * @param array<string, string> $project_files those there are now
+     * @param array<string, string> $project_files those there are now, with the extra files
      */
-    public function getChange(array $project_files): ?string
+    public function getChange(array $project_files, Config $config): ?string
     {
         clearstatcache();
 
@@ -143,6 +144,13 @@ final class ProjectState
 
         foreach (array_diff_key($project_files, $this->project_files) as $file) {
             return $file . ' is new';
+        }
+
+        foreach (ReferenceIndex::getInputFiles($config) as $file) {
+            // a stub file that a plugin registers need not exist
+            if (!array_key_exists($file, $this->stamps) && file_exists($file)) {
+                return $file . ' is new';
+            }
         }
 
         foreach (array_diff_key($this->project_files, $project_files) as $file) {

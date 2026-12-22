@@ -2,7 +2,7 @@
 
 Overlay analysis is experimental: the options, the exit statuses and the JSON output may change in any release.
 
-Overlay analysis answers one question: which issues would this project have if some files had other contents, that it does not have now? Mutation testing (a mutant either breaks the types or not), editors and coding agents ask it. The project files and what the cache holds about them are never changed.
+Overlay analysis answers one question: which issues would this project have if some files had other contents, that it does not have now? Mutation testing (a mutant either breaks the types or not), editors and coding agents ask it. The project files and what Psalm reads from the cache are never changed.
 
 ```php
 <?php // src/A.php
@@ -35,7 +35,7 @@ vendor/bin/psalm --record-references        # once, and after every change on di
 sed 's/public function foo/private function foo/' src/A.php > /tmp/A.php
 vendor/bin/psalm --overlay=src/A.php=/tmp/A.php --output-format=json
 # exit 2
-# {"protocol":1,"new_issues":[{"severity":"error","type":"InaccessibleMethod","file_name":"src/B.php","line_from":8,...}],
+# {"protocol":0,"new_issues":[{"severity":"error","type":"InaccessibleMethod","file_name":"src/B.php","line_from":8,...}],
 #  "analyzed_files":["src/A.php","src/B.php"],"not_checked":["unused_code","taint"],"not_modelled":[],
 #  "strategy":"S1"}
 ```
@@ -51,6 +51,10 @@ return [];         // InvalidReturnStatement: array<never, never> is another typ
 ```
 
 So an edit that only changes a literal in code that already has the issue is not reported, as long as the issue keeps its type and the types it prints apart from the literal. Another enum case is not a literal: `return Suit::Clubs;` instead of `return Suit::Hearts;` counts as another issue.
+
+Psalm reports an unknown class in a return type of a dependency only once, at the first call in the project. If the edit adds another call, or removes that one, the issue is not new.
+
+With `return "1";` in the baseline, `return "2";` is not new either, although a normal run reports it: its `<code>` is not in the baseline.
 
 The baseline and `issueHandlers` apply as in a normal run, under the original path. The baseline covers the issues that were there before the overlay first: a new issue becomes `info` only through an entry nothing else uses. `UnusedPsalmSuppress`, `UnusedBaselineEntry` and `UnusedIssueHandlerSuppression` are never new.
 
@@ -71,7 +75,7 @@ vendor/bin/psalm --overlay=src/A.php=/tmp/A.php --report=psalm.sarif            
 vendor/bin/psalm --overlay=src/A.php=/tmp/A.php --no-reference-cache               # exit 255: the reference index is in that cache
 ```
 
-With `--output-format=json` a failure prints `{"protocol":1,"error":{"kind":"...","message":"..."}}`. The kinds are `invalid_request`, `invalid_overlay`, `unsupported`, `references_not_recorded`, `references_stale`, `project_changed`, `worker_failed`, `timeout`, `cancelled`, `config` and `memory_limit`.
+With `--output-format=json` a failure prints `{"protocol":0,"error":{"kind":"...","message":"..."}}`. The kinds are `invalid_request`, `invalid_overlay`, `unsupported`, `references_not_recorded`, `references_stale`, `project_changed`, `worker_failed`, `timeout`, `cancelled`, `config` and `memory_limit`.
 
 ## Which files are analysed
 
@@ -80,15 +84,15 @@ Psalm analyses the overlaid files and the files their changes can reach, and lis
 | `strategy` | What the overlays change | Files analysed |
 | --- | --- | --- |
 | `S0` | nothing other files can see, such as a method body | the overlaid files, the classes inheriting from them, the users of their traits and the files including them |
-| `S1` | the visibility of a member: `public function foo()` to `private function foo()` | those of `S0` and the files using that member |
+| `S1` | the visibility of a method: `public function foo()` to `private function foo()` | those of `S0` and the files calling that method |
 | `S2` | another part of a declaration: a type, a parameter, a default value | those of `S0` and the files that depend on the overlaid files according to the reference index |
-| `S3` | the declarations there are: a class, a function or a member added or removed; or a global constant | every project file |
-| `S3-fresh` | a class constant, an enum case, or a function of an autoload file (any function with `allFunctionsGlobal`) | every project file, in a separate process that scans the overlays: slower |
+| `S3` | the declarations there are: a class added, a function or a member added or removed; a global constant; or what a class is: its parent, its interfaces, its traits, its templates, the signature of `__invoke()`, the type or the visibility of a property | every project file |
+| `S3-fresh` | a class removed or renamed (`S3` in a file that Composer always loads), a class constant, an enum case, or a function of an autoload file (any function with `allFunctionsGlobal`); or a file in which Psalm finds an error before the analysis, such as a method declared twice | every project file, in a separate process that scans the overlays: slower |
 | `whole` | anything, in a request with `"whole_project": true` (one that needs a separate process says `S3-fresh`) | every project file, with the passes over the whole project |
 
 Without `whole_project`, passes over the whole project do not run, see [What an answer leaves out](#what-an-answer-leaves-out).
 
-`--record-references` makes the normal run write a reference index into the cache, so the run needs a cache it writes to (no `--no-cache`, `--no-reference-cache` or `noCache="true"`). Overlay analysis needs the index, and refuses it when a project file, an extra file, a stub file, `composer.json`, the `autoloader` file, a plugin file or the baseline differs from what the recording run found before it read them. A changed config (with the files it includes through XInclude) or `composer.lock` leaves no cache for the index. Overlay analysis never writes to the cache, so it also refuses a cache that has nothing for its config and its version of Psalm (`references_not_recorded`), rather than parse the whole project into memory. Record with the baseline options the overlay runs use (`--use-baseline`, `--ignore-baseline`):
+`--record-references` makes the normal run write a reference index into the cache, so the run needs a cache it writes to (no `--no-cache`, `--no-reference-cache` or `noCache="true"`). Overlay analysis needs the index, and refuses it when a project file, an extra file, a stub file, another file the run read outside `vendor`, `composer.json`, the `autoloader` file, a plugin file or the baseline differs from what the recording run found before it read them. A changed config (with the files it includes through XInclude) or `composer.lock` leaves no cache for the index. Overlay analysis writes nothing to the cache but compiled code of Psalm itself, which PHP adds to the `opcache` directory of the recording run. So it also refuses a cache that has nothing for its config and its version of Psalm (`references_not_recorded`), rather than parse the whole project into memory. Record with the baseline options the overlay runs use (`--use-baseline`, `--ignore-baseline`):
 
 ```bash
 vendor/bin/psalm --overlay=src/A.php=/tmp/A.php
@@ -164,23 +168,25 @@ Overlays of files that do not exist yet, and `{"path": "...", "deleted": true}`,
 
 `--overlay-timeout=SECONDS` stops the analysis and exits with `255` (kind `timeout`). It counts from the start of the process: loading the config and scanning the project count too, and the processes the run starts stop with it. For Infection, set it below Infection's own timeout, and count `0` as escaped, `2` as killed and anything else as not killed.
 
-`"timeout_ms"` in a request read with `--overlays-from` counts from the start of the process as well, and stops the analysis from the moment the request is read. In the server, `timeout_ms` counts from when the server receives the request: the time the server takes to start and the time the request waits for a free thread count.
+`"timeout_ms"` in a request read with `--overlays-from` counts from the start of the process as well, and stops the analysis from the moment the request is read. With both, the earlier one counts. In the server, `timeout_ms` counts from when the server receives the request: the time the server takes to start and the time the request waits for a free thread count.
+
+The time runs until the caller has read the answer. If Psalm waits where PHP handles no signal (for a lock, for example), it is killed a second after the timeout: the exit status is then `255`, or the signal if Psalm did not have to restart PHP with other settings.
 
 Without pcntl (Windows), the deadline is PHP's time limit, which counts whole seconds: a run may take up to a second longer than its timeout, and a run that finishes past its timeout still exits with `timeout`.
 
 ## Protocol versions
 
-The envelope, the issues in it and the server's answers can gain keys without a new `protocol` number. Clients must ignore keys they do not know. A change that removes or redefines a key raises `protocol`.
+`protocol` is `0` while overlay analysis is experimental: the envelope and the server's answers may change in any release. Clients compare the number exactly, and ignore keys they do not know. From `1` on, a change that removes or redefines a key raises it, and a new key does not.
 
 ## Server (experimental)
 
 `psalm --overlay-server [--threads=N]` reads JSON-RPC 2.0 requests from standard input, one per line, and writes the answers to standard output. The protocol may still change. Linux and macOS only.
 
 ```text
-→ {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol":1}}
-← {"jsonrpc":"2.0","id":1,"result":{"protocol":1,"psalm_version":"...","root":"...","identity":"9d3c…","capabilities":{"whole_project":true,"new_files":false,"deleted_files":false,"cancel":true}}}
+→ {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol":0}}
+← {"jsonrpc":"2.0","id":1,"result":{"protocol":0,"psalm_version":"...","root":"...","identity":"9d3c…","capabilities":{"whole_project":true,"new_files":false,"deleted_files":false,"cancel":true}}}
 → {"jsonrpc":"2.0","id":2,"method":"analyze","params":{"overlays":[{"path":"src/A.php","contents":"<?php ..."}]}}
-← {"jsonrpc":"2.0","id":2,"result":{"protocol":1,"new_issues":[...],"analyzed_files":[...],"not_checked":[...],"not_modelled":[...],"strategy":"S1"}}
+← {"jsonrpc":"2.0","id":2,"result":{"protocol":0,"new_issues":[...],"analyzed_files":[...],"not_checked":[...],"not_modelled":[...],"strategy":"S1"}}
 → {"jsonrpc":"2.0","id":3,"method":"projectChanged","params":{}}
 ← {"jsonrpc":"2.0","id":3,"result":{}}
 → {"jsonrpc":"2.0","method":"$/cancel","params":{"id":2}}
@@ -220,5 +226,7 @@ vendor/bin/psalm --record-references     # finishes while the server runs
 ← {"jsonrpc":"2.0","id":6,"result":{}}
 → {"jsonrpc":"2.0","id":7,"method":"analyze","params":{...}}      # answered
 ```
+
+Two changes go unnoticed, so record again and send `projectChanged` after them: a new `psalm.xml` next to the `psalm.xml.dist` the server uses, and a new stub file that only a plugin registers.
 
 `psalm --clear-cache` and `psalm --consolidate-cache` do not wait for the server either. On Windows they wait for the overlay commands that are running, a few seconds each.

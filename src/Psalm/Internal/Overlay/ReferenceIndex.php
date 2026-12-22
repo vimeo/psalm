@@ -8,14 +8,17 @@ use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Internal\Composer;
 use Psalm\Internal\Provider\FileReferenceCacheProvider;
+use Psalm\IssueBuffer;
 use Symfony\Component\Filesystem\Path;
 
+use function array_key_exists;
 use function array_keys;
 use function array_pop;
 use function array_values;
 use function clearstatcache;
 use function count;
 use function file_exists;
+use function hash;
 use function hash_file;
 
 /**
@@ -28,6 +31,7 @@ use function hash_file;
  *     members: array<string, list<string>>,
  *     stamps: array<string, ?string>,
  *     project_files: list<string>,
+ *     issues: array<array-key, true>,
  * }
  * @internal
  */
@@ -39,12 +43,14 @@ final class ReferenceIndex
      * @param array<string, list<string>> $members code use graph node of a class member => the files referencing it
      * @param array<string, ?string> $stamps file => its content hash, null if it did not exist
      * @param list<string> $project_files
+     * @param array<array-key, true> $issues what the run reported, see getIssueKey()
      */
     public function __construct(
         public readonly array $files,
         public readonly array $members,
         public readonly array $stamps,
         public readonly array $project_files,
+        public readonly array $issues,
     ) {
     }
 
@@ -70,7 +76,38 @@ final class ReferenceIndex
 
         $members = $file_reference_provider->getFilesReferencingMembers($codebase);
 
-        return new self($files, $members, $stamps, $project_files);
+        // the other files the run read: autoloaded ones, packages of a path repository. composer.lock covers vendor
+        foreach ($codebase->scanner->getScannedFiles() as $file_path => $_) {
+            if (!array_key_exists($file_path, $stamps)
+                && !$codebase->config->isInProjectVendorDir($file_path)
+                && !$codebase->scanner->isStubFile($file_path)
+            ) {
+                $stamps[$file_path] = $codebase->scanner->getScannedFileHash($file_path);
+            }
+        }
+
+        $issues = [];
+        foreach (IssueBuffer::getIssuesData() as $file_issues) {
+            foreach ($file_issues as $issue) {
+                $issues[self::getIssueKey(
+                    $issue->type,
+                    $issue->message,
+                    $issue->group_key ?? $issue->file_path . ':' . $issue->from,
+                )] = true;
+            }
+        }
+
+        return new self($files, $members, $stamps, $project_files, $issues);
+    }
+
+    /**
+     * @param string $place path:offset of the issue, or the group of one that is reported once for all callers, see
+     *      IssueBuffer::setIssueGroup()
+     * @psalm-pure
+     */
+    public static function getIssueKey(string $type, string $message, string $place): string
+    {
+        return hash('xxh3', $type . "\0" . $message . "\0" . $place);
     }
 
     public function save(FileReferenceCacheProvider $cache): void
@@ -80,6 +117,7 @@ final class ReferenceIndex
             'members' => $this->members,
             'stamps' => $this->stamps,
             'project_files' => $this->project_files,
+            'issues' => $this->issues,
         ]);
     }
 
@@ -91,15 +129,22 @@ final class ReferenceIndex
             return null;
         }
 
-        return new self($data['files'], $data['members'], $data['stamps'], $data['project_files']);
+        return new self(
+            $data['files'],
+            $data['members'],
+            $data['stamps'],
+            $data['project_files'],
+            $data['issues'],
+        );
     }
 
     /**
      * Why the index does not describe the project as it is, null if it does
      *
      * @param array<string, string> $project_files
+     * @param array<string> $other_files the extra files and the stub files
      */
-    public function getStaleReason(array $project_files): ?string
+    public function getStaleReason(array $project_files, array $other_files): ?string
     {
         if (count($project_files) !== count($this->project_files)) {
             return 'the set of project files changed';
@@ -108,6 +153,12 @@ final class ReferenceIndex
         foreach ($this->project_files as $file_path) {
             if (!isset($project_files[$file_path])) {
                 return $file_path . ' is not a project file any more';
+            }
+        }
+
+        foreach ($other_files as $file_path) {
+            if (!array_key_exists($file_path, $this->stamps)) {
+                return $file_path . ' was added';
             }
         }
 
@@ -240,6 +291,7 @@ final class ReferenceIndex
             Composer::getJsonFilePath($config->base_dir),
             ...array_values($config->getStubFiles()),
             ...array_values($config->getPreloadedStubFiles()),
+            ...$config->findStubFilesInDirectories(),
             ...array_values($config->plugin_paths),
         ];
 

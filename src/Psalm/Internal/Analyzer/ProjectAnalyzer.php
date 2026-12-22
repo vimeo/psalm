@@ -295,15 +295,30 @@ final class ProjectAnalyzer
     }
 
     private bool $extra_files_initialized = false;
+
     /**
      * @internal
+     * @return array<string, string>
      */
-    public function initExtraFiles(): void
+    public function initExtraFiles(): array
     {
-        if ($this->extra_files_initialized) {
-            return;
+        if (!$this->extra_files_initialized) {
+            $this->extra_files = $this->findExtraFiles();
+            $this->extra_files_initialized = true;
         }
-        $this->extra_files = [];
+
+        return $this->extra_files;
+    }
+
+    /**
+     * Those there are now
+     *
+     * @internal
+     * @return array<string, string>
+     */
+    public function findExtraFiles(): array
+    {
+        $extra_files = [];
         $file_extensions = $this->config->getFileExtensions();
         foreach ($this->config->getExtraDirectories() as $dir_name) {
             $file_paths = $this->file_provider->getFilesInDir(
@@ -313,10 +328,11 @@ final class ProjectAnalyzer
             );
 
             foreach ($file_paths as $file_path) {
-                $this->extra_files[$file_path] = $file_path;
+                $extra_files[$file_path] = $file_path;
             }
         }
-        $this->extra_files_initialized = true;
+
+        return $extra_files;
     }
 
     private bool $project_files_initialized = false;
@@ -422,10 +438,10 @@ final class ProjectAnalyzer
     /**
      * Loads what every run needs before it scans the files to analyse, which may use what this declares
      */
-    private function loadSetup(): void
+    private function loadSetup(bool $populate = true): void
     {
         Perf\Collector::step('stubs.preloaded');
-        $this->config->visitPreloadedStubFiles($this->codebase, $this->progress);
+        $this->config->visitPreloadedStubFiles($this->codebase, $this->progress, $populate);
         Perf\Collector::step('plugins.init');
         $this->config->initializePlugins($this);
         Perf\Collector::step('autoload');
@@ -713,11 +729,7 @@ final class ProjectAnalyzer
         $this->initExtraFiles();
         $this->full_run = true;
 
-        $this->config->visitPreloadedStubFiles($this->codebase, $this->progress, false);
-        $this->config->initializePlugins($this);
-        $this->visitAutoloadFiles();
-
-        $this->codebase->scanner->addFilesToShallowScan($this->extra_files);
+        $this->loadSetup(false);
         $this->codebase->scanner->addFilesToDeepScan($project_files);
         $this->codebase->scanFilesWithoutPopulating($this->scanThreads, 'scan.project');
 

@@ -6,11 +6,15 @@ namespace Psalm\Internal\Cli;
 
 use function fmod;
 use function fopen;
+use function fwrite;
 use function ini_get;
 use function max;
 use function microtime;
 use function min;
 use function stream_select;
+use function strlen;
+use function substr;
+use function usleep;
 
 use const DIRECTORY_SEPARATOR;
 use const PHP_BINARY;
@@ -69,6 +73,31 @@ final class OverlayProcess
             $read = [];
             $write = [];
         }
+    }
+
+    /**
+     * Writes all of it, which takes as long as the reader does
+     *
+     * @param resource $stream
+     * @return bool false if nobody reads it
+     */
+    public static function write(mixed $stream, string $text): bool
+    {
+        $length = strlen($text);
+        for ($offset = 0; $offset < $length; $offset += $written) {
+            $written = @fwrite($stream, substr($text, $offset, 65_536));
+
+            if ($written === false) {
+                return false;
+            }
+
+            if ($written === 0) {
+                // the reader made its end of the pipe non-blocking, and it is full
+                usleep(1_000);
+            }
+        }
+
+        return true;
     }
 
     /**

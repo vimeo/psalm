@@ -82,10 +82,12 @@ use UnexpectedValueException;
 use stdClass;
 
 use function array_any;
+use function array_fill_keys;
 use function array_filter;
 use function array_is_list;
 use function array_key_exists;
 use function array_keys;
+use function array_map;
 use function array_merge;
 use function array_pad;
 use function array_pop;
@@ -439,6 +441,13 @@ final class Config
      * @var array<string, string>
      */
     private array $stub_files = [];
+
+    /**
+     * The directories of `<stubs>`
+     *
+     * @var list<string>
+     */
+    private array $stub_directories = [];
 
     public bool $hide_external_errors = false;
 
@@ -964,6 +973,13 @@ final class Config
      * @var array<string, string>
      */
     private array $extension_stub_paths = [];
+
+    /**
+     * The stubs the config and the plugins add, by the path the scanner gives them
+     *
+     * @var array<string, true>
+     */
+    private array $user_stub_paths = [];
 
     /**
      * @internal
@@ -2068,25 +2084,35 @@ final class Config
                         throw new ConfigException('Cannot resolve stubs directory path ' . $stub_directory_name);
                     }
 
-                    $stub_file_paths = [];
-                    foreach (new RecursiveIteratorIterator(
-                        new RecursiveDirectoryIterator($directory_path, FilesystemIterator::SKIP_DOTS),
-                    ) as $file) {
-                        assert($file instanceof SplFileInfo);
-                        if (in_array($file->getExtension(), ['php', 'phpstub'], true)) {
-                            $stub_file_paths[] = $file->getPathname();
-                        }
-                    }
+                    $config->stub_directories[] = $directory_path;
 
-                    // a stub may use the classes of another one, so keep the order the same on every machine
-                    sort($stub_file_paths);
-
-                    foreach ($stub_file_paths as $file_path) {
+                    foreach (self::findStubFilesIn($directory_path) as $file_path) {
                         $config->addStubFileFromXml($file_path, $stub);
                     }
                 }
             }
         }
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function findStubFilesIn(string $directory_path): array
+    {
+        $stub_file_paths = [];
+        foreach (new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator($directory_path, FilesystemIterator::SKIP_DOTS),
+        ) as $file) {
+            assert($file instanceof SplFileInfo);
+            if (in_array($file->getExtension(), ['php', 'phpstub'], true)) {
+                $stub_file_paths[] = $file->getPathname();
+            }
+        }
+
+        // a stub may use the classes of another one, so keep the order the same on every machine
+        sort($stub_file_paths);
+
+        return $stub_file_paths;
     }
 
     /**
@@ -3531,6 +3557,7 @@ final class Config
 
         $codebase->register_stub_files = false;
 
+        $this->user_stub_paths += array_fill_keys($user_stub_paths, true);
         self::reportStubDocblockIssues($codebase, $user_stub_paths);
 
         $progress->debug('Finished registering preloaded stub files' . "\n");
@@ -3714,6 +3741,7 @@ final class Config
 
         $codebase->register_stub_files = false;
 
+        $this->user_stub_paths += array_fill_keys($user_stub_paths, true);
         self::reportStubDocblockIssues($codebase, $user_stub_paths);
     }
 
@@ -3850,6 +3878,17 @@ final class Config
         }
 
         return $classlikes;
+    }
+
+    /**
+     * Reports again the docblock issues of the stubs the config and the plugins add, which a scan of changed files
+     * doesn't visit
+     *
+     * @internal
+     */
+    public function reportUserStubDocblockIssues(Codebase $codebase): void
+    {
+        self::reportStubDocblockIssues($codebase, array_keys($this->user_stub_paths));
     }
 
     /**
@@ -4705,6 +4744,21 @@ final class Config
     }
 
     /**
+     * The stub files there are now in the directories of `<stubs>`: Psalm registers those it finds when it loads the
+     * config
+     *
+     * @internal
+     * @return list<string>
+     */
+    public function findStubFilesInDirectories(): array
+    {
+        return array_merge(...array_map(
+            self::findStubFilesIn(...),
+            array_values(array_filter($this->stub_directories, is_dir(...))),
+        ));
+    }
+
+    /**
      * The extension whose stub of stubs/extensions is at $file_path
      *
      * @internal
@@ -4855,6 +4909,18 @@ final class Config
     }
 
     /**
+     * @param string $path with the directory separators of the platform
+     * @internal
+     */
+    public function isInProjectVendorDir(string $path): bool
+    {
+        $this->project_vendor_dir ??= str_replace('/', DIRECTORY_SEPARATOR, $this->getProjectVendorDir());
+
+        return $path === $this->project_vendor_dir
+            || str_starts_with($path, $this->project_vendor_dir . DIRECTORY_SEPARATOR);
+    }
+
+    /**
      * @return array{extensions: array<string, true>, lowest_php_version_id: ?int}|null
      */
     private function readComposerPackageOf(string $directory): ?array
@@ -4866,10 +4932,7 @@ final class Config
             return null;
         }
 
-        $this->project_vendor_dir ??= str_replace('/', DIRECTORY_SEPARATOR, $this->getProjectVendorDir());
-        if ($directory === $this->project_vendor_dir
-            || str_starts_with($directory, $this->project_vendor_dir . DIRECTORY_SEPARATOR)
-        ) {
+        if ($this->isInProjectVendorDir($directory)) {
             return null;
         }
 

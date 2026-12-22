@@ -44,15 +44,16 @@ final class ProjectStateTest extends TestCase
     public function testAnEditRightAfterTheStateWasTakenIsAChange(): void
     {
         $file = $this->dir . DIRECTORY_SEPARATOR . 'A.php';
-        $state = $this->takeState();
-        $this->assertNull($state->getChange([$file => $file]));
+        $config = $this->loadConfig();
+        $state = $this->takeState($config);
+        $this->assertNull($state->getChange([$file => $file], $config));
 
         // the same size and times: only the contents tell
         $mtime = (int) filemtime($file);
         file_put_contents($file, '<?php // b');
         touch($file, $mtime);
 
-        $this->assertSame($file . ' changed', $state->getChange([$file => $file]));
+        $this->assertSame($file . ' changed', $state->getChange([$file => $file], $config));
     }
 
     public function testCreatedAndDeletedFilesAreChanges(): void
@@ -60,28 +61,37 @@ final class ProjectStateTest extends TestCase
         $a = $this->dir . DIRECTORY_SEPARATOR . 'A.php';
         $b = $this->dir . DIRECTORY_SEPARATOR . 'B.php';
         $lock = Composer::getLockFilePath($this->dir);
-        $state = $this->takeState();
+        $config = $this->loadConfig();
+        $state = $this->takeState($config);
 
-        $this->assertSame($b . ' is new', $state->getChange([$a => $a, $b => $b]));
-        $this->assertSame($a . ' is not a project file any more', $state->getChange([]));
+        $this->assertSame($b . ' is new', $state->getChange([$a => $a, $b => $b], $config));
+        $this->assertSame($a . ' is not a project file any more', $state->getChange([], $config));
 
         file_put_contents($lock, '{}');
-        $this->assertSame($lock . ' changed', $state->getChange([$a => $a]));
+        $this->assertSame($lock . ' changed', $state->getChange([$a => $a], $config));
         unlink($lock);
-        $this->assertNull($state->getChange([$a => $a]));
+        $this->assertNull($state->getChange([$a => $a], $config));
 
         unlink($a);
-        $this->assertSame($a . ' changed', $state->getChange([]));
+        $this->assertSame($a . ' changed', $state->getChange([], $config));
     }
 
-    private function takeState(): ProjectState
+    private function loadConfig(): Config
+    {
+        return Config::loadFromXML(
+            $this->dir,
+            '<?xml version="1.0"?><psalm><projectFiles><file name="A.php" /></projectFiles></psalm>',
+        );
+    }
+
+    private function takeState(Config $config): ProjectState
     {
         $file = $this->dir . DIRECTORY_SEPARATOR . 'A.php';
         $verified_at = time();
-        $index = new ReferenceIndex([], [], ReferenceIndex::stampFiles([$file]), [$file]);
+        $index = new ReferenceIndex([], [], ReferenceIndex::stampFiles([$file]), [$file], []);
 
         return ProjectState::take(
-            Config::loadFromXML($this->dir, '<?xml version="1.0"?><psalm><projectFiles><file name="A.php" /></projectFiles></psalm>'),
+            $config,
             $index,
             [$file => $file],
             $verified_at,

@@ -6,6 +6,7 @@ namespace Psalm\Internal\Overlay;
 
 use Psalm\Config;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\IssueBuffer;
 use Symfony\Component\Filesystem\Path;
 
 use function array_keys;
@@ -128,6 +129,14 @@ final class Engine
 
         [$strategy, $members] = Pass::classify($signatures, $registry_files);
 
+        foreach ($paths as $path) {
+            if (IssueBuffer::getIssuesDataForFile($path)) {
+                // the scan reports some issues itself (a method declared twice, a syntax error): those of the file as
+                // it is on disk are still there, next to those of the overlay
+                $strategy = Strategy::FRESH;
+            }
+        }
+
         if ($strategy === Strategy::FRESH) {
             // another process loads the project as it is now, and would fail for a reason of its own
             $this->requireUnchangedProject();
@@ -168,7 +177,10 @@ final class Engine
      */
     private function requireUnchangedProject(): void
     {
-        $change = $this->state->getChange($this->project_analyzer->findProjectFiles());
+        $change = $this->state->getChange(
+            $this->project_analyzer->findProjectFiles() + $this->project_analyzer->findExtraFiles(),
+            $this->project_analyzer->getConfig(),
+        );
         if ($change !== null) {
             throw ProjectState::getFailure($change);
         }
@@ -208,6 +220,8 @@ final class Engine
     }
 
     /**
+     * Reads no file: each pass has found the project unchanged after it read the last one, see analyze()
+     *
      * @param array<string, string> $originals see readOriginals()
      * @param Strategy::* $strategy
      * @param list<string> $files
@@ -236,6 +250,7 @@ final class Engine
             $contents,
             $this->baseline,
             $config,
+            $this->index->issues,
         );
 
         return Protocol::envelope(

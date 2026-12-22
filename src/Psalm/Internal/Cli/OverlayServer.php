@@ -14,6 +14,7 @@ use function fread;
 use function function_exists;
 use function fwrite;
 use function getenv;
+use function implode;
 use function in_array;
 use function is_array;
 use function is_int;
@@ -124,8 +125,22 @@ final class OverlayServer
         $env = getenv();
         $env[self::ROLE_ENV] = self::ROLE_SNAPSHOT;
         $env[OverlayExitGuard::GROUP_ENV] = '1';
+        $env[OverlayExitGuard::OWNER_ENV] = implode(',', OverlayExitGuard::getOwners());
 
-        (new self(self::getSnapshotCommand($argv), $env))->serve();
+        $server = new self(self::getSnapshotCommand($argv), $env);
+        // a signal ends it like a failure, which is no answer to a request
+        OverlayExitGuard::leaveOutput();
+        OverlayExitGuard::setTeardown($server->close(...));
+        $server->serve();
+    }
+
+    private function close(): void
+    {
+        $this->stopSnapshot();
+
+        // the terminal, if it is one, stays as it is after this process
+        stream_set_blocking(STDIN, true);
+        stream_set_blocking(STDOUT, true);
     }
 
     /**
@@ -501,9 +516,7 @@ final class OverlayServer
             }
         }
 
-        // the terminal, if it is one, stays as it is after this process
-        stream_set_blocking(STDIN, true);
-        stream_set_blocking(STDOUT, true);
+        $this->close();
 
         OverlayExitGuard::answered(0);
         exit(0);

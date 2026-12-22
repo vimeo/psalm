@@ -209,16 +209,8 @@ final class Worker
     public static function send(mixed $stream, array $frame): bool
     {
         $payload = serialize($frame);
-        $payload = pack('N', strlen($payload)) . $payload;
-        while ($payload !== '') {
-            $written = @fwrite($stream, $payload);
-            if ($written === false || $written === 0) {
-                return false;
-            }
-            $payload = substr($payload, $written);
-        }
 
-        return true;
+        return OverlayProcess::write($stream, pack('N', strlen($payload)) . $payload);
     }
 
     /**
