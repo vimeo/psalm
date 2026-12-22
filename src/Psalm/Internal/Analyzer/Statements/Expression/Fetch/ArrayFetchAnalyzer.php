@@ -1214,6 +1214,17 @@ final class ArrayFetchAnalyzer
 
                 if ($in_assignment) {
                     if ($replacement_type) {
+                        // the write makes an array of the null, which has the keys of an array
+                        $invalid_offset_types = self::getUncastableOffsetTypes($offset_type->freeze());
+
+                        if ($invalid_offset_types) {
+                            $expected_offset_types[] = 'array-key';
+
+                            if (count($invalid_offset_types) < count($offset_type->getAtomicTypes())) {
+                                $has_valid_expected_offset = true;
+                            }
+                        }
+
                         $array_access_type = Type::combineUnionTypes($array_access_type, $replacement_type);
                     } else {
                         IssueBuffer::maybeAdd(
@@ -3222,7 +3233,7 @@ final class ArrayFetchAnalyzer
 
     /**
      * The type to call the offset methods on: without the parts that can't be indexed (the non-indexable objects
-     * and false, and null for a read), which are reported as non-array types instead. Null when there are none.
+     * and false, and null), which are reported as non-array types instead. Null when there are none.
      */
     private static function getOffsetCallReceiverType(Codebase $codebase, Union $array_type, bool $is_read): ?Union
     {
@@ -3234,7 +3245,7 @@ final class ArrayFetchAnalyzer
             }
 
             if ($type instanceof TFalse
-                || ($type instanceof TNull && $is_read)
+                || $type instanceof TNull
                 || ($type instanceof TNamedObject && !self::isIndexableObject($codebase, $type, $is_read))
             ) {
                 unset($receiver_types[$key]);
