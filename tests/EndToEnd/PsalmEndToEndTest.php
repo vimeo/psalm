@@ -380,7 +380,7 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         /** @var array{resource} $pipes */
         fwrite($pipes[0], $input);
 
-        $give_up = microtime(true) + self::PROCESS_TIMEOUT;
+        $give_up = microtime(true) + (float) self::PROCESS_TIMEOUT;
         do {
             usleep(20_000);
             $running = proc_get_status($server)['running'];
