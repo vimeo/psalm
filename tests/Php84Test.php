@@ -1350,7 +1350,7 @@ final class Php84Test extends TestCase
                     }
                     final class Bar extends Foo {
                         public string $name = "b" {
-                            set { $this->name = parent::$name::get() . $value; }
+                            set { $this->name = $value; echo parent::$name::get(); }
                         }
                     }',
                 'error_message' => 'UndefinedPropertyFetch',
