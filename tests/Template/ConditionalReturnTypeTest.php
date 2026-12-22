@@ -5480,6 +5480,47 @@ final class ConditionalReturnTypeTest extends TestCase
                         }
 
                         return $value;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return ($value is null ? int : T)
+                     */
+                    function coalesceOrZero(mixed $value): mixed {
+                        return $value ?? 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullCheckOfAnUnboundedTemplatePreservesTemplateBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return ($value is null ? T : int)
+                     */
+                    function f(mixed $value): mixed {
+                        if ($value === null) {
+                            return $value;
+                        }
+
+                        return 0;
+                    }
+
+                    /**
+                     * @template T
+                     * @template U of T
+                     * @param U $value
+                     * @return ($value is null ? T : int)
+                     */
+                    function nested(mixed $value): mixed {
+                        if ($value === null) {
+                            return $value;
+                        }
+
+                        return 0;
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
