@@ -1977,6 +1977,46 @@ final class ArrayAssignmentTest extends TestCase
                     '$c===' => 'array{x: 2, y: 1}',
                 ],
             ],
+            'itemUnderALoopKeyNarrowedToOneValueIsOneTheArrayHas' => [
+                'code' => '<?php
+                    /** @param array<string, array{id: int, n?: string}> $x */
+                    function f(array $x): void {
+                        foreach ($x as $k => $_row) {
+                            if ($k === "p") {
+                                $x[$k]["n"] = "n";
+                                echo $x[$k]["id"];
+                            }
+                        }
+                    }',
+            ],
+            'arrayWrittenUnderALoopKeyNarrowedToOneValueKeepsItsType' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, array{id: int, n?: string}> $x
+                     * @return array<string, array{id: int, n?: string}>
+                     */
+                    function f(array $x): array {
+                        foreach ($x as $k => $_row) {
+                            if ($k === "p") {
+                                $x[$k]["n"] = "n";
+                            }
+                        }
+                        return $x;
+                    }',
+            ],
+            'itemUnderALoopKeyNarrowedBySwitchIsOneTheArrayHas' => [
+                'code' => '<?php
+                    /** @param array<int, array{id: int, n?: string}> $x */
+                    function f(array $x): void {
+                        foreach ($x as $k => $_row) {
+                            switch ($k) {
+                                case 0:
+                                    $x[$k]["n"] = "n";
+                                    echo $x[$k]["id"];
+                            }
+                        }
+                    }',
+            ],
             'itemOfAnOptionalArrayOfKnownKeysLoopedOverIsOneItHolds' => [
                 'code' => '<?php
                     /** @param array{a?: array{p: array{id: int, n?: string}, q: array{id: int, n?: string}}} $x */
