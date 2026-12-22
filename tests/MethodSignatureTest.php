@@ -2556,6 +2556,69 @@ final class MethodSignatureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'selfAndParentInATraitAreThoseOfTheParentUsingIt' => [
+                'code' => '<?php
+                    class Q {}
+
+                    interface I {
+                        public function takesSelf(P $x): void;
+                        public function takesParent(Q $x): void;
+                        public function givesParent(): Q;
+
+                        /** @param P $x */
+                        public function documentsSelf($x): void;
+
+                        /** @return list<Q> */
+                        public function documentsParent(): array;
+                    }
+
+                    trait T {
+                        public function takesSelf(self $x): void {}
+                        public function takesParent(parent $x): void {}
+                        public function givesParent(): parent { return new Q(); }
+
+                        /** @param self $x */
+                        public function documentsSelf($x): void {}
+
+                        /** @return list<parent> */
+                        public function documentsParent(): array { return []; }
+                    }
+
+                    class P extends Q { use T; }
+                    class C extends P implements I {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'overrideOfATraitMethodOfTheParentWithTheTypesOfTheParent' => [
+                'code' => '<?php
+                    class Q {}
+
+                    trait T {
+                        abstract public function givesSelf(): self;
+
+                        /** @return list<self> */
+                        public function documentsSelf(): array { return []; }
+
+                        /** @return list<parent> */
+                        public function documentsParent(): array { return []; }
+                    }
+
+                    abstract class P extends Q { use T; }
+
+                    class C extends P {
+                        public function givesSelf(): P { return $this; }
+
+                        /** @return list<P> */
+                        public function documentsSelf(): array { return []; }
+
+                        /** @return list<Q> */
+                        public function documentsParent(): array { return []; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'allowStaticInheritance' => [
                 'code' => '<?php
                     class A {
@@ -3715,6 +3778,25 @@ final class MethodSignatureTest extends TestCase
                 'error_message' => 'Argument 2 of B::fooFoo has wrong type \'int\', expecting \'bool\' as defined ' .
                     'by A::fooFoo',
             ],
+            'methodOfTheParentNamesAnArgumentDifferentlyThanTheInterface' => [
+                'code' => '<?php
+                    interface I { public function f(int $a): void; }
+                    class P { public function f(int $b): void {} }
+                    final class C extends P implements I {}',
+                'error_message' => 'Argument 1 of P::f has wrong name $b, expecting $a as defined by I::f',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'traitMethodOfTheParentNamesAnArgumentDifferentlyThanTheInterface' => [
+                'code' => '<?php
+                    interface I { public function f(int $a): void; }
+                    trait T { public function f(int $b): void {} }
+                    class P { use T; }
+                    final class C extends P implements I {}',
+                'error_message' => 'Argument 1 of T::f has wrong name $b, expecting $a as defined by I::f',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'differentArgumentNames' => [
                 'code' => '<?php
                     class A {
@@ -3886,6 +3968,41 @@ final class MethodSignatureTest extends TestCase
                 'error_message' => 'Method A::f must be static, as T::f is',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'selfInATraitTheParentUsesIsNotTheChild' => [
+                'code' => '<?php
+                    interface I { public function f(): C; }
+                    trait T { public function f(): self { return $this; } }
+                    class P { use T; }
+                    class C extends P implements I {}',
+                'error_message' => 'Method T::f with return type \'self\' is different to return type \'C\' of inherited method I::f',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'selfInAnAbstractMethodOfATraitTheParentUsesIsNotTheChild' => [
+                'code' => '<?php
+                    trait T { abstract public function f(self $x): void; }
+                    abstract class P { use T; }
+                    class C extends P { public function f(C $x): void {} }',
+                'error_message' => 'Argument 1 of C::f has wrong type \'C\', expecting \'P\' as defined by T::f',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'instanceMethodInPlaceOfAStaticAbstractOneOfATraitBefore80' => [
+                'code' => '<?php
+                    trait T { abstract public static function f(): void; }
+                    class A { use T; public function f(): void {} }',
+                'error_message' => 'TraitMethodSignatureMismatch',
+                'error_levels' => [],
+                'php_version' => '7.4',
+            ],
+            'optionalParameterInPlaceOfTheVariadicOneOfAnAbstractTraitMethodBefore80' => [
+                'code' => '<?php
+                    trait T { abstract public function f(int ...$a): void; }
+                    class A { use T; public function f(int $a = 0): void {} }',
+                'error_message' => 'TraitMethodSignatureMismatch',
+                'error_levels' => [],
+                'php_version' => '7.4',
             ],
             'traitReturnTypeMismatch' => [
                 'code' => '<?php
