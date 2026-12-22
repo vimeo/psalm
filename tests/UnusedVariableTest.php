@@ -1586,6 +1586,24 @@ final class UnusedVariableTest extends TestCase
                     }
                     example();',
             ],
+            'varOfAnotherVariableAboveStatic' => [
+                'code' => '<?php
+                    function f(int $value): void {
+                        $b = $value;
+                        /** @var positive-int $b */
+                        static $a = 1;
+                        echo $a, $b;
+                    }',
+            ],
+            'varOfAnotherVariableAboveGlobal' => [
+                'code' => '<?php
+                    function f(int $value): void {
+                        $b = $value;
+                        /** @var positive-int $b */
+                        global $argc;
+                        echo $argc, $b;
+                    }',
+            ],
             'globalReadThroughGlobalsByAVariableName' => [
                 'code' => '<?php
                     $a = "hello";
