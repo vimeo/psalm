@@ -10,10 +10,13 @@ use Psalm\Type\TaintKind;
 
 use function abs;
 use function array_keys;
+use function array_map;
 use function array_sum;
 use function count;
 use function ctype_digit;
+use function explode;
 use function ltrim;
+use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
 use function strlen;
@@ -112,6 +115,12 @@ abstract class DataFlowGraph
     public const INTEGER_KEY = '#';
 
     private const INT_KEY_FROM_PREFIX = '#>=';
+
+    /**
+     * The start of the type of an edge replacing the value under a literal key of an array, followed by that key: it
+     * leaves out what was assigned under it
+     */
+    public const OVERWRITE_PREFIX = 'arrayvalue-overwrite-';
 
     /**
      * The key of an array value assigned under any integer key >= $min (see keysMayBeEqual())
@@ -362,6 +371,43 @@ abstract class DataFlowGraph
         }
 
         return str_starts_with($assigned_prefix, $fetched_prefix) || str_starts_with($fetched_prefix, $assigned_prefix);
+    }
+
+    /**
+     * The keys one of which a fetch of the key $fetched_key is of: one of a few literals has them quoted and separated
+     * by '|' (see ArrayFetchAnalyzer::getFetchedKeys())
+     *
+     * @return non-empty-list<string>
+     * @psalm-pure
+     */
+    public static function getFetchedKeys(string $fetched_key): array
+    {
+        if (!str_starts_with($fetched_key, "'") || !str_contains($fetched_key, "'|'")) {
+            return [$fetched_key];
+        }
+
+        // without the first and the last quotes, as '|' is also the key |
+        return array_map(
+            static fn(string $key): string => "'" . $key . "'",
+            explode("'|'", substr($fetched_key, 1, -1)),
+        );
+    }
+
+    /**
+     * Whether a fetch of the key $fetched_key (see getFetchedKeys()) may take what was assigned under $assigned_key
+     * (see keysMayBeEqual())
+     *
+     * @psalm-pure
+     */
+    public static function fetchMayTake(string $assigned_key, string $fetched_key): bool
+    {
+        foreach (self::getFetchedKeys($fetched_key) as $key) {
+            if (self::keysMayBeEqual($assigned_key, $key)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

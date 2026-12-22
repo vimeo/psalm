@@ -45,6 +45,7 @@ use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TConditional;
+use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
@@ -573,36 +574,6 @@ final class MethodCallAnalyzer extends CallAnalyzer
                 $statements_analyzer->node_data,
             )
         ) {
-            // the method call may have written a bare type variable back into
-            // scope; resolve it again so the narrowed type keeps a concrete
-            // object
-            $class_type = TypeVariableResolver::resolveTopLevel($class_type, $codebase);
-
-            $types = $class_type->getAtomicTypes();
-
-            foreach ($types as $key => &$type) {
-                // A type variable that survived here (one with no bounds to
-                // resolve it through) is a valid method-call receiver — the
-                // call landed on it — so it belongs with the concrete object
-                // types rather than being stripped as a non-object, which
-                // would leave nothing behind.
-                if (!$type instanceof TNamedObject
-                    && !$type instanceof TObject
-                    && !$type instanceof TConditional
-                    && !$type instanceof TTypeVariable
-                    && !$type instanceof TTemplateValueOf
-                ) {
-                    unset($types[$key]);
-                } else {
-                    $type = $type->setFromDocblock(false);
-                }
-            }
-            unset($type);
-
-            if (!$types) {
-                throw new AssertionError("We must have some types here!");
-            }
-
             // narrowed, not written: the enclosing scopes keep their clauses about it
             $context->clauses = Context::filterClauses(
                 $lhs_var_id,
@@ -612,12 +583,52 @@ final class MethodCallAnalyzer extends CallAnalyzer
                 value_changed: false,
             );
 
-            $class_type = $class_type->getBuilder()->setTypes($types);
-            $class_type->from_docblock = false;
-            $context->vars_in_scope[$lhs_var_id] = $class_type->freeze();
+            $context->vars_in_scope[$lhs_var_id] = self::getReceiverTypeAfterCall($class_type, $codebase);
         }
 
         return true;
+    }
+
+    /**
+     * The types of the receiver a method can be called on
+     */
+    private static function getReceiverTypeAfterCall(Union $class_type, Codebase $codebase): Union
+    {
+        // the method call may have written a bare type variable back into
+        // scope; resolve it again so the narrowed type keeps a concrete
+        // object
+        $class_type = TypeVariableResolver::resolveTopLevel($class_type, $codebase);
+
+        $types = $class_type->getAtomicTypes();
+
+        foreach ($types as $key => &$type) {
+            // A type variable that survived here (one with no bounds to
+            // resolve it through) is a valid method-call receiver — the
+            // call landed on it — so it belongs with the concrete object
+            // types rather than being stripped as a non-object, which
+            // would leave nothing behind.
+            if (!$type instanceof TNamedObject
+                && !$type instanceof TObject
+                && !$type instanceof TConditional
+                && !$type instanceof TTypeVariable
+                && !$type instanceof TTemplateValueOf
+                && !($type instanceof TIterable && $type->extra_types)
+            ) {
+                unset($types[$key]);
+            } else {
+                $type = $type->setFromDocblock(false);
+            }
+        }
+        unset($type);
+
+        if (!$types) {
+            throw new AssertionError("We must have some types here!");
+        }
+
+        $class_type = $class_type->getBuilder()->setTypes($types);
+        $class_type->from_docblock = false;
+
+        return $class_type->freeze();
     }
 
     /**
