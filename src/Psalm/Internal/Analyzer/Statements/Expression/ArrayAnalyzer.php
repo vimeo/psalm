@@ -322,7 +322,7 @@ final class ArrayAnalyzer
             }
 
             // the keys PHP makes of the invalid ones
-            if ($has_bad_types && $good_types) {
+            if ($has_bad_types) {
                 $item_key_type = TypeCombiner::combine($good_types, $codebase);
             }
         }

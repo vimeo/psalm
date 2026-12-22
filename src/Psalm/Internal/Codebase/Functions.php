@@ -124,10 +124,10 @@ final class Functions
 
             $file_storage = $this->file_storage_provider->get($root_file_path);
 
-            $function_analyzers = $statements_analyzer->getFunctionAnalyzers();
+            $function_analyzer = $statements_analyzer->getFunctionAnalyzer($function_id);
 
-            if (isset($function_analyzers[$function_id])) {
-                $function_id = $function_analyzers[$function_id]->getFunctionId();
+            if ($function_analyzer !== null) {
+                $function_id = $function_analyzer->getFunctionId();
 
                 if (isset($file_storage->functions[$function_id])) {
                     return $file_storage->functions[$function_id];
@@ -180,13 +180,15 @@ final class Functions
      *
      * @param non-empty-lowercase-string $function_id
      */
-    public function getStorageForSymbolLookup(string $function_id, string $file_path): FunctionStorage
+    public function getStorageForSymbolLookup(string $function_id, ?string $file_path): FunctionStorage
     {
         try {
             return $this->getStorage(null, $function_id, $file_path, $file_path);
         } catch (UnexpectedValueException $e) {
             // a function declared for the file whose storage is missing is broken, not just unregistered
-            if (isset($this->file_storage_provider->get($file_path)->declaring_function_ids[$function_id])) {
+            if ($file_path !== null
+                && isset($this->file_storage_provider->get($file_path)->declaring_function_ids[$function_id])
+            ) {
                 throw $e;
             }
 
@@ -375,7 +377,7 @@ final class Functions
             return true;
         }
 
-        if (isset($statements_analyzer->getFunctionAnalyzers()[$function_id])) {
+        if ($statements_analyzer->getFunctionAnalyzer($function_id) !== null) {
             return true;
         }
 
@@ -590,9 +592,10 @@ final class Functions
         ?array $args,
         bool &$must_use = true,
     ): int {
+        $function_id = strtolower($function_id);
         // a builtin whose stub says which templates its purity comes from is taken at its word
         // (calls resolve them, see FunctionCallAnalyzer); without a call, they count for their bounds
-        $stub_storage = self::$stubbed_functions[strtolower($function_id)] ?? null;
+        $stub_storage = self::$stubbed_functions[$function_id] ?? null;
 
         if ($stub_storage !== null && $stub_storage->purity_from_templates !== []) {
             return $stub_storage->getWorstCaseCapabilities();

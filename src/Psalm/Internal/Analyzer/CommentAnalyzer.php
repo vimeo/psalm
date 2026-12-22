@@ -7,7 +7,6 @@ namespace Psalm\Internal\Analyzer;
 use PhpParser;
 use Psalm\Aliases;
 use Psalm\CodeLocation;
-use Psalm\CodeLocation\DocblockTypeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\DocComment;
@@ -705,11 +704,16 @@ final class CommentAnalyzer
         return true;
     }
 
-    /** @return list<VarDocblockComment> */
+    /**
+     * The `@var` tags of the docblock the statement was last parsed with, whose errors are reported on $node
+     *
+     * @return list<VarDocblockComment>
+     */
     public static function getVarComments(
         PhpParser\Comment\Doc $doc_comment,
         StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Expr\Variable $var,
+        PhpParser\Node $node,
+        bool $last_only = false,
     ): array {
         $codebase = $statements_analyzer->codebase;
         $parsed_docblock = $statements_analyzer->getParsedDocblock();
@@ -735,12 +739,13 @@ final class CommentAnalyzer
                     $statements_analyzer->getSource()->getAliases(),
                     $statements_analyzer->getSource()->getTemplateTypeMap(),
                     $file_storage->type_aliases,
+                    $last_only,
                 );
         } catch (IncorrectDocblockException $e) {
             IssueBuffer::maybeAdd(
                 new MissingDocblockType(
                     $e->getMessage(),
-                    new CodeLocation($statements_analyzer, $var),
+                    new CodeLocation($statements_analyzer, $node),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -748,7 +753,7 @@ final class CommentAnalyzer
             IssueBuffer::maybeAdd(
                 new InvalidDocblock(
                     $e->getMessage(),
-                    new CodeLocation($statements_analyzer, $var),
+                    new CodeLocation($statements_analyzer, $node),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -806,17 +811,8 @@ final class CommentAnalyzer
                 );
 
                 if ($codebase->alter_code
-                    && $var_comment->type_start
-                    && $var_comment->type_end
-                    && $var_comment->line_number
+                    && ($type_location = $var_comment->getTypeLocation($statements_analyzer)) !== null
                 ) {
-                    $type_location = new DocblockTypeLocation(
-                        $statements_analyzer,
-                        $var_comment->type_start,
-                        $var_comment->type_end,
-                        $var_comment->line_number,
-                    );
-
                     $codebase->classlikes->handleDocblockTypeInMigration(
                         $codebase,
                         $statements_analyzer,
