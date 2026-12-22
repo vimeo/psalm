@@ -704,7 +704,7 @@ Useful in testing, this makes Psalm throw a regular-old exception when it encoun
   hideExternalErrors="[bool]"
 >
 ```
-Whether or not to show issues in files that are used by your project files, but which are not included in `<projectFiles>`. Defaults to `false`.
+Whether or not to show issues in files that are used by your project files, but which are not included in `<projectFiles>`. Defaults to `false`. It applies to the files you pass as arguments too: `psalm src/Calendar.php` reports the issues Psalm finds in a trait from `vendor/` that `Calendar` uses, as a full run does, unless this is `true`.
 
 #### hideAllErrorsExceptPassedFiles
 ```xml

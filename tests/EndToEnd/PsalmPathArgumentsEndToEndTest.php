@@ -6,12 +6,18 @@ namespace Psalm\Tests\EndToEnd;
 
 use Symfony\Component\Process\Process;
 
+use function array_map;
 use function assert;
 use function file_get_contents;
 use function file_put_contents;
+use function json_decode;
+use function mkdir;
+use function sort;
 use function str_replace;
 use function unlink;
 
+use const DIRECTORY_SEPARATOR;
+use const JSON_THROW_ON_ERROR;
 use const PHP_BINARY;
 use const PHP_EOL;
 
@@ -77,6 +83,60 @@ final class PsalmPathArgumentsEndToEndTest extends PsalmEndToEndTestCase
         $process->run();
 
         return $process;
+    }
+
+    public function testAFileAsPathArgumentReportsTheIssuesOfATraitOutsideTheProjectLikeAFullRun(): void
+    {
+        file_put_contents(
+            self::$tmpDir . '/psalm.xml',
+            '<?xml version="1.0"?>
+            <psalm errorLevel="1" findUnusedCode="false" runTaintAnalysis="false">
+                <projectFiles><directory name="src" /></projectFiles>
+                <extraFiles><directory name="lib" /></extraFiles>
+            </psalm>',
+        );
+        unlink(self::$tmpDir . '/src/FileWithErrors.php');
+        mkdir(self::$tmpDir . '/lib');
+        file_put_contents(
+            self::$tmpDir . '/lib/HasCount.php',
+            "<?php\n\ntrait HasCount\n{\n    public function count(): int\n    {\n        return \"many\";\n    }\n}\n",
+        );
+        file_put_contents(self::$tmpDir . '/src/Counter.php', "<?php\n\nfinal class Counter\n{\n    use HasCount;\n}\n");
+
+        try {
+            $full_run = $this->getReportedIssues([]);
+            $path_argument = $this->getReportedIssues([self::$tmpDir . '/src/Counter.php']);
+        } finally {
+            self::recursiveRemoveDirectory(self::$tmpDir . '/lib');
+        }
+
+        $this->assertSame(
+            ['InvalidReturnType lib/HasCount.php:5'],
+            str_replace(DIRECTORY_SEPARATOR, '/', $full_run),
+        );
+        $this->assertSame($full_run, $path_argument);
+    }
+
+    /**
+     * @param list<string> $paths
+     * @return list<string> the type, file and line of each issue of a run on $paths, sorted
+     */
+    private function getReportedIssues(array $paths): array
+    {
+        $report = self::$tmpDir . '/report.json';
+        $this->runPsalm(['--no-progress', '--no-cache', '--report=' . $report, ...$paths], self::$tmpDir, true);
+
+        /** @var list<array{type: string, file_name: string, line_from: int}> $issues */
+        $issues = json_decode((string) file_get_contents($report), true, 512, JSON_THROW_ON_ERROR);
+        unlink($report);
+
+        $reported = array_map(
+            static fn(array $issue): string => $issue['type'] . ' ' . $issue['file_name'] . ':' . $issue['line_from'],
+            $issues,
+        );
+        sort($reported);
+
+        return $reported;
     }
 
     public function testPsalmRejectsAnEmptyPathWithoutCrashing(): void

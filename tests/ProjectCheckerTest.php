@@ -1155,6 +1155,44 @@ final class Bat
         );
     }
 
+    public function testFilesAsPathArgumentsReportTheIssuesOfTheCodeOutsideTheProjectThatTheyUse(): void
+    {
+        $full_run = $this->getIssuesOfTheOwnerLocationFixture(null);
+
+        $this->assertContains(self::withSeparators(['MixedOperand lib/HasWeek.php:11:16'])[0], $full_run);
+        $this->assertSame(
+            $full_run,
+            $this->getIssuesOfTheOwnerLocationFixture([
+                'src/Calendar.php',
+                'src/Child.php',
+                'src/Greet.php',
+                'src/SuppressedCalendar.php',
+                'src/SuppressedChild.php',
+            ]),
+        );
+    }
+
+    public function testFilesAsPathArgumentsHideTheIssuesOfTheCodeOutsideTheProjectWithHideExternalErrors(): void
+    {
+        $this->assertSame(
+            self::withSeparators([
+                'MissingConstructor src/Child.php:5:13'
+                    . ' (OwnerLocation\Base::$x is declared here: lib/Base.php:7)',
+                'PropertyNotSetInConstructor src/Greet.php:5:13',
+                'UndefinedConstant src/Calendar.php:7:9'
+                    . ' (In trait OwnerLocation\HasWeek, which OwnerLocation\Calendar uses: lib/HasDay.php:9)',
+                'UndefinedConstant src/Calendar.php:7:9'
+                    . ' (In trait OwnerLocation\HasWeek, which OwnerLocation\Calendar uses: lib/HasWeek.php:11)',
+                'UninitializedProperty src/Greet.php:5:27'
+                    . ' (In OwnerLocation\Command::__construct(), which OwnerLocation\Greet runs: lib/Command.php:12)',
+            ]),
+            $this->getIssuesOfTheOwnerLocationFixture(
+                ['src/Calendar.php', 'src/Child.php', 'src/Greet.php'],
+                attributes: 'hideExternalErrors="true"',
+            ),
+        );
+    }
+
     public function testIssuesAboutAProjectClassFoundInIgnoredCodeAreReportedAtTheClass(): void
     {
         $this->assertSame(
