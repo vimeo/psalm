@@ -1977,6 +1977,36 @@ final class ArrayAssignmentTest extends TestCase
                     '$c===' => 'array{x: 2, y: 1}',
                 ],
             ],
+            'itemOfAnOptionalArrayLoopedOverIsOneItHolds' => [
+                'code' => '<?php
+                    /** @param array{rows?: array<int, array{id: int, name?: string}>} $x */
+                    function f(array $x): void {
+                        foreach ($x["rows"] ?? [] as $k => $row) {
+                            $x["rows"][$k]["name"] = "n" . $row["id"];
+                            echo $x["rows"][$k]["id"];
+                        }
+                        foreach ($x["rows"] ?? [] as $row) {
+                            echo $row["id"];
+                        }
+                        foreach (array_keys($x["rows"] ?? []) as $k) {
+                            $x["rows"][$k]["name"] = "n";
+                        }
+                        foreach ($x["rows"] ?? [] as $row) {
+                            echo $row["id"];
+                        }
+                    }',
+            ],
+            'writeUnderSeveralLiteralKeysOfAnOptionalItemMakesTheOtherOffsetsOptional' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a?: array{p: array{c: int, d: int}, q: array{c: int, d: int}}} $x
+                     * @param "p"|"q" $k
+                     */
+                    function f(array $x, string $k): void {
+                        $x["a"][$k]["c"] = 1;
+                        /** @psalm-check-type-exact $x = array{a: array{p: array{c: int, d: int}, q: array{c: int, d: int}}|array{p?: array{c: 1, d?: int}, q?: array{c: 1, d?: int}}} */;
+                    }',
+            ],
             'offsetAssignedToAnOptionalItemMakesItsOtherOffsetsOptional' => [
                 'code' => '<?php
                     /** @param array{a?: array{t: int}} $x */
