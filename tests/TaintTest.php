@@ -2070,6 +2070,16 @@ final class TaintTest extends TestCase
                 echo $encode($_GET["b"]);
             }
 
+            function sameName(): void {
+                $own = JSON_HEX_TAG | JSON_HEX_AMP;
+                $flags = $own;
+                $encode = function (mixed $v) use ($flags): string {
+                    $own = $flags;
+                    return (string) json_encode($v, $own);
+                };
+                echo $encode($_GET["g"]);
+            }
+
             final class Encoder {
                 private const FLAGS = JSON_HEX_TAG | JSON_HEX_AMP;
 
@@ -2112,7 +2122,7 @@ final class TaintTest extends TestCase
         ));
 
         self::assertEqualsCanonicalizing(
-            [8, 38],
+            [8, 48],
             array_map(static fn(IssueData $issue): int => $issue->line_from, $issues),
         );
     }

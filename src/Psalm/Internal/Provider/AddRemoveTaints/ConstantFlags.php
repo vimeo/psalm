@@ -7,7 +7,6 @@ namespace Psalm\Internal\Provider\AddRemoveTaints;
 use PhpParser\Node;
 use PhpParser\Node\Arg;
 use PhpParser\Node\ArrayItem;
-use PhpParser\Node\Const_;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\ArrowFunction;
 use PhpParser\Node\Expr\Assign;
@@ -46,8 +45,10 @@ use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\Codebase\CodeUseGraph;
@@ -58,16 +59,16 @@ use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type\Union;
 use ReflectionClass;
 
-use function array_filter;
 use function array_map;
 use function array_values;
 use function class_exists;
-use function get_defined_constants;
+use function constant;
 use function in_array;
 use function interface_exists;
 use function is_array;
 use function is_int;
 use function is_string;
+use function spl_object_id;
 use function strtolower;
 
 /**
@@ -98,21 +99,17 @@ final class ConstantFlags
         'json_encode',
     ];
 
-    /** @var array<string, int>|null */
-    private static ?array $builtin_constants = null;
-
     /**
      * The scope expressions are read in
      *
-     * @param ClassLikeStorage|string|null $self the class of `self::`, or the name of the class of the method, looked
-     *                                           up when a `self::`, `static::` or `parent::` needs it
+     * @param ?string $self the name of the class of `self::`
      * @param ?StatementsAnalyzer $statements_analyzer the analyzer of the code the expressions are in, null for the
      *                                                 value of a constant, which has no variable and no `static::`
      * @psalm-mutation-free
      */
     private function __construct(
         private readonly Codebase $codebase,
-        private readonly ClassLikeStorage|string|null $self,
+        private readonly ?string $self,
         private readonly ?StatementsAnalyzer $statements_analyzer = null,
     ) {
     }
@@ -220,12 +217,14 @@ final class ConstantFlags
         }
 
         $type = $this->statements_analyzer->node_data->getType($variable);
+        // a closure and the code around it may have different variables of the same name
+        $id = spl_object_id($this->statements_analyzer) . '$' . $name;
 
         if ($type === null
             || !$type->isInt()
             || $type->possibly_undefined
             || $type->possibly_undefined_from_try
-            || isset($visited['$' . $name])
+            || isset($visited[$id])
         ) {
             return self::UNKNOWN;
         }
@@ -236,7 +235,7 @@ final class ConstantFlags
             return self::UNKNOWN;
         }
 
-        $visited['$' . $name] = true;
+        $visited[$id] = true;
         $certain = -1;
         $possible = 0;
 
@@ -344,11 +343,11 @@ final class ConstantFlags
             }
         }
 
-        return array_map(static fn(Expr $value): array => [$value, $statements_analyzer], $assigned);
+        return $assigned;
     }
 
     /**
-     * @param list<Expr> $assigned
+     * @param list<array{Expr, StatementsAnalyzer}> $assigned
      * @return bool false if the node may write the variable otherwise than by a plain assignment
      */
     private static function collectAssignedValues(
@@ -377,7 +376,7 @@ final class ConstantFlags
         }
 
         if ($node instanceof Assign && $node->var instanceof Variable && $node->var->name === $name) {
-            $assigned[] = $node->expr;
+            $assigned[] = [$node->expr, $statements_analyzer];
 
             return self::collectAssignedValues($statements_analyzer, $node->expr, $name, $assigned);
         }
@@ -495,17 +494,15 @@ final class ConstantFlags
      */
     private static function getBuiltinConstant(string $name): ?int
     {
-        if (self::$builtin_constants === null) {
-            self::$builtin_constants = [];
-
-            foreach (get_defined_constants(true) as $extension => $constants) {
-                if ($extension !== 'user') {
-                    self::$builtin_constants += array_filter($constants, is_int(...));
-                }
-            }
+        if (!ConstFetchAnalyzer::isProvidedByPhp($name)) {
+            return null;
         }
 
-        return self::$builtin_constants[$name] ?? null;
+        // silenced, as reading a deprecated constant emits E_DEPRECATED
+        /** @var mixed */
+        $value = @constant($name);
+
+        return is_int($value) ? $value : null;
     }
 
     /**
@@ -599,21 +596,11 @@ final class ConstantFlags
             }
         }
 
-        $constant_name = null;
-        $value = null;
-
-        foreach ($declaration->expr->getArgs() as $offset => $arg) {
-            $arg_name = $arg->name?->name;
-
-            if ($arg_name === 'constant_name' || ($arg_name === null && $offset === 0)) {
-                $constant_name = $arg->value;
-            } elseif ($arg_name === 'value' || ($arg_name === null && $offset === 1)) {
-                $value = $arg->value;
-            }
-        }
+        $args = $declaration->expr->getArgs();
+        $constant_name = ArgumentsAnalyzer::getArgByPositionOrName($args, 0, 'constant_name')?->value;
 
         return $constant_name instanceof String_ && CodeUseGraph::constantMemberId($constant_name->value) === $const_id
-            ? $value
+            ? ArgumentsAnalyzer::getArgByPositionOrName($args, 1, 'value')?->value
             : null;
     }
 
@@ -636,7 +623,7 @@ final class ConstantFlags
         $scope = $fetch->class->toLowerString();
 
         if ($scope === 'self' || $scope === 'static' || $scope === 'parent') {
-            $self = is_string($this->self) ? $this->getClass($this->self) : $this->self;
+            $self = $this->self !== null ? $this->getClass($this->self) : null;
             $class = match ($scope) {
                 'self' => $self,
                 'static' => $this->statements_analyzer !== null ? $self : null,
@@ -654,11 +641,9 @@ final class ConstantFlags
 
         $name = $fetch->name->name;
         $constant = $class->constants[$name] ?? null;
-        $location = $constant?->stmt_location;
         $id = strtolower($class->name) . '::' . $name;
 
         if ($constant === null
-            || $location === null
             || isset($visited[$id])
             // static:: is the class of the call only where no class extending it can redeclare the constant: a
             // natively final class or constant (a class with a docblock @final can have one)
@@ -669,44 +654,19 @@ final class ConstantFlags
 
         // the class or interface declaring the constant gives the self:: and parent:: of its value: one a trait
         // declares isn't found, the self:: of its value being the class using it
-        $declaring_class = null;
+        $declaring_class = $this->codebase->classlikes->getConstantDeclaringStorage($class, $name);
+        $visited[$id] = true;
 
-        foreach ([
-            $class->name,
-            ...array_values($class->parent_classes),
-            ...array_values($class->class_implements),
-            ...array_values($class->parent_interfaces),
-        ] as $candidate) {
-            $candidate_storage = $this->getClass($candidate);
-            $declaration = $candidate_storage?->stmt_location;
-
-            if ($declaration !== null
-                && $declaration->file_path === $location->file_path
-                && $declaration->raw_file_start <= $location->raw_file_start
-                && $location->raw_file_end <= $declaration->raw_file_end
-            ) {
-                $declaring_class = $candidate_storage;
-                break;
+        foreach ($this->getKnownDeclaration($declaring_class)?->getConstants() ?? [] as $declaration) {
+            foreach ($declaration->consts as $const) {
+                if ($const->name->name === $name) {
+                    return (new self($this->codebase, $declaring_class->name))
+                        ->getExpressionBits($const->value, $visited);
+                }
             }
         }
 
-        if ($declaring_class === null) {
-            return self::UNKNOWN;
-        }
-
-        $start = $location->raw_file_start;
-        $const = (new NodeFinder())->findFirst(
-            $this->codebase->getStatementsForFile($location->file_path),
-            static fn(Node $node): bool => $node instanceof Const_ && $node->getStartFilePos() === $start,
-        );
-
-        if (!$const instanceof Const_) {
-            return self::UNKNOWN;
-        }
-
-        $visited[$id] = true;
-
-        return (new self($this->codebase, $declaring_class))->getExpressionBits($const->value, $visited);
+        return self::UNKNOWN;
     }
 
     /**
@@ -778,7 +738,7 @@ final class ConstantFlags
 
         $class = $provider->get($name);
 
-        if ($class->is_trait || !$this->isKnownDeclaration($class)) {
+        if ($class->is_trait || $this->getKnownDeclaration($class) === null) {
             return null;
         }
 
@@ -788,7 +748,7 @@ final class ConstantFlags
             ...array_values($class->parent_interfaces),
         ] as $ancestor) {
             if (!self::isBuiltinClass($ancestor)
-                && (!$provider->has($ancestor) || !$this->isKnownDeclaration($provider->get($ancestor)))
+                && (!$provider->has($ancestor) || $this->getKnownDeclaration($provider->get($ancestor)) === null)
             ) {
                 return null;
             }
@@ -798,10 +758,10 @@ final class ConstantFlags
     }
 
     /**
-     * Whether the class is one of the project, not a stub, declared once, by a statement of its file or namespace
-     * (not in a condition or a function-like)
+     * The declaration of the class if it is one of the project, not a stub, declared once, by a statement of its file
+     * or namespace (not in a condition or a function-like)
      */
-    private function isKnownDeclaration(ClassLikeStorage $class): bool
+    private function getKnownDeclaration(ClassLikeStorage $class): ?ClassLike
     {
         $location = $class->stmt_location;
 
@@ -811,18 +771,18 @@ final class ConstantFlags
             || $class->has_visitor_issues
             || $location === null
         ) {
-            return false;
+            return null;
         }
 
         $stmts = $this->codebase->getStatementsForFile($location->file_path);
 
         foreach (FileScanner::getTopLevelStatements($stmts) as $declaration) {
             if ($declaration instanceof ClassLike && $declaration->getStartFilePos() === $location->raw_file_start) {
-                return true;
+                return $declaration;
             }
         }
 
-        return false;
+        return null;
     }
 
     /**
