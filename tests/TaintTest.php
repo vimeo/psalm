@@ -7681,6 +7681,120 @@ final class TaintTest extends TestCase
                         hash_hmac("sha256", "data", $keys[$name][$version]);
                     }
                 }',
+            // the bodies of a trait and of an inherited method have nodes of their own for each class
+            'traitsAndInheritedMethods' => '
+                trait Signs {
+                    abstract protected function getKey(): string;
+                    public function sign(): void {
+                        hash_hmac("sha256", "data", trim($this->getKey())); // TaintedHardcodedSecret
+                        hash_hmac("sha256", "data", trim(same($this->getKey()))); // TaintedHardcodedSecret
+                    }
+                    public function signWith(string $key): void {
+                        hash_hmac("sha256", "data", trim($key) . $this->getSuffix());
+                    }
+                    public function getSuffix(): string {
+                        return "";
+                    }
+                    public function signWithAConstant(): void {
+                        $this->getSuffix();
+                        hash_hmac("sha256", "data", DEFINED_KEY); // TaintedHardcodedSecret
+                    }
+                    public function getKeyOrDefault(): string {
+                        return environmentKey() ?: "default";
+                    }
+                    /** @psalm-taint-escape hardcoded_secret */
+                    public function getTraitNamespace(): string {
+                        return "cache";
+                    }
+                }
+                /** @psalm-impure */
+                function environmentKey(): string {
+                    return (string) getenv("K");
+                }
+                function same(string $key): string {
+                    return $key;
+                }
+                final class Literal {
+                    use Signs;
+                    protected function getKey(): string { return "key"; }
+                }
+                trait SignsWithTheEnvironment {
+                    abstract protected function getKey(): string;
+                    public function sign(): void {
+                        hash_hmac("sha256", "data", trim($this->getKey()));
+                    }
+                }
+                final class Environment {
+                    use SignsWithTheEnvironment;
+                    protected function getKey(): string { return (string) getenv("K"); }
+                }
+                class Base {
+                    private int $signed = 0;
+                    public function sign(string $key): void {
+                        $this->signed++;
+                        hash_hmac("sha256", "data", trim($key)); // TaintedHardcodedSecret
+                    }
+                    public function signWithTheEnvironment(string $key): void {
+                        $this->signed++;
+                        hash_hmac("sha256", "data", trim($key));
+                    }
+                    /** @psalm-taint-escape hardcoded_secret */
+                    public function getNamespace(): string {
+                        $this->signed++;
+                        return "cache";
+                    }
+                }
+                final class Inheriting extends Base {}
+                (new Literal())->sign();
+                (new Literal())->signWith((string) getenv("K"));
+                $plain = "key";
+                define("DEFINED_KEY", trim($plain));
+                (new Literal())->signWithAConstant();
+                (new Environment())->sign();
+                (new Inheriting())->sign("key");
+                (new Inheriting())->signWithTheEnvironment((string) getenv("K"));
+                hash_hmac("sha256", "data", (new Inheriting())->getNamespace());
+                hash_hmac("sha256", "data", (new Literal())->getTraitNamespace());
+                hash_hmac("sha256", "data", (new Literal())->getKeyOrDefault()); // TaintedHardcodedSecret',
+            // the key is one of a few: what is under each of them may be fetched
+            'oneOfAFewKeys' => '
+                final class Keys {
+                    private const KEYS = ["v1" => "key", "v2" => ""];
+                    /** @param "v1"|"v2" $version */
+                    public static function sign(string $version, bool $is_new): void {
+                        $env = (string) getenv("K");
+                        $keys = self::KEYS;
+                        hash_hmac("sha256", "data", $keys[$version]); // TaintedHardcodedSecret
+                        $one = ["v1" => "key", "v2" => $env];
+                        hash_hmac("sha256", "data", $one[$is_new ? "v2" : "v1"]); // TaintedHardcodedSecret
+                        $others = ["v1" => $env, "v2" => $env . "2", "mode" => "strict"];
+                        hash_hmac("sha256", "data", $others[$version]);
+                        $replaced = ["v1" => "key", "v2" => $env];
+                        $replaced["v1"] = $env;
+                        hash_hmac("sha256", "data", $replaced[$version]);
+                        $lengths = [16 => "key", 32 => $env];
+                        hash_hmac("sha256", "data", $lengths[$is_new ? 32 : 16]); // TaintedHardcodedSecret
+                        self::signWith(["a" => $one], $version);
+                        $separators = ["|" => "key"];
+                        hash_hmac("sha256", "data", $separators["|"]); // TaintedHardcodedSecret
+                    }
+                    /**
+                     * @param array<string, array<string, string>> $keys
+                     * @param "v1"|"v2" $version
+                     */
+                    private static function signWith(array $keys, string $version): void {
+                        hash_hmac("sha256", "data", $keys["a"][$version]); // TaintedHardcodedSecret
+                    }
+                }
+                Keys::sign("v1", true);',
+            // the item is reported, not the array it is in too
+            'knownKeyOfAnArrayAFunctionReturns' => '
+                /** @return array<string, string> */
+                function keys(): array {
+                    return ["v1" => "key", "v2" => "other key"];
+                }
+                $version = "v1";
+                hash_hmac("sha256", "data", keys()[$version]); // TaintedHardcodedSecret',
             // see HardcodedSecretSearch::EXACT_KEYS
             'deeplyNestedArrays' => '
                 $a = [[[[[[[["key"]]]]]]]];
