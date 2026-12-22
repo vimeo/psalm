@@ -806,8 +806,9 @@ final class Populator
         // the methods making a call, by its id: those of the class it names or of a child class, and the others
         $forwarding_callers = [];
         $other_callers = [];
-        // by object id of the method called: the ids of its calls, and what it writes that its callers don't have yet
-        $call_ids = [];
+        // by object id of the method called: its calls, with the class each names, and what it writes that its callers
+        // don't have yet
+        $calls = [];
         $added_mutations = [];
 
         foreach ($this->classlike_storage_provider->getNew() as $class_storage) {
@@ -820,7 +821,7 @@ final class Populator
 
                         if ($callee !== false) {
                             $callee_id = spl_object_id($callee[0]);
-                            $call_ids[$callee_id][] = $call_id;
+                            $calls[$callee_id][$call_id] = $callee[1];
 
                             if ($callee[0]->static_property_mutations !== null) {
                                 $added_mutations[$callee_id] = $callee[0]->static_property_mutations;
@@ -848,16 +849,10 @@ final class Populator
             $added_mutations = [];
 
             foreach ($callee_mutations as $callee_id => $mutations) {
-                foreach ($call_ids[$callee_id] as $call_id) {
-                    $callee = $callees[$call_id];
-
-                    if ($callee === false) {
-                        continue;
-                    }
-
+                foreach ($calls[$callee_id] as $call_id => $callee_class_storage) {
                     [$translated, $forwarded] = $this->translateStaticPropertyMutations(
                         $mutations,
-                        $callee[1],
+                        $callee_class_storage,
                         explode('::', $call_id, 2)[1],
                     );
 
@@ -874,7 +869,7 @@ final class Populator
                                 if ($existing === null || ($writes_property && !$existing)) {
                                     $caller_storage->static_property_mutations[$mutation] = $writes_property;
 
-                                    if (isset($call_ids[$caller_id])) {
+                                    if (isset($calls[$caller_id])) {
                                         $added_mutations[$caller_id][$mutation] = $writes_property;
                                     }
                                 }
