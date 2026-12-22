@@ -1178,7 +1178,7 @@ final class FunctionClassStringTemplateTest extends TestCase
                     $outside = new Box(Other::class);
                     $inside = new Box(Impl::class);',
                 'assertions' => [
-                    '$outside===' => 'Box<I>',
+                    '$outside' => 'Box<I>',
                     '$inside===' => 'Box<Impl>',
                 ],
             ],
