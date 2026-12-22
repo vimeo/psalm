@@ -344,6 +344,7 @@ final class AtomicStaticCallAnalyzer
     }
 
     /**
+     * @param array<Atomic> $intersection_types
      * @psalm-suppress ComplexMethod to be refactored
      */
     private static function handleNamedCall(
@@ -438,13 +439,13 @@ final class AtomicStaticCallAnalyzer
 
         // method_exists() found the method, in a child we don't know: a final class has none
         if (!$naive_method_exists
-            && (!$class_storage->final || $class_storage->final_from_docblock)
             && self::hasCheckedMethod($intersection_types, $method_name_lc)
+            && !self::hasFinalClass($codebase, $fq_class_name, $intersection_types)
         ) {
             $fake_method_exists = true;
             $codebase->analyzer->addMixedMemberName(
                 $method_name_lc,
-                $context->calling_method_id ?: $statements_analyzer->getFileName(),
+                $context->calling_method_id ?? $statements_analyzer->getFileName(),
             );
         }
 
@@ -1582,6 +1583,29 @@ final class AtomicStaticCallAnalyzer
             static fn(Atomic $type): bool => $type instanceof TObjectWithProperties
                 && isset($type->methods[$method_name_lc]),
         );
+    }
+
+    /**
+     * Whether one of the classes of an object can have no child
+     *
+     * @param array<Atomic> $intersection_types
+     * @psalm-capabilities read-props
+     */
+    private static function hasFinalClass(Codebase $codebase, string $fq_class_name, array $intersection_types): bool
+    {
+        foreach ([new TNamedObject($fq_class_name), ...$intersection_types] as $type) {
+            if (!$type instanceof TNamedObject || !$codebase->classlike_storage_provider->has($type->value)) {
+                continue;
+            }
+
+            $storage = $codebase->classlike_storage_provider->get($type->value);
+
+            if ($storage->final && !$storage->final_from_docblock) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static function handleNonObjectCall(

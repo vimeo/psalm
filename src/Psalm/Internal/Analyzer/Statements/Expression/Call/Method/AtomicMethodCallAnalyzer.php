@@ -1206,7 +1206,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                     $result->existent_method_ids[$method_id] = true;
                     $codebase->analyzer->addMixedMemberName(
                         strtolower($stmt->name->name),
-                        $context->calling_method_id ?: $statements_analyzer->getFileName(),
+                        $context->calling_method_id ?? $statements_analyzer->getFileName(),
                     );
                 } elseif (!$is_intersection) {
                     if ($stmt->name instanceof PhpParser\Node\Identifier) {
