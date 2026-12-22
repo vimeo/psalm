@@ -400,7 +400,9 @@ final class StaticCallAnalyzer extends CallAnalyzer
             if ($lhs_type_part instanceof TTemplateParamClass) {
                 $bound_classes = $lhs_type_part->getBoundClasses(
                     $template_type_map[$lhs_type_part->param_name][$lhs_type_part->defining_class] ?? null,
-                );
+                ) ?? ($lhs_type_part->getEffectiveUnionBound() !== null
+                    ? $lhs_type_part->getBoundNamedObjects()
+                    : null);
 
                 if ($bound_classes === null) {
                     $expanded[] = $lhs_type_part;
