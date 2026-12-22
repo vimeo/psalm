@@ -18,9 +18,12 @@ use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Type\Union;
 use ReflectionFunction;
 
+use function array_column;
+use function array_diff_assoc;
 use function array_diff_key;
 use function array_filter;
 use function array_intersect_key;
+use function array_keys;
 use function array_map;
 use function array_pop;
 use function count;
@@ -42,7 +45,7 @@ use const DIRECTORY_SEPARATOR;
  * The analysis takes the value of one whose type the scan can't tell from the process, and a file has the values that
  * the constants of other files had when it was scanned or run.
  *
- * @psalm-type Definition = array{unit: Stmt, value: ?Expr, namespace: string}
+ * @psalm-type Definition = array{node: Node, unit: Stmt, namespace: string}
  * @internal
  */
 final class RuntimeConstants
@@ -82,7 +85,7 @@ final class RuntimeConstants
             $contents = $codebase->file_provider->getContents($path);
 
             foreach (array_diff_key($changed, [$path => true]) as $changed_path => $names) {
-                $name = $names ? self::findName($names, $contents) : null;
+                $name = self::findName($names, $contents);
                 if ($name !== null) {
                     throw self::getFailure($path . ' uses ' . $name . ', which changes in ' . $changed_path);
                 }
@@ -146,7 +149,6 @@ final class RuntimeConstants
 
                 foreach ((new NodeFinder())->find($unit, self::isDefinition(...)) as $node) {
                     if ($node instanceof Expr\FuncCall) {
-                        $value = $node->getArgs()[1]->value ?? null;
                         $name = $node->getArgs()[0]->value ?? null;
                         // __NAMESPACE__ . '\NAME'
                         $name = $name instanceof Expr\BinaryOp\Concat ? $name->right : $name;
@@ -154,14 +156,11 @@ final class RuntimeConstants
                     } else {
                         /** @var Node\Const_|Stmt\EnumCase $node */
                         $name = $node->name->toString();
-                        $value = $node instanceof Node\Const_ ? $node->value : $node->expr;
                     }
 
-                    if ($name === '') {
-                        continue;
+                    if ($name !== '') {
+                        $definitions[$name][] = ['node' => $node, 'unit' => $unit, 'namespace' => $namespace];
                     }
-
-                    $definitions[$name][] = ['unit' => $unit, 'value' => $value, 'namespace' => $namespace];
                 }
             }
         }
@@ -183,52 +182,39 @@ final class RuntimeConstants
     /**
      * @param array<string, non-empty-list<Definition>> $before
      * @param array<string, non-empty-list<Definition>> $after
-     * @return array<string, string> the constants defined otherwise, and those of the file made of them
+     * @return array<string, string> by the names of the constants defined otherwise, and of those made of them
      */
     private static function getChangedNames(array $before, array $after): array
     {
-        $before = array_map(self::print(...), $before);
-        $after = array_map(self::print(...), $after);
-        $names = [];
-        foreach ($before + $after as $name => $_) {
-            if (($before[$name] ?? null) !== ($after[$name] ?? null)) {
-                $names[$name] = $name;
-            }
-        }
-
-        $count = 0;
-        while ($names && $count !== count($names)) {
+        /** @param non-empty-list<Definition> $definitions */
+        $print = static fn(array $definitions): string
+            => (new Standard())->prettyPrint(array_column($definitions, 'unit'));
+        $before = array_map($print, $before);
+        $after = array_map($print, $after);
+        $names = array_diff_assoc($before, $after) + array_diff_assoc($after, $before);
+        do {
             $count = count($names);
             foreach (array_diff_key($after, $names) as $name => $code) {
                 if (self::findName($names, $code) !== null) {
-                    $names[$name] = $name;
+                    $names[$name] = $code;
                 }
             }
-        }
+        } while ($count !== count($names));
 
         return $names;
-    }
-
-    /** @param non-empty-list<Definition> $definitions */
-    private static function print(array $definitions): string
-    {
-        return implode("\n", array_map(
-            static fn(array $definition): string => (new Standard())->prettyPrint([$definition['unit']]),
-            $definitions,
-        ));
     }
 
     /**
      * The first of the names that the code has as a word
      *
-     * @param non-empty-array<string, string> $names
+     * @param array<string, string> $names the keys
      * @psalm-pure
      */
     private static function findName(array $names, string $code): ?string
     {
-        $names = array_map(static fn(string $name): string => preg_quote($name, '/'), $names);
+        $pattern = '#\b(?:' . implode('|', array_map(preg_quote(...), array_keys($names))) . ')\b#';
 
-        return preg_match('/\b(?:' . implode('|', $names) . ')\b/', $code, $matches) ? $matches[0] ?? null : null;
+        return $names && preg_match($pattern, $code, $matches) ? $matches[0] ?? null : null;
     }
 
     /**
@@ -238,10 +224,9 @@ final class RuntimeConstants
      */
     private static function runsProjectCode(array $definitions): bool
     {
-        foreach ($definitions as ['unit' => $unit, 'value' => $value, 'namespace' => $namespace]) {
-            $code = $unit instanceof Node\FunctionLike ? $value : $unit;
-            if ($code !== null && (new NodeFinder())->findFirst(
-                $code,
+        foreach ($definitions as ['node' => $node, 'unit' => $unit, 'namespace' => $namespace]) {
+            if ((new NodeFinder())->findFirst(
+                $unit instanceof Node\FunctionLike ? $node : $unit,
                 static fn(Node $node): bool => $node instanceof Expr\MethodCall
                     || $node instanceof Expr\NullsafeMethodCall
                     || $node instanceof Expr\StaticCall
