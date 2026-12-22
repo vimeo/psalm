@@ -1348,6 +1348,56 @@ final class WhileTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'loopPropertyChangedByAPipedMethodIsCheckedAgain' => [
+                'code' => '<?php
+                    final class A {
+                        public ?string $name = null;
+
+                        public function setName(string $name): void {
+                            $this->name = $name;
+                        }
+                    }
+
+                    function f(A $a): void {
+                        $a->name = null;
+
+                        for (;;) {
+                            if ($a->name !== null) {
+                                echo $a->name;
+                            }
+
+                            "a" |> $a->setName(...);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.5',
+            ],
+            'loopStaticPropertyChangedByAPipedMethodIsCheckedAgain' => [
+                'code' => '<?php
+                    final class A {
+                        private static ?string $last = null;
+
+                        private static function setLast(string $last): void {
+                            self::$last = $last;
+                        }
+
+                        public static function f(): void {
+                            self::$last = null;
+
+                            for (;;) {
+                                if (self::$last !== null) {
+                                    echo self::$last;
+                                }
+
+                                "a" |> self::setLast(...);
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.5',
+            ],
             'whileGlobalChangedByAFunctionIsCheckedAgain' => [
                 'code' => '<?php
                     function set_last(): void {
