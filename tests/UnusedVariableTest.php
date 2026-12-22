@@ -1283,6 +1283,32 @@ final class UnusedVariableTest extends TestCase
 
                     echo $a;',
             ],
+            'variableOnlyReadByACoalesceInALoopThatAssignsItLater' => [
+                'code' => '<?php
+                    function text(): string {
+                        return rand(0, 1) ? "a" : "b";
+                    }
+
+                    function coalesce(): void {
+                        while (rand(0, 1)) {
+                            echo $x ?? "";
+
+                            if (rand(0, 1)) {
+                                $x = text();
+                            }
+                        }
+                    }
+
+                    function ternary(): void {
+                        while (rand(0, 1)) {
+                            echo isset($x) ? $x : "";
+
+                            if (rand(0, 1)) {
+                                $x = text();
+                            }
+                        }
+                    }',
+            ],
             'loopReassigned' => [
                 'code' => '<?php
                     $a = false;
