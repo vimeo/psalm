@@ -231,6 +231,78 @@ final class AssertionFinder
     }
 
     /**
+     * What an assignment being truthy says of the variable assigned, and of the variables a destructuring assigns
+     *
+     * @return list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>
+     */
+    private static function getAssignmentAssertions(
+        PhpParser\Node\Expr\Assign|PhpParser\Node\Expr\AssignRef $conditional,
+        ?string $this_class_name,
+        FileSource $source,
+        ?Codebase $codebase,
+        bool $inside_negation,
+        bool $cache,
+        bool $inside_conditional,
+    ): array {
+        $if_types = [];
+
+        $var_name = ExpressionIdentifier::getExtendedVarId(
+            $conditional->var,
+            $this_class_name,
+            $source,
+        );
+
+        $call_assertions = $inside_conditional
+            && ($conditional->expr instanceof PhpParser\Node\Expr\FuncCall
+                || $conditional->expr instanceof PhpParser\Node\Expr\MethodCall
+                || $conditional->expr instanceof PhpParser\Node\Expr\StaticCall)
+            && !$conditional->expr->isFirstClassCallable()
+                ? self::getConditionalCallAssertions($conditional->expr, $this_class_name, $source)
+                : null;
+
+        // only the first assertions are nested, and those that negate `@psalm-assert-if-false` ones only hold
+        // where it is the only tag
+        if ($call_assertions !== null
+            && ($call_assertions[0] !== [] || !$call_assertions[3] || count($call_assertions[1]) !== 1)
+        ) {
+            $candidate_if_types = $call_assertions[0];
+        } else {
+            $candidate_if_types = $inside_conditional
+                ? self::scrapeAssertions(
+                    $conditional->expr,
+                    $this_class_name,
+                    $source,
+                    $codebase,
+                    $inside_negation,
+                    $cache,
+                    $inside_conditional,
+                )
+                : [];
+        }
+
+        if ($var_name) {
+            if ($candidate_if_types) {
+                $if_types[$var_name] = [[new NestedAssertions($candidate_if_types[0])]];
+            } else {
+                $if_types[$var_name] = [[new Truthy()]];
+            }
+        } elseif (($conditional->var instanceof PhpParser\Node\Expr\List_
+                || $conditional->var instanceof PhpParser\Node\Expr\Array_)
+            && $source instanceof StatementsAnalyzer
+            && ($value_type = $source->node_data->getType($conditional->expr))
+        ) {
+            $if_types = self::getDestructuringAssertions(
+                $conditional->var,
+                $value_type,
+                $this_class_name,
+                $source,
+            );
+        }
+
+        return $if_types ? [$if_types] : [];
+    }
+
+    /**
      * Gets all the type assertions in a conditional
      *
      * @return list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>
@@ -259,60 +331,15 @@ final class AssertionFinder
         if ($conditional instanceof PhpParser\Node\Expr\Assign
             || $conditional instanceof PhpParser\Node\Expr\AssignRef
         ) {
-            $var_name = ExpressionIdentifier::getExtendedVarId(
-                $conditional->var,
+            return self::getAssignmentAssertions(
+                $conditional,
                 $this_class_name,
                 $source,
+                $codebase,
+                $inside_negation,
+                $cache,
+                $inside_conditional,
             );
-
-            $call_assertions = $inside_conditional
-                && ($conditional->expr instanceof PhpParser\Node\Expr\FuncCall
-                    || $conditional->expr instanceof PhpParser\Node\Expr\MethodCall
-                    || $conditional->expr instanceof PhpParser\Node\Expr\StaticCall)
-                && !$conditional->expr->isFirstClassCallable()
-                    ? self::getConditionalCallAssertions($conditional->expr, $this_class_name, $source)
-                    : null;
-
-            // only the first assertions are nested, and those that negate `@psalm-assert-if-false` ones only hold
-            // where it is the only tag
-            if ($call_assertions !== null
-                && ($call_assertions[0] !== [] || !$call_assertions[3] || count($call_assertions[1]) !== 1)
-            ) {
-                $candidate_if_types = $call_assertions[0];
-            } else {
-                $candidate_if_types = $inside_conditional
-                    ? self::scrapeAssertions(
-                        $conditional->expr,
-                        $this_class_name,
-                        $source,
-                        $codebase,
-                        $inside_negation,
-                        $cache,
-                        $inside_conditional,
-                    )
-                    : [];
-            }
-
-            if ($var_name) {
-                if ($candidate_if_types) {
-                    $if_types[$var_name] = [[new NestedAssertions($candidate_if_types[0])]];
-                } else {
-                    $if_types[$var_name] = [[new Truthy()]];
-                }
-            } elseif (($conditional->var instanceof PhpParser\Node\Expr\List_
-                    || $conditional->var instanceof PhpParser\Node\Expr\Array_)
-                && $source instanceof StatementsAnalyzer
-                && ($value_type = $source->node_data->getType($conditional->expr))
-            ) {
-                $if_types = self::getDestructuringAssertions(
-                    $conditional->var,
-                    $value_type,
-                    $this_class_name,
-                    $source,
-                );
-            }
-
-            return $if_types ? [$if_types] : [];
         }
 
         // `$a--` and `$a++` are the value `$a` had before, truthy where it wasn't 0: where `$a` isn't -1 or 1 now
