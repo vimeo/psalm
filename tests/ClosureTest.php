@@ -1601,6 +1601,76 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'classStringOfATemplateBoundedByAUnionNarrowedToItsSecondBoundIsReturnedAsOneOfTheTemplate' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     * @return class-string<T>
+                     */
+                    function f(string $c): string {
+                        if (is_a($c, B::class, true)) {
+                            return $c;
+                        }
+                        return $c;
+                    }',
+            ],
+            'classStringOfATemplateBoundedByAUnionNarrowedToItsSecondBoundIsAssignedAndPassedAsOneOfTheTemplate' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    /** @template T of A|B */
+                    final class Holder {
+                        /** @param class-string<T> $c */
+                        public function __construct(public string $c) {}
+
+                        /** @param class-string<T> $c */
+                        public function set(string $c): void {
+                            if (is_a($c, B::class, true)) {
+                                $this->c = $c;
+                                $this->take($c);
+                            }
+                        }
+
+                        /** @param class-string<T> $c */
+                        private function take(string $c): void {
+                            $this->c = $c;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classStringOfATemplateBoundedByAUnionNarrowedToItsSecondBoundIsOneOfTheTemplateThroughAGenericFunction' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    /**
+                     * @template V
+                     * @param class-string<V> $c
+                     * @return class-string<V>
+                     */
+                    function id(string $c): string {
+                        return $c;
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     * @return class-string<T>
+                     */
+                    function f(string $c): string {
+                        if (is_a($c, B::class, true)) {
+                            return id($c);
+                        }
+                        return $c;
+                    }',
+            ],
             'staticMethodOfAClassStringOfATemplateBoundedByAUnionNarrowedToAChildClass' => [
                 'code' => '<?php
                     class A {
@@ -7468,6 +7538,25 @@ final class ClosureTest extends TestCase
                 'error_message' => 'PossiblyNullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:64',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'classStringOfAnotherTemplateWithTheSameBoundIsNotOneOfTheTemplate' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    /**
+                     * @template T of A|B
+                     * @template U of A|B
+                     * @param class-string<U> $u
+                     * @return class-string<T>
+                     */
+                    function f(string $u): string {
+                        if (is_a($u, B::class, true)) {
+                            return $u;
+                        }
+                        return $u;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
             ],
             'staticMethodOfAClassStringOfATemplateBoundedByAUnionNarrowedToAnInterfaceIsLookedUpOnIt' => [
                 'code' => '<?php
