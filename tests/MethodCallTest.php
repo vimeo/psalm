@@ -9506,7 +9506,7 @@ final class MethodCallTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:36 - '
-                    . 'The inferred type \'I&static&B<I&static&P&static>&P&static\' does not match',
+                    . 'The inferred type \'I&B<I&P&static>&P&static\' does not match',
             ],
             'psalmOverloadOfAConstructorRejectsAMixOfTheSignatures' => [
                 'code' => '<?php
