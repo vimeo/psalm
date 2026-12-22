@@ -25910,6 +25910,55 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'itemOfAnArrayAccessCheckedWithIssetIsWhatItsOffsetGetReturns' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class RequestStore implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return true;
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return (string) $_GET["name"];
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function show(ArrayAccess $store): void {
+                        if (isset($store["name"])) {
+                            echo $store["name"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'itemOfAnArrayOrArrayAccessCheckedWithIssetIsWhatItsOffsetGetReturns' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class RequestStore implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return true;
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return (string) $_GET["name"];
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    /** @param array{name?: string}|ArrayAccess<string, string> $store */
+                    function show(array|ArrayAccess $store): void {
+                        if (isset($store["name"]) && is_string($store["name"])) {
+                            echo $store["name"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'itemOfAMixedValueNarrowedToAnInterfaceExtendingArrayAccessIsWhatItsImplementationsReturn' => [
                 'code' => '<?php
                     /** @extends ArrayAccess<string, string> */

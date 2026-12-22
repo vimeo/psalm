@@ -2306,7 +2306,9 @@ final class AssertionReconciler extends Reconciler
         foreach ($array_1->properties as $key => $property_1) {
             $property_2 = $array_2->properties[$key];
 
-            if ($property_1->possibly_undefined || $property_2->possibly_undefined) {
+            // an optional key of shapes compared with === or == is left to intersectOverlappingKeyedArrays(), at every
+            // level of the comparison
+            if (self::$compares && ($property_1->possibly_undefined || $property_2->possibly_undefined)) {
                 return null;
             }
 
@@ -2323,7 +2325,10 @@ final class AssertionReconciler extends Reconciler
                 return null;
             }
 
-            $properties[$key] = $property;
+            // a key is missing only from the arrays of both shapes that may lack it
+            $properties[$key] = $property->setPossiblyUndefined(
+                $property_1->possibly_undefined && $property_2->possibly_undefined,
+            );
         }
 
         return TKeyedArray::make(

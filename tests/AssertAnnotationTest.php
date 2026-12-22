@@ -5193,6 +5193,60 @@ final class AssertAnnotationTest extends TestCase
                         echo sprintf("%s %d", $data["foo"], $data["bar"]);
                     }',
             ],
+            'assertedShapeWithANestedOptionalKeyNarrowsBothLevels' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $value
+                     * @psalm-assert array{k: int|null, next?: array{k: int|null}} $value
+                     */
+                    function assertShape($value): void {}
+
+                    /** @return array{k: int|string, next?: array{k: int|string}} */
+                    function get(): array {
+                        throw new RuntimeException();
+                    }
+                    $e = get();
+                    assertShape($e);',
+                'assertions' => [
+                    '$e===' => 'array{k: int, next?: array{k: int}}',
+                ],
+            ],
+            'assertedShapeWithAnOptionalKeyKeepsTheKeyTheArrayHas' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $value
+                     * @psalm-assert array{k?: int} $value
+                     */
+                    function assertShape($value): void {}
+
+                    /** @return array{k: int|string} */
+                    function get(): array {
+                        throw new RuntimeException();
+                    }
+                    $e = get();
+                    assertShape($e);',
+                'assertions' => [
+                    '$e===' => 'array{k: int}',
+                ],
+            ],
+            'assertedListWithAnOptionalElementNarrowsIt' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $value
+                     * @psalm-assert list{0: int|null, 1?: int|null} $value
+                     */
+                    function assertShape($value): void {}
+
+                    /** @return list{0: int|string, 1?: int|string} */
+                    function get(): array {
+                        throw new RuntimeException();
+                    }
+                    $e = get();
+                    assertShape($e);',
+                'assertions' => [
+                    '$e===' => 'list{0: int, 1?: int}',
+                ],
+            ],
             'assertedShapeKeepsTheNarrowedTypeOfAKey' => [
                 'code' => '<?php
                     /** @psalm-assert array<array<int, string|bool>> $rows */
@@ -9433,6 +9487,20 @@ final class AssertAnnotationTest extends TestCase
                     $a = [];
                     assertNonEmpty($a);',
                 'error_message' => 'TypeDoesNotContainType',
+            ],
+            'assertedShapeWithARequiredKeyOfAnotherTypeThanAnOptionalKeyIsImpossible' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $value
+                     * @psalm-assert array{k: string} $value
+                     */
+                    function assertShape($value): void {}
+
+                    /** @param array{k?: int} $e */
+                    function f(array $e): void {
+                        assertShape($e);
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:25',
             ],
             'assertIfTrueOfAMemoizedMethodComparedWithFalseThenTheMethodIsNeverTrue' => [
                 'code' => '<?php
