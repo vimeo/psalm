@@ -393,6 +393,10 @@ final class GlobalConstantsFromCacheTest extends TestCase
                 define("PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER", 8);
             } ' . $mask,
         ];
+        yield 'constant in an int-mask, with a default in the file, that this process does not have yet' => [
+            '<?php if (!defined("PSALM_TEST_NOT_DEFINED_YET")) { define("PSALM_TEST_NOT_DEFINED_YET", 1); }
+                /** @return int-mask<PSALM_TEST_NOT_DEFINED_YET, 4> */ function f(): int { return 4; }',
+        ];
         yield 'constant in an int-mask that this process does not have yet' => [
             '<?php /** @return int-mask<PSALM_TEST_NOT_DEFINED_YET, 4> */ function f(): int { return 4; }',
         ];
@@ -444,6 +448,8 @@ final class GlobalConstantsFromCacheTest extends TestCase
         self::defineMask();
         if (!defined(self::RUNTIME_CONSTANT)) {
             define(self::RUNTIME_CONSTANT, '/app');
+        }
+        if (!defined('PsalmTest\JSON_HEX_TAG')) {
             define('PsalmTest\JSON_HEX_TAG', 1);
         }
 
