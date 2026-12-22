@@ -730,7 +730,7 @@ final class TypeCombiner
      * them
      *
      * @param non-empty-list<Atomic> $types
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props
      */
     private static function setNextKey(Union $combined, array $types): Union
     {

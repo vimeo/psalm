@@ -551,8 +551,24 @@ final class ArrayAssignmentAnalyzer
     }
 
     /**
+     * The type of the array $stmt writes an item to
+     */
+    private static function getWrittenArrayType(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\ArrayDimFetch $stmt,
+        ?string $array_var_id,
+        Union $array_type,
+    ): Union {
+        $array_type = self::fetchItemOfAnOverwrittenKey($statements_analyzer, $stmt->var, $array_var_id, $array_type);
+
+        return $stmt->dim ? $array_type : self::addArrayAnAppendCreates($statements_analyzer, $stmt, $array_type);
+    }
+
+    /**
      * An append to an array that may be missing, as an array holding it may be, creates it: its key is then 0, not
      * the one after the items unset() removed
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function addArrayAnAppendCreates(
         StatementsAnalyzer $statements_analyzer,
@@ -569,7 +585,7 @@ final class ArrayAssignmentAnalyzer
 
         for ($expr = $append_stmt->var; !$may_be_missing && $expr instanceof PhpParser\Node\Expr\ArrayDimFetch;) {
             $expr = $expr->var;
-            $may_be_missing = $statements_analyzer->node_data->getType($expr)?->possibly_undefined ?? false;
+            $may_be_missing = $statements_analyzer->node_data->getType($expr)->possibly_undefined ?? false;
         }
 
         return $may_be_missing
@@ -2917,16 +2933,12 @@ final class ArrayAssignmentAnalyzer
                 $statements_analyzer->node_data->setType($child_stmt->var, $array_type);
             }
 
-            $array_type = self::fetchItemOfAnOverwrittenKey(
+            $array_type = self::getWrittenArrayType(
                 $statements_analyzer,
-                $child_stmt->var,
+                $child_stmt,
                 $parent_var_id,
                 $array_type,
             );
-
-            if (!$child_stmt->dim) {
-                $array_type = self::addArrayAnAppendCreates($statements_analyzer, $child_stmt, $array_type);
-            }
 
             // a string's negative offset counts from its end; an ArrayAccess is taken to key its items as an array does
             if ($written_offset !== null && !self::isArrayOnWrite($array_type)) {
