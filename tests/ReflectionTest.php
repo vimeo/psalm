@@ -4,13 +4,19 @@ declare(strict_types=1);
 
 namespace Psalm\Tests;
 
+use Countable;
+use Directory;
+use ErrorException;
 use Exception;
 use Override;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\CacheMode;
 use Psalm\Internal\Codebase\Reflection;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 use ReflectionClass;
+
+use function array_values;
 
 use const PHP_VERSION_ID;
 
@@ -57,6 +63,74 @@ final class ReflectionTest extends TestCase
         self::assertSame(ClassLikeAnalyzer::VISIBILITY_PUBLIC, $storage->properties['privateWrite']->visibility);
         self::assertSame(ClassLikeAnalyzer::VISIBILITY_PRIVATE, $storage->properties['privateWrite']->set_visibility);
         self::assertSame(ClassLikeAnalyzer::VISIBILITY_PUBLIC, $storage->properties['publicWrite']->set_visibility);
+    }
+
+    public function testReflectedReadonlyProperty(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $reflection = new Reflection($codebase->classlike_storage_provider, $codebase);
+        $reflection->registerClass(new ReflectionClass(Directory::class));
+        $property = $codebase->classlike_storage_provider->get(Directory::class)->properties['path'];
+
+        self::assertTrue($property->readonly);
+        self::assertTrue($property->native_readonly);
+        self::assertFalse($property->is_static);
+    }
+
+    public function testReflectedConstantsHaveTheTypeOfTheirValue(): void
+    {
+        $class = new ReflectionClass(new class {
+            public const ENUM_CASE = CacheMode::Persistent;
+            public const SHAPE = ['a' => 1];
+            public const TEXT = 'b';
+        });
+        $codebase = $this->project_analyzer->getCodebase();
+        (new Reflection($codebase->classlike_storage_provider, $codebase))->registerClass($class);
+        $constants = $codebase->classlike_storage_provider->get($class->getName())->constants;
+
+        self::assertSame('enum(' . CacheMode::class . '::Persistent)', $constants['ENUM_CASE']->type?->getId());
+        self::assertSame('array{a: 1}', $constants['SHAPE']->type?->getId());
+        self::assertSame("'b'", $constants['TEXT']->type?->getId());
+    }
+
+    public function testReflectedClassHasTheMembersOfItsParents(): void
+    {
+        $class = new ReflectionClass(new class extends ErrorException implements Countable {
+            public const OWN = 1;
+
+            #[Override]
+            public function count(): int
+            {
+                return 0;
+            }
+        });
+        $class_name = $class->getName();
+        $codebase = $this->project_analyzer->getCodebase();
+        (new Reflection($codebase->classlike_storage_provider, $codebase))->registerClass($class);
+        $storage = $codebase->classlike_storage_provider->get($class_name);
+
+        self::assertSame(
+            ['errorexception' => 'ErrorException', 'exception' => 'Exception'],
+            $storage->parent_classes,
+        );
+        self::assertEqualsCanonicalizing(
+            ['Countable', 'Stringable', 'Throwable'],
+            array_values($storage->class_implements),
+        );
+        self::assertSame('Exception', $storage->declaring_property_ids['message']);
+        self::assertSame('ErrorException', $storage->declaring_property_ids['severity']);
+        self::assertSame('ErrorException::$severity', $storage->inheritable_property_ids['severity']);
+        self::assertArrayNotHasKey('trace', $storage->declaring_property_ids);
+
+        foreach ([
+            'count' => $class_name . '::count',
+            'getseverity' => 'ErrorException::getseverity',
+            'getmessage' => 'Exception::getmessage',
+        ] as $method_name => $method_id) {
+            self::assertSame($method_id, (string) $storage->declaring_method_ids[$method_name]);
+            self::assertSame($method_id, (string) $storage->appearing_method_ids[$method_name]);
+            self::assertSame($method_id, (string) $storage->inheritable_method_ids[$method_name]);
+        }
     }
 
     /**
