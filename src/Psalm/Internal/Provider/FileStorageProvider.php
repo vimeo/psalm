@@ -44,6 +44,11 @@ final class FileStorageProvider
      */
     public function get(string $file_path): FileStorage
     {
+        if (\Psalm\Internal\ReadLog::$unit !== null) {
+            \Psalm\Internal\ReadLog::$calls++;
+            \Psalm\Internal\ReadLog::$reads[\Psalm\Internal\ReadLog::$unit]['f:' . strtolower($file_path)] = true;
+        }
+
         return self::$storage[strtolower($file_path)]
             ?? throw new InvalidArgumentException('Could not get file storage for ' . $file_path);
     }

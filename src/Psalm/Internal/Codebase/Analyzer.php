@@ -483,6 +483,9 @@ final class Analyzer
         $this->progress->expand(count($this->files_to_analyze));
 
         ksort($this->files_to_analyze);
+        if (\getenv('PSALM_READLOG_REVERSE') === '1') {
+            \krsort($this->files_to_analyze);
+        }
 
         $codebase = $project_analyzer->getCodebase();
 
@@ -1956,11 +1959,20 @@ final class Analyzer
         // packed after the scan: the analysis of the file reads them again and again
         $codebase->statements_provider->unpackStatements($file_path);
 
+        $read_log = \Psalm\Internal\ReadLog::path() !== null;
+        if ($read_log) {
+            \Psalm\Internal\ReadLog::$unit = $file_path;
+        }
+
         try {
             $file_analyzer->analyze();
         } catch (Throwable $e) {
             CrashContext::recordFile($e, 'analysing', $file_path);
             throw $e;
+        } finally {
+            if ($read_log) {
+                \Psalm\Internal\ReadLog::$unit = null;
+            }
         }
         $file_analyzer->context = null;
         $file_analyzer->clearSourceBeforeDestruction();

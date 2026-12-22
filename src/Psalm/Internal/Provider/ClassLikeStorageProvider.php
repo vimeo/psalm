@@ -44,8 +44,18 @@ final class ClassLikeStorageProvider
      */
     public function get(string $fq_classlike_name): ClassLikeStorage
     {
+        $fq_classlike_name_lc = strtolower($fq_classlike_name);
+
+        if (\Psalm\Internal\ReadLog::$unit !== null) {
+            \Psalm\Internal\ReadLog::$calls++;
+            \Psalm\Internal\ReadLog::trace('c:' . $fq_classlike_name_lc);
+            \Psalm\Internal\ReadLog::$reads[\Psalm\Internal\ReadLog::$unit][
+                (isset(self::$storage[$fq_classlike_name_lc]) ? 'c:' : '!c:') . $fq_classlike_name_lc
+            ] = true;
+        }
+
         /** @psalm-suppress ImpureStaticProperty Used only for caching */
-        return self::$storage[strtolower($fq_classlike_name)]
+        return self::$storage[$fq_classlike_name_lc]
             ?? throw new InvalidArgumentException('Could not get class storage for ' . $fq_classlike_name);
     }
 
@@ -55,6 +65,13 @@ final class ClassLikeStorageProvider
     public function has(string $fq_classlike_name): bool
     {
         $fq_classlike_name_lc = strtolower($fq_classlike_name);
+
+        if (\Psalm\Internal\ReadLog::$unit !== null) {
+            \Psalm\Internal\ReadLog::$calls++;
+            \Psalm\Internal\ReadLog::$reads[\Psalm\Internal\ReadLog::$unit][
+                (isset(self::$storage[$fq_classlike_name_lc]) ? 'c:' : '!c:') . $fq_classlike_name_lc
+            ] = true;
+        }
 
         /** @psalm-suppress ImpureStaticProperty Used only for caching */
         return isset(self::$storage[$fq_classlike_name_lc]);
