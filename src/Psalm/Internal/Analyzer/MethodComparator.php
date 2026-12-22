@@ -2016,19 +2016,48 @@ final class MethodComparator
             return null;
         }
 
-        if (isset($implementer->used_traits[strtolower($guide->name)])) {
+        if (self::usesTrait($codebase, $implementer, $guide->name)) {
             return $implementer->name;
         }
 
         foreach ($implementer->parent_classes as $parent_class) {
-            $parent_storage = $codebase->classlike_storage_provider->get($parent_class);
+            $parent_storage = $codebase->classlikes->getStorageFor($parent_class);
 
-            if (isset($parent_storage->used_traits[strtolower($guide->name)])) {
+            if ($parent_storage !== null && self::usesTrait($codebase, $parent_storage, $guide->name)) {
                 return $parent_storage->name;
             }
         }
 
         return null;
+    }
+
+    /**
+     * Whether the class uses the trait, be it through another trait
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function usesTrait(Codebase $codebase, ClassLikeStorage $storage, string $trait_name): bool
+    {
+        $trait_name_lc = strtolower($trait_name);
+        $used_traits = $storage->used_traits;
+        $seen_traits = [];
+
+        while ($used_traits) {
+            if (isset($used_traits[$trait_name_lc])) {
+                return true;
+            }
+
+            $seen_traits += $used_traits;
+            $nested_traits = [];
+
+            foreach ($used_traits as $used_trait) {
+                $nested_traits += $codebase->classlikes->getStorageFor($used_trait)->used_traits ?? [];
+            }
+
+            $used_traits = array_diff_key($nested_traits, $seen_traits);
+        }
+
+        return false;
     }
 
     /**

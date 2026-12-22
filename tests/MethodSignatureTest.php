@@ -2590,6 +2590,31 @@ final class MethodSignatureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'selfInATraitTheParentUsesThroughAnotherTrait' => [
+                'code' => '<?php
+                    interface I { public function f(P $x): void; }
+
+                    trait T1 {
+                        abstract public function givesSelf(): self;
+                        public function f(self $x): void {}
+
+                        /** @return list<self> */
+                        public function documentsSelf(): array { return []; }
+                    }
+
+                    trait T2 { use T1; }
+                    abstract class P { use T2; }
+
+                    class C extends P implements I {
+                        public function givesSelf(): P { return $this; }
+
+                        /** @return list<P> */
+                        public function documentsSelf(): array { return []; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'overrideOfATraitMethodOfTheParentWithTheTypesOfTheParent' => [
                 'code' => '<?php
                     class Q {}
@@ -4004,6 +4029,17 @@ final class MethodSignatureTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '7.4',
             ],
+            'methodOfATraitOfATraitInAClassWithAMissingParent' => [
+                'code' => '<?php
+                    interface I { public function f(): void; }
+                    trait T1 { public function f(): void {} }
+                    trait T2 { use T1; }
+                    class B extends Missing { public function g(): void {} }
+                    final class D extends B implements I { use T2; }',
+                'error_message' => 'UndefinedClass',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'traitReturnTypeMismatch' => [
                 'code' => '<?php
                     class A {
@@ -4574,6 +4610,14 @@ final class MethodSignatureTest extends TestCase
                         public function __construct(int $a, int $b) {}
                     }',
                 'error_message' => 'ConstructorSignatureMismatch',
+            ],
+            'requiredParameterInPlaceOfTheVariadicOneOfAnAbstractConstructor' => [
+                'code' => '<?php
+                    abstract class A { abstract public function __construct(int ...$a); }
+                    class B extends A { public function __construct(int $a) {} }',
+                'error_message' => 'ConstructorSignatureMismatch',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'abstractConstructorInGrandparent' => [
                 'code' => '<?php
