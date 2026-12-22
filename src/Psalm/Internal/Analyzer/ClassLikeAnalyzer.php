@@ -858,7 +858,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     /**
      * The issue for a missing class, by where the code names it
      *
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function getUndefinedClassIssue(
         ClassLikeNameOptions $options,
@@ -1091,7 +1091,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
 
         if ($visibility === self::VISIBILITY_PUBLIC
             || ($visibility === self::VISIBILITY_PROTECTED
-                && $context->self
+                && $context->self !== null
                 && self::isProtectedPropertyVisible(
                     $codebase,
                     $appearing_property_class,
@@ -1386,7 +1386,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
 
         $extended_params = $storage->template_extended_params[$parent_storage->name] ?? [];
 
-        if (!$parent_storage->template_types || !$extended_params) {
+        if ($parent_storage->template_types === null || $extended_params === []) {
             return;
         }
 
