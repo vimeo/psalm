@@ -10,6 +10,7 @@ use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\Fork\PsalmRestarter;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Overlay\Engine;
 use Psalm\Internal\Overlay\IssueDiff;
@@ -39,12 +40,15 @@ use function function_exists;
 use function fwrite;
 use function getenv;
 use function getmypid;
+use function is_file;
 use function is_resource;
 use function is_string;
 use function json_decode;
 use function max;
 use function microtime;
 use function proc_open;
+use function rewind;
+use function serialize;
 use function sort;
 use function str_replace;
 use function str_starts_with;
@@ -52,6 +56,8 @@ use function stream_get_contents;
 use function stream_select;
 use function strpos;
 use function substr;
+use function tmpfile;
+use function unserialize;
 use function usleep;
 
 use const DIRECTORY_SEPARATOR;
@@ -166,6 +172,14 @@ final class OverlayCommand
      */
     private static function readRequest(array $options, string $cwd): Request
     {
+        if (getenv(self::FRESH_ENV) === '1') {
+            // see startFreshProcess()
+            return Protocol::parseAnalyzeParams(
+                unserialize((string) stream_get_contents(STDIN), ['allowed_classes' => false]),
+                $cwd,
+            );
+        }
+
         if (isset($options['overlays-from'])) {
             $source = $options['overlays-from'];
             if (!is_string($source)) {
@@ -386,19 +400,24 @@ final class OverlayCommand
         // it scans the overlays only: what they no longer declare comes from the overlay pass
         $env[RuntimeDeclarations::REMOVED_ENV] = RuntimeDeclarations::encode($removed);
 
+        // serialized, as contents and paths need not be UTF-8. Not through a pipe: the process may stop, or write more
+        // than its pipe holds, before it has read a large request
+        $input = @tmpfile();
+        if ($input === false || @fwrite($input, serialize($request->toParams())) === false || !rewind($input)) {
+            throw new OverlayFailure(OverlayFailure::WORKER_FAILED, 'Could not write a request to a temporary file');
+        }
+
         $process = proc_open(
             self::getFreshCommand($argv, $cwd),
-            [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => STDERR],
+            [0 => $input, 1 => ['pipe', 'w'], 2 => STDERR],
             $pipes,
             $cwd,
             $env,
         );
-        if (!is_resource($process) || !isset($pipes[0], $pipes[1])) {
+        fclose($input);
+        if (!is_resource($process) || !isset($pipes[1])) {
             throw new OverlayFailure(OverlayFailure::WORKER_FAILED, 'Could not start a fresh Psalm process');
         }
-
-        fwrite($pipes[0], Protocol::encode($request->toParams()));
-        fclose($pipes[0]);
 
         return [$process, $pipes[1]];
     }
@@ -413,8 +432,13 @@ final class OverlayCommand
      */
     private static function getFreshCommand(array $argv, string $cwd): array
     {
+        // The restart adds and removes extensions, and the caches are keyed on their functions. The fresh process
+        // doesn't restart, so it starts with the ini file of the restart.
+        $ini_file = PsalmRestarter::getRestartSettings()['tmpIni'] ?? null;
+
         return [
             PHP_BINARY,
+            ...($ini_file !== null && is_file($ini_file) ? ['-n', '-c', $ini_file] : []),
             Path::makeAbsolute($argv[0] ?? '', $cwd),
             ...self::getAnalysisArguments($argv),
             '--overlays-from=-',
@@ -439,6 +463,11 @@ final class OverlayCommand
             if ($skip_value) {
                 $skip_value = false;
                 continue;
+            }
+
+            if ($argument === '--') {
+                // no path follows it, and no option would count after it
+                break;
             }
 
             foreach ($request_options as $option) {

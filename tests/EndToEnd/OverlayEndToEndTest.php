@@ -20,6 +20,7 @@ use function array_map;
 use function assert;
 use function dirname;
 use function explode;
+use function extension_loaded;
 use function fclose;
 use function file_get_contents;
 use function file_put_contents;
@@ -34,8 +35,11 @@ use function json_encode;
 use function ksort;
 use function microtime;
 use function mkdir;
+use function php_ini_loaded_file;
+use function php_ini_scanned_files;
 use function posix_kill;
 use function preg_match;
+use function preg_replace;
 use function proc_close;
 use function proc_open;
 use function realpath;
@@ -43,6 +47,7 @@ use function rmdir;
 use function sort;
 use function sprintf;
 use function str_contains;
+use function str_repeat;
 use function str_replace;
 use function stream_get_contents;
 use function substr;
@@ -50,6 +55,7 @@ use function sys_get_temp_dir;
 use function tempnam;
 use function time;
 use function touch;
+use function trim;
 use function unlink;
 use function usleep;
 use function var_export;
@@ -58,6 +64,7 @@ use const DIRECTORY_SEPARATOR;
 use const GLOB_ONLYDIR;
 use const JSON_THROW_ON_ERROR;
 use const PHP_BINARY;
+use const PHP_VERSION_ID;
 
 /**
  * `psalm --overlay`, run as a process the way Infection runs it
@@ -743,6 +750,117 @@ final class OverlayEndToEndTest extends TestCase
         );
     }
 
+    /**
+     * A one-byte é in a string literal, in a file larger than a pipe holds
+     */
+    public function testTheFreshProcessGetsTheContentsAsTheyAre(): void
+    {
+        $a = "<?php namespace App;\nfinal class A { public const X = %d; /** @return 1 */ public function f(): int {"
+            . " return strlen(\"\xE9\"); } }\n// " . str_repeat('x', 200_000);
+        $this->writeFiles(['A.php' => sprintf($a, 1)]);
+        file_put_contents($this->project . '/mutant.php', sprintf($a, 2));
+        $this->recordReferences();
+
+        // nothing comes after the terminator, but it is allowed
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalm, '--overlay=src/A.php=mutant.php', '--output-format=json', '--no-progress',
+                '--threads=1', '--'],
+            $this->project,
+            [...self::agentEnvVarsToUnset(), 'PSALM_OVERLAY_DEBUG' => '1'],
+        );
+        $process->run();
+
+        $this->assertSame(0, $process->getExitCode(), $process->getErrorOutput() . $process->getOutput());
+        $this->assertStringContainsString('"strategy":"S3-fresh"', $process->getErrorOutput());
+    }
+
+    /**
+     * The request is larger than a pipe holds, and the process stops before it reads it
+     */
+    public function testAFreshProcessThatDoesNotReadTheRequestKeepsItsKind(): void
+    {
+        if (!self::hasWatchdog() || getenv('PSALM_OVERLAY_NO_FORK') === '1') {
+            $this->markTestSkipped('No fresh process starts where Psalm does not fork: the passes run in the process');
+        }
+
+        $this->writeSlowProject();
+        $this->recordReferences();
+
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalm, '--overlays-from=-', '--output-format=json', '--no-progress', '--threads=1'],
+            $this->project,
+            [...self::agentEnvVarsToUnset(), 'PSALM_TEST_SLOW' => 'fresh-fails'],
+            json_encode(['overlays' => [[
+                'path' => 'src/functions.php',
+                'contents' => self::slowFunctions('string') . '// ' . str_repeat('x', 200_000),
+            ]]], JSON_THROW_ON_ERROR),
+        );
+        $process->run();
+
+        $this->assertSame(255, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertSame('config', self::decodeError($process->getOutput()), $process->getOutput());
+    }
+
+    /**
+     * The restart loads opcache where php.ini doesn't. The caches are keyed on the functions of PHP, so a fresh process
+     * with other extensions finds nothing recorded.
+     */
+    public function testTheFreshProcessHasTheExtensionsOfTheRestartedOne(): void
+    {
+        if (PHP_VERSION_ID >= 80_500 || !extension_loaded('Zend OPcache')) {
+            $this->markTestSkipped('Needs opcache as an extension that php.ini can leave out: PHP 8.5 always has it');
+        }
+
+        $this->writeSlowProject();
+        // not options of PHP, nor an empty variable: neither reaches the processes that Psalm starts
+        $env = ['PHPRC' => $this->writeIniWithoutOpcache(), 'PHP_INI_SCAN_DIR' => $this->project . '/src'];
+        $this->recordReferences(env: $env);
+
+        [, , $stderr] = $this->overlay(
+            ['src/functions.php' => self::slowFunctions('string')],
+            [...$env, 'PSALM_TEST_SLOW' => 'extensions', 'PSALM_OVERLAY_DEBUG' => '1'],
+        );
+
+        $this->assertStringContainsString('"strategy":"S3-fresh"', $stderr);
+        $extensions = (string) file_get_contents($this->project . '/extensions.txt');
+        $this->assertStringContainsString('Zend OPcache', $extensions);
+        $this->assertSame($extensions, file_get_contents($this->project . '/fresh-extensions.txt'));
+    }
+
+    /**
+     * The settings of this PHP, which can load opcache but doesn't
+     */
+    private function writeIniWithoutOpcache(): string
+    {
+        $ini = '';
+        foreach ([(string) php_ini_loaded_file(), ...explode(',', (string) php_ini_scanned_files())] as $file) {
+            $ini .= trim($file) !== '' ? (string) file_get_contents(trim($file)) . "\n" : '';
+        }
+
+        $opcache = '/^\s*zend_extension\s*=\s*"?([^"\n]*opcache[^"\n]*).*$/mi';
+        if (preg_match($opcache, $ini, $matches) === 1 && Path::isAbsolute($matches[1])) {
+            $ini .= 'extension_dir="' . dirname($matches[1]) . "\"\n";
+        }
+        $file = $this->project . '/php.ini';
+        file_put_contents($file, preg_replace($opcache, '', $ini) . "display_startup_errors=0\n");
+
+        return $file;
+    }
+
+    public function testAPathThatLooksLikeAnOverlayOptionIsAPath(): void
+    {
+        file_put_contents($this->project . '/--overlay=A.php', '<?php namespace App; function f(): int { return ""; }');
+
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalm, '--no-cache', '--no-progress', '--threads=1', '--', '--overlay=A.php'],
+            $this->project,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $this->assertStringContainsString('InvalidReturnStatement', $process->getOutput(), $process->getErrorOutput());
+    }
+
     #[DataProvider('provideSignals')]
     public function testASignalThatStopsTheRestartedProcessIsNoAnswer(int $signal): void
     {
@@ -890,6 +1008,13 @@ final class OverlayEndToEndTest extends TestCase
             }
             if ($slow === "fresh-arguments" && getenv("PSALM_OVERLAY_FRESH") === "1") {
                 file_put_contents(dirname(__DIR__) . "/arguments.txt", implode(" ", $_SERVER["argv"]));
+            }
+            if ($slow === "extensions") {
+                // the process that restarts writes them first, the restarted one after it
+                file_put_contents(
+                    dirname(__DIR__) . (getenv("PSALM_OVERLAY_FRESH") === "1" ? "/fresh-extensions.txt" : "/extensions.txt"),
+                    implode(" ", get_loaded_extensions()),
+                );
             }
             $restarted = str_starts_with((string) getenv("PSALM_ALLOW_XDEBUG"), "internal|");
             if ($slow === "restarted-exits" && $restarted) {
@@ -1353,13 +1478,16 @@ final class OverlayEndToEndTest extends TestCase
         }
     }
 
-    /** @param list<string> $options */
-    private function recordReferences(array $options = []): void
+    /**
+     * @param list<string> $options
+     * @param array<string, string> $env
+     */
+    private function recordReferences(array $options = [], array $env = []): void
     {
         $process = self::newProcess(
             [PHP_BINARY, $this->psalm, '--record-references', '--no-progress', '--threads=1', ...$options],
             $this->project,
-            self::agentEnvVarsToUnset(),
+            [...self::agentEnvVarsToUnset(), ...$env],
         );
         $process->run();
         $this->assertContains($process->getExitCode(), [0, 2], $process->getErrorOutput());

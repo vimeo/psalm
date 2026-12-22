@@ -223,6 +223,8 @@ final class PsalmRestarter extends XdebugHandler
     #[Override]
     protected function restart($command): void
     {
+        $opcache_loaded = extension_loaded('opcache') || extension_loaded('Zend OPcache');
+
         if ($this->tmpIni) {
             $content = file_get_contents($this->tmpIni);
             assert($content !== false);
@@ -242,15 +244,15 @@ final class PsalmRestarter extends XdebugHandler
                 }
             }
 
+            // not an option of the command: overlay mode starts processes with this file, to have the same extensions
+            if (!$opcache_loaded) {
+                $content .= 'zend_extension=opcache' . PHP_EOL;
+            }
+
             file_put_contents($this->tmpIni, $content);
         }
 
-        $opcache_loaded = extension_loaded('opcache') || extension_loaded('Zend OPcache');
-
-        // executed in the parent process (before restart)
-        // if it wasn't loaded then we apparently don't have opcache installed and there's no point trying
-        // to tweak it
-        $additional_options = $opcache_loaded ? [] : ['-dzend_extension=opcache'];
+        $additional_options = [];
         $settings = $opcache_loaded ? $this->getOpcacheSettingsToPass() : $this->getEffectiveOpcacheSettings();
 
         // On Windows, the file cache is turned off below
