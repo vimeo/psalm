@@ -8,15 +8,12 @@ use JsonException;
 use Psalm\Codebase;
 use Psalm\Config;
 
-use function array_diff;
 use function array_diff_key;
 use function array_filter;
 use function array_flip;
 use function array_intersect_key;
 use function array_keys;
-use function array_merge;
 use function array_values;
-use function defined;
 use function get_defined_functions;
 use function get_included_files;
 use function getenv;
@@ -24,16 +21,13 @@ use function is_array;
 use function is_string;
 use function json_decode;
 use function json_encode;
-use function realpath;
-use function str_starts_with;
 
-use const DIRECTORY_SEPARATOR;
 use const JSON_THROW_ON_ERROR;
 
 /**
  * The functions and constants of an overlaid file that the process defines already: Composer loaded the file as it is
  * on disk (`autoload.files`). What the scan of the file declares and the scan of its overlay no longer does must not
- * be taken from the process. Neither are the constants of the project's other loaded files, which can depend on it.
+ * be taken from the process.
  *
  * @psalm-type Declarations = array{functions: array<string, true>, constants: array<string, true>}
  * @psalm-type Removed = array{functions: list<string>, constants: list<string>}
@@ -64,7 +58,7 @@ final class RuntimeDeclarations
             foreach (array_keys($file_storage->functions) as $function_id) {
                 $declarations['functions'][$function_id] = true;
             }
-            foreach (array_keys($file_storage->constants) as $constant) {
+            foreach ($codebase->getConstantsOfFile($file_storage) as $constant => $_) {
                 $declarations['constants'][$constant] = true;
             }
         }
@@ -119,103 +113,6 @@ final class RuntimeDeclarations
             'functions' => array_keys(array_diff_key($before['functions'], $after['functions'])),
             'constants' => array_keys(array_diff_key($before['constants'], $after['constants'])),
         ];
-    }
-
-    /**
-     * Before the autoloaded files are scanned: the process has the constants of the files on disk
-     *
-     * @param array<string, string> $overlays
-     * @param array<string, list<string>> $constants see ReferenceIndex
-     */
-    public static function takeConstantsFromScan(Codebase $codebase, array $overlays, array $constants): void
-    {
-        $dependent_files = array_flip(self::getDependentFiles($codebase, $overlays));
-        $dependent_constants = array_intersect_key($constants, $dependent_files);
-        $other_constants = array_diff_key($constants, $dependent_constants);
-
-        self::forget($codebase->config, ['functions' => [], 'constants' => array_values(array_diff(
-            array_merge(...array_values($dependent_constants)),
-            // a library that has the constant too defined it first
-            ...array_values($other_constants),
-        ))]);
-    }
-
-    /**
-     * After the overlays are scanned
-     *
-     * @param array<string, string> $overlays
-     * @throws OverlayFailure if a constant can have another value now, which only running the code tells
-     */
-    public static function requireKnownConstants(Codebase $codebase, array $overlays): void
-    {
-        foreach (self::getDependentFiles($codebase, $overlays) as $path) {
-            foreach (self::getConstants($codebase, $path) as [$name, $is_known]) {
-                // one that is not defined stays so, unless the overlay defines it
-                if (!$is_known && (Config::isUserConstant($name) || (isset($overlays[$path]) && !defined($name)))) {
-                    throw new OverlayFailure(
-                        OverlayFailure::UNSUPPORTED,
-                        'Only running ' . $path . ' tells the value of the constant ' . $name,
-                    );
-                }
-            }
-        }
-    }
-
-    /**
-     * The constants a file defines, also in its functions and methods, and whether the scan knows their type or the
-     * expression that gives it
-     *
-     * @return iterable<int, array{string, bool}>
-     */
-    public static function getConstants(Codebase $codebase, string $path): iterable
-    {
-        if (!$codebase->file_storage_provider->has($path)) {
-            return;
-        }
-
-        $file_storage = $codebase->file_storage_provider->get($path);
-        foreach ($file_storage->constants as $name => $type) {
-            yield [$name, !$type->isMixed() || isset($file_storage->unresolved_constants[$name])];
-        }
-
-        $functions = array_values($file_storage->functions);
-        foreach ($file_storage->classlikes_in_file as $class) {
-            if ($codebase->classlike_storage_provider->has($class)) {
-                $functions = [
-                    ...$functions,
-                    ...array_values($codebase->classlike_storage_provider->get($class)->methods),
-                ];
-            }
-        }
-        foreach ($functions as $function) {
-            foreach ($function->defined_constants as $name => $type) {
-                yield [$name, !$type->isMixed()];
-            }
-        }
-    }
-
-    /**
-     * The files the autoloader loaded whose constants can depend on the overlays, none if it loaded no overlaid file.
-     * Those of the vendor directory don't: Composer loads them first, and they don't call the code of the project.
-     *
-     * @param array<string, string> $overlays
-     * @return list<string>
-     */
-    private static function getDependentFiles(Codebase $codebase, array $overlays): array
-    {
-        $autoloaded_files = $codebase->getAutoloadedFiles();
-        if (!array_intersect_key($overlays, $autoloaded_files)) {
-            return [];
-        }
-
-        $vendor_dir = $codebase->config->getProjectVendorDir();
-        $real_vendor_dir = realpath($vendor_dir);
-        $vendor_dir = ($real_vendor_dir !== false ? $real_vendor_dir : $vendor_dir) . DIRECTORY_SEPARATOR;
-
-        return array_values(array_filter(
-            $autoloaded_files,
-            static fn(string $path): bool => isset($overlays[$path]) || !str_starts_with($path, $vendor_dir),
-        ));
     }
 
     /**

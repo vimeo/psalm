@@ -6,7 +6,6 @@ namespace Psalm;
 
 use Amp\Sync\Channel;
 use AssertionError;
-use Closure;
 use Exception;
 use InvalidArgumentException;
 use LanguageServerProtocol\Command;
@@ -204,14 +203,6 @@ final class Codebase
      * @var array<string, string>
      */
     private array $autoloaded_files = [];
-
-    /**
-     * Runs once the autoloader included its files, before they are scanned
-     *
-     * @internal
-     * @var (Closure(): void)|null
-     */
-    public ?Closure $before_autoloaded_files_scan = null;
 
     /**
      * @var array<string, mixed>|null
@@ -1314,9 +1305,6 @@ final class Codebase
     {
         $this->autoloaded_files += $file_paths;
         ksort($this->autoloaded_files, SORT_STRING);
-        if ($this->before_autoloaded_files_scan !== null) {
-            ($this->before_autoloaded_files_scan)();
-        }
         $this->register_autoload_files = true;
 
         // what the plugins queued is scanned with the project's files, in parallel, not here
@@ -1337,6 +1325,30 @@ final class Codebase
     public function getAutoloadedFiles(): array
     {
         return $this->autoloaded_files;
+    }
+
+    /**
+     * The constants a file defines, also in its functions and methods, which are global in an autoloaded file
+     *
+     * @internal
+     * @return iterable<string, Union>
+     * @psalm-capabilities read-props
+     */
+    public function getConstantsOfFile(FileStorage $file_storage): iterable
+    {
+        yield from $file_storage->constants;
+
+        foreach ($file_storage->functions as $function_storage) {
+            yield from $function_storage->defined_constants;
+        }
+
+        foreach ($file_storage->classlikes_in_file as $fq_classlike_name) {
+            if ($this->classlike_storage_provider->has($fq_classlike_name)) {
+                foreach ($this->classlike_storage_provider->get($fq_classlike_name)->methods as $method_storage) {
+                    yield from $method_storage->defined_constants;
+                }
+            }
+        }
     }
 
     /**

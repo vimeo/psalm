@@ -1553,6 +1553,7 @@ final class TypeParser
                 $atomic_type = self::getIntMaskMember(
                     $generic_param->getSingleAtomic(),
                     $parse_tree->children[$generic_param_offset] ?? null,
+                    $codebase,
                     $from_docblock,
                 );
 
@@ -1594,7 +1595,7 @@ final class TypeParser
                     );
 
                     $int_mask_member = $member_type instanceof Atomic
-                        ? self::getIntMaskMember($member_type, $member_tree, $from_docblock)
+                        ? self::getIntMaskMember($member_type, $member_tree, $codebase, $from_docblock)
                         : null;
 
                     if ($int_mask_member === null || !self::isIntMaskMember($int_mask_member, true)) {
@@ -1698,13 +1699,14 @@ final class TypeParser
 
     /**
      * The atomic type of an `int-mask` member, with the name of a global constant resolved to the constant.
-     * Null for a native constant that is not an int.
+     * Null for a defined global constant that is not an int.
      *
-     * @psalm-capabilities read-props
+     * @psalm-capabilities read-props|write-props
      */
     private static function getIntMaskMember(
         Atomic $atomic_type,
         ?ParseTree $member_tree,
+        Codebase $codebase,
         bool $from_docblock,
     ): ?Atomic {
         // only a bare name is the name of a global constant, not a generic, an intersection or a callable
@@ -1712,7 +1714,17 @@ final class TypeParser
             return $atomic_type;
         }
 
-        if (defined($atomic_type->value) && !Config::isUserConstant(ltrim($atomic_type->value, '\\'))) {
+        if (defined($atomic_type->value)) {
+            $name = ltrim($atomic_type->value, '\\');
+            if (Config::isUserConstant($name)) {
+                $codebase->scanner->addNameLookedUp($name);
+                // of the contents that are analysed, which an overlay can make others than those this process loaded
+                $scanned_type = $codebase->getStubbedConstantType($name);
+                if ($scanned_type?->isSingleIntLiteral()) {
+                    return new TLiteralInt($scanned_type->getSingleIntLiteral()->value, $from_docblock);
+                }
+            }
+
             // silenced, as reading a deprecated constant (ASSERT_ACTIVE) emits E_DEPRECATED
             /** @var mixed */
             $constant_value = @constant($atomic_type->value);
@@ -1720,7 +1732,7 @@ final class TypeParser
             return is_int($constant_value) ? new TLiteralInt($constant_value, $from_docblock) : null;
         }
 
-        // the constants of the analysed code are not known yet, or can change: an unqualified name in a namespace
+        // the constants of the analysed code are not known yet: an unqualified name in a namespace
         // falls back to the global constant as in PHP, when it is resolved with the codebase
         return new TGlobalConstant(
             ltrim($atomic_type->value, '\\'),

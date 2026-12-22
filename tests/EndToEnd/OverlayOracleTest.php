@@ -7,16 +7,20 @@ namespace Psalm\Tests\EndToEnd;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use RuntimeException;
 use Symfony\Component\Filesystem\Filesystem;
 
 use function array_map;
 use function file_get_contents;
 use function file_put_contents;
+use function json_encode;
 use function sort;
 use function str_replace;
 use function substr_count;
 use function sys_get_temp_dir;
 use function uniqid;
+
+use const JSON_THROW_ON_ERROR;
 
 /**
  * `psalm --overlay` reports what two real runs differ in
@@ -27,7 +31,82 @@ final class OverlayOracleTest extends TestCase
 {
     use PsalmRunnerTrait;
 
-    /** @var array<string, OverlayOracle> fixture => its copy, recorded */
+    /** The projects that are not fixtures: the files their autoloader loads, and the contents of the files */
+    private const PROJECTS = [
+        // constants the process has from the files Composer loads
+        'boot' => [
+            ['vendor/acme/lib/boot.php', 'src/boot.php', 'src/a.php', 'src/functions.php'],
+            [
+                'vendor/acme/lib/boot.php' => "<?php define('ACME_LEVEL', 1);",
+                'src/boot.php' => <<<'PHP'
+                    <?php
+                    define('ROOT', dirname(__DIR__));
+                    define('STAGE', $_SERVER['PSALM_TEST_STAGE'] ?? 'dev');
+                    defined('ACME_LEVEL') || define('ACME_LEVEL', readLevel());
+                    defined('GUARDED') || define('GUARDED', 1);
+                    const LETTER = \App\Letters::ALL[0];
+                    function readLevel(): int { return 7; }
+                    function boot(): void {
+                        define('BOOTED', true);
+                    }
+                    function tune(): void {
+                        if (getenv('PSALM_TEST_TUNE') === 'a') { define('TUNED', 1); } else { define('TUNED', 2); }
+                    }
+                    boot();
+                    tune();
+                    PHP,
+                'src/a.php' => '<?php const COPY = GUARDED;',
+                'src/functions.php' => <<<'PHP'
+                    <?php
+                    const NUMBER = 1;
+                    function negate(int $i): int { return $i; }
+                    PHP,
+                'src/Letters.php' => "<?php namespace App; final class Letters { public const ALL = 'abc'; }",
+                'src/Base.php' => '<?php namespace App; const BASE = 1;',
+                'src/Reader.php' => <<<'PHP'
+                    <?php
+                    namespace App;
+                    final class Reader
+                    {
+                        public const COPY_OF_BASE = \App\BASE;
+                        public function paths(): string { return \ROOT . \LETTER; }
+                        public function stage(): string { return \STAGE; }
+                        public function booted(): bool { return \BOOTED; }
+                        /** @return 2 */
+                        public function tuned(): int { return \TUNED; }
+                        /** @return 1 */
+                        public function level(): int { return \ACME_LEVEL; }
+                        /** @return 1 */
+                        public function copy(): int { return \COPY; }
+                        /** @return 1 */
+                        public function number(): int { return \NUMBER; }
+                        /** @return int-mask<NUMBER, 4> */
+                        public function mask(): int { return 5; }
+                        /** @return 1 */
+                        public function base(): int { return self::COPY_OF_BASE; }
+                    }
+                    PHP,
+            ],
+        ],
+        'level' => [
+            ['src/functions.php', 'src/define.php'],
+            [
+                'src/functions.php' => '<?php function level(): int { return 1; }',
+                'src/define.php' => <<<'PHP'
+                    <?php
+                    function defineLevel(int $level): void { define('LEVEL', $level); }
+                    defineLevel(level());
+                    PHP,
+                'src/Reader.php' => <<<'PHP'
+                    <?php
+                    namespace App;
+                    final class Reader { public function level(): int { return \LEVEL; } }
+                    PHP,
+            ],
+        ],
+    ];
+
+    /** @var array<string, OverlayOracle> fixture or project => its copy, recorded */
     private static array $oracles = [];
 
     /** @var list<string> */
@@ -181,63 +260,92 @@ final class OverlayOracleTest extends TestCase
             'billing', ['src/Account.php', "\$this->audit('charge');", ''], 'S2',
             ['UnauditedChange src/Account.php:14'],
         ];
+
+        yield 'body beside constants whose value only PHP or a library gives' => [
+            'boot', ['src/functions.php', 'return $i', 'return -$i'], 'S0', [],
+        ];
+        yield 'signature beside such constants, in a new process' => [
+            'boot', ['src/functions.php', '(int $i)', '(int $i, int $j = 0)'], 'S3-fresh', [],
+        ];
+        yield 'signature in the file of such constants' => [
+            'boot', ['src/boot.php', '(): int', '(): ?int'], 'S3-fresh', ['LessSpecificReturnType src/boot.php:7'],
+        ];
+        yield 'constant next to those another autoload file reads' => [
+            'boot', ['src/boot.php', 'const LETTER', 'const OTHER = 1; const LETTER'], 'S3-fresh', [],
+        ];
+        yield 'constant of an autoload file' => [
+            'boot', ['src/functions.php', 'NUMBER = 1', 'NUMBER = 2'], 'S3-fresh',
+            [
+                'InvalidReturnStatement src/Reader.php:16',
+                'InvalidReturnStatement src/Reader.php:18',
+                'InvalidReturnType src/Reader.php:15',
+                'InvalidReturnType src/Reader.php:17',
+            ],
+        ];
+        yield 'deprecated constant' => [
+            'boot', ['src/functions.php', 'const NUMBER', '/** @deprecated */ const NUMBER'], 'S3-fresh',
+            ['DeprecatedConstant src/Reader.php:16'],
+        ];
+        yield 'constant a function no longer defines' => [
+            'boot', ['src/boot.php', "define('BOOTED', true);", ''], 'S3-fresh',
+            ['MixedReturnStatement src/Reader.php:8', 'UndefinedConstant src/Reader.php:8'],
+        ];
+        yield 'constant of a namespace' => [
+            'boot', ['src/Base.php', 'BASE = 1', 'BASE = 2'], 'S3-fresh',
+            ['InvalidReturnStatement src/Reader.php:20', 'InvalidReturnType src/Reader.php:19'],
+        ];
     }
 
     /**
      * @param array{string, string, string} $change see check()
-     * @param list<string> $missing see OverlayOracle::describe()
+     * @param string $reason a part of the message
      */
-    #[DataProvider('providerKnownFalseEscapes')]
-    public function testKnownFalseEscape(string $fixture, array $change, string $strategy, array $missing): void
+    #[DataProvider('providerRefusedMutants')]
+    public function testNoAnswerWhereOnlyRunningTheProjectTells(string $project, array $change, string $reason): void
     {
-        $result = $this->check(self::$oracles[$fixture] ??= self::createOracle($fixture), $change);
-
-        $this->assertFalseEscape($strategy, $missing, $result);
+        $this->assertRefused('unsupported', $reason, $project, $change);
     }
 
     /**
-     * @return iterable<string, array{string, array{string, string, string}, string, list<string>}>
+     * @return iterable<string, array{string, array{string, string, string}, string}>
      * @psalm-pure
      */
-    public static function providerKnownFalseEscapes(): iterable
+    public static function providerRefusedMutants(): iterable
     {
-        yield 'removed class_alias' => [
-            'shop', ['lib/aliases.php', "class_alias(Shop\Price::class, 'Shop\Money');", ''], 'S2',
-            ['UndefinedClass src/Report.php:15', 'UndefinedClass src/Report.php:17'],
+        yield 'removed class_alias of an autoload file' => [
+            'shop', ['lib/aliases.php', "class_alias(Shop\Price::class, 'Shop\Money');", ''],
+            'lib/aliases.php, and a class_alias() in it cannot be undone',
         ];
-        yield 'int-mask bits' => [
-            'shop', ['src/Price.php', '0|1|2|3', 'int-mask<1, 2>'], 'S0',
-            ['IntMaskComparison src/Report.php:22'],
+        yield 'constant another autoload file is made of' => [
+            'shop', ['lib/config.php', 'SHOP_MAX_ITEMS = 10', 'SHOP_MAX_ITEMS = 11'],
+            'lib/derived.php uses SHOP_MAX_ITEMS',
         ];
-        yield 'runtime constant derived in another autoload file' => [
-            'shop', ['lib/config.php', 'SHOP_MAX_ITEMS = 10', 'SHOP_MAX_ITEMS = 11'], 'S3-fresh',
-            ['InvalidReturnStatement src/Report.php:12', 'InvalidReturnType src/Report.php:9'],
+        yield 'default value another autoload file reads' => [
+            'boot', ['src/boot.php', "'GUARDED', 1", "'GUARDED', 2"], 'src/a.php uses GUARDED',
+        ];
+        yield 'code of a constant whose type the scan does not know' => [
+            'boot', ['src/boot.php', 'dirname(__DIR__)', 'dirname(__FILE__)'], 'src/boot.php tells the value of ROOT',
+        ];
+        yield 'function that gives the value of a constant' => [
+            'level', ['src/functions.php', 'return 1', 'return 2'], 'src/define.php tells the value of LEVEL',
         ];
     }
 
-    public function testKnownFalseEscapeOfAPluginStubEditedAfterTheRecording(): void
+    /** @param array{string, string, string} $change see check() */
+    private function assertRefused(string $kind, string $reason, string $project, array $change): void
     {
-        $oracle = self::createOracle('billing');
-        $stub = '<?php namespace Vendor; class Gateway extends \Billing\Fees {}';
-        file_put_contents($oracle->project . '/stubs/gateway.phpstub', $stub);
+        $oracle = self::$oracles[$project] ??= self::createOracle($project);
 
-        $result = $this->check($oracle, ['src/Fees.php', 'fee(): int', 'fee(): ?int']);
+        try {
+            $this->check($oracle, $change);
+        } catch (RuntimeException $e) {
+            $this->assertStringContainsString('"kind":"' . $kind . '"', $e->getMessage());
+            $this->assertStringContainsString($reason, str_replace('\\/', '/', $e->getMessage()));
 
-        $this->assertFalseEscape('S2', ['PossiblyNullOperand src/Account.php:18'], $result);
-    }
+            return;
+        }
 
-    /**
-     * @param list<string> $missing
-     * @param OracleResult $result
-     */
-    private function assertFalseEscape(string $strategy, array $missing, array $result): void
-    {
-        $gap_closed = 'The gap is closed, or gives another answer now: move the case to the ordinary provider';
-
-        $this->assertSame($missing, self::describe($result['missing']), $gap_closed);
-        $this->assertSame([], self::describe($result['new_issues']), $gap_closed);
-        $this->assertSame(0, $result['exit_code'], $gap_closed);
-        $this->assertSame($strategy, $result['strategy']);
+        $this->fail('There is an answer');
     }
 
     /**
@@ -260,7 +368,22 @@ final class OverlayOracleTest extends TestCase
     {
         $directory = sys_get_temp_dir() . '/' . uniqid('psalm-overlay-oracle-');
         self::$directories[] = $directory;
-        (new Filesystem())->mirror(__DIR__ . '/../fixtures/overlay-oracle/' . $fixture, $directory);
+        $filesystem = new Filesystem();
+        if (isset(self::PROJECTS[$fixture])) {
+            [$autoloaded_files, $files] = self::PROJECTS[$fixture];
+            foreach ($files as $path => $contents) {
+                $filesystem->dumpFile($directory . '/' . $path, $contents);
+            }
+            $autoload = ['psr-4' => ['App\\' => 'src/'], 'files' => $autoloaded_files];
+            $filesystem->dumpFile($directory . '/composer.json', json_encode(['autoload' => $autoload], JSON_THROW_ON_ERROR));
+            $filesystem->dumpFile(
+                $directory . '/psalm.xml',
+                '<?xml version="1.0"?><psalm errorLevel="1" cacheDirectory="cache" findUnusedCode="false">'
+                    . '<projectFiles><directory name="src" /></projectFiles></psalm>',
+            );
+        } else {
+            $filesystem->mirror(__DIR__ . '/../fixtures/overlay-oracle/' . $fixture, $directory);
+        }
         self::newProcess(['composer', 'dump-autoload', '--quiet'], $directory)->mustRun();
         $oracle = new OverlayOracle($directory);
         $oracle->record();

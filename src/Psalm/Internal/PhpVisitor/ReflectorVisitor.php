@@ -52,6 +52,7 @@ use function array_pop;
 use function array_slice;
 use function array_unshift;
 use function count;
+use function defined;
 use function end;
 use function explode;
 use function implode;
@@ -597,7 +598,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
                     || $this->codebase->register_autoload_files
                     || $this->codebase->all_constants_global
                     || str_contains($fq_const_name, '\\')
-                    ) && (!$const_type->isMixed() || !$this->codebase->config->isTakenFromProcess($fq_const_name))
+                    ) && (!defined($fq_const_name) || !$const_type->isMixed())
                 ) {
                     $this->codebase->addGlobalConstantType($fq_const_name, $const_type);
 

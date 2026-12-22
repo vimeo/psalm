@@ -77,15 +77,11 @@ final class Engine
             $codebase->addTemporaryFileChanges($path, $contents);
         }
 
-        $codebase->before_autoloaded_files_scan = static function () use ($codebase, $overlays, $index): void {
-            RuntimeDeclarations::takeConstantsFromScan($codebase, $overlays, $index->constants);
-        };
         $project_files = $project_analyzer->scanWithoutPopulating();
         $stale = $index->getStaleInputReason($project_analyzer->getConfig());
         if ($stale !== null) {
             throw OverlayFailure::staleReferences($stale);
         }
-        RuntimeDeclarations::requireKnownConstants($codebase, $overlays);
         RuntimeDeclarations::forget($project_analyzer->getConfig(), $removed);
 
         return [$project_files, $taint];
@@ -137,7 +133,7 @@ final class Engine
             $class_aliases,
             RuntimeDeclarations::getClassAliases($codebase, $paths),
         );
-        RuntimeDeclarations::requireKnownConstants($codebase, $request->overlays);
+        RuntimeConstants::requireSameValues($codebase, $request->overlays);
         $removed = RuntimeDeclarations::getRemoved(
             $declarations,
             RuntimeDeclarations::getDeclarations($codebase, $paths),

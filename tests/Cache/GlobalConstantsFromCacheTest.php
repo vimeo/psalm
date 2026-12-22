@@ -248,6 +248,59 @@ final class GlobalConstantsFromCacheTest extends TestCase
     }
 
     /**
+     * The scan can't tell the value, which is 1 in this process
+     */
+    public function testIntMaskOfAConstantDefinedAtRuntimeHasItsValue(): void
+    {
+        self::defineMask();
+
+        $this->assertWarmScanMatchesColdScan(
+            [
+                'a.php' => '<?php /** @return int */ function bit() { return 1; }
+                    define("PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER", bit());',
+                'b.php' => '<?php final class B {
+                    /** @param int-mask<PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER, 2> $flags */
+                    public function f(int $flags): int { return $flags; }
+                    public function g(): int { return $this->f(3) + $this->f(4); }
+                }',
+            ],
+            ['b.php:InvalidArgument'],
+        );
+    }
+
+    private static function defineMask(): void
+    {
+        if (!defined('PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER')) {
+            define('PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER', 1);
+        }
+    }
+
+    /**
+     * A constant a function of an autoloaded file defines is known like on a fresh scan, not only as this process has it
+     */
+    public function testConstantDefinedInAFunction(): void
+    {
+        self::defineMask();
+
+        $this->assertWarmScanMatchesColdScan(
+            [
+                'a.php' => '<?php function setMask(): void {
+                    if (getenv("PSALM_TEST") === "a") {
+                        define("PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER", 1);
+                    } else {
+                        define("PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER", 2);
+                    }
+                }',
+                'b.php' => '<?php final class B {
+                    /** @return 1 */
+                    public function f(): int { return PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER; }
+                }',
+            ],
+            ['b.php:InvalidReturnStatement', 'b.php:InvalidReturnType'],
+        );
+    }
+
+    /**
      * The value of RUNTIME_CONSTANT comes from this process, which another file can change: the storage that has it
      * is not cached, while the one that only declares the constant is.
      */
@@ -278,9 +331,7 @@ final class GlobalConstantsFromCacheTest extends TestCase
     #[DataProvider('provideNamesOfAnotherFile')]
     public function testNameOfAnotherFileThatChanges(array $files, string $changed, array $expected): void
     {
-        if (!defined('PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER')) {
-            define('PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER', 1);
-        }
+        self::defineMask();
 
         $config = self::createConfig(true);
         $providers = self::createProviders($config, $files);
@@ -288,7 +339,8 @@ final class GlobalConstantsFromCacheTest extends TestCase
 
         $files['a.php'] = $changed;
         self::assertSame($expected, $this->analyze($config, self::createProviders($config, $files)), 'cold');
-        self::assertSame($expected, $this->analyze($config, self::createProviders($config, $files, $providers)), 'warm');
+        $providers = self::createProviders($config, $files, $providers);
+        self::assertSame($expected, $this->analyze($config, $providers), 'warm');
     }
 
     /**
@@ -325,7 +377,7 @@ final class GlobalConstantsFromCacheTest extends TestCase
         yield 'constant in an int-mask' => [
             [
                 'a.php' => '<?php const PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER = 1;',
-                'b.php' => '<?php class B {
+                'b.php' => '<?php abstract class B {
                     /** @return int-mask<PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER, 4> */
                     public function f(): int { return 4; }
                 }',
