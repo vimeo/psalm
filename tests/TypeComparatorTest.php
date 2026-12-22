@@ -37,6 +37,7 @@ use function array_diff_key;
 use function array_keys;
 use function array_map;
 use function array_reverse;
+use function array_values;
 use function hrtime;
 use function is_int;
 
@@ -126,6 +127,23 @@ final class TypeComparatorTest extends TestCase
         $this->assertCount(1, $result->type_variable_upper_bounds);
         $this->assertSame('_test', $result->type_variable_upper_bounds[0][0]);
         $this->assertSame('int', $result->type_variable_upper_bounds[0][1]->type->getId());
+    }
+
+    public function testTypeVariableIsNotBoundToAScalarTheOtherPartsHold(): void
+    {
+        $result = new TypeComparisonResult();
+        $this->assertTrue(UnionTypeComparator::isContainedBy(
+            $this->project_analyzer->getCodebase(),
+            Type::parseString('scalar'),
+            new Union([
+                ...array_values(Type::parseString('array-key|float|bool')->getAtomicTypes()),
+                new TTypeVariable('_test'),
+            ]),
+            false,
+            false,
+            $result,
+        ));
+        $this->assertSame([], $result->type_variable_lower_bounds);
     }
 
     public function testSymbolicContainerKeepsIterableBound(): void
@@ -641,6 +659,10 @@ final class TypeComparatorTest extends TestCase
                 'array-key|float|bool',
                 'scalar',
             ],
+            'floatAndStringAcceptArrayKey' => [
+                'float|string',
+                'array-key',
+            ],
             'intFloatAndNumericStringAcceptNumeric' => [
                 'int|float|numeric-string',
                 'numeric',
@@ -708,6 +730,10 @@ final class TypeComparatorTest extends TestCase
         ];
         yield 'arrayKeyAndFloatDoNotAcceptScalar' => [
             'array-key|float',
+            'scalar',
+        ];
+        yield 'floatAndStringDoNotAcceptScalar' => [
+            'float|string',
             'scalar',
         ];
         yield 'intAndNumericStringDoNotAcceptArrayKey' => [

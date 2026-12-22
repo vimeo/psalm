@@ -9920,6 +9920,67 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'templateWhereStaticOrAnIntersectedShapeIsExpected' => [
+                'code' => '<?php
+                    class Id {
+                        /** @param static|null $_id */
+                        public function equals(?self $_id): bool {
+                            return true;
+                        }
+                    }
+
+                    final class Foo {
+                        public int $a = 1;
+                    }
+
+                    /**
+                     * @template T of Id
+                     * @param T $a
+                     * @param T $b
+                     */
+                    function same(Id $a, Id $b): bool {
+                        return $a->equals($b);
+                    }
+
+                    /**
+                     * @template T of Foo
+                     * @template U of int
+                     * @param T $t
+                     * @param U $_u
+                     * @return (object{a: int}&T)|U
+                     */
+                    function shape($t, $_u) {
+                        return $t;
+                    }',
+            ],
+            'templateBoundedByTemplatesOfTheReturnedUnion' => [
+                'code' => '<?php
+                    /**
+                     * @template U of object
+                     * @template V of int
+                     * @template T of U|V
+                     * @param T $t
+                     * @param U $_u
+                     * @param V $_v
+                     * @return U|V
+                     */
+                    function run($t, $_u, $_v) {
+                        return $t;
+                    }',
+            ],
+            'arrayKeyTemplateAsAnIntAStringOrAnotherTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array-key
+                     * @template U of object
+                     * @param T $t
+                     * @param U $_u
+                     * @return int|string|U
+                     */
+                    function run($t, $_u) {
+                        return $t;
+                    }',
+            ],
             'keyOfTemplateAsAUnionOfItsBoundAndAnotherTemplate' => [
                 'code' => '<?php
                     /**
@@ -11515,6 +11576,20 @@ final class FunctionTemplateTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36',
+            ],
+            'templateBoundedByATemplateAndAnotherTypeIsNotTheTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template U of object
+                     * @template T of U|int
+                     * @param T $t
+                     * @param U $u
+                     * @return U
+                     */
+                    function run($t, $u) {
+                        return $t;
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:32',
             ],
             'intersectedTemplateOfWhichOnlyOneBoundPartFits' => [
                 'code' => '<?php
