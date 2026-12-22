@@ -203,8 +203,11 @@ final class ElseAnalyzer
             // updateIfScope() gets the context from before the else, not the one the code after the if continues in
             $outer_context->detachReferencesReboundIn($else_context, $statements_analyzer, $else->stmts ?? []);
 
-            // what the conditions of the elseifs assigned is assigned in the else too, even with an unchanged type
-            foreach ($if_scope->elseif_cond_assigned_var_ids as $var_id => $_) {
+            // what the conditions of the elseifs assigned is assigned in the else too, even with an unchanged type, and
+            // the else context already had what they changed
+            $changed_by_elseifs = $if_scope->elseif_cond_assigned_var_ids + $if_scope->vars_changed_by_elseif_conds;
+
+            foreach ($changed_by_elseifs as $var_id => $_) {
                 if (isset($outer_context->vars_in_scope[$var_id])) {
                     $original_context->vars_in_scope[$var_id] = $outer_context->vars_in_scope[$var_id];
                 } else {
