@@ -160,7 +160,7 @@ final class EncapsulatedStringAnalyzer
                             $position_removed_taints |= $string_context->getPositionRemovedTaints();
                             ConcatAnalyzer::addPositionSinks(
                                 $statements_analyzer,
-                                $string_context,
+                                [$string_context],
                                 $casted_part_type->parent_nodes,
                                 $part_type->getTaintsToRemove($codebase->getInputTaints()),
                                 $var_location,
