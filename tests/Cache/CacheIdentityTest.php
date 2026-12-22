@@ -15,6 +15,7 @@ use Symfony\Component\Process\Process;
 
 use function array_diff;
 use function array_keys;
+use function array_unique;
 use function class_exists;
 use function dirname;
 use function file_put_contents;
@@ -100,24 +101,28 @@ final class CacheIdentityTest extends TestCase
         );
     }
 
+    /** In a process that only has the autoloader, without the constants the entry points of Psalm define */
     public function testAnotherVersionOfPsalmHasAnotherHash(): void
     {
         $code = <<<'PHP'
             require $argv[1] . '/vendor/autoload.php';
-            define('PSALM_VERSION', $argv[2]);
+            if ($argv[2] !== '') {
+                (new ReflectionProperty(Psalm\Internal\VersionUtils::class, 'versions'))
+                    ->setValue(null, ['vimeo/psalm' => $argv[2], 'nikic/php-parser' => '5']);
+            }
             echo Psalm\Config::loadFromXML($argv[3], '<psalm><projectFiles/></psalm>')->computeHash();
             PHP;
 
         $hashes = [];
-        foreach (['7.0.0', '7.0.1'] as $version) {
+        foreach (['', '7.0.0', '7.0.1'] as $version) {
             $process = new Process(
                 [PHP_BINARY, '-r', $code, '--', dirname(__DIR__, 2), $version, $this->project_dir],
             );
             $hashes[] = $process->mustRun()->getOutput();
         }
 
-        $this->assertNotSame('', $hashes[0]);
-        $this->assertNotSame($hashes[0], $hashes[1]);
+        $this->assertNotContains('', $hashes);
+        $this->assertSame($hashes, array_unique($hashes));
     }
 
     public function testOtherXmlHasAnotherHash(): void

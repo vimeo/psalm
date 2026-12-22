@@ -50,6 +50,7 @@ use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Provider\ParserCacheProvider;
 use Psalm\Internal\Scanner\ExtensionStubSymbols;
 use Psalm\Internal\Scanner\FileScanner;
+use Psalm\Internal\VersionUtils;
 use Psalm\Internal\ZstdSerializer;
 use Psalm\Issue\ArgumentIssue;
 use Psalm\Issue\ClassConstantIssue;
@@ -178,7 +179,6 @@ use const LIBXML_NOWARNING;
 use const LOCK_EX;
 use const PHP_EOL;
 use const PHP_VERSION_ID;
-use const PSALM_VERSION;
 use const SCANDIR_SORT_NONE;
 
 /**
@@ -1073,7 +1073,7 @@ final class Config
      */
     public function computeHash(): string
     {
-        return CacheIdentity::digest(['psalm' => PSALM_VERSION, ...CacheIdentity::ofConfig($this)]);
+        return CacheIdentity::digest(['psalm' => VersionUtils::getPsalmVersion(), ...CacheIdentity::ofConfig($this)]);
     }
 
     /**
