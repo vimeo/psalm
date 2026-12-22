@@ -2873,7 +2873,8 @@ final class AssignmentAnalyzer
     }
 
     /**
-     * What was known of a variable or an item a call writes to, and of the array holding it, no longer holds
+     * What was known of a variable or an item a call writes to no longer holds, nor what was known of the whole array
+     * when the key isn't known
      */
     public static function forgetClausesOfWrittenItem(
         StatementsAnalyzer $statements_analyzer,
@@ -2881,18 +2882,15 @@ final class AssignmentAnalyzer
         Context $context,
     ): void {
         $class_name = $statements_analyzer->getFQCLN();
+        $var_id = ExpressionIdentifier::getExtendedVarId($stmt, $class_name, $statements_analyzer)
+            ?? ExpressionIdentifier::getRootVarId($stmt, $class_name, $statements_analyzer);
 
-        foreach ([
-            ExpressionIdentifier::getExtendedVarId($stmt, $class_name, $statements_analyzer),
-            ExpressionIdentifier::getRootVarId($stmt, $class_name, $statements_analyzer),
-        ] as $var_id) {
-            if ($var_id !== null) {
-                $context->removeVarFromConflictingClauses(
-                    $var_id,
-                    $context->vars_in_scope[$var_id] ?? null,
-                    $statements_analyzer,
-                );
-            }
+        if ($var_id !== null) {
+            $context->removeVarFromConflictingClauses(
+                $var_id,
+                $context->vars_in_scope[$var_id] ?? null,
+                $statements_analyzer,
+            );
         }
     }
 
