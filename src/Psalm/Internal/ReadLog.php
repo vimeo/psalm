@@ -58,6 +58,9 @@ final class ReadLog
     /** @var array<string, true> classes whose `new` in all the classes were asked for, by lowercase name */
     public static array $news = [];
 
+    /** @var array<string, true> classes whose bodies were asked what the strings in them start with, by lowercase name */
+    public static array $string_starts = [];
+
     /** @var array<string, true> 'classes' and 'files' for a loop over all of them */
     public static array $lists = [];
 
@@ -68,7 +71,7 @@ final class ReadLog
     {
         self::$classes = self::$files = self::$names = self::$functions = [];
         self::$constants = self::$sources = self::$positions = self::$paths = self::$lists = [];
-        self::$declared_constants = self::$news = [];
+        self::$declared_constants = self::$news = self::$string_starts = [];
         self::$on = true;
 
         $trace = (string) getenv('PSALM_READLOG_TRACE');
@@ -101,6 +104,7 @@ final class ReadLog
             'e:' => self::$paths,
             'd:' => self::$declared_constants,
             'w:' => self::$news,
+            'b:' => self::$string_starts,
             '*' => self::$lists,
         ] as $prefix => $names) {
             foreach ($names as $name => $_) {

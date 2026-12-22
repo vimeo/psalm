@@ -19,6 +19,7 @@ use Psalm\Internal\Fork\ShutdownAnalyzerTask;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\IssueBuffer;
+use Psalm\Storage\ClassLikeStorage;
 
 use function array_keys;
 use function count;
@@ -413,6 +414,11 @@ final class UnitRecords
         }
 
         [$kind, $name] = explode(':', $key, 2);
+        if ($kind === 'b') {
+            self::hashPart('c:' . $name);
+
+            return;
+        }
         if ($kind === 'p') {
             $storage = FileStorageProvider::getAll()[$name] ?? null;
             if ($storage === null) {
@@ -436,6 +442,13 @@ final class UnitRecords
             'fn' => Functions::getStubbed()[$name] ?? null,
             default => null,
         };
+        if ($storage instanceof ClassLikeStorage) {
+            // the one map the scan makes of the bodies only, and only the analysis of taints reads, is a part of its own
+            self::$parts['b:' . $name] = self::hash($storage->string_starts);
+            $storage = clone $storage;
+            $storage->string_starts = [];
+            $storage->description = null;
+        }
         if ($storage !== null) {
             self::$parts[$key] = self::hashStorage($storage, self::$locations[$key]);
         }
@@ -492,6 +505,7 @@ final class UnitRecords
             case '!c':
                 return self::$parts['c:' . $name] ?? '-';
 
+            case 'b':
             case 'c':
             case 'f':
             case 'p':

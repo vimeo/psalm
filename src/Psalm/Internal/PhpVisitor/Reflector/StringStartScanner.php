@@ -937,6 +937,10 @@ final class StringStartScanner
     /** @psalm-capabilities read-props */
     private static function getStorage(Codebase $codebase, string $class): ?ClassLikeStorage
     {
+        if (\Psalm\Internal\ReadLog::$on) {
+            \Psalm\Internal\ReadLog::$string_starts[strtolower($class)] = true;
+        }
+
         return $codebase->classlike_storage_provider->has($class)
             ? $codebase->classlike_storage_provider->get($class)
             : null;
