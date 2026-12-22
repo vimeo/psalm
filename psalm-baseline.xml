@@ -1827,7 +1827,6 @@
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$input_template_types]]></code>
       <code><![CDATA[empty($class_storage->template_extended_params[$container_class])]]></code>
-      <code><![CDATA[empty($classlike_storage->template_extended_params[$base_type->as_type->value])]]></code>
       <code><![CDATA[empty($classlike_storage->template_extended_params[$base_type->value])]]></code>
       <code><![CDATA[strpos($key, '&')]]></code>
     </RiskyTruthyFalsyComparison>
