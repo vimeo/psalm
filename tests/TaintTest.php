@@ -14842,6 +14842,26 @@ final class TaintTest extends TestCase
 
                     handle(new EchoHandler(), (string) $_GET["x"]);',
             ],
+            'dontTaintTheRedeclaredMethodWithTheBodyOfTheTraitMethodItKeepsUnderAnAlias' => [
+                'code' => '<?php // --taint-analysis
+                    trait Shows {
+                        protected function show(string $v): void {
+                            echo $v;
+                        }
+                    }
+
+                    final class A {
+                        use Shows {
+                            show as doShow;
+                        }
+
+                        public function show(string $v): void {
+                            $this->doShow(htmlspecialchars($v, ENT_QUOTES));
+                        }
+                    }
+
+                    (new A())->show((string) $_GET["x"]);',
+            ],
             'dontTaintAnOverrideOfAnAliasOfATraitMethodThroughACallOfTheAliasInAnotherClass' => [
                 'code' => '<?php // --taint-analysis
                     trait Handles {
@@ -38296,6 +38316,27 @@ final class TaintTest extends TestCase
                     }
 
                     handle(new EchoHandler(), (string) $_GET["x"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheBodyOfATraitMethodKeptUnderAnAliasBesideARedeclaredMethod' => [
+                'code' => '<?php // --taint-analysis
+                    trait Shows {
+                        protected function show(string $v): void {
+                            echo $v;
+                        }
+                    }
+
+                    final class A {
+                        use Shows {
+                            show as doShow;
+                        }
+
+                        public function show(string $v): void {
+                            $this->doShow($v);
+                        }
+                    }
+
+                    (new A())->show((string) $_GET["x"]);',
                 'error_message' => 'TaintedHtml',
             ],
             'taintTheReturnOfAnOverrideOfAnAliasOfATraitMethodCalledAfterTheMethodItAliases' => [
