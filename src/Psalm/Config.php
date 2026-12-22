@@ -1064,7 +1064,6 @@ final class Config
             }
 
             $config = self::loadFromXML($base_dir, $file_contents, $current_dir, $file_path);
-            $config->hash = hash('xxh3', $file_contents . PSALM_VERSION);
         } catch (ConfigException $e) {
             throw new ConfigException(
                 'Problem parsing ' . $file_path . ":\n" . '  ' . $e->getMessage(),
@@ -1526,6 +1525,9 @@ final class Config
         $dom_document = self::loadDomDocument($base_dir, $file_contents);
 
         if (null !== $config_path) {
+            // with what it includes through XInclude
+            $config->hash = hash('xxh3', $dom_document->saveXML() . PSALM_VERSION);
+
             self::processConfigDeprecations(
                 $config,
                 $dom_document,
@@ -3455,7 +3457,10 @@ final class Config
         return $this->mock_classes;
     }
 
-    public function visitPreloadedStubFiles(Codebase $codebase, ?Progress $progress = null): void
+    /**
+     * @param bool $populate false for overlay analysis, where each pass populates what it scanned
+     */
+    public function visitPreloadedStubFiles(Codebase $codebase, ?Progress $progress = null, bool $populate = true): void
     {
         if ($progress === null) {
             $progress = new VoidProgress();
@@ -3526,7 +3531,11 @@ final class Config
 
         $codebase->register_stub_files = true;
 
-        $codebase->scanFiles(1, 'scan.stubs');
+        if ($populate) {
+            $codebase->scanFiles(1, 'scan.stubs');
+        } else {
+            $codebase->scanFilesWithoutPopulating(1, 'scan.stubs');
+        }
 
         $codebase->register_stub_files = false;
 
@@ -4033,6 +4042,33 @@ final class Config
         }
         foreach ($defined_functions['internal'] as $function_name) {
             $this->predefined_functions[$function_name] = true;
+        }
+    }
+
+    /**
+     * Functions and constants this process defines, which the analysed code no longer declares: they are not taken
+     * from the process
+     *
+     * @param list<string> $functions lowercase ids
+     * @param list<string> $constants
+     * @internal
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function forgetPredefined(array $functions, array $constants): void
+    {
+        foreach ($functions as $function) {
+            unset($this->predefined_functions[$function]);
+        }
+
+        foreach ($constants as $constant) {
+            // the namespace of a constant is case-insensitive
+            $separator = strrpos($constant, '\\');
+            unset(
+                $this->predefined_constants[$constant],
+                $this->predefined_constants[$separator === false
+                    ? $constant
+                    : strtolower(substr($constant, 0, $separator)) . substr($constant, $separator)],
+            );
         }
     }
 
@@ -4840,6 +4876,18 @@ final class Config
     }
 
     /**
+     * @param string $path with the directory separators of the platform
+     * @internal
+     */
+    public function isInProjectVendorDir(string $path): bool
+    {
+        $this->project_vendor_dir ??= str_replace('/', DIRECTORY_SEPARATOR, $this->getProjectVendorDir());
+
+        return $path === $this->project_vendor_dir
+            || str_starts_with($path, $this->project_vendor_dir . DIRECTORY_SEPARATOR);
+    }
+
+    /**
      * @return array{extensions: array<string, true>, lowest_php_version_id: ?int}|null
      */
     private function readComposerPackageOf(string $directory): ?array
@@ -4851,10 +4899,7 @@ final class Config
             return null;
         }
 
-        $this->project_vendor_dir ??= str_replace('/', DIRECTORY_SEPARATOR, $this->getProjectVendorDir());
-        if ($directory === $this->project_vendor_dir
-            || str_starts_with($directory, $this->project_vendor_dir . DIRECTORY_SEPARATOR)
-        ) {
+        if ($this->isInProjectVendorDir($directory)) {
             return null;
         }
 
