@@ -1159,6 +1159,7 @@ Optional. Allows you to specify a list of constants that should emit the [`Forbi
 ```xml
 <forbiddenConstants>
   <constant name="FILTER_VALIDATE_URL" />
+  <constant name="Some\Name\Space\LEGACY" />
 </forbiddenConstants>
 ```
 

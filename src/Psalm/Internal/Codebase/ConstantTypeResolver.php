@@ -110,7 +110,7 @@ final class ConstantTypeResolver
         }
 
         foreach (self::getConstantNames($c) as $name) {
-            $found_type = ConstFetchAnalyzer::getConstType($statements_analyzer, $name, true, null);
+            $found_type = ConstFetchAnalyzer::getConstType($statements_analyzer, $name, null);
 
             if ($found_type) {
                 return $found_type;

@@ -14,6 +14,7 @@ use Psalm\Exception\FileIncludeException;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ParamPropertyMutationResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
@@ -41,9 +42,7 @@ use Symfony\Component\Filesystem\Path;
 
 use function array_any;
 use function array_change_key_case;
-use function array_filter;
 use function array_unshift;
-use function array_values;
 use function assert;
 use function count;
 use function defined;
@@ -94,18 +93,22 @@ final class ExpressionScanner
             if ($node->else !== null) {
                 self::markDefaultDefinesOfBranch($node->else->stmts, $undefined_before);
             }
-        } elseif ($node instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
-            || $node instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr
+        } elseif ($node instanceof PhpParser\Node\Expr\BinaryOp
+            && $node->right instanceof PhpParser\Node\Expr\FuncCall
         ) {
-            $defined_name = self::getDefinedConstantName($node->left);
+            if ($node instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
+                || $node instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr
+            ) {
+                $defined_name = self::getConstantNameOfCall($node->left, 'defined');
 
-            if ($defined_name !== null) {
-                self::markDefaultDefine($node->right, [$defined_name]);
+                if ($defined_name !== null) {
+                    self::markDefaultDefine($node->right, [$defined_name]);
+                }
+            } elseif ($node instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
+                || $node instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
+            ) {
+                self::markDefaultDefine($node->right, self::getUndefinedConstantNames($node->left));
             }
-        } elseif ($node instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
-            || $node instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
-        ) {
-            self::markDefaultDefine($node->right, self::getUndefinedConstantNames($node->left));
         }
     }
 
@@ -138,14 +141,7 @@ final class ExpressionScanner
      */
     private static function markDefaultDefine(PhpParser\Node\Expr $expr, array $names): void
     {
-        if ($expr instanceof PhpParser\Node\Expr\FuncCall
-            && $expr->name instanceof PhpParser\Node\Name
-            && $expr->name->toLowerString() === 'define'
-            && !$expr->isFirstClassCallable()
-            && isset($expr->getArgs()[0])
-            && $expr->getArgs()[0]->value instanceof PhpParser\Node\Scalar\String_
-            && in_array($expr->getArgs()[0]->value->value, $names, true)
-        ) {
+        if (in_array(self::getConstantNameOfCall($expr, 'define'), $names, true)) {
             $expr->setAttribute(self::DEFAULT_DEFINE_ATTRIBUTE, true);
         }
     }
@@ -159,7 +155,7 @@ final class ExpressionScanner
     private static function getUndefinedConstantNames(PhpParser\Node\Expr $cond): array
     {
         if ($cond instanceof PhpParser\Node\Expr\BooleanNot) {
-            $name = self::getDefinedConstantName($cond->expr);
+            $name = self::getConstantNameOfCall($cond->expr, 'defined');
 
             return $name === null ? [] : [$name];
         }
@@ -207,21 +203,22 @@ final class ExpressionScanner
             ];
         }
 
-        $name = self::getDefinedConstantName($cond);
+        $name = self::getConstantNameOfCall($cond, 'defined');
 
         return $name === null ? [] : [$name];
     }
 
     /**
-     * The constant $expr checks is defined with defined('X')
+     * The constant whose name $expr gives to $function: `defined('X')`, `define('X', 1)`
      *
+     * @param 'define'|'defined' $function
      * @psalm-capabilities read-props
      */
-    private static function getDefinedConstantName(PhpParser\Node\Expr $expr): ?string
+    private static function getConstantNameOfCall(PhpParser\Node\Expr $expr, string $function): ?string
     {
         if ($expr instanceof PhpParser\Node\Expr\FuncCall
             && $expr->name instanceof PhpParser\Node\Name
-            && $expr->name->toLowerString() === 'defined'
+            && $expr->name->toLowerString() === $function
             && !$expr->isFirstClassCallable()
             && isset($expr->getArgs()[0])
             && $expr->getArgs()[0]->value instanceof PhpParser\Node\Scalar\String_
@@ -240,17 +237,24 @@ final class ExpressionScanner
         PhpParser\Node\Expr $node,
         ?FunctionLikeStorage $functionlike_storage,
         bool $skip_if_descendants,
-        ?PhpParser\Comment\Doc $statement_doc_comment = null,
+        ?PhpParser\Comment\Doc $statement_doc_comment,
     ): void {
-        if ($functionlike_storage) {
-            self::scanGlobalWrites($codebase, $node, $aliases, $functionlike_storage);
+        if ($functionlike_storage && $node instanceof PhpParser\Node\Expr\CallLike) {
+            $callee_ids = self::getCalleeIds($codebase, $node, $aliases, $functionlike_storage);
+
+            if (!$node instanceof PhpParser\Node\Expr\New_) {
+                foreach ($callee_ids as $callee_id) {
+                    $functionlike_storage->called_function_like_ids[$callee_id] = true;
+                }
+            }
+
             self::scanObjectHandOffs($node, $aliases, $functionlike_storage);
 
             if ($functionlike_storage->params
                 || ($functionlike_storage instanceof FunctionStorage && $functionlike_storage->captured_vars)
                 || $functionlike_storage instanceof MethodStorage
             ) {
-                self::scanParamCalls($codebase, $node, $aliases, $functionlike_storage);
+                self::scanParamCalls($codebase, $node, $aliases, $functionlike_storage, $callee_ids);
             }
         }
 
@@ -290,7 +294,7 @@ final class ExpressionScanner
                 $file_storage->referenced_classlikes[$fq_classlike_name_lc] = $fq_classlike_name;
             }
         } elseif ($node instanceof PhpParser\Node\Expr\FuncCall && $node->name instanceof PhpParser\Node\Name) {
-            $function_id = $node->name->toString();
+            $function_id = $node->name->toLowerString();
 
             foreach (self::getFunctionIds($node->name, $aliases) as $id) {
                 self::addReferencedExtensions($file_storage, ExtensionStubSymbols::getExtensions($id));
@@ -415,7 +419,13 @@ final class ExpressionScanner
             || !$call->var instanceof PhpParser\Node\Expr\Variable
             || $call->var->name !== 'this'
         ) {
-            self::scanParamCalls($codebase, $call, $aliases, $storage);
+            self::scanParamCalls(
+                $codebase,
+                $call,
+                $aliases,
+                $storage,
+                self::getCalleeIds($codebase, $call, $aliases, $storage),
+            );
 
             return;
         }
@@ -426,11 +436,21 @@ final class ExpressionScanner
     }
 
     /**
-     * Adds what the body of a closure writes of the variables it captures, itself or through the calls it passes them
-     * to, to what the function-like it is written in writes of them
+     * Adds what the body of a closure writes of the globals and of the variables it captures, itself or through the
+     * calls it passes them to, to what the function-like it is written in writes of them
      */
     public static function addWritesOfClosure(FunctionStorage $closure_storage, FunctionLikeStorage $storage): void
     {
+        $storage->global_variables += $closure_storage->global_variables;
+
+        foreach ($closure_storage->called_function_like_ids as $callee_id => $_) {
+            // in a method, the method called may be one of `$this`, whose writes of its properties would be taken for
+            // done when the method returns: the closure may run later
+            if (!$storage instanceof MethodStorage || !str_contains($callee_id, '::')) {
+                $storage->called_function_like_ids[$callee_id] = true;
+            }
+        }
+
         $shared_vars = [];
 
         foreach ($closure_storage->captured_vars as $name => $_) {
@@ -496,7 +516,7 @@ final class ExpressionScanner
      * The calls are told apart by the names of their methods: the type of what a method is called on is not known yet.
      */
     private static function scanObjectHandOffs(
-        PhpParser\Node\Expr $node,
+        PhpParser\Node\Expr\CallLike $node,
         Aliases $aliases,
         FunctionLikeStorage $functionlike_storage,
     ): void {
@@ -536,43 +556,6 @@ final class ExpressionScanner
     }
 
     /**
-     * Records the globals the function-like of $storage writes through `$GLOBALS['name']`, and the function-likes it
-     * calls by name, which may write some (see GlobalAnalyzer::getGlobalsWrittenBy())
-     */
-    private static function scanGlobalWrites(
-        Codebase $codebase,
-        PhpParser\Node\Expr $node,
-        Aliases $aliases,
-        FunctionLikeStorage $storage,
-    ): void {
-        if ($node instanceof PhpParser\Node\Expr\Assign
-            || $node instanceof PhpParser\Node\Expr\AssignOp
-            || $node instanceof PhpParser\Node\Expr\AssignRef
-        ) {
-            // `$GLOBALS['name']['k'] = ...` writes the global too
-            $var = $node->var;
-
-            while ($var instanceof PhpParser\Node\Expr\ArrayDimFetch
-                && !($var->var instanceof PhpParser\Node\Expr\Variable && $var->var->name === 'GLOBALS')
-            ) {
-                $var = $var->var;
-            }
-
-            if ($var instanceof PhpParser\Node\Expr\ArrayDimFetch
-                && $var->dim instanceof PhpParser\Node\Scalar\String_
-                && $var->dim->value !== 'argv'
-                && $var->dim->value !== 'argc'
-            ) {
-                $storage->global_variables['$' . $var->dim->value] = true;
-            }
-        } elseif (!$node instanceof PhpParser\Node\Expr\New_) {
-            foreach (self::getCalleeIds($codebase, $node, $aliases, $storage) as $callee_id) {
-                $storage->called_function_like_ids[$callee_id] = true;
-            }
-        }
-    }
-
-    /**
      * The ids of the function-likes a call names: a function, a static method or the constructor of a class, or a
      * method of `$this`. Builtin functions are left out, unless they change the objects they are given: the
      * others write no global and no property of their arguments.
@@ -581,16 +564,22 @@ final class ExpressionScanner
      */
     private static function getCalleeIds(
         Codebase $codebase,
-        PhpParser\Node\Expr $node,
+        PhpParser\Node\Expr\CallLike $node,
         Aliases $aliases,
         FunctionLikeStorage $storage,
     ): array {
         if ($node instanceof PhpParser\Node\Expr\FuncCall && $node->name instanceof PhpParser\Node\Name) {
-            return array_values(array_filter(
-                self::getFunctionIds($node->name, $aliases),
-                static fn(string $id): bool => !InternalCallMapHandler::inCallMap($id)
-                    || ParamPropertyMutationResolver::isBuiltinWritingItsArguments($id),
-            ));
+            $function_ids = [];
+
+            foreach (self::getFunctionIds($node->name, $aliases) as $function_id) {
+                if (!InternalCallMapHandler::inCallMap($function_id)
+                    || ParamPropertyMutationResolver::isBuiltinWritingItsArguments($function_id)
+                ) {
+                    $function_ids[] = $function_id;
+                }
+            }
+
+            return $function_ids;
         }
 
         if (($node instanceof PhpParser\Node\Expr\StaticCall || $node instanceof PhpParser\Node\Expr\New_)
@@ -604,11 +593,7 @@ final class ExpressionScanner
                 return [];
             }
 
-            $fq_class_name = self::getClassName($codebase, $node->class, $aliases, $storage);
-
-            return $fq_class_name === null || $fq_class_name === ''
-                ? []
-                : [strtolower($fq_class_name . '::' . $method_name)];
+            return self::getMethodIds(self::getClassName($codebase, $node->class, $aliases, $storage), $method_name);
         }
 
         if (($node instanceof PhpParser\Node\Expr\MethodCall
@@ -617,13 +602,22 @@ final class ExpressionScanner
             && $node->var->name === 'this'
             && $node->name instanceof PhpParser\Node\Identifier
             && $storage instanceof MethodStorage
-            && $storage->defining_fqcln !== null
-            && $storage->defining_fqcln !== ''
         ) {
-            return [strtolower($storage->defining_fqcln . '::' . $node->name->name)];
+            return self::getMethodIds($storage->defining_fqcln, $node->name->name);
         }
 
         return [];
+    }
+
+    /**
+     * @return list<lowercase-string>
+     * @psalm-pure
+     */
+    private static function getMethodIds(?string $fq_class_name, string $method_name): array
+    {
+        return $fq_class_name === null || $fq_class_name === ''
+            ? []
+            : [strtolower($fq_class_name . '::' . $method_name)];
     }
 
     /**
@@ -646,45 +640,45 @@ final class ExpressionScanner
     /**
      * Records the calls the function-like of $storage passes its parameters, captured variables and, of a method,
      * `$this`, or properties of those to, or calls methods of them with (see FunctionLikeStorage::$param_calls)
+     *
+     * @param list<lowercase-string> $callee_ids the ids of getCalleeIds()
      */
     private static function scanParamCalls(
         Codebase $codebase,
-        PhpParser\Node\Expr $node,
+        PhpParser\Node\Expr\CallLike $node,
         Aliases $aliases,
         FunctionLikeStorage $storage,
+        array $callee_ids,
     ): void {
         // `$param->method(...)` only makes a callable
-        if (!$node instanceof PhpParser\Node\Expr\CallLike || $node->isFirstClassCallable()) {
+        if ($node->isFirstClassCallable()) {
             return;
         }
 
-        if (($node instanceof PhpParser\Node\Expr\MethodCall
-                || $node instanceof PhpParser\Node\Expr\NullsafeMethodCall)
-            && $node->var instanceof PhpParser\Node\Expr\Variable
-            && is_string($node->var->name)
-            && ($node->var->name !== 'this' || !$storage instanceof MethodStorage)
-            && $node->name instanceof PhpParser\Node\Identifier
+        [$receiver, $method] = match (true) {
+            $node instanceof PhpParser\Node\Expr\MethodCall,
+            $node instanceof PhpParser\Node\Expr\NullsafeMethodCall => [$node->var, $node->name],
+            $node instanceof PhpParser\Node\Expr\StaticCall => [$node->class, $node->name],
+            default => [null, null],
+        };
+
+        if ($receiver instanceof PhpParser\Node\Expr\Variable
+            && is_string($receiver->name)
+            && ($receiver->name !== 'this' || !$storage instanceof MethodStorage)
+            && $method instanceof PhpParser\Node\Identifier
         ) {
-            if (!self::isParamOrCapture($storage, $node->var->name)) {
+            if (!self::isParamOrCapture($storage, $receiver->name)) {
                 return;
             }
 
-            $callee_ids = [strtolower('$' . $node->var->name . '::' . $node->name->name)];
-            $storage->param_calls[] = [$node->var->name, $callee_ids[0], null, null];
-        } elseif ($node instanceof PhpParser\Node\Expr\StaticCall
-            && $node->class instanceof PhpParser\Node\Expr\Variable
-            && is_string($node->class->name)
-            && $node->name instanceof PhpParser\Node\Identifier
-        ) {
+            $callee_ids = [strtolower('$' . $receiver->name . '::' . $method->name)];
+
             // a static method of the class of a parameter has no `$this`: only its arguments may be written
-            if (!self::isParamOrCapture($storage, $node->class->name)) {
-                return;
+            if (!$node instanceof PhpParser\Node\Expr\StaticCall) {
+                $storage->param_calls[] = [$receiver->name, $callee_ids[0], null, null];
             }
-
-            $callee_ids = [strtolower('$' . $node->class->name . '::' . $node->name->name)];
         } else {
-            $callee_ids = self::getReceiverCalleeIds($codebase, $node, $aliases, $storage)
-                ?? self::getCalleeIds($codebase, $node, $aliases, $storage);
+            $callee_ids = self::getReceiverCalleeIds($codebase, $node, $aliases, $storage) ?: $callee_ids;
 
             if ($callee_ids === []) {
                 return;
@@ -727,8 +721,6 @@ final class ExpressionScanner
                 $var = $var->var;
             }
 
-            $property = $path ? [implode('->', $path), $passes_property] : null;
-
             if ($var instanceof PhpParser\Node\Expr\StaticPropertyFetch && $storage instanceof MethodStorage) {
                 $static_property_id = self::getWrittenStaticPropertyId($var);
 
@@ -736,29 +728,22 @@ final class ExpressionScanner
                     continue;
                 }
 
-                foreach ($callee_ids as $callee_id) {
-                    $storage->param_calls[] = [
-                        '::',
-                        $callee_id,
-                        $arg->name->name ?? $offset,
-                        [$static_property_id, $var === $arg->value],
-                    ];
-                }
-
-                continue;
-            }
-
-            if (!$var instanceof PhpParser\Node\Expr\Variable
-                || !is_string($var->name)
-                || ($property === null && $var !== $arg->value)
-                || !(($var->name === 'this' && $storage instanceof MethodStorage)
+                $var_name = '::';
+                $property = [$static_property_id, $var === $arg->value];
+            } elseif ($var instanceof PhpParser\Node\Expr\Variable
+                && is_string($var->name)
+                && ($path || $var === $arg->value)
+                && (($var->name === 'this' && $storage instanceof MethodStorage)
                     || self::isParamOrCapture($storage, $var->name))
             ) {
+                $var_name = $var->name;
+                $property = $path ? [implode('->', $path), $passes_property] : null;
+            } else {
                 continue;
             }
 
             foreach ($callee_ids as $callee_id) {
-                $storage->param_calls[] = [$var->name, $callee_id, $arg->name->name ?? $offset, $property];
+                $storage->param_calls[] = [$var_name, $callee_id, $arg->name->name ?? $offset, $property];
             }
         }
     }
@@ -787,21 +772,21 @@ final class ExpressionScanner
 
     /**
      * The ids of the methods a call on a property of `$this` (`$this->property::method`, the property resolved where
-     * the call is analysed) or on a new object names, null for any other call
+     * the call is analysed) or on a new object names
      *
-     * @return ?list<lowercase-string>
+     * @return list<lowercase-string>
      */
     private static function getReceiverCalleeIds(
         Codebase $codebase,
-        PhpParser\Node\Expr $node,
+        PhpParser\Node\Expr\CallLike $node,
         Aliases $aliases,
         FunctionLikeStorage $storage,
-    ): ?array {
+    ): array {
         if (!($node instanceof PhpParser\Node\Expr\MethodCall
                 || $node instanceof PhpParser\Node\Expr\NullsafeMethodCall)
             || !$node->name instanceof PhpParser\Node\Identifier
         ) {
-            return null;
+            return [];
         }
 
         $receiver = $node->var;
@@ -816,14 +801,13 @@ final class ExpressionScanner
         }
 
         if ($receiver instanceof PhpParser\Node\Expr\New_ && $receiver->class instanceof PhpParser\Node\Name) {
-            $fq_class_name = self::getClassName($codebase, $receiver->class, $aliases, $storage);
-
-            return $fq_class_name === null || $fq_class_name === ''
-                ? []
-                : [strtolower($fq_class_name . '::' . $node->name->name)];
+            return self::getMethodIds(
+                self::getClassName($codebase, $receiver->class, $aliases, $storage),
+                $node->name->name,
+            );
         }
 
-        return null;
+        return [];
     }
 
     /**
@@ -959,28 +943,21 @@ final class ExpressionScanner
         PhpParser\Node\Expr\FuncCall $node,
         ?FunctionLikeStorage $functionlike_storage,
         bool $skip_if_descendants,
-        ?PhpParser\Comment\Doc $statement_doc_comment = null,
+        ?PhpParser\Comment\Doc $statement_doc_comment,
     ): void {
-        $callables = InternalCallMapHandler::getCallablesFromCallMap($function_id);
+        foreach (InternalCallMapHandler::getCallablesFromCallMap($function_id) ?? [] as $callable) {
+            assert($callable->params !== null);
 
-        if ($callables) {
-            foreach ($callables as $callable) {
-                assert($callable->params !== null);
-
-                foreach ($callable->params as $function_param) {
-                    if ($function_param->type) {
-                        /** @psalm-suppress UnusedMethodCall */
-                        $function_param->type->queueClassLikesForScanning(
-                            $codebase,
-                            $file_storage,
-                        );
-                    }
-                }
-
-                if ($callable->return_type && !$callable->return_type->hasMixed()) {
+            foreach ($callable->params as $function_param) {
+                if ($function_param->type) {
                     /** @psalm-suppress UnusedMethodCall */
-                    $callable->return_type->queueClassLikesForScanning($codebase, $file_storage);
+                    $function_param->type->queueClassLikesForScanning($codebase, $file_storage);
                 }
+            }
+
+            if ($callable->return_type && !$callable->return_type->hasMixed()) {
+                /** @psalm-suppress UnusedMethodCall */
+                $callable->return_type->queueClassLikesForScanning($codebase, $file_storage);
             }
         }
 
@@ -991,206 +968,157 @@ final class ExpressionScanner
         $args = ArgumentsAnalyzer::getCallMapArgs($function_id, $node->getArgs());
 
         if ($function_id === 'define') {
-            $first_arg_value = isset($args[0]) ? $args[0]->value : null;
-            $second_arg_value = isset($args[1]) ? $args[1]->value : null;
-            if ($first_arg_value && $second_arg_value) {
-                $type_provider = new NodeDataProvider();
-                $const_name = ConstFetchAnalyzer::getConstName(
-                    $first_arg_value,
-                    $type_provider,
-                    $codebase,
-                    $aliases,
-                );
+            self::registerDefine(
+                $codebase,
+                $file_storage,
+                $file_scanner,
+                $aliases,
+                $node,
+                $args,
+                $functionlike_storage,
+                $statement_doc_comment,
+            );
+        } elseif ($function_id === 'array_map') {
+            self::queueClassOfCallback($codebase, $file_scanner, $args[0]->value ?? null);
+        } elseif (in_array($function_id, ArgumentsAnalyzer::ARRAY_FILTERLIKE, true)) {
+            self::queueClassOfCallback($codebase, $file_scanner, $args[1]->value ?? null);
+        } elseif ($function_id === 'is_a' || $function_id === 'is_subclass_of') {
+            $class = $args[1]->value ?? null;
 
-                if ($const_name !== null) {
-                    $const_type = SimpleTypeInferer::infer(
-                        $codebase,
-                        $type_provider,
-                        $second_arg_value,
-                        $aliases,
-                    );
-
-                    // the constant may have been defined before, with another value, unless it polyfills a native
-                    // constant, which has the value it is given
-                    if ($const_type !== null
-                        && $node->getAttribute(self::DEFAULT_DEFINE_ATTRIBUTE) === true
-                        && !ConstFetchAnalyzer::isNative($const_name)
-                    ) {
-                        $const_type = self::widenDefaultValue($const_type);
-                    }
-
-                    // allow docblocks to override the declared value to make constants in stubs configurable
-                    $doc_comment = $second_arg_value->getDocComment();
-                    if ($doc_comment) {
-                        try {
-                            $var_comments = CommentAnalyzer::getTypeFromComment(
-                                $codebase,
-                                $doc_comment,
-                                $file_scanner,
-                                $aliases,
-                            );
-                            foreach ($var_comments as $var_comment) {
-                                if ($var_comment->type) {
-                                    $const_type = $var_comment->type;
-                                }
-
-                                // only check the first @var comment
-                                break;
-                            }
-                        } catch (DocblockParseException) {
-                            // do nothing
-                        }
-                    }
-
-                    if ($const_type === null) {
-                        $const_type = Type::getMixed();
-                    }
-
-                    $config = Config::getInstance();
-
-                    // defined in several branches, the constant has the value of one of the definitions
-                    $stored_const_type = Type::combineUnionTypes(
-                        ($functionlike_storage && !$config->hoist_constants
-                            ? $functionlike_storage->defined_constants[$const_name] ?? null
-                            : $file_storage->constants[$const_name] ?? null),
-                        $const_type,
-                    );
-
-                    $defined_in_file = !$functionlike_storage || $config->hoist_constants;
-
-                    $deprecated = $defined_in_file
-                        && $statement_doc_comment !== null
-                        && isset(DocComment::parsePreservingLength($statement_doc_comment, true)->tags['deprecated']);
-
-                    if ($defined_in_file) {
-                        $file_storage->constants[$const_name] = $stored_const_type;
-                        $file_storage->declaring_constants[$const_name] = $file_storage->file_path;
-
-                        if ($deprecated) {
-                            $file_storage->deprecated_constants[$const_name] = true;
-                        }
-                    } else {
-                        $functionlike_storage->defined_constants[$const_name] = $stored_const_type;
-                    }
-
-                    $codebase->scanner->registerConstant(
-                        $file_storage,
-                        $const_name,
-                        $const_type,
-                        $stored_const_type,
-                    );
-
-                    // the constants of a namespace are known in every file, like its classes
-                    if (($codebase->register_stub_files
-                        || $codebase->register_autoload_files
-                        || $codebase->all_constants_global
-                        || ($defined_in_file && str_contains($const_name, '\\'))
-                        ) && (!defined($const_name) || !$const_type->isMixed())
-                    ) {
-                        $codebase->addGlobalConstantType($const_name, $stored_const_type);
-
-                        if ($deprecated) {
-                            $codebase->addDeprecatedGlobalConstant($const_name);
-                        }
-                    }
-                }
+            if ($class instanceof PhpParser\Node\Scalar\String_) {
+                $codebase->scanner->queueClassLikeForScanning($class->value);
             }
-        }
+        } elseif ($function_id === 'class_alias') {
+            $class_name = isset($args[0]) ? AssertionFinder::getLiteralClassName($args[0]->value) : null;
+            $alias_name = isset($args[1]) ? AssertionFinder::getLiteralClassName($args[1]->value) : null;
 
-        $callback_arg = $function_id === 'array_map'
-            ? $args[0] ?? null
-            : (in_array($function_id, ArgumentsAnalyzer::ARRAY_FILTERLIKE, true) ? $args[1] ?? null : null);
-
-        if ($callback_arg !== null) {
-            $node_arg_value = $callback_arg->value;
-            $mapping_function_ids = [];
-
-            if ($node_arg_value instanceof PhpParser\Node\Scalar\String_
-                || $node_arg_value instanceof PhpParser\Node\Expr\Array_
-                || $node_arg_value instanceof PhpParser\Node\Expr\BinaryOp\Concat
-            ) {
-                $mapping_function_ids = CallAnalyzer::getFunctionIdsFromCallableArg(
-                    $file_scanner,
-                    $node_arg_value,
-                );
+            if ($class_name !== null && $alias_name !== null && !$skip_if_descendants) {
+                $codebase->classlikes->addClassAlias($class_name, $alias_name);
+                $file_storage->classlike_aliases[$alias_name] = $class_name;
             }
-
-            foreach ($mapping_function_ids as $potential_method_id) {
-                if (!str_contains($potential_method_id, '::')) {
-                    continue;
-                }
-
-                [$callable_fqcln] = explode('::', $potential_method_id);
-
-                if (!in_array(strtolower($callable_fqcln), ['self', 'parent', 'static'], true)) {
-                    $codebase->scanner->queueClassLikeForScanning(
-                        $callable_fqcln,
-                    );
-                }
-            }
-        }
-
-        if ($functionlike_storage && in_array(strtolower($function_id), FuncGetArgsVisitor::FUNCTIONS, true)) {
+        } elseif ($functionlike_storage && in_array($function_id, FuncGetArgsVisitor::FUNCTIONS, true)) {
             $functionlike_storage->variadic = true;
         }
+    }
 
-        if ($function_id === 'is_a' || $function_id === 'is_subclass_of') {
-            $second_arg = $args[1]->value ?? null;
+    /**
+     * Registers the constant a define() call defines, in the function-like of $functionlike_storage if there is one,
+     * unless constants are hoisted, or else in the file
+     *
+     * @param array<int, PhpParser\Node\Arg> $args the arguments by the offset of their parameter
+     */
+    private static function registerDefine(
+        Codebase $codebase,
+        FileStorage $file_storage,
+        FileScanner $file_scanner,
+        Aliases $aliases,
+        PhpParser\Node\Expr\FuncCall $node,
+        array $args,
+        ?FunctionLikeStorage $functionlike_storage,
+        ?PhpParser\Comment\Doc $statement_doc_comment,
+    ): void {
+        if (!isset($args[0], $args[1])) {
+            return;
+        }
 
-            if ($second_arg instanceof PhpParser\Node\Scalar\String_) {
-                $codebase->scanner->queueClassLikeForScanning(
-                    $second_arg->value,
-                );
+        $value = $args[1]->value;
+        $type_provider = new NodeDataProvider();
+        $const_name = ConstFetchAnalyzer::getConstName($args[0]->value, $type_provider, $codebase, $aliases);
+
+        if ($const_name === null) {
+            return;
+        }
+
+        $const_type = SimpleTypeInferer::infer($codebase, $type_provider, $value, $aliases);
+
+        // the constant may have been defined before, with another value, unless it polyfills a native
+        // constant, which has the value it is given
+        if ($const_type !== null
+            && $node->getAttribute(self::DEFAULT_DEFINE_ATTRIBUTE) === true
+            && !ConstFetchAnalyzer::isNative($const_name)
+        ) {
+            $const_type = self::widenDefaultValue($const_type);
+        }
+
+        // allow docblocks to override the declared value to make constants in stubs configurable
+        $doc_comment = $value->getDocComment();
+
+        if ($doc_comment) {
+            try {
+                $var_comments = CommentAnalyzer::getTypeFromComment($codebase, $doc_comment, $file_scanner, $aliases);
+                $const_type = $var_comments[0]->type ?? $const_type;
+            } catch (DocblockParseException) {
+                // do nothing
             }
         }
 
-        if ($function_id === 'class_alias' && !$skip_if_descendants) {
-            $first_arg = $args[0]->value ?? null;
-            $second_arg = $args[1]->value ?? null;
+        $const_type ??= Type::getMixed();
 
-            if ($first_arg instanceof PhpParser\Node\Scalar\String_) {
-                $first_arg_value = $first_arg->value;
-            } elseif ($first_arg instanceof PhpParser\Node\Expr\ClassConstFetch
-                && $first_arg->class instanceof PhpParser\Node\Name
-                && $first_arg->name instanceof PhpParser\Node\Identifier
-                && strtolower($first_arg->name->name) === 'class'
-            ) {
-                $first_arg_value = $first_arg->class->getAttribute('resolvedName');
-            } else {
-                $first_arg_value = null;
+        $defined_in_file = !$functionlike_storage || Config::getInstance()->hoist_constants;
+
+        // defined in several branches, the constant has the value of one of the definitions
+        $stored_const_type = Type::combineUnionTypes(
+            $defined_in_file
+                ? $file_storage->constants[$const_name] ?? null
+                : $functionlike_storage->defined_constants[$const_name] ?? null,
+            $const_type,
+        );
+
+        $deprecated = $defined_in_file
+            && $statement_doc_comment !== null
+            && isset(DocComment::parsePreservingLength($statement_doc_comment, true)->tags['deprecated']);
+
+        if ($defined_in_file) {
+            $file_storage->constants[$const_name] = $stored_const_type;
+            $file_storage->declaring_constants[$const_name] = $file_storage->file_path;
+
+            if ($deprecated) {
+                $file_storage->deprecated_constants[$const_name] = true;
             }
+        } else {
+            $functionlike_storage->defined_constants[$const_name] = $stored_const_type;
+        }
 
-            if ($second_arg instanceof PhpParser\Node\Scalar\String_) {
-                $second_arg_value = $second_arg->value;
-            } elseif ($second_arg instanceof PhpParser\Node\Expr\ClassConstFetch
-                && $second_arg->class instanceof PhpParser\Node\Name
-                && $second_arg->name instanceof PhpParser\Node\Identifier
-                && strtolower($second_arg->name->name) === 'class'
-            ) {
-                $second_arg_value = $second_arg->class->getAttribute('resolvedName');
-            } else {
-                $second_arg_value = null;
+        $codebase->scanner->registerConstant($file_storage, $const_name, $const_type, $stored_const_type);
+
+        // the constants of a namespace are known in every file, like its classes
+        if (($codebase->register_stub_files
+            || $codebase->register_autoload_files
+            || $codebase->all_constants_global
+            || ($defined_in_file && str_contains($const_name, '\\'))
+            ) && (!defined($const_name) || !$const_type->isMixed())
+        ) {
+            $codebase->addGlobalConstantType($const_name, $stored_const_type);
+
+            if ($deprecated) {
+                $codebase->addDeprecatedGlobalConstant($const_name);
             }
+        }
+    }
 
-            if ($first_arg_value !== null && $second_arg_value !== null) {
-                if (str_starts_with($first_arg_value, '\\')) {
-                    $first_arg_value = substr($first_arg_value, 1);
-                }
+    /**
+     * Queues the class of the method a callback names for scanning: `'Foo::bar'`, `['Foo', 'bar']`,
+     * `Foo::class . '::bar'`
+     */
+    private static function queueClassOfCallback(
+        Codebase $codebase,
+        FileScanner $file_scanner,
+        ?PhpParser\Node\Expr $callback,
+    ): void {
+        if (!$callback instanceof PhpParser\Node\Scalar\String_
+            && !$callback instanceof PhpParser\Node\Expr\Array_
+            && !$callback instanceof PhpParser\Node\Expr\BinaryOp\Concat
+        ) {
+            return;
+        }
 
-                if (str_starts_with($second_arg_value, '\\')) {
-                    $second_arg_value = substr($second_arg_value, 1);
-                }
+        foreach (CallAnalyzer::getFunctionIdsFromCallableArg($file_scanner, $callback) as $function_id) {
+            [$fq_class_name, $method_name] = explode('::', $function_id) + [1 => null];
 
-                if ($first_arg_value === '' || $second_arg_value === '') {
-                    return;
-                }
-
-                $codebase->classlikes->addClassAlias(
-                    $first_arg_value,
-                    $second_arg_value,
-                );
-
-                $file_storage->classlike_aliases[$second_arg_value] = $first_arg_value;
+            if ($method_name !== null
+                && !in_array(strtolower($fq_class_name), ['self', 'parent', 'static'], true)
+            ) {
+                $codebase->scanner->queueClassLikeForScanning($fq_class_name);
             }
         }
     }
