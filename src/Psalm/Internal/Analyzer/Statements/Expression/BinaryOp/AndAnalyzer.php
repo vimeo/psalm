@@ -444,7 +444,7 @@ final class AndAnalyzer
     }
 
     /**
-     * @psalm-pure
+     * @psalm-capabilities read-props
      */
     private static function holdsOnlyWithItsChecks(PhpParser\Node\Expr $operand): bool
     {
@@ -554,7 +554,7 @@ final class AndAnalyzer
      *
      * @template TValue
      * @param array<string, TValue> $referenced_var_ids
-     * @param array<string, int> $assigned_var_ids
+     * @param array<string, mixed> $assigned_var_ids
      * @return array<string, TValue>
      * @psalm-pure
      */
