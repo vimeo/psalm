@@ -3001,6 +3001,47 @@ final class UnusedCodeTest extends TestCase
                     echo secondWord("a b");
                     write(new XMLWriter());',
             ],
+            'callbackAfterSeveralArraysAndInheritedCountMethodWithSideEffectsAreNotUnused' => [
+                'code' => '<?php
+                    class Items implements Countable {
+                        #[Override]
+                        public function count(): int {
+                            echo "counted";
+
+                            return 1;
+                        }
+                    }
+
+                    final class Names extends Items {}
+
+                    count(new Names());
+
+                    array_udiff(["a"], ["b"], function (string $a, string $b): int {
+                        echo "compared";
+
+                        return $a <=> $b;
+                    });',
+            ],
+            'callForWhatItsClosureWritesByReferenceIsNotUnused' => [
+                'code' => '<?php
+                    /** @param list<int> $a */
+                    function sum(array $a): int {
+                        $sum = 0;
+                        array_filter($a, function (int $x) use (&$sum): bool {
+                            $sum += $x;
+
+                            return true;
+                        });
+
+                        return $sum;
+                    }
+
+                    echo sum([1, 2]);',
+            ],
+            'autoloadingAnInterfaceIsNotUnused' => [
+                'code' => '<?php
+                    interface_exists(Countable::class);',
+            ],
             'classOnlyInstantiatedInAClosureOfAnotherClass' => [
                 'code' => '<?php
                     final class Item {
@@ -5509,6 +5550,14 @@ final class UnusedCodeTest extends TestCase
             'unusedFunctionCall' => [
                 'code' => '<?php
                     strlen("goodbye");',
+                'error_message' => 'UnusedFunctionCall',
+            ],
+            'unusedFunctionCallWithAClosureCapturingByValue' => [
+                'code' => '<?php
+                    $min = rand(0, 5);
+                    array_filter([1, 2], function (int $x) use ($min): bool {
+                        return $x > $min;
+                    });',
                 'error_message' => 'UnusedFunctionCall',
             ],
             'unusedMethodCallSimple' => [

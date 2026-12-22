@@ -3427,7 +3427,6 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             if ($function_call_info->function_id && $function_call_info->in_call_map && !$purity_from_stub) {
                 $mutations = $codebase->functions->getCallMapFunctionCapabilities(
                     $statements_analyzer,
-                    $context,
                     $codebase,
                     $function_call_info->function_id,
                     $stmt->getArgs(),
@@ -3703,7 +3702,6 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         // the capabilities of a function of the call map depend on the arguments of the call
         return $codebase->functions->getCallMapFunctionCapabilities(
             $statements_analyzer,
-            $context,
             $codebase,
             $function_call_info->function_id,
             $stmt->getArgs(),
