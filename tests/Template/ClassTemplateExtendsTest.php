@@ -787,8 +787,13 @@ final class ClassTemplateExtendsTest extends TestCase
                         /**
                          * @param A $a
                          * @param B|null $b
+                         * @param list<B> $list
                          */
-                        final public function __construct(public mixed $a, public mixed $b = null) {}
+                        final public function __construct(
+                            public mixed $a,
+                            public mixed $b = null,
+                            public array $list = [],
+                        ) {}
                     }
 
                     /**
@@ -801,12 +806,16 @@ final class ClassTemplateExtendsTest extends TestCase
                     $two_values_twin = (new Twin(1, [2]))->a;
                     $omitted_twin = (new NullableTwin(1))->a;
                     $null_twin = (new NullableTwin(1, null))->a;
+                    $null_and_values_twin = (new NullableTwin(1, null, [2]))->a;
+                    $null_value_twin = (new NullableTwin(1, null, [null]))->a;
                     $int_twin = (new IntTwin(1, []))->a;',
                 'assertions' => [
                     '$twin===' => '1',
                     '$two_values_twin===' => '1|2',
                     '$omitted_twin===' => '1',
                     '$null_twin===' => '1',
+                    '$null_and_values_twin===' => '1|2',
+                    '$null_value_twin===' => '1|null',
                     '$int_twin===' => '1',
                 ],
                 'ignored_issues' => [],

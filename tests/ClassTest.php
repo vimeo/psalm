@@ -4368,6 +4368,23 @@ final class ClassTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'newOfAnObjectThatMayBeOfAChildClassIsUnsafe' => [
+                'code' => '<?php
+                    class A {
+                        public function __construct(public int $i) {}
+                    }
+
+                    function f(A $given, bool $use_given): A {
+                        $a = new A(1);
+                        if ($use_given) {
+                            $a = $given;
+                        }
+                        return new $a(2);
+                    }',
+                'error_message' => 'UnsafeInstantiation',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'newParentInAClosureChecksTheConstructorArguments' => [
                 'code' => '<?php
                     class A {
