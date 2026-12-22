@@ -1161,7 +1161,10 @@ final class SimpleAssertionReconciler extends Reconciler
 
         foreach ($existing_var_atomic_types as $type) {
             if ($type instanceof TNamedObject
-                && $codebase->classOrInterfaceExists($type->value)
+                // a class may have a method we don't see, in a child or in a class we don't know, but an enum can't
+                && (!$codebase->classlikes->enumExists($type->value)
+                    || $codebase->methodExists($type->value . '::' . $method_name)
+                    || ($assertion->callable && $codebase->methodExists($type->value . '::__call')))
             ) {
                 if (!$codebase->methodExists($type->value . '::' . $method_name)) {
                     $match_found = false;
