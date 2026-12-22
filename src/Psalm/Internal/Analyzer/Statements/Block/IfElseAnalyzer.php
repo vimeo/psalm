@@ -28,6 +28,8 @@ use Psalm\IssueBuffer;
 use Psalm\Storage\Assertion\ArrayKeyExists;
 use Psalm\Type;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Reconciler;
@@ -46,7 +48,6 @@ use function array_values;
 use function count;
 use function in_array;
 use function str_contains;
-use function str_starts_with;
 use function strpbrk;
 use function strtolower;
 
@@ -84,7 +85,7 @@ final class IfElseAnalyzer
         PhpParser\Node\Stmt\If_ $stmt,
         Context $context,
     ): ?bool {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $if_scope = new IfScope();
 
@@ -102,8 +103,7 @@ final class IfElseAnalyzer
                 [],
             );
 
-            $has_leaving_statements = $final_actions === [ScopeAnalyzer::ACTION_END]
-                || (count($final_actions) && !in_array(ScopeAnalyzer::ACTION_NONE, $final_actions, true));
+            $has_leaving_statements = ScopeAnalyzer::leavesScope($final_actions);
 
             if ($has_leaving_statements) {
                 $if_scope->post_leaving_if_context = clone $context;
@@ -190,7 +190,7 @@ final class IfElseAnalyzer
                     $context->inside_loop,
                     $context->check_variables
                         ? new CodeLocation(
-                            $statements_analyzer->getSource(),
+                            $statements_analyzer,
                             $stmt->cond instanceof PhpParser\Node\Expr\BooleanNot
                                 ? $stmt->cond->expr
                                 : $stmt->cond,
@@ -296,9 +296,7 @@ final class IfElseAnalyzer
 
         $statements_analyzer->node_data->setImplicitElseImpossible($stmt, $if_scope->implicit_else_is_impossible);
 
-        if (count($if_scope->if_actions) && !in_array(ScopeAnalyzer::ACTION_NONE, $if_scope->if_actions, true)
-            && !$stmt->elseifs
-        ) {
+        if (ScopeAnalyzer::leavesScope($if_scope->if_actions) && !$stmt->elseifs) {
             $context->clauses = $else_context->clauses;
             foreach ($else_context->vars_in_scope as $var_id => $type) {
                 $context->vars_in_scope[$var_id] = $type;
@@ -424,12 +422,14 @@ final class IfElseAnalyzer
         }
 
         if ($if_scope->possibly_redefined_vars) {
+            $stmt_writes = new BranchWrites([$stmt], $statements_analyzer);
+
             foreach ($if_scope->possibly_redefined_vars as $var_id => $type) {
                 if (isset($context->vars_in_scope[$var_id])) {
                     if (!$type->failed_reconciliation
                         && !isset($if_scope->updated_vars[$var_id])
                     ) {
-                        self::mergeTypeOfBranches($statements_analyzer, $context, $var_id, $type, $stmt);
+                        self::mergeTypeOfBranches($statements_analyzer, $context, $var_id, $type, $stmt_writes);
                     } else {
                         $updated_type = $context->vars_in_scope[$var_id]->addParentNodes($type->parent_nodes);
 
@@ -509,7 +509,7 @@ final class IfElseAnalyzer
                 $if_scope->new_vars,
                 static fn(string $var_id): bool => isset($if_scope->new_vars_with_assignments[$var_id])
                     || isset($assigned_in_conditional_var_ids[$var_id])
-                    || self::isUnderAssignedVar($var_id, $assigned_in_conditional_var_ids),
+                    || BranchWrites::isItemOfAny($var_id, $assigned_in_conditional_var_ids),
                 $pre_if_vars,
             );
 
@@ -550,21 +550,6 @@ final class IfElseAnalyzer
     }
 
     /**
-     * @param array<string, bool|int> $assigned_var_ids
-     * @psalm-pure
-     */
-    private static function isUnderAssignedVar(string $var_id, array $assigned_var_ids): bool
-    {
-        foreach ($assigned_var_ids as $assigned_var_id => $_) {
-            if (str_starts_with($var_id, $assigned_var_id . '[') || str_starts_with($var_id, $assigned_var_id . '->')) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /**
      * Whether the variable, bound by reference in the context, is bound differently at the end of a branch
      *
      * @param list<Context> $end_contexts
@@ -601,7 +586,7 @@ final class IfElseAnalyzer
         Context $context,
         string $var_id,
         Union $branch_type,
-        PhpParser\Node\Stmt\If_ $stmt,
+        BranchWrites $stmt_writes,
     ): void {
         $type_before = $context->vars_in_scope[$var_id];
         $branch_type = IfAnalyzer::widenCheckedMixedItems(
@@ -610,9 +595,9 @@ final class IfElseAnalyzer
             $branch_type,
             $type_before,
             $var_id,
-            $stmt,
+            $stmt_writes,
         );
-        $combined_type = Type::combineUnionTypes($type_before, $branch_type, $statements_analyzer->getCodebase());
+        $combined_type = Type::combineUnionTypes($type_before, $branch_type, $statements_analyzer->codebase);
 
         if (!$combined_type->equals($type_before, true, false)
             && !self::isOfTheSameClasses($type_before, $combined_type)
@@ -671,7 +656,7 @@ final class IfElseAnalyzer
 
             if ($end_types
                 && !isset($context->vars_in_scope[$var_id])
-                && self::isUnderAssignedVar($var_id, $if_scope->possibly_assigned_var_ids)
+                && BranchWrites::isItemOfAny($var_id, $if_scope->possibly_assigned_var_ids)
             ) {
                 $context->vars_in_scope[$var_id] = Type::combineUnionTypeArray($end_types, $codebase);
             }
@@ -688,12 +673,12 @@ final class IfElseAnalyzer
     /**
      * After `if (!isset($a[$k])) { $a[$k] = []; }`, the items of the array but `$a[$k]` are those it had before the
      * write in the branches that write to the item, and those it has in the other branches. An item known before that a
-     * branch forgot is not known after the `if` either.
+     * branch forgot is not known after the `if` either. The same holds where a try and its catches meet.
      *
      * @param list<Context> $end_contexts
      * @param array<string, Union> $vars_before
      */
-    private static function mergeArraysBeforeItemWrites(
+    public static function mergeArraysBeforeItemWrites(
         Context $context,
         array $end_contexts,
         array $vars_before,
@@ -724,7 +709,8 @@ final class IfElseAnalyzer
             $merged_array_before = null;
 
             foreach ($end_contexts as $i => $end_context) {
-                $array_before = $arrays_before[$i][$item_var_id] ?? $end_context->vars_in_scope[$array_var_id] ?? null;
+                $array_before = $arrays_before[$i][$item_var_id]
+                    ?? self::getArrayHeldAsItem($end_context->vars_in_scope, $array_var_id, $array_var_ids, $codebase);
 
                 if ($array_before === null
                     || (isset($vars_before[$item_var_id]) && !isset($end_context->vars_in_scope[$item_var_id]))
@@ -735,15 +721,62 @@ final class IfElseAnalyzer
                 $merged_array_before = Type::combineUnionTypes($merged_array_before, $array_before, $codebase);
             }
 
-            if ($merged_array_before !== null && isset($context->vars_in_scope[$array_var_id])) {
+            $array_type = self::getArrayHeldAsItem($context->vars_in_scope, $array_var_id, $array_var_ids, $codebase);
+
+            if ($merged_array_before !== null && $array_type !== null) {
                 $context->arrays_before_item_writes[$item_var_id] = [
                     $merged_array_before,
-                    $context->vars_in_scope[$array_var_id]->getId(),
+                    $array_type->getId(),
                     $array_var_id,
                     $context->parent_remove_vars,
                 ];
             }
         }
+    }
+
+    /**
+     * An array the scope doesn't hold on its own but as an item of another one is any item of that one
+     *
+     * @param array<string, Union> $vars_in_scope
+     * @param array<string, string> $holding_array_var_ids
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public static function getArrayHeldAsItem(
+        array $vars_in_scope,
+        string $array_var_id,
+        array $holding_array_var_ids,
+        Codebase $codebase,
+    ): ?Union {
+        if (isset($vars_in_scope[$array_var_id])) {
+            return $vars_in_scope[$array_var_id];
+        }
+
+        $holding_array = isset($holding_array_var_ids[$array_var_id])
+            ? self::getArrayHeldAsItem(
+                $vars_in_scope,
+                $holding_array_var_ids[$array_var_id],
+                $holding_array_var_ids,
+                $codebase,
+            )
+            : null;
+
+        if ($holding_array === null) {
+            return null;
+        }
+
+        $items = [];
+
+        foreach ($holding_array->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TKeyedArray) {
+                $items[] = $atomic->getGenericValueType();
+            } elseif ($atomic instanceof TArray) {
+                $items[] = $atomic->type_params[1];
+            } else {
+                return null;
+            }
+        }
+
+        return Type::combineUnionTypeArray($items, $codebase);
     }
 
     /**
@@ -1068,7 +1101,7 @@ final class IfElseAnalyzer
         // the first of the actions is that of the implicit else
         $branch_actions = array_slice($if_scope->final_actions, 1);
 
-        return $branch_actions && !in_array(ScopeAnalyzer::ACTION_NONE, $branch_actions, true);
+        return ScopeAnalyzer::leavesScope($branch_actions);
     }
 
     /**
@@ -1116,7 +1149,7 @@ final class IfElseAnalyzer
         IfScope $if_scope,
         PhpParser\Node\Stmt\If_|PhpParser\Node\Stmt\ElseIf_|PhpParser\Node\Stmt\Else_ $block,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $if_scope->references_rebound_in_blocks
             += $outer_context->mergeConstraintsOfReferencesReboundIn($block_context, $block->stmts, $codebase);

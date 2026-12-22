@@ -146,7 +146,7 @@ final class GenericTypeComparator
 
             // a param of an input without type arguments (`Sink` or `Impl` for `Sink<T>`) is unknown, a coercion from
             // mixed as for the other variances, not the bound it stands for, which a contravariant param would fit
-            if (isset($container_type_params_contravariant[$i]) && !isset($input_unbound_offsets[$i])) {
+            if ($container_is_contravariant && !isset($input_unbound_offsets[$i])) {
                 if (!$input_is_star) {
                     // a contravariant param holds the params it fits, so the two are compared the other way round
                     [$input_param, $container_param] = [$container_param, $input_param];
@@ -155,7 +155,7 @@ final class GenericTypeComparator
                     // a `*` is one unknown type, compared as for an invariant param, but whatever it is fits `never`
                     continue;
                 }
-            } elseif (isset($container_type_params_contravariant[$i]) && !$input_is_star) {
+            } elseif ($container_is_contravariant && !$input_is_star) {
                 if (self::fitsForEveryUnboundTemplate(
                     $codebase,
                     $input_type_part,
@@ -277,8 +277,7 @@ final class GenericTypeComparator
                 // too, or left out
                 if (!$input_type_part instanceof TIterable
                     && !$container_type_part instanceof TIterable
-                    && (isset($container_type_params_contravariant[$i])
-                        || !($container_type_params_covariant[$i] ?? false))
+                    && ($container_is_contravariant || !$container_is_covariant)
                     && $container_projection !== TypeArgumentProjection::Omitted
                 ) {
                     $all_types_contain = false;
@@ -299,14 +298,14 @@ final class GenericTypeComparator
                     // then known by that argument; a covariant argument or an immutable object keeps its literal
                     if ($atomic_comparison_result_type_params !== null
                         && $input_offset !== null
-                        && !($container_type_params_covariant[$i] ?? false)
+                        && !$container_is_covariant
                         && !self::isMutationFree($codebase, $input_type_part)
                     ) {
                         $atomic_comparison_result_type_params[$input_offset] = $container_param;
                         $settled_offsets[$input_offset] = true;
                     }
                 } else {
-                    if (!($container_type_params_covariant[$i] ?? false)
+                    if (!$container_is_covariant
                         && !$contravariant
                         && !$container_param->had_template
                     ) {

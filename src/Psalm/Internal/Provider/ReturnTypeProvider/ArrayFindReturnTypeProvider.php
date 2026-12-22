@@ -7,11 +7,10 @@ namespace Psalm\Internal\Provider\ReturnTypeProvider;
 use Override;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Type\ArrayType;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
-use Psalm\Type\Atomic\TArray;
-use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
 
@@ -64,15 +63,13 @@ final class ArrayFindReturnTypeProvider implements FunctionReturnTypeProviderInt
         $found_type = Type::getNever();
 
         foreach ($array_type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof TArray) {
-                $part = $atomic_type->type_params[$is_key ? 0 : 1];
-            } elseif ($atomic_type instanceof TKeyedArray) {
-                $part = $is_key ? $atomic_type->getGenericKeyType() : $atomic_type->getGenericValueType();
-            } else {
+            $array = ArrayType::infer($atomic_type);
+
+            if (!$array) {
                 return null;
             }
 
-            $found_type = Type::combineUnionTypes($found_type, $part);
+            $found_type = Type::combineUnionTypes($found_type, $is_key ? $array->key : $array->value);
         }
 
         $from_docblock = $found_type->from_docblock;

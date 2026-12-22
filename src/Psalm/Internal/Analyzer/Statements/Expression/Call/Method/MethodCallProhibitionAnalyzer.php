@@ -41,12 +41,13 @@ final class MethodCallProhibitionAnalyzer
         CodeLocation $code_location,
         array $suppressed_issues,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $codebase_methods = $codebase->methods;
 
         CliOutput::checkMethodCall($statements_analyzer, $context, $method_id, $code_location);
         self::checkBuiltinDeprecation($statements_analyzer, $method_id, $code_location, $suppressed_issues);
         self::checkForbidden($statements_analyzer, $method_id, $code_location, $suppressed_issues);
+        self::checkDeprecated($statements_analyzer, $method_id, $code_location, $suppressed_issues);
 
         $method_id = $codebase_methods->getDeclaringMethodId($method_id);
 
@@ -55,18 +56,6 @@ final class MethodCallProhibitionAnalyzer
         }
 
         $storage = $codebase_methods->getStorage($method_id);
-
-        if ($storage->deprecated) {
-            IssueBuffer::maybeAdd(
-                new DeprecatedMethod(
-                    'The method ' . $codebase_methods->getCasedMethodId($method_id) .
-                        ' has been marked as deprecated',
-                    $code_location,
-                    (string) $method_id,
-                ),
-                $suppressed_issues,
-            );
-        }
 
         if (!$context->collect_initializations
         ) {
@@ -91,6 +80,33 @@ final class MethodCallProhibitionAnalyzer
     }
 
     /**
+     * Reports a call of a method marked as deprecated
+     *
+     * @param  string[]     $suppressed_issues
+     */
+    public static function checkDeprecated(
+        StatementsAnalyzer $statements_analyzer,
+        MethodIdentifier $method_id,
+        CodeLocation $code_location,
+        array $suppressed_issues,
+    ): void {
+        $codebase_methods = $statements_analyzer->codebase->methods;
+        $declaring_method_id = $codebase_methods->getDeclaringMethodId($method_id);
+
+        if ($declaring_method_id !== null && $codebase_methods->getStorage($declaring_method_id)->deprecated) {
+            IssueBuffer::maybeAdd(
+                new DeprecatedMethod(
+                    'The method ' . $codebase_methods->getCasedMethodId($declaring_method_id) .
+                        ' has been marked as deprecated',
+                    $code_location,
+                    (string) $declaring_method_id,
+                ),
+                $suppressed_issues,
+            );
+        }
+    }
+
+    /**
      * Reports a call of a method `<forbiddenFunctions>` lists as `Class::method`
      *
      * @param  string[]     $suppressed_issues
@@ -101,7 +117,7 @@ final class MethodCallProhibitionAnalyzer
         CodeLocation $code_location,
         array $suppressed_issues,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $config = $codebase->config;
 
         if (!$config->forbidden_functions) {
@@ -163,17 +179,21 @@ final class MethodCallProhibitionAnalyzer
         array $suppressed_issues,
         ?string $cased_method_name = null,
     ): void {
-        $codebase_methods = $statements_analyzer->getCodebase()->methods;
+        $codebase_methods = $statements_analyzer->codebase->methods;
         $declaring_method_id = $codebase_methods->getDeclaringMethodId($method_id);
+
+        if (($declaring_method_id === null && $cased_method_name === null)
+            || !PhpDeprecations::isDeprecatedMethod((string) ($declaring_method_id ?? $method_id))
+        ) {
+            return;
+        }
 
         if ($declaring_method_id !== null) {
             $cased_method_id = $codebase_methods->getCasedMethodId($declaring_method_id);
-        } elseif ($cased_method_name !== null) {
+        } else {
             // a method only the call map has
             $declaring_method_id = $method_id;
             $cased_method_id = $method_id->fq_class_name . '::' . $cased_method_name;
-        } else {
-            return;
         }
 
         $deprecation_message = PhpDeprecations::getMethodMessage((string) $declaring_method_id, $cased_method_id);

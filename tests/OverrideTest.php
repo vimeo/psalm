@@ -213,6 +213,57 @@ final class OverrideTest extends TestCase
                     }
                 ',
             ],
+            'privateAliasOfATraitMethodRedeclaredByChildIsNotAnOverride' => [
+                'code' => '<?php
+                    trait T {
+                        public function f(): void {}
+                        private function g(): void {}
+                    }
+
+                    class A {
+                        use T { f as private aliasOfF; g as aliasOfG; }
+
+                        public function bar(): void {
+                            $this->aliasOfF();
+                            $this->aliasOfG();
+                        }
+                    }
+
+                    class B extends A {
+                        public function aliasOfF(): void {}
+                        public function aliasOfG(): void {}
+                    }
+
+                    class Mid extends A {}
+
+                    class C extends Mid {
+                        public function aliasOfF(): void {}
+                        public function aliasOfG(): void {}
+                    }
+                ',
+            ],
+            'traitPrivateMethodPromotedToPublicIsAnOverrideSeveralClassesBelow' => [
+                'code' => '<?php
+                    trait T {
+                        private function f(): void {}
+                        private function g(): void {}
+                    }
+
+                    class A {
+                        use T { f as public; g as public aliasOfG; }
+                    }
+
+                    class B extends A {}
+                    class C extends B {}
+
+                    class D extends C {
+                        #[Override]
+                        public function f(): void {}
+                        #[Override]
+                        public function aliasOfG(): void {}
+                    }
+                ',
+            ],
             'traitPrivateMethodRedeclaredByChildIsNotAnOverride' => [
                 'code' => '<?php
                     trait T {

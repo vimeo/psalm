@@ -1342,6 +1342,29 @@ final class ArrayFunctionCallTest extends TestCase
                     'MissingClosureParamType',
                 ],
             ],
+            'arrayWalkOverObjectSuppressedInTheDocblock' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-suppress RawObjectIteration */
+                    function f(stdClass $o): void {
+                        array_walk($o, "var_dump");
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedFunction'],
+            ],
+            'arrayWalkOverAPossibleObjectSuppressedInTheDocblock' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-suppress PossibleRawObjectIteration */
+                    function f(stdClass|array $o): void {
+                        array_walk($o, "var_dump");
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedFunction', 'PossiblyInvalidArgument'],
+                'php_version' => '8.0',
+            ],
             'arrayMergeAfterAnArrayOfAnyLengthPutsTheNextElementsInTheRest' => [
                 'code' => <<<'PHP'
                     <?php
@@ -2025,6 +2048,31 @@ final class ArrayFunctionCallTest extends TestCase
                     '$f' => 'array<string, int|null>',
                     '$g' => 'array<string, int|null>',
                 ],
+            ],
+            'arrayFilterOfAConstantWithTheNameOfAGlobalOne' => [
+                'code' => '<?php
+                    namespace {
+                        const ARR = [1, 2];
+                    }
+
+                    namespace Foo {
+                        const ARR = ["a" => "x"];
+
+                        array_filter(ARR, fn(string $k): bool => $k === getenv("K"), ARRAY_FILTER_USE_KEY);
+                    }',
+            ],
+            'arrayFilterModeFromAConstantWithTheNameOfAGlobalOne' => [
+                'code' => '<?php
+                    namespace {
+                        const MODE = 0;
+                    }
+
+                    namespace Foo {
+                        const MODE = 1;
+
+                        array_filter(["a" => 5, "b" => 12], fn(string $k): bool => $k !== "a", MODE + 1);
+                        array_filter(["a" => 5, "b" => 12], fn(string $k): bool => $k !== "a", 1 + MODE);
+                    }',
             ],
             'arrayFilterIgnoreNullable' => [
                 'code' => '<?php
@@ -4145,6 +4193,57 @@ final class ArrayFunctionCallTest extends TestCase
                     '$e' => 'int<0, 1>',
                 ],
             ],
+            'arrayFunctionsKeepTheTemplateInAUnionWithAnArray' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, string>
+                     * @param list<int>|T $a
+                     */
+                    function f(string $needle, array $a): void {
+                        $found = in_array($needle, $a, true);
+                        /** @psalm-check-type-exact $found = bool */;
+                        $filtered = array_filter($a);
+                        /** @psalm-check-type-exact $filtered = array<array-key, non-empty-mixed> */;
+                        /** @psalm-suppress MixedAssignment */
+                        $key = array_rand($a);
+                        /** @psalm-check-type-exact $key = mixed */;
+                        $replaced = $a;
+                        $removed = array_splice($a, 0, 1);
+                        /** @psalm-check-type-exact $removed = array<array-key, mixed> */;
+                        /** @psalm-check-type-exact $a = array<array-key, mixed> */;
+                        array_splice($replaced, 0, 1, [$needle]);
+                        /** @psalm-check-type-exact $replaced = array<array-key, mixed> */;
+                    }',
+            ],
+            'arrayFilterCallbackTakesTheKeysOfTheTemplateInAUnionWithAnArray' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, string>
+                     * @param list<int>|T $a
+                     */
+                    function f(array $a): void {
+                        array_filter($a, fn($k) => is_string($k), ARRAY_FILTER_USE_KEY);
+                        array_filter($a, fn(string $v, int|string $k) => $v . $k !== "ab", ARRAY_FILTER_USE_BOTH);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument', 'UnusedFunctionCall'],
+                'php_version' => '8.0',
+            ],
+            'arrayFunctionsIgnoreWhatIsNoArrayInAUnionWithAnArray' => [
+                'code' => '<?php
+                    /** @param list<int>|null $a */
+                    function f(string $needle, ?array $a): void {
+                        /** @psalm-suppress PossiblyNullArgument */
+                        $found = in_array($needle, $a, true);
+                        /** @psalm-check-type-exact $found = false */;
+                        /** @psalm-suppress PossiblyNullArgument */
+                        $filtered = array_filter($a);
+                        /** @psalm-check-type-exact $filtered = array<int<0, max>, int> */;
+                        /** @psalm-suppress PossiblyNullArgument */
+                        $key = array_rand($a);
+                        /** @psalm-check-type-exact $key = int<0, max> */;
+                    }',
+            ],
             'arrayRandMultiple' => [
                 'code' => '<?php
                     $vars = ["x" => "a", "y" => "b"];
@@ -5184,6 +5283,47 @@ final class ArrayFunctionCallTest extends TestCase
                     function foo(array $arr) {
                         return current($arr);
                     }',
+            ],
+            'currentOfAUnionWithATemplateKeepsEveryValueType' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, string>
+                     * @param list<int>|T $a
+                     */
+                    function foo(array $a): void {
+                        $b = current($a);
+                        $c = next($a);
+                        /** @psalm-check-type-exact $b = false|int|string */
+                        /** @psalm-check-type-exact $c = false|int|string */
+                    }',
+            ],
+            'resetOfANullableArrayIsAValueOfTheArray' => [
+                'code' => '<?php
+                    /** @param non-empty-list<int>|null $a */
+                    function foo(?array $a): void {
+                        /** @psalm-suppress PossiblyNullArgument */
+                        $b = reset($a);
+                        /** @psalm-check-type-exact $b = int */
+                    }',
+            ],
+            'currentOfAnArrayOrAnObjectIsMixed' => [
+                'code' => '<?php
+                    final class Foo { public string $s = ""; }
+
+                    /**
+                     * @template T of Foo
+                     * @param list<int>|Foo $a
+                     * @param list<int>|T $b
+                     */
+                    function foo(array|Foo $a, array|Foo $b): void {
+                        $c = current($a);
+                        $d = current($b);
+                        /** @psalm-check-type-exact $c = mixed */
+                        /** @psalm-check-type-exact $d = mixed */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArgument', 'MixedAssignment'],
+                'php_version' => '8.0',
             ],
             'reset' => [
                 'code' => '<?php
@@ -6338,6 +6478,31 @@ final class ArrayFunctionCallTest extends TestCase
                     '$b' => 'array<int, string>',
                     '$c' => 'list<string>',
                     '$d' => 'list<string>',
+                ],
+            ],
+            'arraySliceRenumbersIntKeysNextToStringKeys' => [
+                'code' => '<?php
+                    /**
+                     * @param array<non-empty-string|positive-int, string> $a
+                     * @param array<non-empty-string|int<-5, 5>, string> $by_offset
+                     */
+                    function f(array $a, array $by_offset, bool $preserve): void {
+                        $b = array_slice($a, 1);
+                        /** @psalm-check-type-exact $b = array<int<0, max>|non-empty-string, string> */;
+                        $c = array_slice($a, 1, null, true);
+                        /** @psalm-check-type-exact $c = array<int<1, max>|non-empty-string, string> */;
+                        $d = array_slice($by_offset, 1, null, $preserve);
+                        /** @psalm-check-type-exact $d = array<int<-5, max>|non-empty-string, string> */;
+                    }
+
+                    /** @param array{name: string, 5: string} $row */
+                    function g(array $row): string {
+                        return array_slice($row, 0)[0];
+                    }
+
+                    $e = array_slice(["a" => 1, 5 => 2, 6 => 3], 1);',
+                'assertions' => [
+                    '$e===' => "array<'a'|int<0, max>, 1|2|3>",
                 ],
             ],
             'arraySliceNamedPreserveKeys' => [
@@ -7954,6 +8119,25 @@ final class ArrayFunctionCallTest extends TestCase
                     array_unshift($empty, "x", "y");
                     /** @psalm-check-type-exact $empty = list{\'x\', \'y\'} */',
             ],
+            'arrayUnshiftEvaluatesEachValueOnce' => [
+                'code' => '<?php
+                    $a = [1];
+                    $i = 0;
+                    array_unshift($a, $i++, $i++);',
+                'assertions' => [
+                    '$i===' => '2',
+                    '$a===' => 'list{0, 1, 1}',
+                ],
+            ],
+            'arrayUnshiftEvaluatesEachUnpackedValueOnce' => [
+                'code' => '<?php
+                    $a = [1];
+                    $i = 0;
+                    array_unshift($a, ...[$i++]);',
+                'assertions' => [
+                    '$i===' => '1',
+                ],
+            ],
             'arrayUnshiftOfMixedAndOtherValuesOnEmptyArray' => [
                 'code' => '<?php
                     function unshift(callable $get): void {
@@ -9046,14 +9230,91 @@ final class ArrayFunctionCallTest extends TestCase
                     '$merged===' => "array{age: 1, name: 'a'}",
                 ],
             ],
-            'arrayMergeRecursiveOfShapesWithSharedKeysStaysGeneric' => [
+            'arrayMergeRecursiveOfShapesWithSharedKeysListsTheirValues' => [
                 'code' => '<?php
                     $a = ["name" => "a"];
                     $b = ["name" => "b", "age" => 1];
-                    $merged = array_merge_recursive($a, $b);',
+                    $merged = array_merge_recursive($a, $b);
+                    $three = array_merge_recursive(["a" => 1], ["b" => 2], ["a" => null, "b" => 4, 0 => "x"]);
+                    $config = array_merge_recursive(
+                        ["db" => ["host" => "localhost", "port" => 3306, "options" => ["timeout" => 5]]],
+                        ["db" => ["host" => "db", "options" => ["timeout" => 10, "ssl" => true]], "debug" => false],
+                    );
+                    $scalar_and_array = array_merge_recursive(["k" => "s"], ["k" => ["a" => 1, 3 => "y"]], ["k" => []]);',
                 'assertions' => [
-                    '$merged===' => "array<'age'|'name', 'a'|'b'|1>",
+                    '$merged===' => "array{age: 1, name: list{'a', 'b'}}",
+                    '$three===' => "array{0: 'x', a: list{1, null}, b: list{2, 4}}",
+                    '$config===' => "array{db: array{host: list{'localhost', 'db'}, options: array{ssl: true, timeout: list{5, 10}}, port: 3306}, debug: false}",
+                    '$scalar_and_array===' => "array{k: array{0: 's', 1: 'y', a: 1}}",
                 ],
+            ],
+            'arrayMergeRecursiveOfArraysThatMayShareAKeyMayHaveArraysUnderIt' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int> $a
+                     * @param array<string, int> $b
+                     * @param list<string> $c
+                     * @param array{a?: int} $d
+                     */
+                    function f(array $a, array $b, array $c, array $d): void {
+                        $strings = array_merge_recursive($a, $b);
+                        /** @psalm-check-type-exact $strings = array<string, int|non-empty-array<array-key, mixed>> */;
+                        $lists = array_merge_recursive($c, $c);
+                        /** @psalm-check-type-exact $lists = list<string> */;
+                        $optional = array_merge_recursive(["a" => 1], $d);
+                        /** @psalm-check-type-exact $optional = array<"a", int|non-empty-array<array-key, mixed>> */;
+                        $int_keys_kept = array_merge_recursive(["k" => [5 => "x"]], ["k" => "t"]);
+                        /** @psalm-check-type-exact $int_keys_kept = array<"k", "t"|non-empty-array<array-key, mixed>> */;
+                    }',
+            ],
+            'arrayMergeRecursiveOfArraysOfListsKeepsTheLists' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, list<int>> $a
+                     * @param array<string, non-empty-list<string>> $b
+                     * @param array<string, list{int, string}> $c
+                     */
+                    function f(array $a, array $b, array $c): void {
+                        $same = array_merge_recursive($a, $a);
+                        /** @psalm-check-type-exact $same = array<string, list<int>> */;
+                        $different = array_merge_recursive($a, $b);
+                        /** @psalm-check-type-exact $different = array<string, list<int|string>> */;
+                        $sealed = array_merge_recursive($c, $c);
+                        /** @psalm-check-type-exact $sealed = array<string, list<int|string>> */;
+                    }',
+            ],
+            'arrayMergeRecursiveOfListsUnderASharedKeyAppendsThem' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $a
+                     * @param list<int> $b
+                     * @return list<int>
+                     */
+                    function lists(array $a, array $b): array {
+                        return array_merge_recursive(["k" => $a], ["k" => $b])["k"];
+                    }
+
+                    /**
+                     * @param list<int> $a
+                     * @param non-empty-list<string> $c
+                     * @param array{from: list<mixed>, where: list<mixed>} $bindings
+                     * @param array{from: list<mixed>, where: list<mixed>} $other
+                     * @param array{a: int, ...<int, string>} $int_keys
+                     */
+                    function f(array $a, array $c, array $bindings, array $other, array $int_keys): void {
+                        $non_empty = array_merge_recursive(["k" => $a], ["k" => $c]);
+                        /** @psalm-check-type-exact $non_empty = array{k: non-empty-list<int|string>} */;
+                        $scalar = array_merge_recursive(["k" => 1], ["k" => $a], ["k" => null]);
+                        /** @psalm-check-type-exact $scalar = array{k: list{1, ...<int|null>}} */;
+                        $merged_bindings = array_merge_recursive($bindings, $other);
+                        /** @psalm-check-type-exact $merged_bindings = array{from: list<mixed>, where: list<mixed>} */;
+                        $shape_and_list = array_merge_recursive(["k" => ["a" => 1]], ["k" => $a]);
+                        /** @psalm-check-type-exact $shape_and_list = array{k: array{a: 1, ...<int, int>}} */;
+                        $unknown_int_keys = array_merge_recursive(["a" => 1], $int_keys);
+                        /** @psalm-check-type-exact $unknown_int_keys = array{a: list{1, int}|string, ...<int, string>} */;
+                        $unknown_int_keys_first = array_merge_recursive(["k" => $int_keys], ["k" => $a]);
+                        /** @psalm-check-type-exact $unknown_int_keys_first = array<"k", array<array-key, mixed>> */;
+                    }',
             ],
             'writeUnderTheLastKeyOfAListKeepsAList' => [
                 'code' => '<?php
@@ -9897,6 +10158,33 @@ final class ArrayFunctionCallTest extends TestCase
             'arrayFilterKeyCallbackLiteral' => [
                 'code' => '<?php
                     array_filter(["a" => 5, "b" => 12, "c" => null], "abs", ARRAY_FILTER_USE_KEY);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'arrayFilterKeyCallbackOfAConstant' => [
+                'code' => '<?php
+                    const ARR = ["a" => 5, "b" => 12];
+                    array_filter(ARR, "abs", ARRAY_FILTER_USE_KEY);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'arrayFilterKeyCallbackOfAConstantOfANamespace' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    const ARR = ["a" => 5, "b" => 12];
+                    array_filter(ARR, "abs", ARRAY_FILTER_USE_KEY);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'arrayFilterKeyCallbackOfAnImportedConstant' => [
+                'code' => '<?php
+                    namespace Foo {
+                        const ARR = ["a" => 5, "b" => 12];
+                    }
+
+                    namespace Bar {
+                        use const Foo\ARR;
+
+                        array_filter(ARR, "abs", ARRAY_FILTER_USE_KEY);
+                    }',
                 'error_message' => 'InvalidArgument',
             ],
             'arrayFilterBothCallback' => [

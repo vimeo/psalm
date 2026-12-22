@@ -11,6 +11,7 @@ use Psalm\Exception\ScopeAnalysisException;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Block\BranchWrites;
 use Psalm\Internal\Analyzer\Statements\Block\IfConditionalAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElse\IfAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\AndAnalyzer;
@@ -66,7 +67,7 @@ final class TernaryAnalyzer
         PhpParser\Node\Expr\Ternary $stmt,
         Context $context,
     ): bool {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $if_scope = new IfScope();
 
@@ -141,7 +142,7 @@ final class TernaryAnalyzer
                 $statements_analyzer,
                 $statements_analyzer->getTemplateTypeMap() ?: [],
                 $if_context->inside_loop,
-                new CodeLocation($statements_analyzer->getSource(), $stmt->cond),
+                new CodeLocation($statements_analyzer, $stmt->cond),
             );
 
             if ($changed_var_ids) {
@@ -201,7 +202,7 @@ final class TernaryAnalyzer
                 $statements_analyzer,
                 $statements_analyzer->getTemplateTypeMap() ?: [],
                 $t_else_context->inside_loop,
-                new CodeLocation($statements_analyzer->getSource(), $stmt->else),
+                new CodeLocation($statements_analyzer, $stmt->else),
             );
 
             $t_else_context->clauses = AlgebraAnalyzer::removeReconciledClauses(
@@ -282,6 +283,8 @@ final class TernaryAnalyzer
             $context->keepReferencesPossiblyBoundIn($completing_context);
             $context->keepReferencesReleasedOnEveryPath($completing_context->released_references);
 
+            $context->possibly_assigned_var_ids += $completing_context->possibly_assigned_var_ids;
+
             return self::setResultType($statements_analyzer, $stmt, $context);
         }
 
@@ -345,6 +348,10 @@ final class TernaryAnalyzer
             $assigned_in_conditional_var_ids + $else_rederived_var_ids,
             $stmt,
         );
+
+        // an enclosing ternary needs to know what either branch possibly assigned
+        $context->possibly_assigned_var_ids += $if_context->possibly_assigned_var_ids
+            + $t_else_context->possibly_assigned_var_ids;
 
         $vars_possibly_in_scope_before = $context->vars_possibly_in_scope;
 
@@ -550,7 +557,7 @@ final class TernaryAnalyzer
             return false;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $outer_type = $outer_context->vars_in_scope[$var_id];
         $branch_type = $branch_context->vars_in_scope[$var_id];
 
@@ -565,7 +572,7 @@ final class TernaryAnalyzer
         return $branch !== null
             && !isset($condition_assigned_var_ids[$var_id])
             && IfAnalyzer::isNarrowedMixed($codebase, $branch_type, $outer_type)
-            && !IfAnalyzer::mayAssignAsAWhole([new VirtualExpression($branch)], $var_id, $statements_analyzer);
+            && !(new BranchWrites([new VirtualExpression($branch)], $statements_analyzer))->mayAssignAsAWhole($var_id);
     }
 
     /**
@@ -627,7 +634,7 @@ final class TernaryAnalyzer
                 $statements_analyzer,
                 $context->inside_loop,
                 [],
-                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                new CodeLocation($statements_analyzer, $stmt),
                 $statements_analyzer->getSuppressedIssues(),
             );
 

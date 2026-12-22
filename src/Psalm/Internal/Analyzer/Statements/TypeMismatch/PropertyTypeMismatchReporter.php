@@ -25,8 +25,8 @@ final class PropertyTypeMismatchReporter extends TypeMismatchReporter
 {
     /**
      * @param string $name the property as written at the assignment
-     * @param bool $defers_mismatch a mismatch is reported by reportDeferredMismatch(), once the other properties the
-     *                              assignment may write are checked
+     * @param bool $defers_mismatch reportComparison() leaves a mismatch to reportMismatch(), for instance until the
+     *                              other properties the assignment may write are checked
      * @param bool $can_fit false when no part of the value fits, whatever the types say
      * @psalm-capabilities read-props
      */
@@ -44,7 +44,7 @@ final class PropertyTypeMismatchReporter extends TypeMismatchReporter
         parent::__construct($statements_analyzer, $value_type, $expected_type, $location, $can_fit);
     }
 
-    public function reportDeferredMismatch(bool $possibly): void
+    public function reportMismatch(bool $possibly): void
     {
         $this->add($this->createMismatch($possibly));
     }
@@ -89,9 +89,9 @@ final class PropertyTypeMismatchReporter extends TypeMismatchReporter
     }
 
     #[Override]
-    protected function mismatch(TypeComparisonResult $result, bool $possibly): ?CodeIssue
+    protected function mismatch(TypeComparisonResult $result): ?CodeIssue
     {
-        return $this->defers_mismatch ? null : $this->createMismatch($possibly);
+        return $this->defers_mismatch ? null : $this->createMismatch($this->canFit());
     }
 
     /**
@@ -129,15 +129,6 @@ final class PropertyTypeMismatchReporter extends TypeMismatchReporter
     protected function isStrict(): bool
     {
         return $this->strict_types && !$this->expected_type->from_docblock;
-    }
-
-    /**
-     * @psalm-capabilities read-props
-     */
-    #[Override]
-    protected function reportsPossiblyInvalid(): bool
-    {
-        return !$this->defers_mismatch;
     }
 
     private function createMismatch(bool $possibly): CodeIssue
