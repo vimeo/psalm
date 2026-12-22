@@ -5710,7 +5710,7 @@ final class ArrayFunctionCallTest extends TestCase
                     '$d' => 'array<array-key, array{a: int}>',
                     '$e' => 'array<array-key, mixed>',
                     '$f' => 'array{a: int, b: int}',
-                    '$g' => 'list<mixed>',
+                    '$g' => 'array<never, never>',
                     '$h' => 'list<mixed>',
                     '$i' => 'array<array-key, mixed>',
                     '$j' => 'list<mixed>',
@@ -5720,6 +5720,41 @@ final class ArrayFunctionCallTest extends TestCase
                     '$n' => 'list{string}',
                     '$o' => 'list<int>',
                     '$p' => 'list<int>',
+                ],
+            ],
+            'arrayColumnOfAnEmptyArrayIsEmpty' => [
+                'code' => '<?php
+                    $value = array_column([], "title");
+                    $value_by_index = array_column([], "title", "id");
+                    $row_by_index = array_column([], null, "id");
+
+                    /**
+                     * @param list<string> $lines
+                     * @return list<string>
+                     */
+                    function titles(array $lines): array
+                    {
+                        $sections = [];
+                        foreach ($lines as $line) {
+                            $key = array_search($line, array_column($sections, "title"), true);
+                            if ($key !== false) {
+                                $sections[$key]["closed"] = true;
+                                continue;
+                            }
+                            $sections[] = ["title" => $line, "closed" => false];
+                        }
+
+                        $titles = [];
+                        foreach ($sections as $section) {
+                            $titles[] = $section["title"];
+                        }
+
+                        return $titles;
+                    }',
+                'assertions' => [
+                    '$value===' => 'array<never, never>',
+                    '$value_by_index===' => 'array<never, never>',
+                    '$row_by_index===' => 'array<never, never>',
                 ],
             ],
             'arrayColumnIndexColumnOfASkippedRowIsNotRead' => [
@@ -11283,6 +11318,15 @@ final class ArrayFunctionCallTest extends TestCase
                         return key_exists("a", $a);
                     }',
                 'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:43 - Cannot check offset',
+            ],
+            'arrayKeyExistsInAnotherCaseWithStringKeyOnList' => [
+                'code' => '<?php
+                    /** @param list<int> $a */
+                    function f(array $a): bool {
+                        return Array_Key_Exists("a", $a);
+                    }',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:49 - Cannot check offset',
+                'error_levels' => ['WrongCaseFunction'],
             ],
             'arrayKeyExistsWithStringKeyOnListInAForeach' => [
                 'code' => '<?php

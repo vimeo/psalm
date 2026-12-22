@@ -20,6 +20,7 @@ use Psalm\Exception\CircularReferenceException;
 use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\FunctionLike\ReturnTypeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\StaticCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ClassConstAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
@@ -1916,7 +1917,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     $codebase,
                     $property_type,
                     $fq_class_name,
-                    $fq_class_name,
+                    // `static` has the templates of `$this`
+                    $property_storage->is_static
+                        ? $fq_class_name
+                        : self::getThisObjectType($storage, $fq_class_name, true),
                     $parent_fq_class_name,
                     true,
                     false,
@@ -2168,7 +2172,20 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         $uninitialized_private_properties = false;
         $has_untyped_property = false;
 
+        $constructor_class_storage = isset($storage->declaring_method_ids['__construct'])
+            ? $classlike_storage_provider->get($storage->declaring_method_ids['__construct']->fq_class_name)
+            : null;
+        // the stub of a built-in class describes the real constructor, which may leave properties unset
+        $initialized_by_stubbed_constructor = $constructor_class_storage !== null
+            && self::hasStubbedUserlandConstructor($constructor_class_storage, $config)
+            ? self::getPropertiesInitializedByStubbedConstructor($codebase, $storage, $constructor_class_storage)
+            : [];
+
         foreach ($storage->appearing_property_ids as $property_name => $appearing_property_id) {
+            if (isset($initialized_by_stubbed_constructor[$property_name])) {
+                continue;
+            }
+
             $property_class_name = $codebase->properties->getDeclaringClassForProperty(
                 $appearing_property_id,
                 true,
@@ -2514,6 +2531,71 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 }
             }
         }
+    }
+
+    /**
+     * The body of a stubbed constructor isn't what runs: the properties of its class-like, and of the stubbed classes
+     * it extends, the traits they use included, are taken as initialized by it
+     *
+     * @return array<string, true>
+     * @psalm-capabilities read-props
+     */
+    private static function getPropertiesInitializedByStubbedConstructor(
+        Codebase $codebase,
+        ClassLikeStorage $storage,
+        ClassLikeStorage $constructor_class_storage,
+    ): array {
+        $initialized = [];
+
+        $stubbed_class_storage = $constructor_class_storage;
+        while ($stubbed_class_storage->stubbed) {
+            $declaring_storages = self::getWithUsedTraits($codebase, $stubbed_class_storage);
+            foreach ($declaring_storages as $declaring_storage) {
+                foreach ($declaring_storage->properties as $property_name => $property_storage) {
+                    if (!$property_storage->is_static
+                        && StaticCallAnalyzer::isPropertyOf($storage, $property_name, $declaring_storage)
+                    ) {
+                        $initialized[$property_name] = true;
+                    }
+                }
+            }
+
+            if ($stubbed_class_storage->parent_class === null) {
+                break;
+            }
+
+            $stubbed_class_storage = $codebase->classlike_storage_provider->get($stubbed_class_storage->parent_class);
+        }
+
+        return $initialized;
+    }
+
+    /**
+     * The class-like and the traits it uses, theirs included, which declare the properties it gets
+     *
+     * @return non-empty-array<lowercase-string, ClassLikeStorage>
+     * @psalm-capabilities read-props
+     * @internal
+     */
+    public static function getWithUsedTraits(Codebase $codebase, ClassLikeStorage $storage): array
+    {
+        $storages = [strtolower($storage->name) => $storage];
+        $traits = $storage->used_traits;
+
+        while ($traits) {
+            $trait_lc = array_key_first($traits);
+            unset($traits[$trait_lc]);
+
+            if (isset($storages[$trait_lc]) || !$codebase->classlike_storage_provider->has($trait_lc)) {
+                continue;
+            }
+
+            $trait_storage = $codebase->classlike_storage_provider->get($trait_lc);
+            $storages[$trait_lc] = $trait_storage;
+            $traits += $trait_storage->used_traits;
+        }
+
+        return $storages;
     }
 
     /**
@@ -3310,6 +3392,12 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
                 return null;
             }
+        }
+
+        // the body of a stubbed trait method is not what runs
+        $method_storage = $method_analyzer->getFunctionLikeStorage();
+        if ($method_storage instanceof MethodStorage && $method_storage->stubbed) {
+            return $method_analyzer;
         }
 
         $trait_safe_method_id = strtolower((string) $analyzed_method_id);
