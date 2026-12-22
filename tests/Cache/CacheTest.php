@@ -1517,6 +1517,35 @@ final class CacheTest extends TestCase
         self::assertSame((new Cache($config, 'test', ['php' => 'newer']))->components, $components[0]);
     }
 
+    public function testAWarmCacheInALayerItCannotWriteToRaisesNothing(): void
+    {
+        if (DIRECTORY_SEPARATOR === '\\' || (function_exists('posix_getuid') && posix_getuid() === 0)) {
+            self::markTestSkipped('needs a directory its owner cannot write to');
+        }
+
+        $this->newCache()->saveItem(self::KEY, 'written', 'hash');
+        $components = $this->entryDirectory() . '.json';
+        self::assertFileExists($components);
+        unlink($components);
+
+        $layer = dirname($this->entryDirectory());
+        $cache = null;
+        chmod($layer, 0o555);
+        try {
+            self::assertSame([], self::errorsRaisedBy(function () use (&$cache): void {
+                $cache = $this->newCache();
+            }));
+        } finally {
+            chmod($layer, 0o755);
+        }
+        self::assertInstanceOf(Cache::class, $cache);
+        self::assertSame('written', $cache->getItem(self::KEY, 'hash'));
+        self::assertFileDoesNotExist($components);
+
+        $this->newCache();
+        self::assertFileExists($components);
+    }
+
     public function testReadOnlyCacheWithALockItCannotOpenRaisesNothing(): void
     {
         if (DIRECTORY_SEPARATOR === '\\' || (function_exists('posix_getuid') && posix_getuid() === 0)) {

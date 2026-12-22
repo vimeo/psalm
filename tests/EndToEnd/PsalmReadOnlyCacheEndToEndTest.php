@@ -65,9 +65,7 @@ final class PsalmReadOnlyCacheEndToEndTest extends TestCase
 
     public function testReadsACacheDirectoryItCannotWriteTo(): void
     {
-        if (DIRECTORY_SEPARATOR === '\\' || (function_exists('posix_getuid') && posix_getuid() === 0)) {
-            $this->markTestSkipped('needs a directory its owner cannot write to');
-        }
+        $this->skipWithoutPermissions();
 
         $this->psalm([]);
         $warm = $this->psalm([]);
@@ -115,6 +113,27 @@ final class PsalmReadOnlyCacheEndToEndTest extends TestCase
         $this->assertDirectoryDoesNotExist($this->project . '/cache');
     }
 
+    public function testRunsWithALayerItCannotList(): void
+    {
+        $this->skipWithoutPermissions();
+        $this->psalm([]);
+        $layer = $this->getCacheDirectory() . '/file_cache';
+
+        chmod($layer, 0o300);
+        try {
+            $process = $this->psalm(['--read-only-cache', '--error-level=3']);
+        } finally {
+            chmod($layer, 0o755);
+        }
+
+        $this->assertStringContainsString('InvalidReturnStatement', $process->getOutput());
+        $this->assertSame(2, $process->getExitCode());
+        $this->assertSame(
+            '--read-only-cache: no cache for this run in ' . $this->getCacheDirectory() . PHP_EOL,
+            $process->getErrorOutput(),
+        );
+    }
+
     public function testNamesWhatTheClosestCacheDiffersIn(): void
     {
         $this->psalm(['--php-version=8.1', '--error-level=5', '--find-unused-code']);
@@ -159,6 +178,13 @@ final class PsalmReadOnlyCacheEndToEndTest extends TestCase
             $process->getErrorOutput(),
         );
         $this->assertSame($cache, $this->readCacheDirectory());
+    }
+
+    private function skipWithoutPermissions(): void
+    {
+        if (DIRECTORY_SEPARATOR === '\\' || (function_exists('posix_getuid') && posix_getuid() === 0)) {
+            $this->markTestSkipped('needs a directory that its owner has no permission for');
+        }
     }
 
     private function assertSameAnswer(Process $expected, Process $actual): void

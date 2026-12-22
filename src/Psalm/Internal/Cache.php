@@ -215,14 +215,7 @@ final class Cache
             $this->lock = $lock;
 
             if (!is_file($dir . self::COMPONENTS_SUFFIX)) {
-                self::writeEntry(
-                    $dir . self::COMPONENTS_SUFFIX,
-                    '',
-                    json_encode(
-                        $this->components,
-                        JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE,
-                    ),
-                );
+                $this->writeComponents($dir . self::COMPONENTS_SUFFIX);
             }
         }
 
@@ -602,7 +595,23 @@ final class Cache
     }
 
     /**
-     * What the other caches of this layer in the cache directory were opened with
+     * They only serve a message, so a run that can't write them goes on and leaves them to a later one
+     */
+    private function writeComponents(string $path): void
+    {
+        $json = json_encode(
+            $this->components,
+            JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE,
+        );
+
+        try {
+            self::quietly(static fn() => self::writeEntry($path, '', $json));
+        } catch (RuntimeException) {
+        }
+    }
+
+    /**
+     * What the other caches of this layer in the cache directory were opened with, as far as it can be read
      *
      * @return list<array<string, string>> the cache written to last comes first
      */
@@ -614,20 +623,25 @@ final class Cache
         }
 
         $found = [];
-        foreach (new DirectoryIterator($layer) as $f) {
-            $path = $f->getPathname();
-            $directory = substr($path, 0, -strlen(self::COMPONENTS_SUFFIX));
-            if (!str_ends_with($path, self::COMPONENTS_SUFFIX) || !is_dir($directory)) {
-                continue;
-            }
+        try {
+            foreach (new DirectoryIterator($layer) as $f) {
+                $path = $f->getPathname();
+                $directory = substr($path, 0, -strlen(self::COMPONENTS_SUFFIX));
+                if (!str_ends_with($path, self::COMPONENTS_SUFFIX) || !is_dir($directory)) {
+                    continue;
+                }
 
-            /** @var mixed $components */
-            $components = json_decode((string) self::quietly(static fn() => file_get_contents($path)), true);
-            if (is_array($components)) {
-                /** @var array<string, string> $components */
-                $components = array_filter($components, is_string(...));
-                $found[] = [(int) filemtime($directory), $components];
+                /** @var mixed $components */
+                $components = json_decode((string) self::quietly(static fn() => file_get_contents($path)), true);
+                if (is_array($components)) {
+                    /** @var array<string, string> $components */
+                    $components = array_filter($components, is_string(...));
+                    $found[] = [(int) self::quietly(static fn() => filemtime($directory)), $components];
+                }
             }
+        } catch (UnexpectedValueException) {
+            // the directory can't be listed
+            return [];
         }
         usort($found, static fn(array $a, array $b): int => $b[0] <=> $a[0]);
 
