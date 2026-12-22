@@ -5534,6 +5534,280 @@ final class MethodCallTest extends TestCase
                     }',
                 'assertions' => [],
             ],
+            'staticOfAStaticMethodCalledThroughAnObjectHasNoTypeArgumentsOfTheObject' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    class Box {
+                        /** @param T $v */
+                        final public function __construct(public object $v) {}
+
+                        /** @return static */
+                        public static function make(): static {
+                            /** @psalm-suppress UnsafeGenericInstantiation */
+                            return new static(new stdClass());
+                        }
+
+                        /** @return static */
+                        public function same(): static {
+                            return $this;
+                        }
+
+                        public function check(): void {
+                            $static = static::make();
+                            /** @psalm-check-type-exact $static = Box&static */;
+                            $this_static = $this::make();
+                            /** @psalm-check-type-exact $this_static = Box&static */;
+                        }
+                    }
+
+                    /**
+                     * @param Box<DateTime> $b
+                     * @param class-string<Box<DateTime>> $class
+                     */
+                    function build(Box $b, string $class): void {
+                        $through_class = $b::make();
+                        /** @psalm-check-type-exact $through_class = Box */;
+                        $through_arrow = $b->make();
+                        /** @psalm-check-type-exact $through_arrow = Box */;
+                        $through_class_string = $class::make();
+                        /** @psalm-check-type-exact $through_class_string = Box */;
+                        $callable = $b->make(...);
+                        /** @psalm-check-type-exact $callable = Closure():Box */;
+                        $same = $b->same();
+                        /** @psalm-check-type-exact $same = Box<DateTime> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'staticWithTypeArgumentsOfAStaticMethodCalledThroughAnObjectKeepsThem' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Coll {
+                        /** @param list<T> $items */
+                        final public function __construct(public array $items) {}
+
+                        /**
+                         * @template U
+                         * @param list<U> $items
+                         * @return static<U>
+                         */
+                        public static function make(array $items): static {
+                            /** @psalm-suppress UnsafeGenericInstantiation */
+                            return new static($items);
+                        }
+                    }
+
+                    /** @extends Coll<int> */
+                    final class Ints extends Coll {}
+
+                    /** @param Coll<string> $typed */
+                    function build(Coll $typed, Coll $raw, Ints $ints): void {
+                        $from_typed = $typed::make([true]);
+                        /** @psalm-check-type-exact $from_typed = Coll<true> */;
+                        $from_raw = $raw->make([true]);
+                        /** @psalm-check-type-exact $from_raw = Coll<true> */;
+                        $from_ints = $ints::make([true]);
+                        /** @psalm-check-type-exact $from_ints = Ints */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingTypeArguments'],
+                'php_version' => '8.1',
+            ],
+            'staticWithTypeArgumentsOfAParentIsMappedToTheTemplatesOfTheCalledClass' => [
+                'code' => '<?php
+                    /**
+                     * @template K of array-key
+                     * @template V
+                     */
+                    class Coll {
+                        /** @param array<K, V> $items */
+                        final public function __construct(public array $items) {}
+
+                        /**
+                         * @template U
+                         * @param list<U> $items
+                         * @return static<int, U>
+                         */
+                        public static function make(array $items): static {
+                            throw new Exception();
+                        }
+                    }
+
+                    /**
+                     * @template V
+                     * @extends Coll<int, V>
+                     */
+                    final class Listed extends Coll {}
+
+                    /**
+                     * @param Listed<*> $raw
+                     * @param Listed<string> $typed
+                     */
+                    function f(Listed $raw, Listed $typed): void {
+                        $through_raw = $raw->make(["a"]);
+                        $static_through_raw = $raw::make(["a"]);
+                        $through_typed = $typed->make(["a"]);
+                        $by_name = Listed::make(["a"]);
+                        /** @psalm-check-type-exact $through_raw = Listed<"a"> */;
+                        /** @psalm-check-type-exact $static_through_raw = Listed<"a"> */;
+                        /** @psalm-check-type-exact $through_typed = Listed<"a"> */;
+                        /** @psalm-check-type-exact $by_name = Listed<"a"> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticWithTypeArgumentsOfAParentIsMappedInAClosureOfTheMethodAndInItsThisOut' => [
+                'code' => '<?php
+                    /**
+                     * @template K of array-key
+                     * @template V
+                     */
+                    class Coll {
+                        /** @param array<K, V> $items */
+                        final public function __construct(public array $items) {}
+
+                        /** @return static<int, string> */
+                        public static function strings(): static { throw new Exception(); }
+
+                        /** @psalm-this-out static<int, string> */
+                        public function become(): void { throw new Exception(); }
+
+                        /** @param callable(static<int, string>): void $_cb */
+                        public function with(callable $_cb): void {}
+                    }
+
+                    /**
+                     * @template V
+                     * @extends Coll<int, V>
+                     */
+                    final class Listed extends Coll {}
+
+                    /**
+                     * @param Listed<*> $raw
+                     * @param Listed<float> $typed
+                     */
+                    function f(Listed $raw, Listed $typed): void {
+                        $a = $raw::strings(...);
+                        /** @psalm-check-type-exact $a = Closure():Listed<string> */
+                        $b = $raw->strings(...);
+                        /** @psalm-check-type-exact $b = Closure():Listed<string> */
+                        $typed->with(static function (Listed $l): void {
+                            /** @psalm-check-type-exact $l = Listed<string> */
+                        });
+                        $raw->become();
+                        /** @psalm-check-type-exact $raw = Listed<string> */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticWithTypeArgumentsOfAParentIsKeptOnASubclassWithABoundedTemplate' => [
+                'code' => '<?php
+                    class Model {}
+
+                    final class User extends Model {
+                        public function name(): string { return "a"; }
+                    }
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    class Collection {
+                        /** @param array<TKey, TValue> $items */
+                        final public function __construct(public array $items) {}
+
+                        /** @return static<int, static> */
+                        public function chunk(): static { throw new Exception(); }
+
+                        /** @return static<int, TKey> */
+                        public function keys(): static { throw new Exception(); }
+
+                        /** @return TValue */
+                        public function first(): mixed { throw new Exception(); }
+                    }
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TModel of Model
+                     * @extends Collection<TKey, TModel>
+                     * @psalm-api
+                     */
+                    class ModelCollection extends Collection {}
+
+                    /** @param ModelCollection<string, User> $users */
+                    function f(ModelCollection $users): void {
+                        foreach ($users->chunk()->items as $chunk) {
+                            echo $chunk->first()->name();
+                        }
+                        foreach ($users->keys()->items as $key) {
+                            echo strlen($key);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticWithTypeArgumentsOfAParentWithAPurityTemplateIsMappedToTheTemplatesOfTheCalledClass' => [
+                'code' => '<?php
+                    /**
+                     * @template V
+                     * @psalm-purity-template P
+                     */
+                    class Lazy {
+                        /** @param V $v */
+                        final public function __construct(public mixed $v) {}
+
+                        /**
+                         * @template U
+                         * @param U $_v
+                         * @return static<U>
+                         */
+                        public static function make(mixed $_v): static { throw new Exception(); }
+                    }
+
+                    /**
+                     * @template V
+                     * @psalm-purity-template P
+                     * @extends Lazy[P]<V>
+                     */
+                    final class SubLazy extends Lazy {}
+
+                    /** @return SubLazy<string> */
+                    function named(): SubLazy {
+                        return SubLazy::make("a");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticInTheParamsOfAStaticMethodCalledThroughAnObjectHasNoTypeArgumentsOfTheObject' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    final class FinalBox {
+                        /** @param T $v */
+                        public function __construct(public object $v) {}
+
+                        /** @return static */
+                        public static function make(): static {
+                            throw new Exception();
+                        }
+
+                        /** @param static $other */
+                        public static function merge(self $other): void {}
+                    }
+
+                    /** @param FinalBox<DateTime> $f */
+                    function f(FinalBox $f): void {
+                        $f::merge($f::make());
+                        $f->merge($f->make());
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'parentSelfAndStaticCallsReturnTheStaticTypeOfTheCallingClass' => [
                 'code' => '<?php
                     abstract class Core {
@@ -5588,6 +5862,158 @@ final class MethodCallTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'namedAncestorCallOnThisTakesTheTemplatesOfTheCallingClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {
+                        /** @var T */
+                        private mixed $value;
+
+                        /** @param T $value */
+                        public function __construct(mixed $value) { $this->value = $value; }
+
+                        /** @return T */
+                        public function get(): mixed { return $this->value; }
+
+                        /**
+                         * @template V
+                         * @param V $value
+                         * @return Box<V>
+                         */
+                        public static function of(mixed $value): Box { return new Box($value); }
+
+                        /** @return T */
+                        public function own(): mixed { return Box::get(); }
+                    }
+
+                    /**
+                     * @template U
+                     * @extends Box<U>
+                     */
+                    class ListBox extends Box {
+                        /** @return U */
+                        public function first(): mixed { return Box::get(); }
+                    }
+
+                    /** @extends ListBox<int> */
+                    final class IntBox extends ListBox {
+                        public function get(): int {
+                            $box = Box::get();
+                            /** @psalm-check-type-exact $box = int */;
+                            $list = ListBox::get();
+                            /** @psalm-check-type-exact $list = int */;
+                            $static = Box::of("a");
+                            /** @psalm-check-type-exact $static = Box<\'a\'> */;
+                            $closure = Box::get(...);
+                            /** @psalm-check-type-exact $closure = impure-Closure():int */;
+
+                            return $box + $list;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'parentCallAsksTheReturnTypeProviderOfTheParent' => [
+                'code' => '<?php
+                    /** @extends PDOStatement<mixed> */
+                    final class Statement extends PDOStatement {
+                        public function next(): void {
+                            $row = parent::fetch(PDO::FETCH_ASSOC);
+                            /** @psalm-check-type-exact $row = array<string, null|resource|scalar>|false */;
+                        }
+                    }',
+            ],
+            'callNamingItsOwnClassKeepsTheStaticOfTheCallerInItsTemplates' => [
+                'code' => '<?php
+                    class A {
+                        final public function __construct() {}
+
+                        public static function make(): static { return new static(); }
+
+                        public function fluent(): static { return $this; }
+
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @return T
+                         */
+                        public static function id(mixed $value): mixed { return $value; }
+
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @return array{T, static}
+                         */
+                        public static function pair(mixed $value): array { return [$value, new static()]; }
+
+                        public function named(): static { return A::fluent(); }
+
+                        public function given(): static { return A::id($this); }
+
+                        public function givenInAPair(): static { return A::pair($this)[0]; }
+
+                        public static function viaSelf(): static { return self::make(); }
+
+                        public static function viaStatic(): static { return static::make(); }
+
+                        public static function exact(): self {
+                            $a = A::make();
+                            /** @psalm-check-type-exact $a = A */;
+
+                            return $a;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'staticCallOfAnAbstractMethod' => [
+                'code' => '<?php
+                    abstract class A {
+                        abstract public static function name(): string;
+
+                        public static function describe(): string { return static::name(); }
+                    }
+
+                    final class B extends A {
+                        public static function name(): string { return "b"; }
+
+                        public static function own(): string { return self::name() . B::name(); }
+                    }
+
+                    trait T {
+                        abstract public function size(): int;
+
+                        public function double(): int { return 2 * self::size(); }
+                    }
+
+                    final class C {
+                        use T;
+
+                        public function size(): int { return 1; }
+                    }',
+            ],
+            'inheritedStaticCallInAConstructor' => [
+                'code' => '<?php
+                    class P {
+                        protected static int $count = 0;
+
+                        public static function register(): void { $local = 1; static::$count += $local; }
+                    }
+
+                    final class C extends P {
+                        private int $id;
+
+                        public function __construct() {
+                            P::register();
+                            parent::register();
+                            $this->id = self::$count;
+                        }
+
+                        public function id(): int { return $this->id; }
+                    }',
             ],
             'inheritedThisDocblockKeepsNativeStaticOfSubclass' => [
                 'code' => '<?php
@@ -10432,6 +10858,85 @@ final class MethodCallTest extends TestCase
 
                     Base::bar();',
                 'error_message' => 'AbstractMethodCall',
+            ],
+            'abstractMethodCallThroughSelf' => [
+                'code' => '<?php
+                    abstract class Base {
+                        abstract public static function bar(): void;
+
+                        public static function callAbstract(): void { self::bar(); }
+                    }',
+                'error_message' => 'AbstractMethodCall',
+            ],
+            'abstractInstanceMethodCallThroughSelf' => [
+                'code' => '<?php
+                    abstract class Base {
+                        abstract public function bar(): int;
+
+                        public function callAbstract(): int { return self::bar(); }
+                    }',
+                'error_message' => 'AbstractMethodCall',
+            ],
+            'abstractMethodCallThroughParent' => [
+                'code' => '<?php
+                    abstract class Base {
+                        abstract public function bar(): int;
+                    }
+
+                    final class Child extends Base {
+                        public function bar(): int { return parent::bar(); }
+                    }',
+                'error_message' => 'AbstractMethodCall - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:7:61 - Cannot call an abstract method Base::bar directly',
+            ],
+            'abstractMethodCallOfANamedAncestor' => [
+                'code' => '<?php
+                    abstract class Base {
+                        abstract public static function bar(): int;
+                    }
+
+                    final class Child extends Base {
+                        public static function bar(): int { return Base::bar(); }
+                    }',
+                'error_message' => 'AbstractMethodCall',
+            ],
+            'abstractMethodCallableThroughParent' => [
+                'code' => '<?php
+                    abstract class Base {
+                        abstract public function bar(): int;
+                    }
+
+                    final class Child extends Base {
+                        public function bar(): int { return (parent::bar(...))(); }
+                    }',
+                'error_message' => 'AbstractMethodCall',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callNamingItsOwnClassDoesNotReturnTheStaticOfTheCaller' => [
+                'code' => '<?php
+                    class A {
+                        final public function __construct() {}
+
+                        public static function make(): static { return new static(); }
+
+                        public static function named(): static { return A::make(); }
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'namedAncestorCallOnThisChecksTheTemplatesOfTheCallingClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {
+                        /** @param T $value */
+                        public function set(mixed $value): void {}
+                    }
+
+                    /** @extends Box<int> */
+                    final class IntBox extends Box {
+                        public function reset(): void { Box::set("a"); }
+                    }',
+                'error_message' => 'InvalidArgument',
             ],
             'undefinedStaticMethodOfATemplateBoundedByATemplate' => [
                 'code' => '<?php

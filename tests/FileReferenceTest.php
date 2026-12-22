@@ -778,6 +778,7 @@ final class FileReferenceTest extends TestCase
             'a.php' => '<?php class A { public function foo(): void {} }',
             'b.php' => '<?php final class B extends A {}',
             'c.php' => '<?php final class C { public function f(A $a): void { $a->foo(); } }',
+            'd.php' => '<?php namespace App; function helper(): void {}',
         ]);
         $codebase = $this->project_analyzer->getCodebase();
 
@@ -786,6 +787,7 @@ final class FileReferenceTest extends TestCase
         self::assertSame([$files['b.php']], $index->files[$files['a.php']]['i']);
         self::assertContains($files['c.php'], $index->files[$files['a.php']]['a']);
         self::assertSame([$files['c.php']], $index->members[CodeUseGraph::functionLikeNode('a::foo')]);
+        self::assertContains('app\helper', $index->functions);
 
         $cache = new FileReferenceCacheProvider($codebase->config, '', CacheMode::Memory);
         $index->save($cache);

@@ -150,9 +150,10 @@ final class FileStorage
     public array $type_aliases = [];
 
     /**
-     * Every `@psalm-import-type` of the file: two classes may import an alias of the same name
+     * The `@psalm-import-type` of each class-like of the file, by its name: two classes may import an alias of the
+     * same name
      *
-     * @var list<LinkableTypeAlias>
+     * @var array<string, list<LinkableTypeAlias>>
      */
     public array $type_imports = [];
 

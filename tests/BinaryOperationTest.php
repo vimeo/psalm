@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PhpParser\Node\Expr\BinaryOp;
 use PhpParser\Node\Expr\BooleanNot;
 use PhpParser\Node\Expr\Variable;
@@ -29,6 +30,7 @@ use function hrtime;
 use function implode;
 use function range;
 use function sort;
+use function str_repeat;
 
 use const DIRECTORY_SEPARATOR;
 use const PHP_INT_MAX;
@@ -522,6 +524,102 @@ final class BinaryOperationTest extends TestCase
         $this->expectExceptionMessage('InvalidOperand');
 
         $this->analyzeFile('somefile.php', new Context());
+    }
+
+    /**
+     * @param list<array{int, string}> $expected_issues
+     */
+    #[DataProvider('providerConcatenationWithAnOperandValidForSomeTypes')]
+    public function testConcatenationWithAnOperandValidForSomeTypes(bool $strict, array $expected_issues): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->testConfig->strict_binary_operands = $strict;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Cart {}
+                final class Name {
+                    /** @psalm-mutation-free */
+                    public function __toString(): string {
+                        return "name";
+                    }
+                }
+
+                /**
+                 * @param int|list<int> $int_or_list
+                 * @param int|Cart $int_or_object
+                 * @param list<int>|Cart $list_or_object
+                 * @param array-key|list<int> $key_or_list
+                 * @param int|float $number
+                 * @param bool|list<int> $bool_or_list
+                 * @param int|Name $int_or_name
+                 * @param float|bool $float_or_bool
+                 */
+                function test(
+                    $int_or_list,
+                    $int_or_object,
+                    $list_or_object,
+                    $key_or_list,
+                    $number,
+                    $bool_or_list,
+                    $int_or_name,
+                    $float_or_bool
+                ): void {
+                    echo "a: " . $int_or_list;
+                    echo "b: " . $int_or_object;
+                    echo "c: " . $list_or_object;
+                    echo "d: " . $key_or_list;
+                    echo "e: " . $number;
+                    echo "f: " . $bool_or_list;
+                    echo "g: " . $int_or_name;
+                    echo "h: " . $float_or_bool;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            $expected_issues,
+            array_map(
+                static fn(IssueData $issue): array => [$issue->line_from, $issue->type],
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    /**
+     * @return array<string, array{bool, list<array{int, string}>}>
+     * @psalm-pure
+     */
+    public static function providerConcatenationWithAnOperandValidForSomeTypes(): array
+    {
+        return [
+            'strict' => [
+                true,
+                [
+                    [30, 'PossiblyInvalidOperand'],
+                    [31, 'PossiblyInvalidOperand'],
+                    [32, 'InvalidOperand'],
+                    [33, 'PossiblyInvalidOperand'],
+                    [34, 'PossiblyInvalidOperand'],
+                    [35, 'InvalidOperand'],
+                    [36, 'ImplicitToStringCast'],
+                    [37, 'InvalidOperand'],
+                ],
+            ],
+            'notStrict' => [
+                false,
+                [
+                    [30, 'PossiblyInvalidOperand'],
+                    [31, 'PossiblyInvalidOperand'],
+                    [32, 'InvalidOperand'],
+                    [33, 'PossiblyInvalidOperand'],
+                    [35, 'PossiblyInvalidOperand'],
+                ],
+            ],
+        ];
     }
 
     public function testConcatenationWithIgnoredNullOrFalseInStrictMode(): void
@@ -5469,6 +5567,18 @@ final class BinaryOperationTest extends TestCase
                 'ignored_issues' => ['TypeDoesNotContainType', 'RedundantCondition'],
                 'php_version' => '8.1',
             ],
+            'substrNamedArgumentsInAnotherOrder' => [
+                'code' => '<?php
+                    function f(string $s): bool {
+                        return substr(string: $s, length: 5, offset: 1) === "abcd";
+                    }
+                    function g(string $s): bool {
+                        return substr(length: 5, offset: -1, string: $s) !== "abcd";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'substrShorterLiteralIsPossible' => [
                 'code' => '<?php
                     function f(string $s): bool {
@@ -6891,12 +7001,28 @@ final class BinaryOperationTest extends TestCase
                     }',
                 'error_message' => 'TypeDoesNotContainType',
             ],
+            'substrNamedLengthShorterThanLiteralImpossible' => [
+                'code' => '<?php
+                    function f(string $s): bool {
+                        return substr(length: 2, offset: 5, string: $s) === "abcd";
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'substrNegativeOffsetLongerLiteralRedundant' => [
                 'code' => '<?php
                     function f(string $s): bool {
                         return substr($s, -3) !== "abcd";
                     }',
                 'error_message' => 'RedundantCondition',
+            ],
+            'undefinedVariableStartingALongConcatenation' => [
+                'code' => '<?php
+                    function f(string $s): string {
+                        return $undefined' . str_repeat(' . $s', 110) . ';
+                    }',
+                'error_message' => 'UndefinedVariable',
             ],
             'literalConcatWithStringCreatesString' => [
                 'code' => '<?php

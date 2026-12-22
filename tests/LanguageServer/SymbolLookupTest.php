@@ -740,6 +740,48 @@ final class SymbolLookupTest extends TestCase
         $this->assertSame('73-82:string', $reference->symbol);
     }
 
+    public function testGetSymbolPositionOfEveryReadOfASuperglobal(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                echo count($_GET);
+                echo count($_GET);',
+        );
+
+        $this->codebase->file_provider->openFile('somefile.php');
+        $this->codebase->scanFiles();
+        $this->analyzeFile('somefile.php', new Context());
+
+        foreach ([1, 2] as $line) {
+            $reference = $this->codebase->getReferenceAtPositionAsReference('somefile.php', new Position($line, 29));
+            $this->assertNotNull($reference);
+            $this->assertSame('$_GET', $reference->symbol);
+        }
+    }
+
+    public function testGetSymbolPositionOfAVariableAfterExtract(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param array<string, mixed> $vars */
+                function f(array $vars): int {
+                    extract($vars);
+                    $a = 1;
+                    return $a;
+                }',
+        );
+
+        $this->codebase->file_provider->openFile('somefile.php');
+        $this->codebase->scanFiles();
+        $this->analyzeFile('somefile.php', new Context());
+
+        $this->assertNotNull(
+            $this->codebase->getReferenceAtPositionAsReference('somefile.php', new Position(5, 28)),
+        );
+    }
+
     public function testGetSymbolPositionNullableArg(): void
     {
         $config =  $this->codebase->config;

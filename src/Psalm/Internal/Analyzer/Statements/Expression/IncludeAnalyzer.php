@@ -208,16 +208,8 @@ final class IncludeAnalyzer
                 $include_file_analyzer->cli_only = $cli_only;
                 $include_file_analyzer->includer_variable_use_graph = $statements_analyzer->variable_use_graph;
 
-                $include_file_analyzer->addParentFilePath($current_file_analyzer->getFilePath());
+                $current_file_analyzer->passIncludeChainTo($include_file_analyzer);
                 $include_file_analyzer->addRequiredFilePath($current_file_analyzer->getFilePath());
-
-                foreach ($current_file_analyzer->getRequiredFilePaths() as $required_file_path => $from_cli_only_code) {
-                    $include_file_analyzer->addRequiredFilePath($required_file_path, $from_cli_only_code);
-                }
-
-                foreach ($current_file_analyzer->getParentFilePaths() as $parent_file_path) {
-                    $include_file_analyzer->addParentFilePath($parent_file_path);
-                }
 
                 $this_type = $context->vars_in_scope['$this'] ?? null;
 

@@ -354,7 +354,6 @@ final class ArrayAssignmentAnalyzer
             }
         } elseif ($assigns_root_property
             && $root_array_expr instanceof PhpParser\Node\Expr\StaticPropertyFetch
-            && $root_array_expr->name instanceof PhpParser\Node\Identifier
         ) {
             if (StaticPropertyAssignmentAnalyzer::analyze(
                 $statements_analyzer,
