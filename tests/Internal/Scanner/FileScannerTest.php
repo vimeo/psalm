@@ -162,6 +162,8 @@ final class FileScannerTest extends TestCase
             'returned' => ['return array_sum(\func_get_args());', true],
             'nested' => ['foreach ([1] as $i) { if ($i) { echo func_get_arg($i); } }', true],
             'inUpperCase' => ['return FUNC_NUM_ARGS();', true],
+            'inAnArgumentOfAnAnonymousClass' => ['return new class(func_get_args()) {};', true],
+            'inAnArrowFunction' => ['return fn() => func_get_args();', false],
             'inAClosure' => ['return function () { return func_get_args(); };', false],
             'inAMethod' => ['return new class { function run() { return func_get_args(); } };', false],
             'inAString' => ['return "func_get_args()";', false],
