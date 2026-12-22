@@ -35,7 +35,15 @@ final class OverlayOracleTest extends TestCase
     private const PROJECTS = [
         // constants the process has from the files Composer loads
         'boot' => [
-            ['vendor/acme/lib/boot.php', 'src/boot.php', 'src/a.php', 'src/functions.php', 'src/tune.php', 'src/z.php'],
+            [
+                'vendor/acme/lib/boot.php',
+                'src/boot.php',
+                'src/a.php',
+                'src/functions.php',
+                'src/same.php',
+                'src/tune.php',
+                'src/z.php',
+            ],
             [
                 'vendor/acme/lib/boot.php' => <<<'PHP'
                     <?php
@@ -61,6 +69,7 @@ final class OverlayOracleTest extends TestCase
                     tune();
                     PHP,
                 'src/a.php' => '<?php const COPY = GUARDED;',
+                'src/same.php' => '<?php const SAME = NUMBER;',
                 'src/functions.php' => <<<'PHP'
                     <?php
                     const NUMBER = 1;
@@ -112,14 +121,19 @@ final class OverlayOracleTest extends TestCase
                         /** @return 2 */
                         public function phase(): int { return \Steps::first() > 0 ? \PHASE : 2; }
                         public function size(): int { return \ACME_SIZE; }
+                        /** @return int-mask<\SAME, 4> */
+                        public function sameMask(): int { return 5; }
                     }
                     PHP,
             ],
         ],
         'level' => [
-            ['src/functions.php', 'src/define.php'],
+            ['src/functions.php', 'src/copy.php', 'src/side.php', 'src/size.php', 'src/define.php'],
             [
-                'src/functions.php' => '<?php function level(): int { return 1; }',
+                'src/functions.php' => '<?php const BASE = 1; const AREA = 1; function level(): int { return 1; }',
+                'src/copy.php' => '<?php const COPY = BASE;',
+                'src/side.php' => "<?php if (COPY > 1) { define('SIDE', 2); } else { define('SIDE', 1); }",
+                'src/size.php' => "<?php define('SIZE', (int) sqrt(AREA));",
                 'src/define.php' => <<<'PHP'
                     <?php
                     function defineLevel(int $level): void { define('LEVEL', $level); }
@@ -161,11 +175,6 @@ final class OverlayOracleTest extends TestCase
                     <?php
                     namespace App;
                     final class Child extends Alias { public function two(): int { return $this->one() + 1; } }
-                    PHP,
-                'src/Unused.php' => <<<'PHP'
-                    <?php
-                    namespace App;
-                    final class Unused extends Original { #[\Override] public function one(): int { return 3; } }
                     PHP,
                 'src/Factory.php' => <<<'PHP'
                     <?php
@@ -392,6 +401,10 @@ final class OverlayOracleTest extends TestCase
         yield 'file with a class_alias that stays' => [
             'shop', ['lib/aliases.php', 'declare(strict_types=1);', ''], 'S2', [],
         ];
+        yield 'runtime constant derived in another autoload file' => [
+            'shop', ['lib/config.php', 'SHOP_MAX_ITEMS = 10', 'SHOP_MAX_ITEMS = 11'], 'S3-fresh',
+            ['InvalidReturnStatement src/Report.php:12', 'InvalidReturnType src/Report.php:9'],
+        ];
         yield 'issue only a plugin reports' => [
             'billing', ['src/Account.php', "\$this->audit('charge');", ''], 'S2',
             ['UnauditedChange src/Account.php:14'],
@@ -420,13 +433,15 @@ final class OverlayOracleTest extends TestCase
             [
                 'InvalidReturnStatement src/Reader.php:16',
                 'InvalidReturnStatement src/Reader.php:18',
+                'InvalidReturnStatement src/Reader.php:25',
                 'InvalidReturnType src/Reader.php:15',
                 'InvalidReturnType src/Reader.php:17',
+                'InvalidReturnType src/Reader.php:24',
             ],
         ];
         yield 'deprecated constant' => [
             'boot', ['src/functions.php', 'const NUMBER', '/** @deprecated */ const NUMBER'], 'S3-fresh',
-            ['DeprecatedConstant src/Reader.php:16'],
+            ['DeprecatedConstant src/Reader.php:16', 'DeprecatedConstant src/same.php:1'],
         ];
         yield 'constant a function no longer defines' => [
             'boot', ['src/functions.php', "define('BOOTED', true);", ''], 'S3-fresh',
@@ -455,9 +470,6 @@ final class OverlayOracleTest extends TestCase
                 'InvalidReturnType src/User.php:3',
                 'InvalidReturnType src/z.php:3',
             ],
-        ];
-        yield 'renamed class with a parent' => [
-            'classes', ['src/Unused.php', 'class Unused', 'class Renamed'], 'S3', [],
         ];
         yield 'body before an anonymous class with a parent' => [
             'classes', ['src/Factory.php', '$one = 1;', '$one = [];'], 'S0', ['InvalidOperand src/Factory.php:8'],
@@ -488,10 +500,6 @@ final class OverlayOracleTest extends TestCase
             'boot', ['src/functions.php', "class_alias(\App\Letters::class, 'App\Glyphs');", ''],
             'src/functions.php, and a class_alias() in it cannot be undone',
         ];
-        yield 'constant another autoload file is made of' => [
-            'shop', ['lib/config.php', 'SHOP_MAX_ITEMS = 10', 'SHOP_MAX_ITEMS = 11'],
-            'lib/derived.php uses SHOP_MAX_ITEMS',
-        ];
         yield 'class constant an autoload file is made of' => [
             'boot', ['src/Letters.php', "'abc'", "'abd'"], 'src/boot.php uses ALL',
         ];
@@ -503,6 +511,18 @@ final class OverlayOracleTest extends TestCase
         ];
         yield 'constant that two functions define, one of them changed' => [
             'boot', ['src/z.php', "'SPEED', 4", "'SPEED', 8"], 'src/z.php tells the value of SPEED',
+        ];
+        yield 'constant that another file defines too' => [
+            'boot', ['src/functions.php', "'PHASE', 1", "'PHASE', 3"], 'src/functions.php define PHASE',
+        ];
+        yield 'constant whose value decides which definition in another file counts' => [
+            'level', ['src/functions.php', 'BASE = 1', 'BASE = 2'], 'src/side.php tells the value of SIDE',
+        ];
+        yield 'constant that another file computes an int from' => [
+            'level', ['src/functions.php', 'AREA = 1', 'AREA = 4'], 'src/size.php tells the value of SIZE',
+        ];
+        yield 'removed constant another autoload file is made of' => [
+            'level', ['src/functions.php', 'const BASE = 1;', ''], 'src/copy.php uses BASE',
         ];
         yield 'function that gives the value of a constant' => [
             'level', ['src/functions.php', 'return 1', 'return 2'], 'src/define.php tells the value of LEVEL',

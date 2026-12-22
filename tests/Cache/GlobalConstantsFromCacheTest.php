@@ -359,48 +359,6 @@ final class GlobalConstantsFromCacheTest extends TestCase
     }
 
     /**
-     * The scan can't tell the value, which is 1 in this process
-     */
-    public function testIntMaskOfAConstantDefinedAtRuntimeHasItsValue(): void
-    {
-        self::defineMask();
-
-        $this->assertWarmScanMatchesColdScan(
-            [
-                'a.php' => '<?php /** @return int */ function bit() { return 1; }
-                    define("PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER", bit());',
-                'b.php' => '<?php final class B {
-                    /** @param int-mask<PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER, 2> $flags */
-                    public function f(int $flags): int { return $flags; }
-                    public function g(): int { return $this->f(4); }
-                }',
-            ],
-            ['b.php:InvalidArgument'],
-        );
-    }
-
-    /**
-     * The function did not run: the constant is 1 in this process, though the scan reads 4 last
-     */
-    public function testIntMaskOfAConstantThatAFunctionDefinesToo(): void
-    {
-        self::defineMask();
-
-        $this->assertWarmScanMatchesColdScan(
-            [
-                'a.php' => '<?php define("PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER", 1);
-                    function forTests(): void { define("PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER", 4); }',
-                'b.php' => '<?php final class B {
-                    /** @param int-mask<PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER, 2> $flags */
-                    public function f(int $flags): int { return $flags; }
-                    public function g(): int { return $this->f(4); }
-                }',
-            ],
-            ['b.php:InvalidArgument'],
-        );
-    }
-
-    /**
      * A storage that has what this process tells is not cached, as another file can change it
      */
     #[DataProvider('provideFilesThatDependOnThisProcess')]

@@ -129,7 +129,7 @@ Composer loads the files in the `files` list of its `autoload` section into Psal
 
 ```php
 // config.php
-const BASE = 1;                            // BASE = 2: unsupported, derived.php reads it
+const BASE = 1;                            // BASE = 2: answered; removed: unsupported, derived.php uses it
 function twice(int $i): int { return $i; } // return $i * 2: answered
 
 // derived.php
