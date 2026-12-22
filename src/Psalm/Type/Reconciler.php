@@ -1159,6 +1159,14 @@ class Reconciler
                     && $object_offset_type !== null
                     && !$result_type->possibly_undefined
                     && !$result_type->hasMixed()
+                    // a template of offsetGet() itself takes its type from the offset of each read
+                    && !array_any(
+                        $object_offset_type->getTemplateTypes(),
+                        static fn(TTemplateParam $template): bool => str_ends_with(
+                            $template->defining_class,
+                            '::offsetget',
+                        ),
+                    )
                 ) {
                     $existing_types[$key] = Type::combineUnionTypes($result_type, $object_offset_type, $codebase);
                 } else {

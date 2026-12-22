@@ -4703,6 +4703,32 @@ final class ArrayAccessTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'coalesceOfAnOffsetOfAnArrayAccessWhoseOffsetGetHasItsOwnTemplateKeepsTheReadType' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class Same implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool { return $offset !== ""; }
+                        /**
+                         * @template K of string
+                         * @param K $offset
+                         * @return K
+                         */
+                        public function offsetGet(mixed $offset): string { return $offset; }
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    /**
+                     * @param array{num?: "num"}|Same $r
+                     * @return "num"
+                     */
+                    function f(array|Same $r): string {
+                        return $r["num"] ?? "num";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'appendToASplDoublyLinkedList' => [
                 'code' => '<?php
                     /** @var SplDoublyLinkedList<int> $dll */
