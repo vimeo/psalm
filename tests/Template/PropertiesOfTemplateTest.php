@@ -316,6 +316,66 @@ final class PropertiesOfTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'propertiesOfATemplateReadAndWrittenBack' => [
+                'code' => '<?php
+                    class A {
+                        public int $a = 1;
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @return properties-of<T>
+                     */
+                    function read(object $object): array {
+                        /** @var properties-of<T> */
+                        return get_object_vars($object);
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @param properties-of<T> $properties
+                     */
+                    function write(object $object, array $properties): void {}
+
+                    /** @template T of object */
+                    final class Box {
+                        /** @param T $object */
+                        public function __construct(public object $object) {}
+
+                        /** @return properties-of<T> */
+                        public function get(): array {
+                            return read($this->object);
+                        }
+
+                        /** @param properties-of<T> $properties */
+                        public function set(array $properties): void {}
+                    }
+
+                    /**
+                     * @template U of A
+                     * @param U $a
+                     * @param Box<U> $box
+                     */
+                    function copyA(A $a, Box $box): void {
+                        write($a, read($a));
+                        $box->set($box->get());
+
+                        $new = new Box($a);
+                        $new->set($new->get());
+                    }
+
+                    function copyObject(object $object): void {
+                        write($object, read($object));
+
+                        $new = new Box($object);
+                        $new->set($new->get());
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'propertiesOfATemplateOfAFinalClassAreWithinAShapeOfItsProperties' => [
                 'code' => '<?php
                     final class A {
