@@ -7979,6 +7979,28 @@ final class PropertyTypeTest extends TestCase
                         public function __construct() { }
                     }',
             ],
+            'perPropertySuppressAmongOtherIssues' => [
+                'code' => '<?php
+                    class A {
+                        /** @psalm-suppress MissingPropertyType, PropertyNotSetInConstructor */
+                        public int $a;
+
+                        /**
+                         * @psalm-suppress MissingPropertyType
+                         * @psalm-suppress PropertyNotSetInConstructor
+                         */
+                        public int $b;
+
+                        public function __construct() { }
+                    }',
+            ],
+            'propertyTagNamedInTheDescriptionOfAProperty' => [
+                'code' => '<?php
+                    class A {
+                        /** Replaces the @property tag of the class */
+                        public int $a = 0;
+                    }',
+            ],
             'analyzePropertyMappedClass' => [
                 'code' => '<?php
                     namespace PhpParser\Node\Stmt;

@@ -1123,6 +1123,35 @@ final class InternalAnnotationTest extends TestCase
                         }
                     }',
             ],
+            'internalPromotedPropertyOfGlobalTraitUsedByItsClass' => [
+                'code' => '<?php
+                    namespace {
+                        trait T {
+                            #[\Psalm\Internal]
+                            public int $declared = 0;
+
+                            public function __construct(
+                                /** @internal */
+                                public int $promoted = 0,
+                                #[\Psalm\Internal]
+                                public int $promotedWithAttribute = 0,
+                            ) {}
+                        }
+                    }
+
+                    namespace A {
+                        final class C {
+                            use \T;
+
+                            public function sum(): int {
+                                return $this->declared + $this->promoted + $this->promotedWithAttribute;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedAttributeClass'],
+                'php_version' => '8.1',
+            ],
         ];
     }
 
