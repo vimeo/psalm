@@ -120,8 +120,7 @@ final class Session
 
     /**
      * The issues found before the analysis, while scanning and populating the project and by the plugins that handle
-     * AfterCodebasePopulated: Psalm finds them again only when their files change, and a changed file keeps only those
-     * found when it is scanned again
+     * AfterCodebasePopulated, as the last scan of the project after a change found them
      *
      * @var array<string, list<IssueData>>
      */
@@ -1142,6 +1141,7 @@ final class Session
         IssueBuffer::recordAcceptedIssueFiles();
 
         $this->codebase->reloadFiles($this->project_analyzer, [...$file_paths, ...$rescanned]);
+        $this->config->reportUserStubDocblockIssues($this->codebase);
         $this->config->eventDispatcher->dispatchAfterCodebasePopulated(
             new AfterCodebasePopulatedEvent($this->codebase),
         );
