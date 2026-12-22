@@ -210,6 +210,57 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         ];
     }
 
+    public function testADeprecationInAPackageDoesNotFailThePluginThatLoadsIt(): void
+    {
+        $project_dir = TemporaryDirectory::create('PsalmEndToEndDeprecatedPackage_');
+        mkdir($project_dir . '/src');
+        mkdir($project_dir . '/lib');
+
+        try {
+            $files = [
+                'composer.json' => '{"autoload":{"classmap":["lib/Plugin.php"]}}',
+                'src/a.php' => "<?php\nfunction f(): int { return 1; }\n",
+                // PHP reports it when it compiles the file, so not in a run that has the file from opcache
+                'lib/Package.php' => "<?php\nfunction optional_first(\$a = 1, \$b) { return \$b; }\n",
+                'lib/Plugin.php' => <<<'PHP'
+                    <?php
+                    final class Plugin implements \Psalm\Plugin\PluginEntryPointInterface
+                    {
+                        public function __invoke(
+                            \Psalm\Plugin\RegistrationInterface $registration,
+                            ?SimpleXMLElement $config = null,
+                        ): void {
+                            require_once __DIR__ . '/Package.php';
+                            trigger_error('the package will change', E_USER_DEPRECATED);
+                        }
+                    }
+
+                    PHP,
+                'psalm.xml' => '<?xml version="1.0"?><psalm findUnusedCode="false">'
+                    . '<projectFiles><directory name="src"/></projectFiles>'
+                    . '<plugins><pluginClass class="Plugin"/></plugins></psalm>',
+            ];
+            foreach ($files as $file => $contents) {
+                file_put_contents($project_dir . '/' . $file, $contents);
+            }
+
+            self::newProcess(['composer', 'dump-autoload', '--no-interaction', '--no-plugins'], $project_dir)
+                ->mustRun();
+
+            $analysis = self::newProcess(
+                [PHP_BINARY, $this->psalm, '--no-cache', '--no-progress', '--threads=1'],
+                $project_dir,
+                self::agentEnvVarsToUnset(),
+            );
+            $analysis->run();
+        } finally {
+            self::recursiveRemoveDirectory($project_dir);
+        }
+
+        $this->assertSame(0, $analysis->getExitCode(), $analysis->getOutput() . $analysis->getErrorOutput());
+        $this->assertStringNotContainsString('eprecated', $analysis->getOutput() . $analysis->getErrorOutput());
+    }
+
     /**
      * @param array<string, string> $files
      */
