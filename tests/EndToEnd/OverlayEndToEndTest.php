@@ -164,6 +164,18 @@ final class OverlayEndToEndTest extends TestCase
         $this->assertSame([], $envelope['new_issues']);
     }
 
+    public function testAnotherLiteralInAPreExistingErrorIsNotNew(): void
+    {
+        $with_error = str_replace('return 1;', 'return "1";', self::A);
+        $this->writeFiles(['A.php' => $with_error, 'B.php' => self::B]);
+        $this->recordReferences();
+
+        [$code, $envelope] = $this->overlay(['src/A.php' => str_replace('return "1";', 'return "2";', $with_error)]);
+
+        $this->assertSame(0, $code);
+        $this->assertSame([], $envelope['new_issues']);
+    }
+
     public function testNoForkPathGivesTheSameAnswer(): void
     {
         $this->writeFiles(['A.php' => self::A, 'B.php' => self::B]);

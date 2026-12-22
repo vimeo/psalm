@@ -58,6 +58,23 @@ final class IssueDiff
         'UnusedIssueHandlerSuppression' => true,
     ];
 
+    /** What stands for the values in a compared message, by pattern, in the order they are applied */
+    private const VALUES = [
+        // 'it\'s', "a\n" (double quotes without an escape hold a name) and the string(a) of a condition. The quote of
+        // the message after a literal goes with it. 'App\\Foo'::class is a class. The quote after the words listed
+        // first is the message's own; a type a message quotes after other words is read as a string literal.
+        '~(?:(?:return|inferred|declared|expected|offset) type|The type|incorrect, got|the function returns'
+            . '|\' cannot be assigned type) \'(*SKIP)(*F)'
+            . '|(?<![\w$\\\\>}\])])'
+            . '(?:\'[^\'\\\\]*+(?:\\\\.[^\'\\\\]*+)*+\'|"[^"\\\\]*+(?:\\\\(?:[nrtvf"\\\\]|[0-7]{3})[^"\\\\]*+)++")'
+            . '\'?+(?!\w|::class)'
+            . '|(?<!\w)string\([^)]*+\)~s' => "'#'",
+        // literals, bounds, offsets, lines and counts, but not the position of an argument
+        '~(?<![\w$\\\\#])(?<!rgument )(?<!arameter )-?\d+(?:\.\d+)?(?:E[+-]?\d+)?(?!\w)~' => '#',
+        '~(?<![\w$\\\\])(?<!::|->)(?:true|false)(?!\w)~' => 'bool',
+        '~(?<![\w\\\\])(\'#\'|float\(#\)|#|bool)(?:\|\1)++(?!\w)~' => '$1',
+    ];
+
     /**
      * The introduced issues, with the severity the baseline leaves them. The baseline is used up by the issues
      * that were there before first, so that only an entry no such issue takes can cover an introduced one.
@@ -174,28 +191,17 @@ final class IssueDiff
     }
 
     /**
-     * The message without the positions some messages quote, which a line shift changes
+     * The message without the literal values and the positions it quotes: an edit that changes one of them leaves the
+     * issue the same. Another type is another issue, so what is left keeps strings, numbers and booleans apart.
      *
      * @param GeneratedNames $generated see getGeneratedNames()
      * @psalm-pure
      */
-    public static function normalizeMessage(string $type, string $message, array $generated): string
+    public static function normalizeMessage(string $message, array $generated): string
     {
-        if ($type === 'ParseError') {
-            // the parser ends its messages with the line
-            $message = (string) preg_replace('/ on (?:line \d+|unknown line)$/', ' on line #', $message);
-        }
+        $message = self::normalizeGeneratedNames($message, $generated);
 
-        if ($type === 'PossiblyUndefinedVariable' || $type === 'PossiblyUndefinedGlobalVariable') {
-            // "Possibly undefined variable $a, first seen on line 12"
-            $message = (string) preg_replace(
-                '/^(Possibly undefined (?:global )?variable \S+, first seen on line )\d+$/',
-                '${1}#',
-                $message,
-            );
-        }
-
-        return self::normalizeGeneratedNames($message, $generated);
+        return preg_replace(array_keys(self::VALUES), self::VALUES, $message) ?? $message;
     }
 
     /**
@@ -268,7 +274,7 @@ final class IssueDiff
     {
         return str_replace('\\', '/', $issue['file_name'])
             . "\0" . $issue['type']
-            . "\0" . self::normalizeMessage($issue['type'], $issue['message'], $generated);
+            . "\0" . self::normalizeMessage($issue['message'], $generated);
     }
 
     /**
