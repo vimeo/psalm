@@ -44,7 +44,7 @@ trait GenericTrait
         }
         $cloned = clone $this;
         $cloned->type_params = $type_params;
-        return $cloned;
+        return $cloned instanceof TArray ? $cloned->setNextKey($cloned->next_key) : $cloned;
     }
 
     /**

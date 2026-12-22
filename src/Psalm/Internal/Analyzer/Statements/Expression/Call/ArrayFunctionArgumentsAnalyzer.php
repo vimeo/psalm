@@ -591,13 +591,20 @@ final class ArrayFunctionArgumentsAnalyzer
 
             $objectlike_list = null;
 
+            // array_unshift() renumbers the keys, array_push() uses the next one, which may make the array no list
+            if ($method_id === 'array_unshift' && !$array_type instanceof TClassStringMap) {
+                $array_type = $array_type->setNextKey(null);
+            }
+
             if ($array_type instanceof TKeyedArray) {
-                if ($array_type->is_list) {
+                if ($array_type->is_list && $array_type->next_key === null) {
                     $objectlike_list = $array_type;
                 }
             }
 
-            $is_empty_array = $array_type instanceof TArray && $array_type->isEmptyArray();
+            $is_empty_array = $array_type instanceof TArray
+                && $array_type->isEmptyArray()
+                && $array_type->next_key === null;
 
             $by_ref_type = new Union([$array_type]);
 
@@ -1179,7 +1186,8 @@ final class ArrayFunctionArgumentsAnalyzer
                             ? Type::getListAtomic($array_atomic_type->fallback_params[1])
                             : Type::getEmptyArrayAtomic();
                     } else {
-                        $array_atomic_types []= $array_atomic_type->setProperties($array_properties);
+                        // the keys are renumbered
+                        $array_atomic_types []= $array_atomic_type->setNextKey(null)->setProperties($array_properties);
                     }
                     continue;
                 } elseif (!$is_array_shift && $array_atomic_type->is_list
@@ -1191,7 +1199,7 @@ final class ArrayFunctionArgumentsAnalyzer
                     array_pop($array_properties);
 
                     if (!$array_properties) {
-                        $array_atomic_types []= Type::getEmptyArrayAtomic();
+                        $array_atomic_types []= Type::getEmptyArrayAtomic()->setNextKey($array_atomic_type->next_key);
                     } else {
                         // if the popped element was optional, an earlier one may have been removed instead
                         $min_count = $array_atomic_type->getMinCount() - 1;

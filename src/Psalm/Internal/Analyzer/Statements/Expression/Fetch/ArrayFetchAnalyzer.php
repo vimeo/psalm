@@ -2003,12 +2003,9 @@ final class ArrayFetchAnalyzer
                         $from_empty_array ? null : $type->type_params,
                     );
                 } elseif (!$stmt->dim && $from_empty_array && $replacement_type) {
-                    $type = TKeyedArray::make(
-                        [$replacement_type],
-                        null,
-                        null,
-                        true,
-                    );
+                    $type = $type->next_key === null
+                        ? TKeyedArray::make([$replacement_type], null, null, true)
+                        : new TNonEmptyArray([Type::getListKey(), $replacement_type]);
                     return;
                 }
             } elseif ($type instanceof TKeyedArray
@@ -2711,6 +2708,18 @@ final class ArrayFetchAnalyzer
             $type = $written_type;
 
             return;
+        }
+
+        // unset() removed the last items: the item may be under a key after the next one, which makes it no list
+        if (!$stmt->dim && $type->next_key !== null) {
+            $type = TKeyedArray::make(
+                $type->properties,
+                $type->class_strings,
+                $type->fallback_params,
+                false,
+                $type->from_docblock,
+            );
+            assert($type instanceof TKeyedArray);
         }
 
         if (!$stmt->dim && $type->fallback_params === null && $type->is_list) {

@@ -1675,6 +1675,256 @@ final class ArrayAssignmentTest extends TestCase
                     '$test===' => 'array<int|string, int>',
                 ],
             ],
+            'appendAfterUnsetOfTheLastItemOfAListSkipsItsKey' => [
+                'code' => '<?php
+                    $days = ["friday", "saturday", "monday"];
+                    unset($days[2]);
+                    $days[] = "sunday";
+                    $sunday = $days[3];',
+                'assertions' => [
+                    '$days===' => "array{0: 'friday', 1: 'saturday', 3: 'sunday'}",
+                    '$sunday===' => "'sunday'",
+                ],
+            ],
+            'unsetOfTheLastItemOfAListKeepsTheList' => [
+                'code' => '<?php
+                    $days = ["friday", "saturday", "monday"];
+                    unset($days[2]);',
+                'assertions' => [
+                    '$days===' => "list{'friday', 'saturday'}",
+                ],
+            ],
+            'appendAfterUnsetOfTheLastTwoItemsOfAListSkipsTheirKeys' => [
+                'code' => '<?php
+                    $a = ["a", "b", "c"];
+                    unset($a[2], $a[1]);
+                    $a[] = "d";',
+                'assertions' => [
+                    '$a===' => "array{0: 'a', 3: 'd'}",
+                ],
+            ],
+            'appendAfterUnsetOfTheOnlyItemOfAListSkipsItsKey' => [
+                'code' => '<?php
+                    $a = ["a"];
+                    unset($a[0]);
+                    $b = $a;
+                    $a[] = "b";',
+                'assertions' => [
+                    '$a===' => "array{1: 'b'}",
+                    '$b===' => 'array<never, never>',
+                ],
+            ],
+            'appendAfterUnsetOfAllTheItemsOfAList' => [
+                'code' => '<?php
+                    $a = ["a", "b"];
+                    unset($a[0], $a[1]);
+                    $a[] = "c";',
+                'assertions' => [
+                    '$a===' => "non-empty-array<int<0, max>, 'c'>",
+                ],
+            ],
+            'appendToACopyOfAListAfterUnsetOfItsLastItem' => [
+                'code' => '<?php
+                    $a = ["a", "b"];
+                    unset($a[1]);
+                    $b = $a;
+                    $b[] = "c";',
+                'assertions' => [
+                    '$a===' => "list{'a'}",
+                    '$b===' => "array{0: 'a', 2: 'c'}",
+                ],
+            ],
+            'appendAfterTheUnsetLastItemOfAListIsWrittenAgain' => [
+                'code' => '<?php
+                    $a = ["a", "b"];
+                    unset($a[1]);
+                    $a[1] = "c";
+                    $a[] = "d";',
+                'assertions' => [
+                    '$a===' => "list{'a', 'c', 'd'}",
+                ],
+            ],
+            'appendAfterUnsetAndArrayPopSkipsTheUnsetKey' => [
+                'code' => '<?php
+                    $a = ["a", "b", "c"];
+                    unset($a[2]);
+                    array_pop($a);
+                    $a[] = "d";
+                    $b = ["a", "b"];
+                    unset($b[1]);
+                    array_pop($b);
+                    $b[] = "d";',
+                'assertions' => [
+                    '$a===' => "array{0: 'a', 3: 'd'}",
+                    '$b===' => "array{2: 'd'}",
+                ],
+            ],
+            'appendAfterUnsetAndAFunctionThatResetsTheNextKey' => [
+                'code' => '<?php
+                    $shifted = ["a", "b", "c"];
+                    unset($shifted[2]);
+                    array_shift($shifted);
+                    $shifted[] = "d";
+                    $unshifted = ["a", "b"];
+                    unset($unshifted[1]);
+                    array_unshift($unshifted, "z");
+                    $unshifted[] = "d";
+                    $reversed = ["a", "b", "c"];
+                    unset($reversed[2]);
+                    $reversed = array_reverse($reversed);
+                    $reversed[] = "d";
+                    $spliced = ["a", "b", "c"];
+                    unset($spliced[2]);
+                    array_splice($spliced, 0, 1);
+                    $spliced[] = "d";
+                    $values = ["a", "b"];
+                    unset($values[1]);
+                    $values = array_values($values);
+                    $values[] = "d";
+                    $spread = ["a", "b"];
+                    unset($spread[1]);
+                    $spread = [...$spread];
+                    $spread[] = "d";',
+                'assertions' => [
+                    '$shifted===' => "list{'b', 'd'}",
+                    '$unshifted===' => "list{'z', 'a', 'd'}",
+                    '$reversed===' => "list{'b', 'a', 'd'}",
+                    '$spliced===' => "non-empty-list<'a'|'b'|'d'>",
+                    '$values===' => "list{'a', ...<'a'|'d'>}",
+                    '$spread===' => "list{'a', 'd'}",
+                ],
+            ],
+            'arrayUnshiftOfAClassStringMap' => [
+                'code' => '<?php
+                    /** @param class-string-map<T as Exception, T> $map */
+                    function f(array $map): void {
+                        array_unshift($map, new Exception());
+                    }',
+            ],
+            'arrayPushAfterUnsetOfTheLastItemOfAListSkipsItsKey' => [
+                'code' => '<?php
+                    $a = ["a", "b"];
+                    unset($a[1]);
+                    array_push($a, "c");
+                    $b = ["a"];
+                    unset($b[0]);
+                    array_push($b, "c");
+                    $c = ["a", "b"];
+                    unset($c[1]);
+                    array_push($c, "c", "d");',
+                'assertions' => [
+                    '$a===' => "array{0: 'a', 2: 'c'}",
+                    '$b===' => "array{1: 'c'}",
+                    '$c===' => "array{0: 'a', 2: 'c', ...<int<0, max>, 'd'>}",
+                ],
+            ],
+            'appendAfterUnsetOfTheLastItemOfAListInABranch' => [
+                'code' => '<?php
+                    $a = ["a", "b"];
+                    if (rand(0, 1)) {
+                        unset($a[1]);
+                    }
+                    $a[] = "c";
+                    $b = ["a", "b"];
+                    if (rand(0, 1)) {
+                        unset($b[1]);
+                    } else {
+                        array_pop($b);
+                    }
+                    $b[] = "c";',
+                'assertions' => [
+                    '$a===' => "array{0: 'a', 1?: 'b', 2: 'c'}",
+                    '$b===' => "array{0: 'a', ...<int<0, max>, 'c'>}",
+                ],
+            ],
+            'appendAfterUnsetOfTheOnlyItemOfAListInABranch' => [
+                'code' => '<?php
+                    $a = ["a"];
+                    if (rand(0, 1)) {
+                        unset($a[0]);
+                    }
+                    $a[] = "b";
+                    $b = [];
+                    if (rand(0, 1)) {
+                        $b = ["a"];
+                        unset($b[0]);
+                    }
+                    $b[] = "b";',
+                'assertions' => [
+                    '$a===' => "array{0?: 'a', 1: 'b'}",
+                    '$b===' => "non-empty-array<int<0, max>, 'b'>",
+                ],
+            ],
+            'appendAfterUnsetOfAnOptionalLastItemOfAList' => [
+                'code' => '<?php
+                    $a = ["a"];
+                    if (rand(0, 1)) {
+                        $a[] = "b";
+                    }
+                    unset($a[1]);
+                    $b = $a;
+                    $a[] = "c";',
+                'assertions' => [
+                    '$a===' => "array{0: 'a', ...<int<0, max>, 'c'>}",
+                    '$b===' => "list{'a'}",
+                ],
+            ],
+            'appendInALoopAfterUnsetOfTheLastItemOfAList' => [
+                'code' => '<?php
+                    $a = ["a", "b"];
+                    unset($a[1]);
+                    while (rand(0, 1)) {
+                        $a[] = "c";
+                    }
+                    $b = ["a", "b"];
+                    while (rand(0, 1)) {
+                        unset($b[1]);
+                        $b[] = "c";
+                    }
+                    $c = ["a", "b"];
+                    while (rand(0, 1)) {
+                        unset($c[1]);
+                    }
+                    $c[] = "c";',
+                'assertions' => [
+                    '$a===' => "array{0: 'a', 2?: 'c', ...<int<0, max>, 'c'>}",
+                    '$b===' => "array{0: 'a', 1?: 'b'|'c', 2?: 'c', ...<int<0, max>, 'c'>}",
+                    '$c===' => "array{0: 'a', 1?: 'b', 2: 'c'}",
+                ],
+            ],
+            'appendAfterUnsetOfTheLastItemOfANestedList' => [
+                'code' => '<?php
+                    $x = ["days" => ["a", "b"]];
+                    unset($x["days"][1]);
+                    $x["days"][] = "c";
+                    $y = [["a", "b"]];
+                    unset($y[0][1], $y[0][0]);
+                    $y[0][] = "c";
+                    $z = [["a"], ["b"]];
+                    unset($z[1]);
+                    $z[][] = "c";
+                    $w = [["k" => 1], 2];
+                    unset($w[1]);
+                    unset($w[0]["k"]);
+                    $w[] = "c";',
+                'assertions' => [
+                    '$x===' => "array{days: array{0: 'a', 2: 'c'}}",
+                    '$y===' => "list{array{2: 'c'}}",
+                    '$z===' => "array{0: list{'a'}, 2: non-empty-list<'c'>}",
+                    '$w===' => "array{0: array<never, never>, 2: 'c'}",
+                ],
+            ],
+            'appendAfterUnsetOfTheLastItemOfANarrowedList' => [
+                'code' => '<?php
+                    $a = ["a", rand(0, 1) ? "x" : "y", "b"];
+                    unset($a[2]);
+                    if ($a[1] === "x") {
+                        $a[] = "c";
+                    }',
+                'assertions' => [
+                    '$a===' => "array{0: 'a', 1: 'x', 3: 'c'}|list{'a', 'y'}",
+                ],
+            ],
             'issetOfANestedOffsetUnderAKeyWithAQuoteNarrowsTheParent' => [
                 'code' => <<<'PHP'
                     <?php
@@ -8744,6 +8994,14 @@ final class ArrayAssignmentTest extends TestCase
                     }',
                 'error_message' => "array{a: 'q'|int, ...<string, 'q'>}' does not match",
                 'error_levels' => ['PossiblyNullArrayOffset'],
+            ],
+            'unsetKeyOfTheLastItemOfAListIsNotAppendedTo' => [
+                'code' => '<?php
+                    $days = ["friday", "saturday", "monday"];
+                    unset($days[2]);
+                    $days[] = "sunday";
+                    echo $days[2];',
+                'error_message' => 'InvalidArrayOffset',
             ],
             'unsetOfAStringOffsetIsInvalid' => [
                 'code' => '<?php
