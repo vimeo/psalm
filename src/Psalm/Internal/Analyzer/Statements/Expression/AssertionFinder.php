@@ -1572,8 +1572,13 @@ final class AssertionFinder
         ) {
             $guarded_const_name = ltrim($args[0]->value->value, '\\');
 
-            if (!ConstFetchAnalyzer::isDeclaredInCode($codebase, $guarded_const_name)) {
-                $since_php_version_id = ConstFetchAnalyzer::getIntroducingPhpVersionId($codebase, $guarded_const_name);
+            $since_php_version_id = ConstFetchAnalyzer::getIntroducingPhpVersionId($codebase, $guarded_const_name);
+
+            // last: it goes through all the scanned files
+            if ($since_php_version_id !== null
+                && ConstFetchAnalyzer::isDeclaredInCode($codebase, $guarded_const_name)
+            ) {
+                $since_php_version_id = null;
             }
         } elseif ($function_id === 'method_exists'
             && isset($args[0], $args[1])

@@ -307,6 +307,56 @@ final class ForbiddenCodeTest extends TestCase
         $this->analyzeFile($file_path, new Context());
     }
 
+    public function testForbiddenConstantIsTheOneRead(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <forbiddenConstants>
+                        <constant name="E_ALL" />
+                        <constant name="STDIN" />
+                        <constant name="App\LEGACY" />
+                        <constant name="CURRENT" />
+                    </forbiddenConstants>
+                </psalm>',
+            ),
+        );
+        Config::getInstance()->throw_exception = false;
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                namespace App;
+
+                use const E_ALL as EVERYTHING;
+
+                const LEGACY = 1;
+                const CURRENT = 2;
+
+                /** @psalm-check-type-exact $legacy = 1 */
+                $legacy = LEGACY;
+                echo CURRENT;
+                echo EVERYTHING;
+                echo fgets(STDIN);',
+        );
+        $this->analyzeFile($file_path, new Context());
+
+        $this->assertSame(
+            [
+                'You have forbidden the use of App\LEGACY',
+                'You have forbidden the use of E_ALL',
+                'You have forbidden the use of STDIN',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testAllowedPrintFunction(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
