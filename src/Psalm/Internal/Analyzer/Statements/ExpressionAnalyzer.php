@@ -457,10 +457,7 @@ final class ExpressionAnalyzer
                 $statements_analyzer,
                 $stmt,
                 $context,
-                false,
-                null,
                 $array_assignment,
-                false,
                 $assigned_to_reference,
             );
         }

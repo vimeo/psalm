@@ -1149,6 +1149,10 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
 
             $use_var_id = '$' . $use->var->name;
 
+            if ($use_var_id === '$argv') {
+                VariableFetchAnalyzer::taintArgv($statements_analyzer, $context, $use->var);
+            }
+
             if ($context->hasVariable($use_var_id)) {
                 $captured_type = $context->vars_in_scope[$use_var_id];
                 self::addClosureUsePaths($statements_analyzer, $captured_type);
@@ -1245,6 +1249,10 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                 }
 
                 continue;
+            }
+
+            if ($use_var_id === '$argv') {
+                VariableFetchAnalyzer::taintArgv($statements_analyzer, $context, $stmt);
             }
 
             $use_type = $context->vars_in_scope[$use_var_id];
