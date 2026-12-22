@@ -39,6 +39,7 @@ use function sys_get_temp_dir;
 use function uniqid;
 
 use const DIRECTORY_SEPARATOR;
+use const FILE_APPEND;
 use const GLOB_ONLYDIR;
 use const JSON_THROW_ON_ERROR;
 use const PHP_BINARY;
@@ -315,6 +316,28 @@ final class PsalmCacheKeyEndToEndTest extends TestCase
             "Changed after the caches were opened: $names\n",
             str_replace("\r\n", "\n", $output),
         );
+    }
+
+    public function testDebugOutputNamesNothingThatAFileScannerSetsWhileItIsLoaded(): void
+    {
+        $this->writeConfig(
+            '<fileExtensions>'
+                . '<extension name=".php"/><extension name=".tpl" scanner="tools/TemplateScanner.php"/>'
+                . '</fileExtensions>',
+        );
+        file_put_contents($this->project . '/src/A.php', "<?php\n\nfinal class A {}\n");
+        mkdir($this->project . '/tools');
+        $this->writeTemplateScanner('getInt');
+        file_put_contents(
+            $this->project . '/tools/TemplateScanner.php',
+            "\nPsalm\\Config::getInstance()->max_string_length = 5;\n",
+            FILE_APPEND,
+        );
+
+        $output = $this->runScript($this->psalm, ['--debug', '--threads=1'])->getErrorOutput();
+
+        $this->assertStringContainsString('Scanning files', $output);
+        $this->assertStringNotContainsString('Changed after the caches were opened', $output);
     }
 
     public function testACacheOfARuntimeWithAnotherExtensionIsNotRead(): void

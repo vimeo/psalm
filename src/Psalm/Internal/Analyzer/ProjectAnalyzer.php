@@ -413,12 +413,6 @@ final class ProjectAnalyzer
      */
     private function loadPlugins(Closure $load): void
     {
-        if ($this->config->plugin_paths === [] && $this->config->getPluginClasses() === []) {
-            $load($this);
-
-            return;
-        }
-
         $before = CacheIdentity::ofConfig($this->config);
         $load($this);
         $this->plugin_settings = [
