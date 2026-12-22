@@ -2685,9 +2685,7 @@ final class ArrayAssignmentAnalyzer
                             $offset_type_part->defining_class => new Union([
                                 new TTemplateParam(
                                     $class_string_map->param_name,
-                                    $offset_type_part->as_type
-                                        ? new Union([$offset_type_part->as_type])
-                                        : Type::getObject(),
+                                    $offset_type_part->getTemplateParam()->as,
                                     'class-string-map',
                                 ),
                             ]),
