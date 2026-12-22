@@ -33,6 +33,7 @@ use function array_filter;
 use function array_intersect;
 use function array_intersect_key;
 use function array_keys;
+use function count;
 use function spl_object_id;
 use function str_contains;
 
@@ -78,10 +79,9 @@ final class TernaryAnalyzer
 
         try {
             // the else of an `||` is analysed again from where the condition started, not from where it ended
-            $pre_condition_context = $stmt->cond instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
-                || $stmt->cond instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr
-                    ? clone $context
-                    : null;
+            $pre_condition_context = count(FormulaGenerator::getExprsEvaluatedWhere($stmt->cond, false)) > 1
+                ? clone $context
+                : null;
 
             $if_conditional_scope = IfConditionalAnalyzer::analyze(
                 $statements_analyzer,

@@ -112,8 +112,7 @@ final class IfElseAnalyzer
 
         // the else of an `||` is analysed again from where the condition started, not from where it ended
         $pre_condition_context = !$if_scope->post_leaving_if_context
-            && ($stmt->cond instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
-                || $stmt->cond instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr)
+            && count(FormulaGenerator::getExprsEvaluatedWhere($stmt->cond, false)) > 1
                 ? clone $context
                 : null;
 

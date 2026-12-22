@@ -57,6 +57,7 @@ use function array_filter;
 use function array_keys;
 use function array_map;
 use function array_reverse;
+use function array_slice;
 use function array_values;
 use function count;
 use function in_array;
@@ -1011,6 +1012,34 @@ final class FormulaGenerator
     }
 
     /**
+     * The expressions that were all evaluated, from left to right, where the condition has the result, each with its
+     * own result: `$a || $b` and `!(!$a && !$b)` are false where both `$a` and `$b` are
+     *
+     * @return non-empty-list<array{PhpParser\Node\Expr, bool}>
+     * @psalm-mutation-free
+     */
+    public static function getExprsEvaluatedWhere(PhpParser\Node\Expr $cond, bool $result): array
+    {
+        if ($cond instanceof PhpParser\Node\Expr\BooleanNot) {
+            return self::getExprsEvaluatedWhere($cond->expr, !$result);
+        }
+
+        if ($result
+            ? ($cond instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
+                || $cond instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd)
+            : ($cond instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
+                || $cond instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr)
+        ) {
+            return [
+                ...self::getExprsEvaluatedWhere($cond->left, $result),
+                ...self::getExprsEvaluatedWhere($cond->right, $result),
+            ];
+        }
+
+        return [[$cond, $result]];
+    }
+
+    /**
      * The variables that the right side of an `||` of the expression assigns, and its left side doesn't: where the
      * whole expression is false the right side has run, so what the negated left side says of them is about the
      * value they had before
@@ -1022,24 +1051,17 @@ final class FormulaGenerator
         ?string $this_class_name,
         ?NodeDataProvider $node_data,
     ): array {
-        $right_sides = [];
+        $operands = self::getExprsEvaluatedWhere($expr, false);
 
-        while ($expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
-            || $expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr
-        ) {
-            $right_sides[] = $expr->right;
-            $expr = $expr->left;
-        }
-
-        if (!$right_sides) {
+        if (count($operands) === 1) {
             return [];
         }
 
-        // what the sides on the left of each right side assign, from the leftmost one
-        $left_assigned_var_ids = self::getAssignedVarIds($expr, $this_class_name, $node_data);
+        // what the operands on the left of each one assign, from the leftmost one
+        $left_assigned_var_ids = self::getAssignedVarIds($operands[0][0], $this_class_name, $node_data);
         $var_ids = [];
 
-        foreach (array_reverse($right_sides) as $right_side) {
+        foreach (array_slice($operands, 1) as [$right_side]) {
             $right_assigned_var_ids = self::getAssignedVarIds($right_side, $this_class_name, $node_data);
             $var_ids = [...$var_ids, ...array_diff_key($right_assigned_var_ids, $left_assigned_var_ids)];
             $left_assigned_var_ids += $right_assigned_var_ids;
