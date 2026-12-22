@@ -8,6 +8,7 @@ use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Perf;
+use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\TypeVisitor\ClassStringMapBoundReplacer;
 use Psalm\Storage\Capabilities;
@@ -2224,6 +2225,73 @@ final class TypeCombiner
         }
     }
 
+    /**
+     * The class-string of a template that names a class of either, as when it is narrowed differently in two branches
+     */
+    private static function combineTemplateClassStrings(
+        TTemplateParamClass $type_1,
+        TTemplateParamClass $type_2,
+        ?Codebase $codebase,
+    ): TTemplateParamClass {
+        if ($type_1->getId() === $type_2->getId()
+            || $type_1->template_bound !== null
+            || $type_2->template_bound !== null
+        ) {
+            return $type_2;
+        }
+
+        // a class-string of a template that is not narrowed names any class of its bound
+        if ($type_1->narrowed_bounds === null && $type_2->narrowed_bounds !== null) {
+            return $type_1;
+        }
+
+        if ($type_2->narrowed_bounds === null && $type_1->narrowed_bounds !== null) {
+            return $type_2;
+        }
+
+        $combined_bounds = [
+            ...$type_1->narrowed_bounds ?? [$type_1->as_type],
+            ...$type_2->narrowed_bounds ?? [$type_2->as_type],
+        ];
+        $bounds = [];
+
+        foreach ($combined_bounds as $bound) {
+            if ($bound === null) {
+                return $type_1->as_type === null ? $type_1 : $type_2;
+            }
+
+            $bounds[$bound->getId()] = $bound;
+        }
+
+        if ($codebase !== null) {
+            foreach ($bounds as $id => $bound) {
+                foreach ($bounds as $other_id => $other_bound) {
+                    if ($id !== $other_id && AtomicTypeComparator::isContainedBy($codebase, $bound, $other_bound)) {
+                        unset($bounds[$id]);
+
+                        break;
+                    }
+                }
+            }
+        }
+
+        $bounds = array_values($bounds);
+
+        // a bound is only dropped for one that is kept
+        assert($bounds !== []);
+
+        return new TTemplateParamClass(
+            $type_2->param_name,
+            $bounds[0]->value,
+            $bounds[0],
+            $type_2->defining_class,
+            $type_1->from_docblock && $type_2->from_docblock,
+            $type_1->is_interface && $type_2->is_interface,
+            $type_1->is_enum && $type_2->is_enum,
+            narrowed_bounds: $bounds,
+        );
+    }
+
     private static function scrapeStringProperties(
         string $type_key,
         TString $type,
@@ -2242,7 +2310,11 @@ final class TypeCombiner
         }
 
         if ($type instanceof TTemplateParamClass) {
-            $combination->value_types[$type_key] = $type;
+            $existing_type = $combination->value_types[$type_key] ?? null;
+
+            $combination->value_types[$type_key] = $existing_type instanceof TTemplateParamClass
+                ? self::combineTemplateClassStrings($existing_type, $type, $codebase)
+                : $type;
         } elseif ($type instanceof TClassString) {
             self::scrapeClassStringProperties($type, $combination);
         } elseif ($type instanceof TLiteralString) {
