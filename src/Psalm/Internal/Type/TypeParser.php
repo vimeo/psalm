@@ -155,6 +155,13 @@ use const T_LNUMBER;
 final class TypeParser
 {
     /**
+     * The recursive types being intersected (null), or intersected during the outermost intersection
+     *
+     * @var array<string, ?Union>
+     */
+    private static array $intersecting = [];
+
+    /**
      * A class name, or `$this`: the namespace separators of a name are single, and none ends it
      */
     private const NAME_PATTERN = '@^(\$this|\\\\?[a-zA-Z_\x7f-\xff][\-0-9a-zA-Z_\x7f-\xff]*'
@@ -2720,6 +2727,42 @@ final class TypeParser
      * @throws TypeParseTreeException if Psalm has no type for the intersection
      */
     private static function intersectUnions(
+        Union $type_1,
+        Union $type_2,
+        Codebase $codebase,
+        bool $from_docblock,
+    ): Union {
+        if ($type_1->getRecursiveParts() === null && $type_2->getRecursiveParts() === null) {
+            return self::intersectUnfoldedUnions($type_1, $type_2, $codebase, $from_docblock);
+        }
+
+        $pair = $type_1->getId() . '&' . $type_2->getId();
+
+        // the same types around these ones, as unfolding a recursive type goes on at every level: the values are at
+        // least of the first one
+        if (array_key_exists($pair, self::$intersecting)) {
+            return self::$intersecting[$pair] ?? $type_1;
+        }
+
+        $is_outermost = self::$intersecting === [];
+        self::$intersecting[$pair] = null;
+        $intersection = null;
+
+        try {
+            return $intersection = self::intersectUnfoldedUnions($type_1, $type_2, $codebase, $from_docblock);
+        } finally {
+            if ($is_outermost) {
+                self::$intersecting = [];
+            } else {
+                self::$intersecting[$pair] = $intersection;
+            }
+        }
+    }
+
+    /**
+     * @throws TypeParseTreeException if Psalm has no type for the intersection
+     */
+    private static function intersectUnfoldedUnions(
         Union $type_1,
         Union $type_2,
         Codebase $codebase,
