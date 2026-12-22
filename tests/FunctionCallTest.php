@@ -10168,6 +10168,17 @@ final class FunctionCallTest extends TestCase
                     }',
                 'error_message' => 'WrongCaseFunction - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:30 - Function FOOBAR is declared as fooBar and has wrong casing',
             ],
+            'tooManyArgumentsForANativeFunctionWithAVariadicPolyfill' => [
+                'code' => '<?php
+                    if (!function_exists("ctype_alnum")) {
+                        function ctype_alnum() {
+                            return func_get_args() !== [];
+                        }
+                    }
+
+                    echo ctype_alnum("a", "b") ? 1 : 2;',
+                'error_message' => 'TooManyArguments',
+            ],
             'wrongCaseOfAFunctionCall' => [
                 'code' => '<?php
                     function fooBar(): void {}

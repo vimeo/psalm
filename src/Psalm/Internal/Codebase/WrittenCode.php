@@ -714,7 +714,6 @@ final class WrittenCode
     {
         return $this->codebase->functions->getCallMapFunctionCapabilities(
             null,
-            null,
             $this->codebase,
             $function_id,
             null,
