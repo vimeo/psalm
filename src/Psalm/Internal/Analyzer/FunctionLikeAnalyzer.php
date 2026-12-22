@@ -527,7 +527,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 }
             }
 
-            $statements_analyzer->setByRefUses($byref_uses);
+            $statements_analyzer->byref_uses = $byref_uses;
         } elseif ($this instanceof ClosureAnalyzer
             && $this->function instanceof ArrowFunction
             && $this->source instanceof StatementsAnalyzer
