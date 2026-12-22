@@ -1014,7 +1014,6 @@ final class FilterUtils
                 $flags_int_used,
                 $options,
                 $not_arrays,
-                $codebase,
             );
 
             $filtered_type = $filter_types === [] ? $fails_type : TypeCombiner::combine($filter_types, $codebase);
@@ -1125,7 +1124,6 @@ final class FilterUtils
         int $flags_int_used,
         FilterOptions $options,
         array $atomic_types,
-        Codebase $codebase,
     ): array {
         $can_fail = false;
         $filter_types = array();
@@ -1672,12 +1670,15 @@ final class FilterUtils
                 $can_be_true = $can_be_false = $atomic_type instanceof Scalar || $atomic_type instanceof TMixed;
             }
 
+            // whatever the value is, the filter gives a boolean
+            $from_docblock = $string !== null && $atomic_type->from_docblock;
+
             if ($can_be_true) {
-                $filter_types[] = new TTrue($atomic_type->from_docblock);
+                $filter_types[] = new TTrue($from_docblock);
             }
 
             if ($can_be_false) {
-                $filter_types = [...$filter_types, ...($false_types ?? [new TFalse($atomic_type->from_docblock)])];
+                $filter_types = [...$filter_types, ...($false_types ?? [new TFalse($from_docblock)])];
             }
 
             $can_fail = $can_fail
