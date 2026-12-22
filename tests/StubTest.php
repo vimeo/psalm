@@ -3980,6 +3980,24 @@ final class StubTest extends DeferredAnalyzerTestCase
         );
     }
 
+    public function testProjectClassImplementingAnAliasOfAStubTakesItsSinks(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('TaintedShell - src/somefile.php:8');
+
+        $this->analyzeWithInterfaceAndTraitStub(
+            '<?php
+                final class LocalRunner implements AliasOfStubRunner {
+                    public function run(string $command): void {}
+                }
+
+                $command = $_GET["command"];
+                if (is_string($command)) {
+                    (new LocalRunner())->run($command);
+                }',
+        );
+    }
+
     public function testProjectClassUsingAStubTraitTakesItsMethods(): void
     {
         $this->expectException(CodeException::class);
