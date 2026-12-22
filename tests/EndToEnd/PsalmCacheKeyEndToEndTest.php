@@ -21,6 +21,7 @@ use function ksort;
 use function mkdir;
 use function preg_replace;
 use function sort;
+use function str_replace;
 use function strtolower;
 use function sys_get_temp_dir;
 use function uniqid;
@@ -145,6 +146,30 @@ final class PsalmCacheKeyEndToEndTest extends TestCase
         $this->writeDeprecation('false');
 
         $this->assertWarmIsCold([]);
+    }
+
+    public function testACacheBelowThePluginDirectoryIsNotPartOfThePlugin(): void
+    {
+        $this->writeConfig('<plugins><plugin filename="tools/Deprecator.php"/></plugins>');
+        file_put_contents(
+            $this->project . '/psalm.xml',
+            str_replace(
+                'cacheDirectory="cache"',
+                'cacheDirectory="tools/cache"',
+                (string) file_get_contents($this->project . '/psalm.xml'),
+            ),
+        );
+        file_put_contents($this->project . '/src/A.php', "<?php\n\nfinal class A {}\n");
+        mkdir($this->project . '/tools');
+        file_put_contents($this->project . '/tools/Deprecator.php', "<?php\n\nfinal class Deprecator {}\n");
+
+        foreach (['cold', 'warm'] as $run) {
+            $this->psalm([]);
+            foreach (['classlike_cache', 'file_cache'] as $layer) {
+                $keys = (array) glob($this->project . '/tools/cache/*/' . $layer . '/*', GLOB_ONLYDIR);
+                $this->assertCount(1, $keys, $layer . ' of the ' . $run . ' run');
+            }
+        }
     }
 
     public function testAChangedFileScannerIsSeen(): void
