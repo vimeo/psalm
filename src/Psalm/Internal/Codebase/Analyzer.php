@@ -113,6 +113,7 @@ use const PHP_INT_MAX;
  *      function_docblock_manipulators: array<string, array<int, FunctionDocblockManipulator>>,
  *      property_docblock_manipulators: array<string, array<int, PropertyDocblockManipulator>>,
  *      mutable_classes: array<string, CapabilitySet>,
+ *      used_traits: array<lowercase-string, true>,
  *      issue_handlers: array{type: string, index: int, count: int}[],
  *      perf?: WorkerPerf,
  * }
@@ -251,6 +252,13 @@ final class Analyzer
      * @var array<string, CapabilitySet>
      */
     public array $mutable_classes = [];
+
+    /**
+     * The traits a class analysed uses
+     *
+     * @var array<lowercase-string, true>
+     */
+    public array $used_traits = [];
 
     public bool $analyzed_data_consolidated = false;
 
@@ -646,6 +654,8 @@ final class Analyzer
         $this->addMixedMemberNames(
             $pool_data['mixed_member_names'],
         );
+
+        $this->used_traits += $pool_data['used_traits'];
 
         foreach ($pool_data['mutable_classes'] as $class => $capabilities) {
             $this->addMutableClass($class, $capabilities);

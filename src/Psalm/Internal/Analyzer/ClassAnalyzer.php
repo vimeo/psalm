@@ -2872,7 +2872,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 continue;
             }
 
-            $trait_storage->trait_used = true;
+            \Psalm\Internal\UnitLog::$unit === null
+                || \Psalm\Internal\UnitLog::add('mutation', 'usedTrait', [$fq_trait_name_lc]);
+            $codebase->analyzer->used_traits[$fq_trait_name_lc] = true;
 
             if ($trait_storage->deprecated || $codebase->classlikes->isDeprecatedAlias($fq_trait_name)) {
                 IssueBuffer::maybeAdd(
