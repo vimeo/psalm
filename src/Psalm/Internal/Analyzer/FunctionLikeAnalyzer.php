@@ -4305,7 +4305,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         return $this->codebase->functions->getStorage($statements_analyzer, $function_id);
     }
 
-    /** @return non-empty-string */
+    /**
+     * @return non-empty-string
+     * @psalm-capabilities read-props
+     */
     public function getId(): string
     {
         if ($this instanceof MethodAnalyzer) {

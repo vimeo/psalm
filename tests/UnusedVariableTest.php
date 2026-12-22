@@ -5556,6 +5556,15 @@ final class UnusedVariableTest extends TestCase
                     }',
                 'error_message' => 'UnnecessaryVarAnnotation',
             ],
+            'arrowFunctionUnusedParamAfterExtract' => [
+                'code' => '<?php
+                    function f(array $values): Closure {
+                        extract($values);
+
+                        return fn(int $unused): int => 1;
+                    }',
+                'error_message' => 'UnusedClosureParam',
+            ],
             'variableHiddenByAParamOfAnArrowFunction' => [
                 'code' => '<?php
                     function f(): int {
