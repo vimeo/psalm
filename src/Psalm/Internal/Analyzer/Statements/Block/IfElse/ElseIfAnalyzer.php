@@ -14,6 +14,7 @@ use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Block\BranchWrites;
 use Psalm\Internal\Analyzer\Statements\Block\IfConditionalAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElseAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\AndAnalyzer;
@@ -77,6 +78,7 @@ final class ElseIfAnalyzer
             $else_context,
             $elseif_context,
             $if_conditional_scope->post_if_context,
+            $if_scope,
             $pre_conditional_context->parent_remove_vars,
         );
 
@@ -407,6 +409,7 @@ final class ElseIfAnalyzer
         Context $else_context,
         Context $elseif_context,
         Context $post_condition_context,
+        IfScope $if_scope,
         array $parent_remove_vars,
     ): array {
         foreach (array_diff_assoc($elseif_context->parent_remove_vars, $parent_remove_vars) as $var_id => $_) {
@@ -418,7 +421,20 @@ final class ElseIfAnalyzer
             $else_context->vars_possibly_in_scope[$var_id] = true;
         }
 
-        return array_diff_assoc($else_context->parent_remove_vars, $parent_remove_vars);
+        $changed_var_ids = array_diff_assoc($else_context->parent_remove_vars, $parent_remove_vars);
+
+        // what the earlier conditions being false narrowed and the condition left as it was stays narrowed
+        if ($changed_var_ids) {
+            foreach ($post_condition_context->vars_in_scope as $var_id => $type) {
+                if (isset($changed_var_ids[$var_id]) || BranchWrites::isItemOfAny($var_id, $changed_var_ids)) {
+                    $else_context->vars_in_scope[$var_id] = $type;
+                    $else_context->vars_possibly_in_scope[$var_id] = true;
+                    $if_scope->vars_changed_by_elseif_conds[$var_id] = true;
+                }
+            }
+        }
+
+        return $changed_var_ids;
     }
 
     /**

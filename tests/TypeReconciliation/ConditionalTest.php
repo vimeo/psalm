@@ -1564,6 +1564,56 @@ final class ConditionalTest extends TestCase
                         }
                     }',
             ],
+            'variablePassedToAnUnresolvedMethodByAnElseIfConditionStaysNarrowedInTheElse' => [
+                'code' => '<?php
+                    function takes(string $s): void { echo $s; }
+
+                    function f(?string $v, mixed $o): void {
+                        if ($v === null) {
+                            return;
+                        } elseif ($o->foo($v)) {
+                            echo 1;
+                        } else {
+                            takes($v);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedMethodCall'],
+                'php_version' => '8.0',
+            ],
+            'offsetOfAnArrayPassedToAnUnknownFunctionByAnElseIfConditionStaysNarrowed' => [
+                'code' => '<?php
+                    /** @param array<string, ?string> $x */
+                    function f(array $x): int {
+                        if (!isset($x["a"])) {
+                            return 0;
+                        } elseif (unknown_function($x)) {
+                            return 1;
+                        }
+                        return strlen($x["a"]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedFunction'],
+                'php_version' => '8.0',
+            ],
+            'propertyAnElseIfConditionMayWriteThroughAnAliasStaysNarrowed' => [
+                'code' => '<?php
+                    final class P {
+                        public ?string $v = null;
+                    }
+
+                    function f(P $p, P $q): int {
+                        if ($p->v === null) {
+                            return 0;
+                        } elseif (($q->v = "x") === "y") {
+                            return 1;
+                        }
+                        return strlen($p->v);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['TypeDoesNotContainType'],
+                'php_version' => '8.0',
+            ],
             'propertyWrittenByAnElseIfConditionIsNotRedundantlyCheckedAfterTheIf' => [
                 'code' => '<?php
                     final class P {
