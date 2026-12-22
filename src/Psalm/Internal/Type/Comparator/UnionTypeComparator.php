@@ -1002,14 +1002,14 @@ final class UnionTypeComparator
 
                 if ($container_part instanceof TNamedObject && $container_part->is_static) {
                     // a template is accepted where `static` is expected if its whole bound is of the class
-                    $bound_container = $container_part->setIsStatic(false);
+                    $bound_container = self::withoutIntersectedTemplates($container_part->setIsStatic(false));
                 } elseif (($container_part instanceof TObjectWithProperties || $container_part instanceof TIterable)
                     && array_any(
                         $container_part->extra_types,
                         static fn(Atomic $extra_type): bool => $extra_type instanceof TTemplateParam,
                     )
                 ) {
-                    $bound_container = $container_part->setIntersectionTypes([]);
+                    $bound_container = self::withoutIntersectedTemplates($container_part);
                 } elseif ($container_part instanceof TIntersection
                     || ($container_part instanceof TNamedObject && $container_part->extra_types)
                 ) {
@@ -1020,7 +1020,13 @@ final class UnionTypeComparator
 
                 // AtomicTypeComparator would accept the template for one part of its bound
                 if ($bound_container
-                    && !self::isContainedBy($codebase, $template->as, new Union([$bound_container]))
+                    && !self::isContainedBy(
+                        $codebase,
+                        $template->as,
+                        new Union([$bound_container]),
+                        allow_interface_equality: $allow_interface_equality,
+                        allow_float_int_equality: $allow_float_int_equality,
+                    )
                 ) {
                     continue;
                 }
@@ -1038,6 +1044,18 @@ final class UnionTypeComparator
         }
 
         return $has_only_templates;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function withoutIntersectedTemplates(
+        TNamedObject|TObjectWithProperties|TIterable $part,
+    ): TNamedObject|TObjectWithProperties|TIterable {
+        return $part->setIntersectionTypes(array_filter(
+            $part->extra_types,
+            static fn(Atomic $extra_type): bool => !$extra_type instanceof TTemplateParam,
+        ));
     }
 
     /**
@@ -1255,10 +1273,10 @@ final class UnionTypeComparator
             $allow_float_int_equality,
         );
 
-        if ($union_comparison_result && $comparison_result) {
+        if ($is_contained && $union_comparison_result && $comparison_result) {
             $union_comparison_result->addTypeVariableBounds($comparison_result);
 
-            if ($is_contained && $comparison_result->to_string_cast) {
+            if ($comparison_result->to_string_cast) {
                 $union_comparison_result->to_string_cast = true;
             }
         }
