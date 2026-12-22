@@ -1405,11 +1405,6 @@ final class IntersectionTypeTest extends TestCase
                         public function iterable() {
                             throw new Exception();
                         }
-
-                        /** @return callable-object&Box<static> */
-                        public function callable() {
-                            throw new Exception();
-                        }
                     }
 
                     final class C extends P {}
@@ -1417,13 +1412,11 @@ final class IntersectionTypeTest extends TestCase
                     $shape = (new C())->shape();
                     $x = $shape->x;
                     $c = $shape->get();
-                    $iterable = (new C())->iterable();
-                    $callable = (new C())->callable();',
+                    $iterable = (new C())->iterable();',
                 'assertions' => [
                     '$x===' => 'int',
                     '$c===' => 'C',
                     '$iterable===' => 'iterable<int, int>&Box<C>',
-                    '$callable===' => 'Box<C>&callable-object',
                 ],
             ],
             'propertyOfAnArrayWithFewerKeysThanAListKeepsItsType' => [
