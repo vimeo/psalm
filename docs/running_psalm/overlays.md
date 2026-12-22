@@ -2,7 +2,7 @@
 
 Overlay analysis is experimental: the options, the exit statuses and the JSON output may change in any release.
 
-Overlay analysis answers one question: which issues would this project have if some files had other contents, that it does not have now? Mutation testing (a mutant either breaks the types or not), editors and coding agents ask it. The project files and what the cache holds about them are never changed.
+Overlay analysis answers one question: which issues would this project have if some files had other contents, that it does not have now? Mutation testing (a mutant either breaks the types or not), editors and coding agents ask it. The project files and what Psalm reads from the cache are never changed.
 
 ```php
 <?php // src/A.php
@@ -35,7 +35,7 @@ vendor/bin/psalm --record-references        # once, and after every change on di
 sed 's/public function foo/private function foo/' src/A.php > /tmp/A.php
 vendor/bin/psalm --overlay=src/A.php=/tmp/A.php --output-format=json
 # exit 2
-# {"protocol":1,"new_issues":[{"severity":"error","type":"InaccessibleMethod","file_name":"src/B.php","line_from":8,...}],
+# {"protocol":0,"new_issues":[{"severity":"error","type":"InaccessibleMethod","file_name":"src/B.php","line_from":8,...}],
 #  "analyzed_files":["src/A.php","src/B.php"],"not_checked":["unused_code","taint"],"not_modelled":[]}
 ```
 
@@ -50,6 +50,10 @@ return [];         // InvalidReturnStatement: array<never, never> is another typ
 ```
 
 So an edit that only changes a literal in code that already has the issue is not reported, as long as the issue keeps its type and the types it prints apart from the literal. Another enum case is not a literal: `return Suit::Clubs;` instead of `return Suit::Hearts;` counts as another issue.
+
+Psalm reports an unknown class in a return type of a dependency only once, at the first call in the project. If the edit adds another call, or removes that one, the issue is not new.
+
+With `return "1";` in the baseline, `return "2";` is not new either, although a normal run reports it: its `<code>` is not in the baseline.
 
 The baseline and `issueHandlers` apply as in a normal run, under the original path. The baseline covers the issues that were there before the overlay first: a new issue becomes `info` only through an entry nothing else uses. `UnusedPsalmSuppress`, `UnusedBaselineEntry` and `UnusedIssueHandlerSuppression` are never new.
 
@@ -70,13 +74,13 @@ vendor/bin/psalm --overlay=src/A.php=/tmp/A.php --report=psalm.sarif            
 vendor/bin/psalm --overlay=src/A.php=/tmp/A.php --no-reference-cache               # exit 255: the reference index is in that cache
 ```
 
-With `--output-format=json` a failure prints `{"protocol":1,"error":{"kind":"...","message":"..."}}`. The kinds are `invalid_request`, `invalid_overlay`, `unsupported`, `references_not_recorded`, `references_stale`, `project_changed`, `worker_failed`, `timeout` and `config`.
+With `--output-format=json` a failure prints `{"protocol":0,"error":{"kind":"...","message":"..."}}`. The kinds are `invalid_request`, `invalid_overlay`, `unsupported`, `references_not_recorded`, `references_stale`, `project_changed`, `worker_failed`, `timeout` and `config`.
 
 ## Which files are analysed
 
-Psalm analyses the overlaid files, the files their changes can reach, and lists them in `analyzed_files`. A change inside a method body reaches the overlaid file, the classes inheriting from it, the users of its traits and the files including it. A changed visibility also reaches the callers of that member. Another change to existing declarations (a type, a parameter, a default value) also reaches the files that depend on the overlaid file according to the reference index. Added or removed declarations reach every project file, and so does a change to a global constant, a class constant, an enum case, or a function of an autoload file (any function with `allFunctionsGlobal`): the last three are analysed in a separate process. Passes over the whole project do not run, see [What an answer leaves out](#what-an-answer-leaves-out).
+Psalm analyses the overlaid files, the files their changes can reach, and lists them in `analyzed_files`. A change inside a method body reaches the overlaid file, the classes inheriting from it, the users of its traits and the files including it. A changed visibility of a method also reaches its callers. Another change to existing declarations (a type, a parameter, a default value) also reaches the files that depend on the overlaid file according to the reference index. Added or removed declarations reach every project file, and so does a change to what a class is (its parent, its interfaces, its traits, its templates), to the signature of `__invoke()`, to the type or the visibility of a property, to a global constant, a class constant, an enum case, or a function of an autoload file (any function with `allFunctionsGlobal`): the last three are analysed in a separate process. Passes over the whole project do not run, see [What an answer leaves out](#what-an-answer-leaves-out).
 
-`--record-references` makes the normal run write a reference index into the cache, so the run needs a cache it writes to (no `--no-cache`, `--no-reference-cache` or `noCache="true"`). Overlay analysis needs the index, and refuses it when a project file, an extra file, a stub file, `composer.json`, the `autoloader` file, a plugin file or the baseline differs from what the recording run found before it read them. A changed config (with the files it includes through XInclude) or `composer.lock` leaves no cache for the index. Overlay analysis never writes to the cache, so it also refuses a cache that has nothing for its config and its version of Psalm (`references_not_recorded`), rather than parse the whole project into memory. Record with the baseline options the overlay runs use (`--use-baseline`, `--ignore-baseline`):
+`--record-references` makes the normal run write a reference index into the cache, so the run needs a cache it writes to (no `--no-cache`, `--no-reference-cache` or `noCache="true"`). Overlay analysis needs the index, and refuses it when a project file, an extra file, a stub file, another file the run read outside `vendor`, `composer.json`, the `autoloader` file, a plugin file or the baseline differs from what the recording run found before it read them. A changed config (with the files it includes through XInclude) or `composer.lock` leaves no cache for the index. Overlay analysis writes nothing to the cache but compiled code of Psalm itself, which PHP adds to the `opcache` directory of the recording run. So it also refuses a cache that has nothing for its config and its version of Psalm (`references_not_recorded`), rather than parse the whole project into memory. Record with the baseline options the overlay runs use (`--use-baseline`, `--ignore-baseline`):
 
 ```bash
 vendor/bin/psalm --overlay=src/A.php=/tmp/A.php
@@ -152,10 +156,12 @@ Overlays of files that do not exist yet, and `{"path": "...", "deleted": true}`,
 
 `--overlay-timeout=SECONDS` stops the analysis and exits with `255` (kind `timeout`). It counts from the start of the process: loading the config and scanning the project count too, and the processes the run starts stop with it. For Infection, set it below Infection's own timeout, and count `0` as escaped, `2` as killed and anything else as not killed.
 
-`"timeout_ms"` in a request read with `--overlays-from` counts from the start of the process as well, and stops the analysis from the moment the request is read.
+`"timeout_ms"` in a request read with `--overlays-from` counts from the start of the process as well, and stops the analysis from the moment the request is read. With both, the earlier one counts.
+
+The time runs until the caller has read the answer. If Psalm waits in PHP itself (for the end of standard input, for a lock), it is killed a second after the timeout: the exit status is then `255`, or the signal if Psalm did not have to restart PHP with other settings.
 
 Without pcntl (Windows), the deadline is PHP's time limit, which counts whole seconds: a run may take up to a second longer than its timeout, and a run that finishes past its timeout still exits with `timeout`.
 
 ## Protocol versions
 
-The envelope and the issues in it can gain keys without a new `protocol` number. Clients must ignore keys they do not know. A change that removes or redefines a key raises `protocol`.
+`protocol` is `0` while overlay analysis is experimental: the envelope may change in any release. Clients compare the number exactly, and ignore keys they do not know. From `1` on, a change that removes or redefines a key raises it, and a new key does not.
