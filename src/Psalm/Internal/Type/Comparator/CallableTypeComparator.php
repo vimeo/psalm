@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Type\Comparator;
 
-use Exception;
 use PhpParser\Node\Arg;
 use PhpParser\Node\Expr\Variable;
 use Psalm\Codebase;
@@ -434,13 +433,7 @@ final class CallableTypeComparator
                 return true;
             }
 
-            try {
-                // a method declared by `@method` is called through __call() or __callStatic()
-                $codebase->methods->getStorage(
-                    $codebase->methods->getDeclaringMethodId($method_id, true) ?? $method_id,
-                    true,
-                );
-            } catch (Exception) {
+            if (self::getDeclaringMethodId($codebase, $method_id) === null) {
                 return false;
             }
         }
@@ -548,6 +541,22 @@ final class CallableTypeComparator
     }
 
     /**
+     * The method declaring a method, `@method` ones included, which are called through __call() or __callStatic()
+     */
+    private static function getDeclaringMethodId(Codebase $codebase, MethodIdentifier $method_id): ?MethodIdentifier
+    {
+        $class_name = $codebase->classlikes->getUnAliasedName($method_id->fq_class_name);
+
+        if (!$codebase->classlike_storage_provider->has($class_name)) {
+            return null;
+        }
+
+        return $codebase->methods->getDeclaringMethodId($method_id, true)
+            ?? $codebase->classlike_storage_provider->get($class_name)
+                ->declaring_pseudo_static_method_ids[$method_id->method_name] ?? null;
+    }
+
+    /**
      * The signature of a method, `@method` ones included, called on `$receiver` or on its class
      *
      * @param bool $exact_static whether `static` is the class itself, as for `[C::class, 'm']`, not a subclass of it
@@ -567,7 +576,7 @@ final class CallableTypeComparator
         }
 
         try {
-            $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id, true) ?? $method_id;
+            $declaring_method_id = self::getDeclaringMethodId($codebase, $method_id) ?? $method_id;
             $method_storage = $codebase->methods->getTraitMethodInClass($method_id)
                 ?? $codebase->methods->getStorage($declaring_method_id, true);
             $is_pseudo_method = !$codebase->methods->hasStorage($declaring_method_id);
@@ -649,21 +658,24 @@ final class CallableTypeComparator
                 );
             }
 
-            if (!$keep_conditional_types) {
-                // the templates generated for the parameters are resolved, those of the caller are not the method's
-                $generated_templates = array_filter(
-                    $method_template_types,
-                    static fn(string $template_name): bool => str_starts_with($template_name, 'TGeneratedFromParam'),
-                    ARRAY_FILTER_USE_KEY,
-                );
+            // the templates no call of the callable binds are resolved: those generated for the parameters, and those a
+            // trait method inherits in the class, which the method `callable_id` names doesn't declare
+            $declared_template_types = $is_pseudo_method
+                ? $method_template_types
+                : $codebase->methods->getStorage($declaring_method_id)->template_types ?? [];
+            $resolved_templates = array_filter(
+                $method_template_types,
+                static fn(string $template_name): bool => !isset($declared_template_types[$template_name])
+                    || (!$keep_conditional_types && str_starts_with($template_name, 'TGeneratedFromParam')),
+                ARRAY_FILTER_USE_KEY,
+            );
 
-                if ($generated_templates !== []) {
-                    $callable = self::replaceTemplates(
-                        $codebase,
-                        $callable,
-                        new TemplateResult([], $generated_templates),
-                    );
-                }
+            if ($resolved_templates !== []) {
+                $callable = self::replaceTemplates(
+                    $codebase,
+                    $callable,
+                    new TemplateResult([], $resolved_templates),
+                );
             }
 
             // the types the templates were bound to may name `self` or `static`
@@ -688,6 +700,8 @@ final class CallableTypeComparator
 
     /**
      * The object of a `[$object, 'method']` pair that binds the class templates in the signature of the method
+     *
+     * @psalm-capabilities read-props
      */
     private static function getReceiverOfPair(
         Codebase $codebase,
@@ -807,7 +821,7 @@ final class CallableTypeComparator
                     $codebase,
                     $callable_id,
                     $container_type_part,
-                    null,
+                    new TNamedObject($callable_id->fq_class_name),
                     true,
                 );
 
@@ -888,7 +902,8 @@ final class CallableTypeComparator
         } elseif ($input_type_part instanceof TKeyedArray) {
             $method_id = self::getCallableMethodIdFromTKeyedArray($input_type_part, $codebase);
             if ($method_id instanceof MethodIdentifier) {
-                $callable_object = $input_type_part->properties[0]->isSingleAtomic()
+                $callable_object = isset($input_type_part->properties[0])
+                    && $input_type_part->properties[0]->isSingleAtomic()
                     ? $input_type_part->properties[0]->getSingleAtomic()
                     : null;
 
@@ -896,7 +911,10 @@ final class CallableTypeComparator
                     $codebase,
                     $method_id,
                     $container_type_part,
-                    self::getReceiverOfPair($codebase, $callable_object, $method_id->method_name),
+                    // a class binds the templates of the generic classes it extends
+                    $callable_object instanceof TLiteralString
+                        ? new TNamedObject($method_id->fq_class_name)
+                        : self::getReceiverOfPair($codebase, $callable_object, $method_id->method_name),
                     $callable_object instanceof TLiteralClassString,
                 );
             }
