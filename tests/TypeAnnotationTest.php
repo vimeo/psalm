@@ -1922,7 +1922,7 @@ final class TypeAnnotationTest extends TestCase
                     $ints = filter_var(Query::get(), FILTER_VALIDATE_INT, FILTER_FORCE_ARRAY);
                     PHP,
                 'assertions' => [
-                    '$ints===' => 'array<0|string, array<string, array<string, mixed>|false|int>|false|int>',
+                    '$ints===' => 'array<string, array<string, array<string, mixed>|false|int>|false|int>',
                 ],
             ],
             'freshObjectOrRecursiveTypeAlias' => [
@@ -2353,6 +2353,27 @@ final class TypeAnnotationTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'recursiveTypeAliasGivenToATemplateInAListOrAnOptionalItem' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @template T */
+                    interface Box {
+                        /** @return list<T> */
+                        public function all(): array;
+                        /** @return array{a?: T} */
+                        public function shape(): array;
+                    }
+                    /** @psalm-type Nested = null|Box<Nested> */
+                    final class Run {
+                        /** @param Nested $box */
+                        public static function f(?Box $box): void {
+                            if ($box === null) { return; }
+                            if ($box->all() === []) { echo 'empty'; }
+                            if (!array_key_exists('a', $box->shape())) { echo 'no a'; }
+                        }
+                    }
+                    PHP,
             ],
             'typeAliasResolvesForwardReferenceWithinSameDocblock' => [
                 'code' => <<<'PHP'

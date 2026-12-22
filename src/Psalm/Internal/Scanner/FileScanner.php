@@ -30,6 +30,9 @@ use function strtolower;
  */
 class FileScanner implements FileSource
 {
+    /** Whether a function-like of the file may call func_get_args() or the like, from its text */
+    public bool $may_call_func_get_args = true;
+
     /**
      * @psalm-mutation-free
      */
@@ -76,6 +79,9 @@ class FileScanner implements FileSource
             $progress->debug('Scanning ' . $file_storage->file_path . "\n");
         }
 
+        $contents = $codebase->file_provider->getContents($file_storage->file_path);
+        $this->may_call_func_get_args = preg_match('/func_(?:get_arg|num_args)/i', $contents) === 1;
+
         $traverser = new NodeTraverser();
         $traverser->addVisitor(
             new ReflectorVisitor($codebase, $this, $file_storage),
@@ -87,7 +93,6 @@ class FileScanner implements FileSource
         // conditions it decides are false
         self::scanConstStatements($file_storage, $stmts);
 
-        $contents = $codebase->file_provider->getContents($file_storage->file_path);
         self::scanCalls(
             $file_storage,
             $stmts,
@@ -320,8 +325,8 @@ class FileScanner implements FileSource
     }
 
     /**
-     * Records the variables of the global scope the code of the file may write from elsewhere: those it declares
-     * `global` and those it reads in `$GLOBALS` (see ConstantFlags)
+     * Records the variables of the global scope the code of the file may read or write from elsewhere: those it
+     * declares `global` and those it uses in `$GLOBALS`
      *
      * @param list<PhpParser\Node\Stmt\Global_> $global_stmts
      * @param int $globals_count how many times the file uses `$GLOBALS`

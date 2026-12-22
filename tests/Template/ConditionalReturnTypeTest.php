@@ -706,6 +706,27 @@ final class ConditionalReturnTypeTest extends TestCase
                     '$a===' => 'non-empty-lowercase-string',
                 ],
             ],
+            'conditionalReturnTypeOfAnArrayKeyMayBeAnInt' => [
+                'code' => '<?php
+                    /**
+                     * @template K of array-key
+                     * @param array<K, mixed> $values
+                     * @return ($values is non-empty-array ? K : null)
+                     */
+                    function firstKey(array $values): int|string|null {
+                        return array_key_first($values);
+                    }
+
+                    /** @param non-empty-array<string, int> $values */
+                    function f(array $values): void {
+                        if (is_int(firstKey($values))) {
+                            echo "a decimal string is an int key";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'negatedConditionalReturnType' => [
                 'code' => '<?php
                     /**
@@ -819,6 +840,159 @@ final class ConditionalReturnTypeTest extends TestCase
                     '$c===' => "'A'",
                     '$d===' => "'A'|'B'",
                 ],
+            ],
+            'conditionalInExtendsOnConstantsOverlappingTheCandidate' => [
+                'code' => '<?php
+                    final class Status {
+                        public const OK = 1;
+                        public const KO = 2;
+                    }
+
+                    /** @template TValue */
+                    abstract class Box {
+                        /** @return TValue */
+                        abstract public function get(): mixed;
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Box<(T is Status::OK|null ? T : string)>
+                     */
+                    abstract class OkBox extends Box {}
+
+                    /**
+                     * @template T
+                     * @extends Box<(T is Status::* ? T : string)>
+                     */
+                    abstract class StatusBox extends Box {}
+
+                    /** @return OkBox<int> */
+                    function okOfInt(): OkBox { throw new Exception; }
+                    /** @return OkBox<1> */
+                    function okOfOne(): OkBox { throw new Exception; }
+                    /** @return OkBox<2> */
+                    function okOfTwo(): OkBox { throw new Exception; }
+                    /** @return StatusBox<int<0, 1>> */
+                    function statusOfRange(): StatusBox { throw new Exception; }
+
+                    /** @param 1|string $value */
+                    function takesOkOrString(int|string $value): void { echo $value; }
+
+                    $a = okOfInt()->get();
+                    $b = okOfOne()->get();
+                    $c = okOfTwo()->get();
+                    $d = statusOfRange()->get();
+                    takesOkOrString($a);',
+                'assertions' => [
+                    '$a===' => '1|string',
+                    '$b===' => '1',
+                    '$c===' => 'string',
+                    '$d===' => '1|string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'conditionalInExtendsOnAnEnumCaseOverlappingTheCandidate' => [
+                'code' => '<?php
+                    enum Level {
+                        case Low;
+                        case High;
+                    }
+
+                    /** @template TValue */
+                    abstract class Box {
+                        /** @return TValue */
+                        abstract public function get(): mixed;
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Box<(T is Level::Low|null ? T : string)>
+                     */
+                    abstract class LowBox extends Box {}
+
+                    /** @return LowBox<Level> */
+                    function lowOfLevel(): LowBox { throw new Exception; }
+                    /** @return LowBox<Level::High> */
+                    function lowOfHigh(): LowBox { throw new Exception; }
+
+                    $a = lowOfLevel()->get();
+                    $b = lowOfHigh()->get();',
+                'assertions' => [
+                    '$a===' => 'enum(Level::Low)|string',
+                    '$b===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'conditionalInExtendsOnATypeToExpand' => [
+                'code' => '<?php
+                    enum Level: string {
+                        case Low = "l";
+                        case High = "h";
+                    }
+
+                    final class Status {
+                        public const OK = 1;
+                        public const KO = 2;
+                    }
+
+                    /** @template TValue */
+                    interface Box {
+                        /** @return TValue */
+                        public function get(): mixed;
+                    }
+
+                    /**
+                     * @psalm-type OkOrNull = Status::OK|null
+                     * @template T
+                     * @implements Box<(T is OkOrNull ? T : "other")>
+                     */
+                    abstract class AliasBox implements Box {}
+
+                    /**
+                     * @template T
+                     * @implements Box<(T is value-of<Level> ? T : "other")>
+                     */
+                    abstract class ValueOfBox implements Box {}
+
+                    /**
+                     * @template T
+                     * @implements Box<(T is key-of<array{a: 1, b: 2}> ? T : "other")>
+                     */
+                    abstract class KeyOfBox implements Box {}
+
+                    /**
+                     * @template T
+                     * @implements Box<(T is int-mask-of<Status::OK|Status::KO> ? T : "other")>
+                     */
+                    abstract class MaskBox implements Box {}
+
+                    /** @return AliasBox<int> */
+                    function aliasOfInt(): AliasBox { throw new Exception; }
+                    /** @return ValueOfBox<"l"> */
+                    function valueOfLow(): ValueOfBox { throw new Exception; }
+                    /** @return KeyOfBox<"z"> */
+                    function keyOfOther(): KeyOfBox { throw new Exception; }
+                    /** @return KeyOfBox<string> */
+                    function keyOfString(): KeyOfBox { throw new Exception; }
+                    /** @return MaskBox<3> */
+                    function maskOfBoth(): MaskBox { throw new Exception; }
+
+                    $alias = aliasOfInt()->get();
+                    $value_of = valueOfLow()->get();
+                    $key_of_other = keyOfOther()->get();
+                    $key_of_string = keyOfString()->get();
+                    $mask = maskOfBoth()->get();',
+                'assertions' => [
+                    '$alias===' => "'other'|1",
+                    '$value_of===' => "'l'",
+                    '$key_of_other===' => "'other'",
+                    '$key_of_string===' => "'a'|'b'|'other'",
+                    '$mask===' => '3',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'conditionalReturnTypeOnArrayThatMayBeEmpty' => [
                 'code' => '<?php
@@ -2350,6 +2524,38 @@ final class ConditionalReturnTypeTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.2',
+            ],
+            'conditionalWithTheSameVoidOrNeverInBothBranches' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $t
+                     * @return (T is int ? void : void)
+                     */
+                    function note($t) {
+                        if ($t) {
+                            return;
+                        }
+
+                        echo "empty";
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $t
+                     * @return (T is int ? never : never)
+                     */
+                    function stop($t) {
+                        exit;
+                    }
+
+                    function fail(int|string $t): never {
+                        note($t);
+                        stop($t);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'emptyConditionalSubjectMatchesFalsyValues' => [
                 'code' => '<?php
@@ -4902,6 +5108,27 @@ final class ConditionalReturnTypeTest extends TestCase
                     $value = describe(source());
                     PHP,
                 'assertions' => ['$value===' => "'no'|'yes'"],
+            ],
+            'arrayOfIntsIsNoIterableOfFloatsInAConditional' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return (T is iterable<string, float> ? 'yes' : 'no')
+                     */
+                    function describe($value) { throw new Exception(); }
+                    /**
+                     * @param array<string, int> $ints
+                     * @param array<string, float> $floats
+                     */
+                    function f(array $ints, array $floats): void {
+                        $of_ints = describe($ints);
+                        /** @psalm-check-type-exact $of_ints = 'no' */;
+                        $of_floats = describe($floats);
+                        /** @psalm-check-type-exact $of_floats = 'yes' */;
+                    }
+                    PHP,
             ],
             'conditionalElsePreservesContainedIterableTemplate' => [
                 'code' => <<<'PHP'
