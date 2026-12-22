@@ -6527,6 +6527,85 @@ final class TypeAlgebraTest extends TestCase
                         return A::$x->y;
                     }',
             ],
+            'staticPropertyPropertyStaysNarrowedWhenAVariableOfTheSameNameIsNarrowed' => [
+                'code' => '<?php
+                    final class A {
+                        public static ?A $x = null;
+                        public ?int $y = null;
+                    }
+
+                    function f(?A $x): int {
+                        if (A::$x === null || A::$x->y === null) {
+                            return 0;
+                        }
+
+                        if ($x !== null) {
+                            return A::$x->y;
+                        }
+
+                        return 1;
+                    }',
+            ],
+            'staticPropertyPropertyStaysNarrowedWhenTheConditionAssignsAVariableOfTheSameName' => [
+                'code' => '<?php
+                    final class A {
+                        public static ?A $x = null;
+                        public ?int $y = null;
+                    }
+
+                    function f(?A $x): int {
+                        if (A::$x !== null && A::$x->y !== null && ($x = new A())) {
+                            return A::$x->y + ($x->y ?? 0);
+                        }
+
+                        return 1;
+                    }',
+            ],
+            'staticPropertyPropertyStaysNarrowedWhenThePropertyOfAClassWhoseNameEndsItsOwnIsAssigned' => [
+                'code' => '<?php
+                    final class A {
+                        public static ?A $x = null;
+                        public ?int $y = null;
+                    }
+
+                    final class BA {
+                        public static ?A $x = null;
+                    }
+
+                    function f(): int {
+                        if (BA::$x === null || BA::$x->y === null) {
+                            return 0;
+                        }
+
+                        A::$x = new A();
+                        A::$x = new A();
+
+                        return BA::$x->y;
+                    }',
+            ],
+            'staticPropertyPropertyStaysNarrowedWhenThePropertyOfAClassWhoseNameEndsItsOwnIsNarrowed' => [
+                'code' => '<?php
+                    final class A {
+                        public static ?A $x = null;
+                        public ?int $y = null;
+                    }
+
+                    final class BA {
+                        public static ?A $x = null;
+                    }
+
+                    function f(): int {
+                        if (BA::$x === null || BA::$x->y === null) {
+                            return 0;
+                        }
+
+                        if (A::$x !== null) {
+                            return BA::$x->y;
+                        }
+
+                        return 1;
+                    }',
+            ],
             'offsetKnownFromTheConditionIsForgottenWhenTheArrayIsReassignedAndThenAnOffsetIsWritten' => [
                 'code' => '<?php
                     $a = ["test" => rand(0, 1) ? null : "x"];
@@ -8342,6 +8421,20 @@ final class TypeAlgebraTest extends TestCase
                         return A::$x->y;
                     }',
                 'error_message' => 'NullableReturnStatement',
+            ],
+            'staticPropertyOffsetIsRedundantlyCheckedAfterAVariableOfTheSameNameIsAssigned' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var array<string, bool> */
+                        public static array $x = [];
+                    }
+
+                    function f(string $k): void {
+                        if (A::$x[$k] && ($x = rand(0, 1)) && A::$x[$k]) {
+                            echo $x;
+                        }
+                    }',
+                'error_message' => 'RedundantCondition',
             ],
             'offsetOfAnArrayThatCannotBeIsNever' => [
                 'code' => '<?php

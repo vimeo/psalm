@@ -116,12 +116,6 @@
       <code><![CDATA[Config::$ERROR_LEVELS]]></code>
     </ImpureStaticProperty>
   </file>
-  <file src="src/Psalm/Context.php">
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[strpos($key, '()')]]></code>
-      <code><![CDATA[strpos($var_id, '()')]]></code>
-    </RiskyTruthyFalsyComparison>
-  </file>
   <file src="src/Psalm/ErrorBaseline.php">
     <PossiblyUndefinedIntArrayOffset>
       <code><![CDATA[$matches[1]]]></code>

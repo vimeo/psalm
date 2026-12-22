@@ -127,6 +127,7 @@ use function key;
 use function ksort;
 use function min;
 use function preg_match;
+use function preg_quote;
 use function reset;
 use function sort;
 use function str_contains;
@@ -1689,10 +1690,10 @@ class Reconciler
 
         $other_uses = str_replace($index, '[]', $var_id);
 
-        if (str_contains($other_uses, $narrowed_var_id . '[')
-            || str_contains($other_uses, $narrowed_var_id . ']')
-            || str_contains($other_uses, $narrowed_var_id . '-')
-        ) {
+        if (preg_match(
+            '/' . ExpressionIdentifier::ID_START_PATTERN . preg_quote($narrowed_var_id, '/') . '[\[\]\-]/',
+            $other_uses,
+        ) === 1) {
             return true;
         }
 
