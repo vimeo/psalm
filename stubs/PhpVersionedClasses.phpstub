@@ -125,6 +125,14 @@ namespace {
         }
     }
 
+    /** @since 8.0 */
+    final class Socket
+    {
+        private function __construct()
+        {
+        }
+    }
+
     /** @since 8.1 */
     interface UnitEnum {
         /**

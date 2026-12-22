@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollect
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallProhibitionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ReturnsThisAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\NewAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\NoDiscardAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\OverloadSelector;
@@ -444,8 +445,8 @@ final class ExistingAtomicStaticCallAnalyzer
                 );
             }
 
-            MethodCallPurityAnalyzer::markStaticCallReturningThis(
-                $statements_analyzer,
+            ReturnsThisAnalyzer::markCallReturningThis(
+                $codebase,
                 $stmt,
                 $method_id,
                 $method_storage,
@@ -541,7 +542,7 @@ final class ExistingAtomicStaticCallAnalyzer
                     || !($signature_return_type->isVoid() || $signature_return_type->isNever()))
                 && Capabilities::allowsAnyOf(Capabilities::MUTATION_FREE, $call_capabilities)
                 && !$method_storage->throws
-                && !(new AssertionsFromInheritanceResolver($codebase))->hasAny($method_storage, $class_storage)
+                && !AssertionsFromInheritanceResolver::hasAny($codebase, $method_storage, $class_storage)
                 && !MethodCallPurityAnalyzer::isCalledForItsTemplatesEffects($method_storage)
                 && !$is_fiber_suspend
             ) {
@@ -615,7 +616,6 @@ final class ExistingAtomicStaticCallAnalyzer
                 $template_result,
                 $context,
                 $fq_class_name,
-                $assertion_this_var_id,
                 $assertion_this_var_id,
                 $assertion_static_class,
                 $assertion_static_type,

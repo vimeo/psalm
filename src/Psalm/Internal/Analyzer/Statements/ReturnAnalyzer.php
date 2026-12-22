@@ -6,7 +6,6 @@ namespace Psalm\Internal\Analyzer\Statements;
 
 use PhpParser;
 use Psalm\CodeLocation;
-use Psalm\CodeLocation\DocblockTypeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Exception\DocblockParseException;
@@ -21,7 +20,7 @@ use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
-use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ReturnsThisAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\ReturnTypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
@@ -66,7 +65,6 @@ use Psalm\Type\Union;
 
 use function array_all;
 use function array_any;
-use function array_keys;
 use function array_map;
 use function array_values;
 use function explode;
@@ -190,17 +188,8 @@ final class ReturnAnalyzer
                 $comment_type = TypeParser::narrowIntersectedTemplates($comment_type, $codebase);
 
                 if ($codebase->alter_code
-                    && $var_comment->type_start
-                    && $var_comment->type_end
-                    && $var_comment->line_number
+                    && ($type_location = $var_comment->getTypeLocation($statements_analyzer)) !== null
                 ) {
-                    $type_location = new DocblockTypeLocation(
-                        $statements_analyzer,
-                        $var_comment->type_start,
-                        $var_comment->type_end,
-                        $var_comment->line_number,
-                    );
-
                     $codebase->classlikes->handleDocblockTypeInMigration(
                         $codebase,
                         $statements_analyzer,
@@ -603,18 +592,11 @@ final class ReturnAnalyzer
         }
 
         $class_storage = $statements_analyzer->codebase->classlike_storage_provider->get($self_out_object->value);
-        $template_names = array_keys($class_storage->template_types ?? []);
 
         return $type->setTypes(array_map(
             static fn(Atomic $atomic): Atomic => $atomic instanceof TGenericObject
                 && $atomic->value === $self_out_object->value
-                && array_all(
-                    $atomic->type_params,
-                    static fn(Union $param, int $offset): bool => $param->isSingleAtomic()
-                        && $param->getSingleAtomic() instanceof TTemplateParam
-                        && $param->getSingleAtomic()->defining_class === $atomic->value
-                        && $param->getSingleAtomic()->param_name === ($template_names[$offset] ?? null),
-                )
+                && ClassAnalyzer::hasOwnTemplates($class_storage, $atomic)
                 ? $atomic->setTypeParams($self_out_object->type_params)
                 : $atomic,
             $type->getAtomicTypes(),
@@ -635,7 +617,7 @@ final class ReturnAnalyzer
             );
         }
 
-        return MethodCallPurityAnalyzer::isReceiverThis($expr)
+        return ReturnsThisAnalyzer::isReceiverThis($expr)
             || $expr instanceof PhpParser\Node\Expr\Throw_
             || $statements_analyzer->node_data->getType($expr)?->hasObjectType() === false;
     }
@@ -1003,7 +985,7 @@ final class ReturnAnalyzer
         Context $context,
     ): void {
         // the purity of the calls, telling which of them return `$this`, is only analyzed then
-        if ($context->collect_initializations || MethodCallPurityAnalyzer::isReceiverThis($expr)) {
+        if ($context->collect_initializations || ReturnsThisAnalyzer::isReceiverThis($expr)) {
             return;
         }
 
@@ -1169,7 +1151,7 @@ final class ReturnAnalyzer
             if ($atomic instanceof TConditional
                 ? self::hasThisBranch($atomic->if_type) || self::hasThisBranch($atomic->else_type)
                 : $atomic instanceof TTemplateParam
-                    && $atomic->param_name === MethodCallPurityAnalyzer::RECEIVER_TEMPLATE
+                    && $atomic->param_name === ReturnsThisAnalyzer::RECEIVER_TEMPLATE
             ) {
                 return true;
             }
@@ -1194,7 +1176,7 @@ final class ReturnAnalyzer
                     ...self::getOtherThanThisBranchTypes($atomic->else_type),
                 ];
             } elseif (!$atomic instanceof TTemplateParam
-                || $atomic->param_name !== MethodCallPurityAnalyzer::RECEIVER_TEMPLATE
+                || $atomic->param_name !== ReturnsThisAnalyzer::RECEIVER_TEMPLATE
             ) {
                 $types[] = $atomic;
             }
@@ -1208,7 +1190,7 @@ final class ReturnAnalyzer
         PhpParser\Node\Expr $expr,
         Union $other_members,
     ): bool {
-        if ($expr instanceof PhpParser\Node\Expr\Throw_ || MethodCallPurityAnalyzer::isReceiverThis($expr)) {
+        if ($expr instanceof PhpParser\Node\Expr\Throw_ || ReturnsThisAnalyzer::isReceiverThis($expr)) {
             return false;
         }
 
@@ -1224,7 +1206,7 @@ final class ReturnAnalyzer
 
         $type = $statements_analyzer->node_data->getType($expr);
         $class = $statements_analyzer->getFQCLN();
-        $returns_this_member = $expr->getAttribute(MethodCallPurityAnalyzer::RETURNS_THIS_MEMBER) === true;
+        $returns_this_member = $expr->getAttribute(ReturnsThisAnalyzer::RETURNS_THIS_MEMBER) === true;
 
         return $type !== null && array_any(
             TypeExpander::expandUnion(

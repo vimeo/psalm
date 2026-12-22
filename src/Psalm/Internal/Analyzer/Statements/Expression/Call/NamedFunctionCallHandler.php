@@ -39,6 +39,8 @@ use Psalm\Node\Scalar\VirtualString;
 use Psalm\Node\VirtualArrayItem;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type;
+use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClosedResource;
@@ -61,6 +63,7 @@ use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_map;
 use function array_pop;
 use function array_values;
@@ -640,6 +643,13 @@ final class NamedFunctionCallHandler
                     $first_arg_type,
                     Type::getList(),
                 )
+                // array_values() makes the next append use the key after the last item, whatever unset() removed
+                && ($function_id !== 'array_values'
+                    || array_all(
+                        $first_arg_type->getAtomicTypes(),
+                        static fn(Atomic $type): bool => (!$type instanceof TArray && !$type instanceof TKeyedArray)
+                            || $type->next_key === null,
+                    ))
             ) {
                 if ($first_arg_type->from_docblock) {
                     IssueBuffer::maybeAdd(

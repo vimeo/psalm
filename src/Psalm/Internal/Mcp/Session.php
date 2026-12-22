@@ -48,6 +48,7 @@ use function explode;
 use function file_put_contents;
 use function get_included_files;
 use function implode;
+use function in_array;
 use function is_dir;
 use function is_file;
 use function is_string;
@@ -116,6 +117,29 @@ final class Session
      * @var array<string, int>
      */
     private array $analyzed_in = [];
+
+    /**
+     * The issues found before the analysis, while scanning and populating the project and by the plugins that handle
+     * AfterCodebasePopulated, as the last scan of the project after a change found them
+     *
+     * @var array<string, list<IssueData>>
+     */
+    private array $setup_issues = [];
+
+    /**
+     * How many issues each `issueHandlers` suppression suppressed before the analysis, as Config counts them
+     *
+     * @var array{type: string, index: int, count: int}[]
+     */
+    private array $setup_suppressions = [];
+
+    /**
+     * The files of the issues found before the analysis, suppressed ones included: they are scanned again after a
+     * change, since what they found may depend on other files
+     *
+     * @var array<string, true>
+     */
+    private array $setup_issue_files = [];
 
     /**
      * What the last analysis of the whole project found without (0) and with (1) the taint analysis, until a project
@@ -253,12 +277,16 @@ final class Session
             $session->file_states->record($file_path);
         }
 
+        IssueBuffer::recordAcceptedIssueFiles();
+
         return $session;
     }
 
-    /** @psalm-external-mutation-free */
     public function setReady(): void
     {
+        $this->setup_issue_files = IssueBuffer::stopRecordingAcceptedIssueFiles();
+        $this->setup_issues = IssueBuffer::getIssuesData();
+        $this->setup_suppressions = $this->config->getIssueHandlerSuppressions();
         $this->ready = true;
     }
 
@@ -275,7 +303,7 @@ final class Session
         $replaced = $this->codebase->file_provider->useDiskContents();
 
         if ($replaced !== []) {
-            $this->codebase->reloadFiles($this->project_analyzer, $replaced);
+            $this->reloadFiles($replaced);
         }
     }
 
@@ -354,6 +382,7 @@ final class Session
 
         $files = $this->resolveAll($paths);
         $this->analyze($files);
+        IssueBuffer::addIssues(array_intersect_key($this->setup_issues, $files));
 
         $issue_baseline = $this->issue_baseline;
         $issues = self::removeBaselined(
@@ -449,6 +478,8 @@ final class Session
         // the suppressions that the last run used
         IssueBuffer::clearCache();
         $this->config->clearIssueHandlerSuppressions();
+        $this->config->combineIssueHandlerSuppressions($this->setup_suppressions);
+        IssueBuffer::addIssues($this->setup_issues);
 
         try {
             $this->analyze($files, true);
@@ -1083,9 +1114,41 @@ final class Session
             $this->codebase->invalidateInformationForFile($file_path);
         }
 
-        if ($changed !== []) {
-            $this->codebase->reloadFiles($this->project_analyzer, $changed);
+        $this->reloadFiles($changed);
+    }
+
+    /**
+     * Scans files again, with those whose scan found issues before, and keeps what the scan finds now in place of
+     * what it found before
+     *
+     * @param list<string> $file_paths
+     */
+    private function reloadFiles(array $file_paths): void
+    {
+        // the files whose scan found issues are scanned again as if they had changed
+        $rescanned = [];
+        foreach ($this->setup_issue_files as $file_path => $_) {
+            if (!in_array($file_path, $file_paths, true) && $this->file_states->has($file_path)) {
+                $this->codebase->invalidateInformationForFile($file_path);
+                unset($this->analyzed_in[$file_path]);
+                $rescanned[] = $file_path;
+            }
         }
+
+        // what the buffer still has belongs to no answer
+        IssueBuffer::clear();
+        $this->config->clearIssueHandlerSuppressions();
+        IssueBuffer::recordAcceptedIssueFiles();
+
+        $this->codebase->reloadFiles($this->project_analyzer, [...$file_paths, ...$rescanned]);
+        $this->config->reportUserStubDocblockIssues($this->codebase);
+        $this->config->eventDispatcher->dispatchAfterCodebasePopulated(
+            new AfterCodebasePopulatedEvent($this->codebase),
+        );
+
+        $this->setup_issue_files = IssueBuffer::stopRecordingAcceptedIssueFiles();
+        $this->setup_issues = IssueBuffer::clear();
+        $this->setup_suppressions = $this->config->getIssueHandlerSuppressions();
     }
 
     private function start(): void
@@ -1097,12 +1160,16 @@ final class Session
 
         $this->project_analyzer->serverMode();
 
+        IssueBuffer::recordAcceptedIssueFiles();
         $this->codebase->scanFiles($this->project_analyzer->scanThreads);
         $this->config->visitStubFiles($this->codebase, $this->project_analyzer->progress);
         $this->config->eventDispatcher->dispatchAfterCodebasePopulated(
             new AfterCodebasePopulatedEvent($this->codebase),
         );
 
+        $this->setup_issue_files = IssueBuffer::stopRecordingAcceptedIssueFiles();
+        $this->setup_issues = IssueBuffer::clear();
+        $this->setup_suppressions = $this->config->getIssueHandlerSuppressions();
         $this->ready = true;
     }
 
