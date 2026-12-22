@@ -14,7 +14,9 @@ use SplFileInfo;
 use Symfony\Component\Filesystem\Path;
 
 use function array_column;
+use function array_combine;
 use function array_keys;
+use function array_map;
 use function assert;
 use function dirname;
 use function explode;
@@ -996,11 +998,34 @@ final class OverlayEndToEndTest extends TestCase
             [],
         ];
 
-        // the scan reports it, which reads the file as it is on disk and then the overlay
-        $twice = 'final class A { public function f(): int { return 1; } public function f(): int { return 2; } }';
-        yield 'method declared twice, on another line' => [
-            ['A.php' => '<?php namespace App; ' . $twice],
-            ['src/A.php' => "<?php namespace App;\n\n" . $twice],
+        // the scan reports them, which reads the files as they are on disk and then the overlays
+        $scan_issues = [
+            'A.php' => 'final class A { public function f(): int { return 1; } public function f(): int { return 2; } }',
+            'DuplicateOfA.php' => 'final class A { public function g(): int { return 1; } }',
+            'functions_twice.php' => 'function twice(): int { return 1; } function twice(): int { return 2; }',
+            'E.php' => 'enum E: float { case One = 1.0; }',
+            'Promoted.php' => 'final class Promoted { public int $p = 1; public function __construct(public int $p) {} }',
+            'Alias.php' => 'use Countable as Alias; final class Alias {}',
+            'Syntax.php' => 'final class Syntax { public function f(): int { return 1 } }',
+        ];
+        yield 'issues of the scan, on another line' => [
+            array_map(static fn(string $code): string => '<?php namespace App; ' . $code, $scan_issues),
+            array_combine(
+                array_map(static fn(string $file): string => 'src/' . $file, array_keys($scan_issues)),
+                array_map(static fn(string $code): string => "<?php namespace App;\n\n" . $code, $scan_issues),
+            ),
+            [],
+        ];
+
+        yield 'method body in an autoloaded file with functions' => [
+            [
+                'functions.php' => '<?php namespace App; function helper(int $i): int { return $i; }
+                    abstract class Base { public function twice(int $i): int { return $i * 2; } }',
+                'Child.php' => '<?php namespace App;
+                    final class Child extends Base { public function f(): int { return helper(1); } }',
+            ],
+            ['src/functions.php' => '<?php namespace App; function helper(int $i): int { return $i; }
+                    abstract class Base { public function twice(int $i): int { return $i * 3; } }'],
             [],
         ];
 

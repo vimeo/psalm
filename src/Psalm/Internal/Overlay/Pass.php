@@ -49,14 +49,20 @@ final class Pass
             $signatures[$path] = [StorageFingerprint::getSignature($codebase, $path), null];
             $codebase->addTemporaryFileChanges($path, $contents);
 
-            if (!isset($scanned_files[$path])) {
-                // nothing scanned depends on it
+            // nothing scanned depends on a file that was not
+            if (isset($scanned_files[$path])) {
+                $codebase->invalidateInformationForFile($path);
+            }
+        }
+
+        $codebase->rescanAutoloadedFiles();
+
+        foreach (array_intersect_key($scanned_files, $overlays) as $path => $deep) {
+            if ($codebase->file_storage_provider->has($path)) {
                 continue;
             }
 
-            $codebase->invalidateInformationForFile($path);
-
-            if ($scanned_files[$path]) {
+            if ($deep) {
                 $codebase->scanner->addFileToDeepScan($path);
             } else {
                 $codebase->scanner->addFileToShallowScan($path);
@@ -129,7 +135,7 @@ final class Pass
         bool $is_registry_file,
         array &$members,
     ): string {
-        // a function or a constant registered globally stays registered as it was
+        // the process loaded the file as it is on disk, or the scan made what it declares known to every file
         if ($is_registry_file && preg_match('#^/file/(functions|constants)/#', $leaf)) {
             return Strategy::FRESH;
         }
