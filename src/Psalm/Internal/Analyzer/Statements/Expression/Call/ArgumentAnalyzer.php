@@ -798,8 +798,7 @@ final class ArgumentAnalyzer
         $unpacked_atomic_array = self::getPositionalShape($arg_value_type->getArray(), $function_param);
 
         foreach ($arg_value_type->getAtomicTypes() as $unpacked_atomic_type) {
-            if (!$unpacked_atomic_type instanceof TClassStringMap
-                && !$unpacked_atomic_type instanceof TMixed
+            if (!$unpacked_atomic_type instanceof TMixed
                 && !$unpacked_atomic_type->isIterable($codebase)
             ) {
                 IssueBuffer::maybeAdd(

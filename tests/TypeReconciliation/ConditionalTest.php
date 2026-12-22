@@ -5945,6 +5945,63 @@ final class ConditionalTest extends TestCase
                         if (isset($e->bar)) {}
                     }',
             ],
+            'assertHasArrayAccessOnASubclassOfSimpleXMLElement' => [
+                'code' => '<?php
+                    class Xml extends SimpleXMLElement {
+                        public function getName(): string {
+                            return "a";
+                        }
+                    }
+
+                    function byName(Xml $e): string {
+                        return isset($e["foo"]) ? $e->getName() : "";
+                    }
+
+                    function byPosition(Xml $e): string {
+                        return isset($e[0]) ? $e->getName() : "";
+                    }
+
+                    function iterator(SimpleXMLIterator $e): string {
+                        return isset($e["foo"]) ? $e->getName() : "";
+                    }
+
+                    /** @param Xml|array<string, string> $e */
+                    function union($e): string {
+                        if (isset($e["foo"])) {
+                            return $e instanceof Xml ? $e->getName() : "array";
+                        }
+
+                        return "";
+                    }
+
+                    /** @param DOMNodeList<DOMNode> $list */
+                    function domCollection(DOMNodeList $list): int {
+                        return isset($list[0]) ? $list->length : 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'classStringMapIsCountableAndIterable' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    /** @param class-string-map<T of Foo, T>|int $map */
+                    function count_map($map): int {
+                        return is_countable($map) ? count($map) : $map;
+                    }
+
+                    /** @param class-string-map<T of Foo, T>|int $map */
+                    function iterate_map($map): ?Foo {
+                        if (is_iterable($map)) {
+                            foreach ($map as $foo) {
+                                return $foo;
+                            }
+                        }
+
+                        return null;
+                    }',
+            ],
             'assertArrayOffsetToTraversable' => [
                 'code' => '<?php
                     function render(array $data): ?Traversable {

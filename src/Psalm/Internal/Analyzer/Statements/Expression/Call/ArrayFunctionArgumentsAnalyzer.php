@@ -353,7 +353,6 @@ final class ArrayFunctionArgumentsAnalyzer
 
             $value_type = Type::combineUnionTypes($value_type, match (true) {
                 $atomic_type instanceof TArray => $atomic_type->type_params[1],
-                $atomic_type instanceof TClassStringMap => ClassStringMapBoundReplacer::getValueType($atomic_type),
                 $atomic_type->isIterable($codebase)
                     => $codebase->getKeyValueParamsForTraversableObject($atomic_type)[1],
                 default => Type::getMixed(),
