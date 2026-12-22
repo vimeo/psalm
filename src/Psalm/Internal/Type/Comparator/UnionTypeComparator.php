@@ -319,7 +319,6 @@ final class UnionTypeComparator
 
 
         $container_type_parts = self::getTypeParts($codebase, $container_type);
-        $compare_iterable_directly = self::hasIterableOrSymbolicPart($container_type_parts);
 
         // the container's int and string literals, and its enum cases, by key and its other parts: split once an
         // input literal or enum case needs them
@@ -353,7 +352,7 @@ final class UnionTypeComparator
         $skip_null = $ignore_null && !$has_type_variable_part && $input_type->isNullable();
         $skip_false = $ignore_false && !$has_type_variable_part && $input_type->isFalsable();
 
-        $container_whole_types = self::getWholeScalarTypes($container_type);
+        $container_whole_types = null;
 
         foreach ($input_atomic_types as $input_type_part) {
             if ($input_type_part instanceof TNull && $skip_null) {
@@ -385,7 +384,7 @@ final class UnionTypeComparator
                     $codebase,
                     $input_type_part,
                     $container_type,
-                    $compare_iterable_directly,
+                    self::hasIterableOrSymbolicPart($container_type_parts),
                     $ignore_null,
                     $ignore_false,
                     $union_comparison_result,
@@ -418,11 +417,12 @@ final class UnionTypeComparator
             // gave none or there are several such parts
             $part_reasons = [];
 
-            if ($input_type_part instanceof TArrayKey
-                && $container_whole_types['int']
-                && $container_whole_types['string']
-            ) {
-                continue;
+            if ($input_type_part instanceof TArrayKey) {
+                $container_whole_types ??= self::getWholeScalarTypes($container_type);
+
+                if ($container_whole_types['int'] && $container_whole_types['string']) {
+                    continue;
+                }
             }
 
             if ($input_type_part instanceof TIntRange && $container_type->hasInt()) {
@@ -557,13 +557,16 @@ final class UnionTypeComparator
                     }
                 }
 
-                if ($input_type_part instanceof TNumeric
-                    && $container_whole_types['numeric-string']
-                    && $container_whole_types['int']
-                    && $container_whole_types['float']
-                ) {
-                    $scalar_type_match_found = false;
-                    $is_atomic_contained_by = true;
+                if ($input_type_part instanceof TNumeric) {
+                    $container_whole_types ??= self::getWholeScalarTypes($container_type);
+
+                    if ($container_whole_types['numeric-string']
+                        && $container_whole_types['int']
+                        && $container_whole_types['float']
+                    ) {
+                        $scalar_type_match_found = false;
+                        $is_atomic_contained_by = true;
+                    }
                 }
 
                 if ($atomic_comparison_result) {
