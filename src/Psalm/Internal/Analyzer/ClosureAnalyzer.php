@@ -356,6 +356,8 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
 
     /**
      * The id of the function-like the source's code is in, or '' outside of any: the scope of its variables
+     *
+     * @psalm-pure
      */
     public static function getScopeId(StatementsSource $source): string
     {
@@ -373,6 +375,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
      *
      * @param array<string, bool> $byref_uses
      * @return array<string, non-empty-list<string>>
+     * @psalm-capabilities read-props
      */
     public static function getByRefUseScopes(StatementsSource $source, array $byref_uses): array
     {
@@ -1063,8 +1066,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
     }
 
     /**
-     * Gives the closure the `$this` of the scope it is made in, unless it is static, and what is known of the
-     * properties when it is called
+     * Gives the closure the `$this` of the scope it is made in, and what is known of the properties when it is called
      */
     private function bindEnclosingThis(
         StatementsAnalyzer $statements_analyzer,
@@ -1074,7 +1076,8 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         $codebase = $statements_analyzer->codebase;
         $enclosing_this_type = $context->vars_in_scope['$this'] ?? null;
 
-        if (!$statements_analyzer->isStatic() && !$this->function->static) {
+        // in a static closure, `$this` is an InvalidScope: where it is suppressed, `$this` keeps its type
+        if (!$statements_analyzer->isStatic()) {
             if ($enclosing_this_type !== null) {
                 $use_context->vars_in_scope['$this'] = self::getCapturedType($enclosing_this_type);
             } elseif ($context->self) {
