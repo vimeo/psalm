@@ -19071,6 +19071,34 @@ final class TaintTest extends TestCase
                         query(["_id" => $user->_id]);
                     }',
             ],
+            'propertyBagElementOfATypeSetThroughTheParentClassHoldsOnlyTheTaintsOfThatType' => [
+                'code' => '<?php
+                    /** @psalm-taint-property-bag $properties */
+                    abstract class Model {
+                        /** @var array{id: int, ...<string, mixed>} */
+                        protected array $properties = ["id" => 0];
+
+                        /** @psalm-flow ($value) -> $this->$name */
+                        abstract public function set(string $name, mixed $value): void;
+
+                        /** @psalm-flow $this->$name -> return */
+                        abstract public function get(string $name): string;
+                    }
+
+                    /** @property int $id */
+                    abstract class Post extends Model {}
+
+                    abstract class Comment extends Model {}
+
+                    function save(Model $model): void {
+                        $model->set("id", $_GET["x"]);
+                    }
+
+                    function show(Post $post, Comment $comment): void {
+                        echo $post->get("id");
+                        echo $comment->get("id");
+                    }',
+            ],
             'receiverPropertiesOfASubclassAndOfOtherNamesStayApart' => [
                 'code' => '<?php
                     abstract class Model {

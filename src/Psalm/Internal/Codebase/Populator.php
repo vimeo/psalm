@@ -179,6 +179,7 @@ final class Populator
             self::replaceInheritorAliases($codebase, $class_storage);
         }
 
+        $populated_storages = $this->populated_storages;
         $this->populated_storages = [];
 
         $this->progress->debug('ClassLikeStorage is populated' . "\n");
@@ -223,7 +224,7 @@ final class Populator
             }
 
             // the parent classes populated earlier, which only their direct dependents were added to
-            foreach ($this->classlike_storage_provider->getNew() as $class_storage) {
+            foreach ($populated_storages as $class_storage) {
                 foreach ($class_storage->parent_classes as $parent_class_lc => $_) {
                     if ($this->classlike_storage_provider->has($parent_class_lc)) {
                         $parent_storage = $this->classlike_storage_provider->get($parent_class_lc);
