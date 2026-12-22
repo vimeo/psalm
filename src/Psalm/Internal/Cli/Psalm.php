@@ -92,6 +92,7 @@ use function trim;
 use function wordwrap;
 
 use const DIRECTORY_SEPARATOR;
+use const JSON_INVALID_UTF8_SUBSTITUTE;
 use const JSON_THROW_ON_ERROR;
 use const LC_CTYPE;
 use const PHP_EOL;
@@ -956,7 +957,7 @@ final class Psalm
 
         $type_map_string = json_encode(
             ['files' => $name_file_map, 'references' => $reference_dictionary],
-            JSON_THROW_ON_ERROR,
+            JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR,
         );
 
         $providers->file_provider->setContents(

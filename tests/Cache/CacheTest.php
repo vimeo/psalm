@@ -1727,6 +1727,48 @@ final class CacheTest extends TestCase
             ],
         ];
 
+        yield 'codeUsingAClassWithoutMembersIsAnalysedWhenItsHeaderChanges' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => '<?php /** @api */ class A {}',
+                        'src/B.php' => '<?php final class B { public function foo(): void { new A(); } }',
+                    ],
+                ],
+                [
+                    'files' => ['src/A.php' => '<?php /** @api */ abstract class A {}'],
+                    'issues' => [
+                        'src/B.php' => [
+                            'AbstractInstantiation: Unable to instantiate an abstract class A',
+                        ],
+                    ],
+                ],
+            ],
+        ];
+
+        yield 'codeCallingAMethodIsAnalysedWhenAnImportOfItsSignatureChanges' => [
+            [
+                [
+                    'files' => [
+                        'src/X.php' => '<?php namespace X; final class Foo { public function a(): void {} }',
+                        'src/Y.php' => '<?php namespace Y; final class Foo {}',
+                        'src/A.php' => '<?php use X\Foo; final class A { public function get(): Foo { return new Foo(); } }',
+                        'src/B.php' => '<?php final class B { public function foo(): void { (new A())->get()->a(); } }',
+                    ],
+                ],
+                [
+                    'files' => [
+                        'src/A.php' => '<?php use Y\Foo; final class A { public function get(): Foo { return new Foo(); } }',
+                    ],
+                    'issues' => [
+                        'src/B.php' => [
+                            'UndefinedMethod: Method Y\Foo::a does not exist',
+                        ],
+                    ],
+                ],
+            ],
+        ];
+
         yield 'constructorPropertyPromotionChange' => [
             [
                 [

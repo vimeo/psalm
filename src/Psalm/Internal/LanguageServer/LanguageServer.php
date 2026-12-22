@@ -24,8 +24,6 @@ use LanguageServerProtocol\InitializeResult;
 use LanguageServerProtocol\InitializeResultServerInfo;
 use LanguageServerProtocol\LogMessage;
 use LanguageServerProtocol\MessageType;
-use LanguageServerProtocol\Position;
-use LanguageServerProtocol\Range;
 use LanguageServerProtocol\SaveOptions;
 use LanguageServerProtocol\ServerCapabilities;
 use LanguageServerProtocol\SignatureHelpOptions;
@@ -1074,10 +1072,12 @@ final class LanguageServer extends Dispatcher
     {
         $diagnostic = new Diagnostic(
             '[' . $issue_data->type . '] ' . $issue_data->message,
-            // Language server has 0 based lines and columns, phan has 1-based lines and columns.
-            new Range(
-                new Position(max($issue_data->line_from, 1) - 1, $issue_data->column_from - 1),
-                new Position($issue_data->line_to - 1, $issue_data->column_to - 1),
+            PositionConverter::getSelectionRange(
+                max($issue_data->line_from, 1),
+                $issue_data->line_to,
+                $issue_data->snippet,
+                $issue_data->from - $issue_data->snippet_from,
+                $issue_data->to - $issue_data->snippet_from,
             ),
             $issue_data->shortcode,
             $severity,

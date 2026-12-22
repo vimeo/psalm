@@ -14,6 +14,7 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\PurityWildcardInference;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer as AssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ByRefArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
@@ -701,17 +702,6 @@ final class MethodCallPurityAnalyzer
             return false;
         }
 
-        $param_offsets = [];
-        $variadic_offset = null;
-
-        foreach ($storage->params as $offset => $param) {
-            $param_offsets[$param->name] = $offset;
-
-            if ($param->is_variadic) {
-                $variadic_offset = $offset;
-            }
-        }
-
         $param_args = [];
 
         foreach ($args as $offset => $arg) {
@@ -719,15 +709,10 @@ final class MethodCallPurityAnalyzer
                 return false;
             }
 
-            // arguments matching no parameter go to the variadic one, named arguments too
-            if ($arg->name !== null) {
-                $offset = $param_offsets[$arg->name->name] ?? $variadic_offset;
-            } elseif (!isset($storage->params[$offset])) {
-                $offset = $variadic_offset;
-            }
+            $param_offset = ArgumentsAnalyzer::getParamOffsetOfArg($storage->params, $arg, $offset);
 
-            if ($offset !== null) {
-                $param_args[$offset][] = $arg->value;
+            if ($param_offset !== null) {
+                $param_args[$param_offset][] = $arg->value;
             }
         }
 
