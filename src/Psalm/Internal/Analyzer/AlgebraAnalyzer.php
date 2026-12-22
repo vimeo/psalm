@@ -226,10 +226,10 @@ final class AlgebraAnalyzer
      * Whether the clause tests one of the variables, an item or property of one, or an item whose key is one
      * (`$a[$i]` for `$i`)
      *
-     * @param array<string, mixed> $var_ids
+     * @param array<string, int|true> $var_ids
      * @psalm-pure
      */
-    public static function testsAnyVar(Clause $clause, array $var_ids): bool
+    private static function testsAnyVar(Clause $clause, array $var_ids): bool
     {
         foreach ($clause->possibilities as $key => $_) {
             if (isset($var_ids[$key])) {
