@@ -14685,6 +14685,16 @@ final class TaintTest extends TestCase
                     echo $params["city"];
                     echo $prefixed["city"];',
             ],
+            'dontTaintTheOtherKeysOfTheArrayArrayMapReturnsThroughACapturedEnumCase' => [
+                'code' => '<?php // --taint-analysis
+                    enum Suffix: string { case S = "s"; }
+
+                    $query = ["tail" => (string) $_GET["tail"], "city" => "msk"];
+                    $suffix = Suffix::S;
+                    $params = array_map(fn(string $value): string => $value . $suffix->value, $query);
+                    echo $params["city"];',
+                'php_version' => '8.1',
+            ],
             'dontTaintUnserializeOfWhatSerializeReturns' => [
                 'code' => '<?php // --taint-analysis
                     unserialize(serialize((string) $_GET["value"]));',
@@ -24954,6 +24964,16 @@ final class TaintTest extends TestCase
                     function matrix(): array { return [["a", (string) $_GET["a"]], ["b", "c"]]; }
 
                     echo implode("", array_map(fn(string ...$row): string => implode("", $row), ...matrix()));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayMapGivesUnpackedArraysToANamedCallback' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<list<string>> */
+                    function matrix(): array { return [["a", (string) $_GET["a"]], ["b", "c"]]; }
+
+                    function join_words(string $a, string $b): string { return $a . $b; }
+
+                    echo implode("", array_map("join_words", ...matrix()));',
                 'error_message' => 'TaintedHtml',
             ],
             'arrayMapGivesTheOtherArraysToAVariadicParameter' => [

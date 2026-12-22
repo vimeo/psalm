@@ -2713,8 +2713,6 @@ final class ArgumentsAnalyzer
         int $param_offset,
         FunctionLikeParameter $param_storage,
     ): void {
-        $element_marker = ArrayMapReturnTypeProvider::getElementMarker($statements_analyzer, $context, $args);
-
         foreach ($args as $i => $arg) {
             if ($i === 0) {
                 continue;
@@ -2752,7 +2750,7 @@ final class ArgumentsAnalyzer
                     $statements_analyzer,
                     $arg->value,
                     $param_storage,
-                    $element_marker,
+                    ArrayMapReturnTypeProvider::getElementMarker($statements_analyzer, $context, $args),
                 );
             }
         }

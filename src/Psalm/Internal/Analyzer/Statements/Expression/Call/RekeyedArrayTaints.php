@@ -288,6 +288,30 @@ final class RekeyedArrayTaints
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Arg $arg,
     ): array {
+        return self::getNodesOfUnpacked($statements_analyzer, $arg, [self::VALUES, self::VALUES]);
+    }
+
+    /**
+     * The nodes of the arrays an unpacked argument holds
+     *
+     * @return array<string, DataFlowNode>
+     */
+    public static function getArrayNodesOfUnpacked(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Arg $arg,
+    ): array {
+        return self::getNodesOfUnpacked($statements_analyzer, $arg, [self::VALUES]);
+    }
+
+    /**
+     * @param list<string> $path_types
+     * @return array<string, DataFlowNode>
+     */
+    private static function getNodesOfUnpacked(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Arg $arg,
+        array $path_types,
+    ): array {
         if (!$graph = $statements_analyzer->getTaintFlowGraphWithSuppressed()) {
             return [];
         }
@@ -296,7 +320,7 @@ final class RekeyedArrayTaints
             $graph,
             'array_map element of an unpacked array',
             $statements_analyzer->node_data->getType($arg->value)->parent_nodes ?? [],
-            [self::VALUES, self::VALUES],
+            $path_types,
             new CodeLocation($statements_analyzer, $arg),
         );
     }
