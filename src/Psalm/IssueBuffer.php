@@ -539,10 +539,12 @@ final class IssueBuffer
         // before the issues at the same place and those of a group are left out
         \Psalm\Internal\UnitLog::$unit === null
             || \Psalm\Internal\UnitLog::add('issues', 'issue', [
-                $e,
-                $reporting_level,
+                self::toIssueData(
+                    $e,
+                    $is_error ? IssueData::SEVERITY_ERROR : IssueData::SEVERITY_INFO,
+                    $is_fixable,
+                ),
                 $is_fixable,
-                self::toIssueData($e, $reporting_level, $is_fixable)->taint_trace,
             ]);
 
         $is_new = str_starts_with($issue_type, 'Tainted')
