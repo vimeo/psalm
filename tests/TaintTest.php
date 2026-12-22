@@ -42276,6 +42276,11 @@ final class TaintTest extends TestCase
                     $agent->prompt("Tell me about " . (string) $_GET["topic"]);',
                 'error_message' => 'TaintedLlmPrompt',
             ],
+            'taintedStartOfALongConcatenation' => [
+                'code' => '<?php
+                    echo (string) $_GET["a"]' . str_repeat(' . rand()', 110) . ';',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintedLlmPromptThroughFunction' => [
                 'code' => '<?php
                     class LlmAgent {

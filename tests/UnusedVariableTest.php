@@ -16,6 +16,7 @@ use function array_map;
 use function array_values;
 use function implode;
 use function range;
+use function str_repeat;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -3871,6 +3872,11 @@ final class UnusedVariableTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['RiskyTruthyFalsyComparison'],
                 'php_version' => '8.0',
+            ],
+            'variableStartingALongConcatenation' => [
+                'code' => '<?php
+                    $a = rand();
+                    echo $a' . str_repeat(' . rand()', 110) . ';',
             ],
             'concatWithUnknownProperty' => [
                 'code' => '<?php
