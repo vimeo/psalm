@@ -138,6 +138,8 @@ final class ClassLikeStringComparator
             && $input_type_part->template_bound === null
             && $input_type_part->param_name === $container_type_part->param_name
             && $input_type_part->defining_class === $container_type_part->defining_class
+            // each class-string-map declares its own template, whatever it is named
+            && $input_type_part->defining_class !== 'class-string-map'
         ) {
             return true;
         }
