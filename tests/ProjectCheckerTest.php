@@ -1184,6 +1184,17 @@ final class Bat
         $this->assertSame($fixable_before + 1, IssueBuffer::getFixableIssues()['MissingParamType'] ?? 0);
     }
 
+    public function testAnAnalysisReportsIssuesAfterOneCrashedInALoop(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerForParamTypeInference();
+        IssueBuffer::startUnrepeatedRecording();
+        IssueBuffer::startRecording();
+
+        $this->project_analyzer->check('tests/fixtures/DummyProject');
+
+        $this->assertNotSame([], IssueBuffer::getIssuesData());
+    }
+
     public function testASuppressedMissingParamTypeIsNotCountedAsFixable(): void
     {
         $this->file_provider->registerFile(
@@ -1319,10 +1330,11 @@ function callAfterTheExpansion(LateTarget $target): void
     private function addMissingParamTypes(string $file_path): void
     {
         $issues = [];
+        $from = 0;
 
-        foreach (explode('$a)', $this->file_provider->getContents($file_path), -1) as $index => $code_before) {
-            $from = ($issues[$index - 1]->to ?? -1) + 1 + strlen($code_before);
-            $issues[$index] = new IssueData(
+        foreach (explode('$a', $this->file_provider->getContents($file_path), -1) as $index => $code_before) {
+            $from += strlen($code_before);
+            $issues[] = new IssueData(
                 IssueData::SEVERITY_ERROR,
                 $index,
                 $index,
@@ -1339,6 +1351,7 @@ function callAfterTheExpansion(LateTarget $target): void
                 1,
                 1,
             );
+            $from += strlen('$a');
         }
 
         IssueBuffer::addIssues([$file_path => $issues]);

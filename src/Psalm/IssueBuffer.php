@@ -63,6 +63,7 @@ use function array_values;
 use function count;
 use function debug_print_backtrace;
 use function dirname;
+use function explode;
 use function fclose;
 use function fopen;
 use function fwrite;
@@ -108,6 +109,13 @@ final class IssueBuffer
      * @var array<string, list<IssueData>>
      */
     private static array $issues_data = [];
+
+    /**
+     * The fixable issues addFixableIssue() counted, which getFixableIssues() adds to those of the issues
+     *
+     * @var array<string, int>
+     */
+    private static array $added_fixable_issue_counts = [];
 
     private static int $error_count = 0;
 
@@ -370,7 +378,7 @@ final class IssueBuffer
     {
         $config = Config::getInstance();
 
-        $issue_type = $e::getIssueType();
+        $issue_type = self::getClassName($e);
         $file_path = $e->getFilePath();
 
         if (!$e instanceof ConfigIssue && !$config->reportIssueInFile($issue_type, $file_path)) {
@@ -405,7 +413,19 @@ final class IssueBuffer
      */
     public static function isSuppressedInList(CodeIssue $e, array $suppressed_issues): bool
     {
-        return self::isCoveredBySuppression($e, $e::getIssueType(), $e->getFilePath(), $suppressed_issues);
+        return self::isCoveredBySuppression($e, self::getClassName($e), $e->getFilePath(), $suppressed_issues);
+    }
+
+    /**
+     * The name that suppresses the issue: a plugin's issue may report another one, see CodeIssue::getIssueType()
+     *
+     * @psalm-pure
+     */
+    private static function getClassName(CodeIssue $e): string
+    {
+        $fqcn_parts = explode('\\', $e::class);
+
+        return array_pop($fqcn_parts);
     }
 
     /**
@@ -482,7 +502,7 @@ final class IssueBuffer
         }
 
         $config = Config::getInstance();
-        $issue_type = $e::getIssueType();
+        $issue_type = self::getClassName($e);
 
         if ($config->debug_emitted_issues) {
             ob_start();
@@ -768,12 +788,13 @@ final class IssueBuffer
     }
 
     /**
-     * @deprecated Has no effect, the fixable issues are counted from the issues added as such; will be removed in a
-     *             future version.
-     * @psalm-pure
+     * Counts a fixable issue that is not added with $is_fixable
+     *
+     * @psalm-capabilities read-globals|write-globals
      */
     public static function addFixableIssue(string $issue_type): void
     {
+        self::addFixableIssues([$issue_type => 1]);
     }
 
     /**
@@ -830,7 +851,15 @@ final class IssueBuffer
      */
     public static function getFixableIssues(): array
     {
-        return self::countFixableIssues(self::$issues_data, true);
+        $counts = self::countFixableIssues(self::$issues_data, true);
+
+        foreach (self::$added_fixable_issue_counts as $issue_type => $count) {
+            $counts[$issue_type] = ($counts[$issue_type] ?? 0) + $count;
+        }
+
+        ksort($counts);
+
+        return $counts;
     }
 
     /**
@@ -858,13 +887,25 @@ final class IssueBuffer
     }
 
     /**
-     * @deprecated Has no effect, the fixable issues are counted from the issues added as such; will be removed in a
-     *             future version.
      * @param array<string, int> $fixable_issue_counts
-     * @psalm-pure
+     * @psalm-capabilities read-globals|write-globals
      */
     public static function addFixableIssues(array $fixable_issue_counts): void
     {
+        foreach ($fixable_issue_counts as $issue_type => $count) {
+            self::$added_fixable_issue_counts[$issue_type]
+                = (self::$added_fixable_issue_counts[$issue_type] ?? 0) + $count;
+        }
+    }
+
+    /**
+     * @internal
+     * @return array<string, int> what addFixableIssue() counted, for the worker merge
+     * @psalm-capabilities read-globals
+     */
+    public static function getAddedFixableIssues(): array
+    {
+        return self::$added_fixable_issue_counts;
     }
 
     /**
@@ -984,7 +1025,9 @@ final class IssueBuffer
             foreach ($baseline_issues as $issue_name => $issue) {
                 if ($issue['o'] !== 0) {
                     $issues[$file_path][] = self::getIssueDataWithoutLocation(
-                        UnusedBaselineEntry::class,
+                        UnusedBaselineEntry::getIssueType(),
+                        UnusedBaselineEntry::SHORTCODE,
+                        UnusedBaselineEntry::ERROR_LEVEL,
                         sprintf(
                             'Baseline for issue "%s" has %d extra %s.',
                             $issue_name,
@@ -1027,7 +1070,9 @@ final class IssueBuffer
                 }
 
                 $issues[] = self::getIssueDataWithoutLocation(
-                    UnusedIssueHandlerSuppression::class,
+                    UnusedIssueHandlerSuppression::getIssueType(),
+                    UnusedIssueHandlerSuppression::SHORTCODE,
+                    UnusedIssueHandlerSuppression::ERROR_LEVEL,
                     sprintf('Suppressed issue type "%s" for %s was not thrown.', $type, $selected),
                     $config->source_filename ?? '',
                 );
@@ -1038,11 +1083,13 @@ final class IssueBuffer
     }
 
     /**
-     * @param class-string<UnusedBaselineEntry|UnusedIssueHandlerSuppression> $issue_class
+     * @param int<0, max> $shortcode
      * @psalm-pure
      */
     private static function getIssueDataWithoutLocation(
-        string $issue_class,
+        string $issue_type,
+        int $shortcode,
+        int $error_level,
         string $message,
         string $file_name,
     ): IssueData {
@@ -1050,7 +1097,7 @@ final class IssueBuffer
             IssueData::SEVERITY_ERROR,
             0,
             0,
-            $issue_class::getIssueType(),
+            $issue_type,
             $message,
             $file_name,
             '',
@@ -1062,8 +1109,8 @@ final class IssueBuffer
             0,
             0,
             0,
-            $issue_class::SHORTCODE,
-            $issue_class::ERROR_LEVEL,
+            $shortcode,
+            $error_level,
         );
     }
 
@@ -1219,7 +1266,6 @@ final class IssueBuffer
 
             $build_info = (new BuildInfoCollector(self::$server))->collect($source_control_info);
 
-            /** @psalm-suppress ArgumentTypeCoercion due to Psalm bug */
             $event = new AfterAnalysisEvent(
                 $codebase,
                 $issues_data,
@@ -1742,8 +1788,13 @@ final class IssueBuffer
      */
     public static function clearCache(): void
     {
-        self::clearIssuesAndRecording();
+        self::$issues_data = [];
+        self::$grouped_issues = [];
+        self::$held_back_issues = [];
+        self::$emitted = [];
+        self::$added_fixable_issue_counts = [];
         self::$error_count = 0;
+        self::endRecordings();
         self::$unused_suppressions = [];
         self::$used_suppressions = [];
         self::$suppressions_to_remove = [];
@@ -1751,29 +1802,27 @@ final class IssueBuffer
 
     /**
      * @return array<string, list<IssueData>>
-     * @psalm-capabilities read-globals|write-globals
+     * @psalm-external-mutation-free
      */
     public static function clear(): array
     {
         $current_data = self::$issues_data;
-        self::clearIssuesAndRecording();
+        self::$issues_data = [];
+        self::$grouped_issues = [];
+        self::$held_back_issues = [];
+        self::$emitted = [];
 
         return $current_data;
     }
 
     /**
-     * The recording state too: an analysis that crashed in a loop leaves its recording open, and the next one of a
-     * language server would report nothing
+     * Ends the recordings and collections that an analysis which crashed left open
      *
+     * @internal
      * @psalm-capabilities write-globals
      */
-    private static function clearIssuesAndRecording(): void
+    public static function endRecordings(): void
     {
-        self::$issues_data = [];
-        self::$grouped_issues = [];
-        self::$held_back_issues = [];
-        self::$emitted = [];
-        self::$issue_group = null;
         self::$recording_level = 0;
         self::$recorded_issues = [];
         self::$trial_recording_levels = [];
