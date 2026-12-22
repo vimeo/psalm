@@ -19,9 +19,11 @@ use LanguageServerProtocol\ClientCapabilities;
 use LanguageServerProtocol\CodeDescription;
 use LanguageServerProtocol\CompletionOptions;
 use LanguageServerProtocol\Diagnostic;
+use LanguageServerProtocol\DiagnosticRelatedInformation;
 use LanguageServerProtocol\DiagnosticSeverity;
 use LanguageServerProtocol\InitializeResult;
 use LanguageServerProtocol\InitializeResultServerInfo;
+use LanguageServerProtocol\Location;
 use LanguageServerProtocol\LogMessage;
 use LanguageServerProtocol\MessageType;
 use LanguageServerProtocol\SaveOptions;
@@ -1098,6 +1100,31 @@ final class LanguageServer extends Dispatcher
          */
         if ($this->clientCapabilities->textDocument->publishDiagnostics->codeDescriptionSupport ?? false) {
             $diagnostic->codeDescription = new CodeDescription($issue_data->link);
+        }
+
+        // the places the issue refers to: where Psalm found an issue it reports at the class it is about, where a
+        // mixed type comes from
+        if ($issue_data->other_references !== null
+            && $issue_data->other_references !== []
+            && ($this->clientCapabilities->textDocument->publishDiagnostics->relatedInformation ?? false)
+        ) {
+            $diagnostic->relatedInformation = [];
+
+            foreach ($issue_data->other_references as $reference) {
+                $diagnostic->relatedInformation[] = new DiagnosticRelatedInformation(
+                    new Location(
+                        $this->pathToUri($reference->file_path),
+                        PositionConverter::getSelectionRange(
+                            max($reference->line_from, 1),
+                            $reference->line_to,
+                            $reference->snippet,
+                            $reference->from - $reference->snippet_from,
+                            $reference->to - $reference->snippet_from,
+                        ),
+                    ),
+                    $reference->label,
+                );
+            }
         }
 
         return self::omitNullProperties($diagnostic);

@@ -12,6 +12,7 @@ use Psalm\Context;
 use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\AttributesAnalyzer;
 use Psalm\Internal\Analyzer\ClassAnalyzer;
+use Psalm\Internal\Analyzer\IssueOwner;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ByRefArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
@@ -476,7 +477,22 @@ final class ExistingAtomicStaticCallAnalyzer
         $context->include_location = $code_location;
         $context->self = $appearing_method_id->fq_class_name;
 
-        $statements_analyzer->getFileAnalyzer()->getMethodMutations($appearing_method_id, $context);
+        $owns_issues = IssueBuffer::setIssueOwner(IssueOwner::of(
+            $codebase,
+            $code_location,
+            $self,
+            $appearing_method_id->fq_class_name,
+            $statements_analyzer->getSuppressedIssues(),
+            'In ' . $codebase->methods->getCasedMethodId($appearing_method_id) . '(), which ' . $self . ' runs',
+        ));
+
+        try {
+            $statements_analyzer->getFileAnalyzer()->getMethodMutations($appearing_method_id, $context);
+        } finally {
+            if ($owns_issues) {
+                IssueBuffer::unsetIssueOwner();
+            }
+        }
 
         // the locals, and what the constructor of the ancestor learns about `$this`, hold only inside it
         foreach ($vars_in_scope as $var_id => $type) {

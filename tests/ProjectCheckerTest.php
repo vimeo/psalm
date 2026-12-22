@@ -1126,6 +1126,143 @@ final class Bat
         );
     }
 
+    public function testIssuesAboutAProjectClassFoundInCodeFromOutsideTheProjectAreReportedAtTheClass(): void
+    {
+        $expected = self::withSeparators([
+            // not about the class of the project: where Psalm found it
+            'MixedOperand lib/HasWeek.php:11:16',
+            'PossiblyNullArgument lib/Command.php:12:26',
+            'MissingConstructor src/Child.php:5:13'
+                . ' (OwnerLocation\Base::$x is declared here: lib/Base.php:7)',
+            'PropertyNotSetInConstructor src/Greet.php:5:13',
+            'UndefinedConstant src/Calendar.php:7:9'
+                . ' (In trait OwnerLocation\HasWeek, which OwnerLocation\Calendar uses: lib/HasDay.php:9)',
+            'UndefinedConstant src/Calendar.php:7:9'
+                . ' (In trait OwnerLocation\HasWeek, which OwnerLocation\Calendar uses: lib/HasWeek.php:11)',
+            'UninitializedProperty src/Greet.php:5:27'
+                . ' (In OwnerLocation\Command::__construct(), which OwnerLocation\Greet runs: lib/Command.php:12)',
+        ]);
+
+        $this->assertSame(
+            ['check' => $expected, 'checkPaths' => $expected],
+            [
+                'check' => $this->getIssuesOfTheOwnerLocationFixture(true),
+                'checkPaths' => $this->getIssuesOfTheOwnerLocationFixture(false),
+            ],
+        );
+    }
+
+    public function testIssuesAboutAProjectClassFoundInIgnoredCodeAreReportedAtTheClass(): void
+    {
+        $this->assertSame(
+            self::withSeparators([
+                'MissingConstructor src/Child.php:5:13'
+                    . ' (OwnerLocation\Base::$x is declared here: lib/Base.php:7)',
+                'PropertyNotSetInConstructor src/Greet.php:5:13',
+                'UndefinedConstant src/Calendar.php:7:9'
+                    . ' (In trait OwnerLocation\HasWeek, which OwnerLocation\Calendar uses: lib/HasDay.php:9)',
+                'UndefinedConstant src/Calendar.php:7:9'
+                    . ' (In trait OwnerLocation\HasWeek, which OwnerLocation\Calendar uses: lib/HasWeek.php:11)',
+                'UninitializedProperty src/Greet.php:5:27'
+                    . ' (In OwnerLocation\Command::__construct(), which OwnerLocation\Greet runs: lib/Command.php:12)',
+            ]),
+            $this->getIssuesOfTheOwnerLocationFixture(true, '<ignoreFiles><directory name="lib" /></ignoreFiles>'),
+        );
+    }
+
+    public function testTheIssueHandlerOfTheDirectoryOfAProjectClassAppliesToTheIssuesReportedAtIt(): void
+    {
+        $issues = $this->getIssuesOfTheOwnerLocationFixture(
+            true,
+            '',
+            '<issueHandlers>
+                <MissingConstructor>
+                    <errorLevel type="info"><directory name="src" /></errorLevel>
+                </MissingConstructor>
+            </issueHandlers>',
+        );
+
+        $this->assertContains(
+            self::withSeparators(['MissingConstructor (info) src/Child.php:5:13'
+                . ' (OwnerLocation\Base::$x is declared here: lib/Base.php:7)'])[0],
+            $issues,
+        );
+    }
+
+    /**
+     * The issues of tests/fixtures/OwnerLocation, whose lib/ is not part of the project, as type, location and
+     * references, relative to the fixture
+     *
+     * @return list<string>
+     */
+    private function getIssuesOfTheOwnerLocationFixture(
+        bool $full_run,
+        string $ignore_files = '',
+        string $issue_handlers = '',
+    ): array {
+        $fixture = (string) realpath((string) getcwd() . '/tests/fixtures/OwnerLocation');
+
+        RuntimeCaches::clearAll();
+
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            Config::loadFromXML(
+                $fixture,
+                '<?xml version="1.0"?>
+                <psalm errorLevel="1" findUnusedPsalmSuppress="true" findUnusedCode="false">
+                    <projectFiles>
+                        <directory name="src" />
+                        ' . $ignore_files . '
+                    </projectFiles>
+                    <extraFiles>
+                        <directory name="lib" />
+                    </extraFiles>
+                    ' . $issue_handlers . '
+                </psalm>',
+            ),
+        );
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $this->project_analyzer->trackUnusedSuppressions();
+
+        ob_start();
+        if ($full_run) {
+            $this->project_analyzer->check($fixture);
+        } else {
+            $this->project_analyzer->checkPaths([$fixture . DIRECTORY_SEPARATOR . 'src']);
+        }
+        ob_end_clean();
+
+        $issues = [];
+        foreach (IssueBuffer::getIssuesData() as $file_issues) {
+            foreach ($file_issues as $issue) {
+                $references = '';
+                foreach ($issue->other_references ?? [] as $reference) {
+                    $references .= ' (' . $reference->label . ': ' . $reference->file_name . ':'
+                        . $reference->line_from . ')';
+                }
+
+                $issues[] = $issue->type . ($issue->severity === IssueData::SEVERITY_INFO ? ' (info)' : '') . ' '
+                    . $issue->file_name . ':' . $issue->line_from . ':' . $issue->column_from . $references;
+            }
+        }
+
+        sort($issues);
+
+        return $issues;
+    }
+
+    /**
+     * @param list<string> $issues
+     * @return list<string>
+     * @psalm-pure
+     */
+    private static function withSeparators(array $issues): array
+    {
+        $issues = str_replace(['lib/', 'src/'], ['lib' . DIRECTORY_SEPARATOR, 'src' . DIRECTORY_SEPARATOR], $issues);
+        sort($issues);
+
+        return $issues;
+    }
+
     public function testCheckFile(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(

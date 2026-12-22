@@ -850,6 +850,7 @@ final class ClassConstAnalyzer
                     new UndefinedConstant(
                         'Constant ' . $const_id . ' is not defined',
                         new CodeLocation($statements_analyzer, $stmt),
+                        $fq_class_name,
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
