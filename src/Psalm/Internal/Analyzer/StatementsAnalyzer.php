@@ -2137,8 +2137,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
      */
     public function removeMixedAssignments(Context $context, string $var_id, bool $enclosing_loops = true): void
     {
-        // what a trial analysis asserts may not hold for the code
-        if ($this->node_data->isInTrial()) {
+        if ($this->node_data->keepsMixedAssignments()) {
             return;
         }
 

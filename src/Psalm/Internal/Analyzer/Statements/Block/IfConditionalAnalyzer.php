@@ -343,6 +343,7 @@ final class IfConditionalAnalyzer
                 $if_context,
                 $assigned_in_conditional_var_ids,
                 true,
+                true,
             );
         }
 

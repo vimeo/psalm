@@ -248,6 +248,61 @@ final class ConditionalTest extends TestCase
         );
     }
 
+    public function testMixedVarCheckedInTheOrThatAssignsItIsNotReportedWhereItIsAssigned(): void
+    {
+        self::assertSame(
+            [],
+            $this->getMixedAssignmentLines('<?php
+                /** @return mixed */
+                function anything() { return 1; }
+                function inElse(bool $c): int {
+                    if ($c || !is_int($a = anything())) {
+                        return 0;
+                    } else {
+                        return $a;
+                    }
+                }
+                function inElseOfAnElseif(bool $c, bool $d): int {
+                    if ($d) {
+                        return 1;
+                    } elseif (!is_int($a = anything()) || $c) {
+                        return 0;
+                    } else {
+                        return $a;
+                    }
+                }
+                function inTernary(bool $c): int {
+                    return (!is_int($a = anything()) || $c) ? 0 : $a;
+                }
+                function inOr(bool $c): bool {
+                    return !is_int($a = anything()) || $c || $a > 3;
+                }'),
+        );
+    }
+
+    public function testMixedVarCheckedInAnAndIsStillReportedWhereItIsAssigned(): void
+    {
+        self::assertSame(
+            [5, 12],
+            $this->getMixedAssignmentLines('<?php
+                /** @return mixed */
+                function anything() { return 1; }
+                function withANegatedOr(bool $x, bool $y): mixed {
+                    $a = anything();
+                    if (is_int($a) && !($x || $y)) {
+                        return 1;
+                    }
+                    return $a;
+                }
+                function inTheConditionThatAssignsIt(bool $c): bool {
+                    if ($c && ($a = anything()) && is_int($a)) {
+                        return true;
+                    }
+                    return false;
+                }'),
+        );
+    }
+
     public function testMixedVarNarrowedInANestedForeachIsNotReportedWhereItIsAssigned(): void
     {
         self::assertSame(
@@ -14104,32 +14159,6 @@ final class ConditionalTest extends TestCase
                         }
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
-            ],
-            'mixedAssignmentCheckedInAnAndWithANegatedOrIsStillReported' => [
-                'code' => '<?php
-                    /** @return mixed */
-                    function anything() { return 1; }
-                    /** @return mixed */
-                    function run(bool $x, bool $y) {
-                        $a = anything();
-                        if (is_int($a) && !($x || $y)) {
-                            return 1;
-                        }
-                        return $a;
-                    }',
-                'error_message' => 'MixedAssignment',
-            ],
-            'mixedAssignmentOfAConditionCheckedByItsLastOperandIsStillReported' => [
-                'code' => '<?php
-                    /** @return mixed */
-                    function anything() { return 1; }
-                    function run(bool $c): bool {
-                        if ($c && ($a = anything()) && is_int($a)) {
-                            return true;
-                        }
-                        return false;
-                    }',
-                'error_message' => 'MixedAssignment',
             ],
             'orWhoseLeftSideIsAConjunctionAndRightSideReassignsAVariableKeepsTheLeftNullable' => [
                 'code' => '<?php
