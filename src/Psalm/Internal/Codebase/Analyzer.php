@@ -1989,6 +1989,7 @@ final class Analyzer
         $codebase->statements_provider->unpackStatements($file_path);
 
         $codebase->taint_flow_graph?->forgetDispatches();
+        InheritedMethodTaints::clearCache();
 
         \Psalm\Internal\UnitLog::begin($file_path);
 
