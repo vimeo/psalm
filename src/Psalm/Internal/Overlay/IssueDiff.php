@@ -139,26 +139,31 @@ final class IssueDiff
 
             $old = [];
             foreach ($base_occurrences as $issue) {
+                $message = self::normalizeGeneratedNames($issue['message'], $generated);
+                // null where the edit rewrote the code
                 $offset = self::mapOffset($issue['from'], $windows[$issue['file_path']] ?? null);
-                $old[] = self::getMatchKeys($issue, $offset, $generated);
+                $old[] = [$issue['selected_text'], $message, $offset];
             }
 
             $unmatched = [];
             foreach ($indexes as $i) {
-                $unmatched[$i] = self::getMatchKeys($overlay[$i], $overlay[$i]['from'], $generated);
+                $message = self::normalizeGeneratedNames($overlay[$i]['message'], $generated);
+                $unmatched[$i] = [$overlay[$i]['selected_text'], $message, $overlay[$i]['from']];
             }
 
-            foreach ([0, 1, 2, 3] as $round) {
+            // an occurrence is matched to the old one it has most in common with: its code (4), its message with the
+            // literals (2), its place (1)
+            for ($common = 7; $old && $common >= 0; $common--) {
                 $expected = [];
-                foreach ($old as $k => $keys) {
-                    if ($keys[$round] !== null) {
-                        $expected[$keys[$round]][] = $k;
+                foreach ($old as $k => $occurrence) {
+                    if ($occurrence[2] !== null || ($common & 1) === 0) {
+                        $expected[self::getKey($common, $occurrence)][] = $k;
                     }
                 }
 
-                foreach ($unmatched as $i => $keys) {
-                    $key = $keys[$round];
-                    if ($key !== null && isset($expected[$key]) && $expected[$key]) {
+                foreach ($unmatched as $i => $occurrence) {
+                    $key = self::getKey($common, $occurrence);
+                    if (isset($expected[$key]) && $expected[$key]) {
                         unset($old[array_pop($expected[$key])], $unmatched[$i]);
                     }
                 }
@@ -293,24 +298,15 @@ final class IssueDiff
     }
 
     /**
-     * What an occurrence has in common with the same one of the other analysis, the surest match first: its code at
-     * the place it has with the overlays, its message with the literals, its place alone, nothing. Those the edit
-     * rewrote are left for the last: they take the first occurrences that remain.
-     *
-     * @param IssueArray $issue
-     * @param int|null $offset with the overlays, null where the edit rewrote the code
-     * @param GeneratedNames $generated
-     * @return array{?string, string, ?string, string}
+     * @param int $common the parts that count
+     * @param array{string, string, ?int} $occurrence code, message and offset
      * @psalm-pure
      */
-    private static function getMatchKeys(array $issue, ?int $offset, array $generated): array
+    private static function getKey(int $common, array $occurrence): string
     {
-        return [
-            $offset !== null ? $offset . "\0" . $issue['selected_text'] : null,
-            self::normalizeGeneratedNames($issue['message'], $generated),
-            $offset !== null ? (string) $offset : null,
-            '',
-        ];
+        return (($common & 4) !== 0 ? $occurrence[0] : '')
+            . "\0" . (($common & 2) !== 0 ? $occurrence[1] : '')
+            . "\0" . (($common & 1) !== 0 ? (string) $occurrence[2] : '');
     }
 
     /**
