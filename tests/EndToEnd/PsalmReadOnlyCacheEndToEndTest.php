@@ -12,16 +12,19 @@ use Psalm\Config;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use SplFileInfo;
+use Symfony\Component\Filesystem\Path;
 use Symfony\Component\Process\Process;
 
 use function array_keys;
 use function chmod;
 use function file_put_contents;
 use function function_exists;
+use function hash;
 use function hash_file;
 use function ksort;
 use function mkdir;
 use function posix_getuid;
+use function realpath;
 use function sys_get_temp_dir;
 use function uniqid;
 
@@ -105,7 +108,38 @@ final class PsalmReadOnlyCacheEndToEndTest extends TestCase
 
         $this->assertSameAnswer($this->psalm(['--no-cache']), $process);
         $this->assertSame(2, $process->getExitCode());
+        $this->assertSame(
+            '--read-only-cache: ' . $this->getCacheDirectory() . ' has no cache' . PHP_EOL,
+            $process->getErrorOutput(),
+        );
         $this->assertDirectoryDoesNotExist($this->project . '/cache');
+    }
+
+    public function testNamesWhatTheClosestCacheDiffersIn(): void
+    {
+        $this->psalm(['--php-version=8.1', '--error-level=5', '--find-unused-code']);
+        $this->psalm(['--php-version=8.0']);
+        $cache = $this->readCacheDirectory();
+
+        $process = $this->psalm(['--read-only-cache', '--php-version=7.4', '--error-level=3']);
+
+        $this->assertSame(2, $process->getExitCode());
+        $this->assertSame(
+            '--read-only-cache: no cache for this run in ' . $this->getCacheDirectory()
+                . '. The closest one differs in php (8.0, this run 7.4), config.level (1, this run 3)' . PHP_EOL,
+            $process->getErrorOutput(),
+        );
+        $this->assertSame($cache, $this->readCacheDirectory());
+    }
+
+    public function testSaysThatTheConfigTurnsTheCacheOff(): void
+    {
+        $this->writeConfig('noCache="true"');
+
+        $this->assertSame(
+            '--read-only-cache: the config turns the cache off (noCache="true")' . PHP_EOL,
+            $this->psalm(['--read-only-cache'])->getErrorOutput(),
+        );
     }
 
     #[TestWith(['--no-cache'])]
@@ -131,6 +165,14 @@ final class PsalmReadOnlyCacheEndToEndTest extends TestCase
     {
         $this->assertStringContainsString('InvalidReturnStatement', $expected->getOutput());
         $this->assertSame($expected->getOutput(), $actual->getOutput());
+    }
+
+    /** As the messages of Psalm show it */
+    private function getCacheDirectory(): string
+    {
+        $project = (string) realpath($this->project);
+
+        return Path::canonicalize($project) . '/cache/' . hash('xxh3', $project);
     }
 
     /** @return array<string, string> the modification time, and the contents of a file, by path */

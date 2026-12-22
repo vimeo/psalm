@@ -172,7 +172,12 @@ jobs:
 ```
 
 The cache is only read if the project has the same absolute path, and if the PHP version, the extensions, the Psalm version, `composer.lock`, the plugins, the config and the options are the same.
-Otherwise Psalm analyses without a cache, with the same result.
+Otherwise Psalm analyses without a cache, with the same result, and says what differs:
+
+```console
+$ vendor/bin/psalm --read-only-cache --error-level=3
+--read-only-cache: no cache for this run in /home/runner/.cache/psalm/0ffa8751675ab69e. The closest one differs in config.level (1, this run 3)
+```
 
 `--read-only-cache` can't be combined with `--no-cache`, `--clear-cache`, `--clear-global-cache` or `--consolidate-cache`.
 

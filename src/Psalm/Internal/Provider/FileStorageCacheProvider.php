@@ -42,9 +42,23 @@ final class FileStorageCacheProvider
         return $this->cache->components;
     }
 
+    /**
+     * @see CacheIdentity::describeClosest()
+     */
+    public function describeClosest(): ?string
+    {
+        return CacheIdentity::describeClosest($this->cache->components, $this->cache->readOtherComponents());
+    }
+
     public function consolidate(): void
     {
         $this->cache->consolidate();
+    }
+
+    /** @see Cache::isCold() */
+    public function isCold(): bool
+    {
+        return $this->cache->isCold();
     }
     
     public function writeToCache(FileStorage $storage, string $file_contents): void

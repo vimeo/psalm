@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests\Cache;
 
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Config;
 use Psalm\Internal\CacheIdentity;
 use Psalm\Tests\TestCase;
@@ -169,6 +170,60 @@ final class CacheIdentityTest extends TestCase
         $this->assertSame(['config.level'], CacheIdentity::getChangedSettings($components, $config));
         // a cache in memory has no components
         $this->assertSame([], CacheIdentity::getChangedSettings([], $config));
+    }
+
+    /**
+     * @param list<array<string, string>> $others
+     */
+    #[DataProvider('provideOtherCaches')]
+    public function testDescribesHowTheClosestCacheDiffers(array $others, ?string $expected): void
+    {
+        $components = [
+            'psalm' => '7.0.0',
+            'php' => '7.4',
+            'config.level' => '3',
+            'plugins' => '29274306f6f8bba9fe8f898ab3dc79e3',
+        ];
+
+        $this->assertSame($expected, CacheIdentity::describeClosest($components, $others));
+    }
+
+    /**
+     * @return iterable<string, array{list<array<string, string>>, ?string}>
+     * @psalm-pure
+     */
+    public static function provideOtherCaches(): iterable
+    {
+        $plugins = '29274306f6f8bba9fe8f898ab3dc79e3';
+        $other_plugins = '58addb58f4ae8bcc88db07d8cfea5f55';
+
+        yield 'none' => [[], null];
+        yield 'values are shown where they are readable' => [
+            [['psalm' => '7.0.0', 'php' => '8.0', 'config.level' => '1', 'plugins' => $other_plugins]],
+            'php (8.0, this run 7.4), config.level (1, this run 3), plugins',
+        ];
+        yield 'the fewest differences' => [
+            [
+                ['psalm' => '7.0.0', 'php' => '8.0', 'config.level' => '1', 'plugins' => $plugins],
+                ['psalm' => '7.0.0', 'php' => '7.4', 'config.level' => '2', 'plugins' => $plugins],
+            ],
+            'config.level (2, this run 3)',
+        ];
+        yield 'the first of the equally close ones' => [
+            [
+                ['psalm' => '7.0.0', 'php' => '8.1', 'config.level' => '3', 'plugins' => $plugins],
+                ['psalm' => '7.0.0', 'php' => '7.4', 'config.level' => '2', 'plugins' => $plugins],
+            ],
+            'php (8.1, this run 7.4)',
+        ];
+        yield 'another version of Psalm, whose files differ too' => [
+            [['psalm' => '7.0.1', 'php' => '7.4', 'config.level' => '3', 'plugins' => $other_plugins]],
+            'psalm (7.0.1, this run 7.0.0)',
+        ];
+        yield 'components that only one of them has' => [
+            [['psalm' => '7.0.0', 'php' => '7.4', 'config.gone' => 'true', 'plugins' => $plugins]],
+            'config.level, config.gone',
+        ];
     }
 
     private static function getOtherValue(string $type, mixed $value): mixed

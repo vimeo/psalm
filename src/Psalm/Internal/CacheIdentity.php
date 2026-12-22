@@ -11,8 +11,11 @@ use SimpleXMLElement;
 
 use function array_diff_key;
 use function array_keys;
+use function array_map;
 use function array_merge;
 use function array_values;
+use function count;
+use function ctype_xdigit;
 use function dirname;
 use function get_declared_classes;
 use function get_declared_interfaces;
@@ -20,6 +23,8 @@ use function get_declared_traits;
 use function get_defined_constants;
 use function get_defined_functions;
 use function hash;
+use function implode;
+use function in_array;
 use function is_array;
 use function is_object;
 use function ksort;
@@ -236,6 +241,64 @@ final class CacheIdentity
         }
 
         return $changed;
+    }
+
+    /**
+     * How the closest cache differs from the one with the components: the names, and the values where both are
+     * readable, like `php (8.0, this run 7.4), config.level (1, this run 3), plugins`
+     *
+     * @param array<string, string> $components
+     * @param list<array<string, string>> $others the first of the equally close ones counts
+     * @return string|null null if there is no other cache
+     * @psalm-pure
+     */
+    public static function describeClosest(array $components, array $others): ?string
+    {
+        $closest = null;
+        $differences = [];
+        foreach ($others as $other) {
+            $names = [];
+            foreach ($components + $other as $name => $_) {
+                if (($components[$name] ?? null) !== ($other[$name] ?? null)) {
+                    $names[] = $name;
+                }
+            }
+
+            if ($closest === null || count($names) < count($differences)) {
+                $closest = $other;
+                $differences = $names;
+            }
+        }
+
+        if ($closest === null) {
+            return null;
+        }
+
+        // the files of another version of Psalm differ too, which says nothing more
+        if (in_array('psalm', $differences, true)) {
+            $differences = ['psalm'];
+        }
+
+        return implode(', ', array_map(
+            static function (string $name) use ($components, $closest): string {
+                $value = $components[$name] ?? null;
+                $closest_value = $closest[$name] ?? null;
+
+                return $value === null || $closest_value === null
+                    || self::isHash($value) || self::isHash($closest_value)
+                    ? $name
+                    : $name . ' (' . $closest_value . ', this run ' . $value . ')';
+            },
+            $differences,
+        ));
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isHash(string $value): bool
+    {
+        return strlen($value) === 32 && ctype_xdigit($value);
     }
 
     /**

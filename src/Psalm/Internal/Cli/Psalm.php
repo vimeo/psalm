@@ -67,6 +67,7 @@ use function function_exists;
 use function fwrite;
 use function gc_collect_cycles;
 use function gc_disable;
+use function getcwd;
 use function getenv;
 use function implode;
 use function in_array;
@@ -425,6 +426,10 @@ final class Psalm
         );
 
         $stdout_report_options = self::initStdoutReportOptions($options, $show_info, $output_format, $in_ci);
+
+        if (isset($options['read-only-cache'])) {
+            self::reportMissingCache($config, $providers);
+        }
 
         /** @var list<string>|string $report_file_paths type guaranteed by argument to getopt() */
         $report_file_paths = $options['report'] ?? [];
@@ -1083,6 +1088,30 @@ final class Psalm
     }
 
 
+    /**
+     * Says why a run with --read-only-cache analyses without a cache, if it does
+     */
+    private static function reportMissingCache(Config $config, Providers $providers): void
+    {
+        $cache_directory = $config->cache_directory;
+        if ($cache_directory === null) {
+            $message = 'the config turns the cache off (noCache="true")';
+        } else {
+            $cache = $providers->file_storage_provider->cache;
+            if ($cache === null || !$cache->isCold()) {
+                return;
+            }
+
+            $cache_directory = Path::makeAbsolute($cache_directory, (string) getcwd());
+            $differences = $cache->describeClosest();
+            $message = $differences === null
+                ? $cache_directory . ' has no cache'
+                : 'no cache for this run in ' . $cache_directory . '. The closest one differs in ' . $differences;
+        }
+
+        fwrite(STDERR, '--read-only-cache: ' . $message . PHP_EOL);
+    }
+
     private static function consolidateCache(array $options, Config $config, string $current_dir): never
     {
         ProjectBootstrap::writeOptionsToConfig($options, $config);
@@ -1638,6 +1667,7 @@ final class Psalm
 
             --read-only-cache
                 Reads the cache of an earlier run and writes nothing to the cache directory, not even the directory.
+                Says so when there is no cache for this PHP version, config and set of options.
                 Cannot be combined with --no-cache, --clear-cache, --clear-global-cache or --consolidate-cache.
 
             --no-reflection-cache
