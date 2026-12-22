@@ -13,7 +13,6 @@ use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ClassConstAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
-use Psalm\Internal\Codebase\Methods;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TypeAlias\ClassTypeAlias;
 use Psalm\Internal\TypeVisitor\ContainsParentNodesVisitor;
@@ -86,7 +85,6 @@ use function array_keys;
 use function array_map;
 use function array_merge;
 use function array_pop;
-use function array_search;
 use function array_shift;
 use function array_values;
 use function assert;
@@ -610,15 +608,18 @@ final class TypeExpander
 
     /**
      * The type expanded with $static_class_type when it has `static`, as is otherwise
+     *
+     * @param ?string $self_class the class declaring the type, whose templates the arguments of `static<...>` are
      */
     public static function expandStatic(
         Codebase $codebase,
         Union $type,
         string|TNamedObject $static_class_type,
         bool $final,
+        ?string $self_class = null,
     ): Union {
         return (new ContainsStaticVisitor(with_class_constants: $final))->isIn($type)
-            ? self::expandUnion($codebase, $type, null, $static_class_type, null, true, false, $final)
+            ? self::expandUnion($codebase, $type, $self_class, $static_class_type, null, true, false, $final)
             : $type;
     }
 
@@ -1783,8 +1784,6 @@ final class TypeExpander
 
     /**
      * `static` (or `$this`) resolved to the class it is called on, or to the receiver itself
-     *
-     * @psalm-capabilities read-props|write-refs
      */
     private static function getStaticOfTheCalledClass(
         Codebase $codebase,
@@ -1841,8 +1840,6 @@ final class TypeExpander
 
     /**
      * `static<...>` of a receiver with type arguments, or of a class with templates written without any
-     *
-     * @psalm-capabilities read-props
      */
     private static function getStaticWithTypeArguments(
         Codebase $codebase,
@@ -1891,8 +1888,6 @@ final class TypeExpander
      * `static` resolved to the called class. The type arguments of `static<...>` are those of the class declaring it
      * ($self_class): a subclass takes those its `@extends` passes straight to it, and is left without type arguments
      * when one of its templates isn't passed that way
-     *
-     * @psalm-capabilities read-props
      */
     private static function setStaticClass(
         Codebase $codebase,
@@ -1913,51 +1908,13 @@ final class TypeExpander
             return $static;
         }
 
-        $self_storage = $codebase->classlike_storage_provider->get($self_class);
-        $called_storage = $codebase->classlike_storage_provider->get($called_class);
-        $all_extended_params = $called_storage->template_extended_params ?? [];
-        $extended_params = $all_extended_params[$self_storage->name] ?? [];
-        $self_template_names = array_keys($self_storage->template_types ?? []);
-        $raw = new TNamedObject($static->value, $static->is_static, false, $static->extra_types);
-        $type_params = [];
-
-        foreach ($called_storage->template_types ?? [] as $template_name => $_) {
-            $type_param = null;
-
-            foreach ($extended_params as $self_template_name => $extended_type) {
-                $offset = array_search($self_template_name, $self_template_names, true);
-
-                if ($offset === false || !isset($static->type_params[$offset]) || !$extended_type->isSingleAtomic()) {
-                    continue;
-                }
-
-                $extended_atomic = $extended_type->getSingleAtomic();
-
-                // a grandparent's arguments are those of the class in between
-                if ($extended_atomic instanceof TTemplateParam) {
-                    $called_atomics = Methods::getExtendedTemplatedTypes($extended_atomic, $all_extended_params);
-                    $extended_atomic = count($called_atomics) === 1 ? $called_atomics[0] : $extended_atomic;
-                }
-
-                if ($extended_atomic instanceof TTemplateParam
-                    && $extended_atomic->param_name === $template_name
-                    && $extended_atomic->defining_class === $called_storage->name
-                ) {
-                    $type_param = $static->type_params[$offset];
-                    break;
-                }
-            }
-
-            if ($type_param === null) {
-                return $raw->setIsStatic($is_static, $is_static_resolved);
-            }
-
-            $type_params[] = $type_param;
-        }
-
-        return ($type_params === []
-            ? $raw
-            : new TGenericObject($static->value, $type_params, false, false, $static->extra_types)
+        return AssertionReconciler::inferTemplateParamsFromParent(
+            $codebase,
+            new TNamedObject($static->value, $static->is_static, false, $static->extra_types),
+            (new TGenericObject(
+                $codebase->classlike_storage_provider->get($self_class)->name,
+                $static->type_params,
+            ))->setProjections($static->getProjections()),
         )->setIsStatic($is_static, $is_static_resolved);
     }
 

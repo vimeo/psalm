@@ -2173,7 +2173,7 @@ final class AssertionReconciler extends Reconciler
      * `Iterator[pure]<int, string>` narrowed to `Child` is a `Child[pure]<int, string>`. With
      * $unknown_as_star, the other type templates are `*` rather than leaving the child without arguments.
      */
-    private static function inferTemplateParamsFromParent(
+    public static function inferTemplateParamsFromParent(
         Codebase $codebase,
         TNamedObject $child,
         TGenericObject $parent,
