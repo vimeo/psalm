@@ -82,12 +82,12 @@ final class StaticCallAnalyzer extends CallAnalyzer
         $codebase = $statements_analyzer->codebase;
 
         // unlike static::, a class it names (parent::, self::, A::) has the call run that method, and no override
-        if ($stmt->class instanceof PhpParser\Node\Name
-            && $stmt->class->toLowerString() !== 'static'
-            && !$stmt->isFirstClassCallable()
-        ) {
+        if (!$stmt->isFirstClassCallable()) {
+            $names_class = $stmt->class instanceof PhpParser\Node\Name
+                && $stmt->class->toLowerString() !== 'static';
+
             foreach ($stmt->getArgs() as $arg) {
-                $arg->value->setAttribute(ArgumentAnalyzer::NON_VIRTUAL_CALL_ATTRIBUTE, true);
+                $arg->value->setAttribute(ArgumentAnalyzer::NON_VIRTUAL_CALL_ATTRIBUTE, $names_class);
             }
         }
 

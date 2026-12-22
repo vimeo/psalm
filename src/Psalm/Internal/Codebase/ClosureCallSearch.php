@@ -37,13 +37,13 @@ final class ClosureCallSearch
     /** How many of the innermost keys a closure is under are matched: past them, any key matches */
     private const MAX_KEYS = 3;
 
-    /** How many of the innermost specialized calls a closure is in are matched: past them, any call matches */
+    /** How many of the innermost specialized calls a closure is in are matched: past them (in a recursion), any is */
     private const MAX_CALLS = 4;
 
     /**
-     * How many states a closure is searched in at most, the nearest first: a closure put in what most of a code base
-     * passes on, as what a service container holds, would be searched for in the whole graph. Its calls further than
-     * that aren't found.
+     * How many states a closure is searched in at most, the nearest first, then by the ids of the nodes: a closure put
+     * in what most of a code base passes on, as what a service container holds, would be searched for in the whole
+     * graph. Its calls in the states left aren't found, even near ones if it is read in more places than that.
      */
     private const MAX_STATES = 2_000;
 
