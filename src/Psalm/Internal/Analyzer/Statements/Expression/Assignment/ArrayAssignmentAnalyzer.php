@@ -191,7 +191,10 @@ final class ArrayAssignmentAnalyzer
 
         $root_type = $statements_analyzer->node_data->getType($root_array_expr) ?? Type::getMixed();
 
-        $append = self::getAppendUnderAnotherKey($statements_analyzer, $root_type, $child_stmts);
+        // in a loop, the append may have been done already
+        $append = $context->inside_loop
+            ? null
+            : self::getAppendUnderAnotherKey($statements_analyzer, $root_type, $child_stmts);
 
         if ($append !== null) {
             [$append_stmt, $next_key] = $append;
@@ -530,6 +533,8 @@ final class ArrayAssignmentAnalyzer
             if (!$array instanceof TKeyedArray
                 || count($key_values) !== 1
                 || !isset($array->properties[$key_values[0]->value])
+                // the append may create the array
+                || $array->properties[$key_values[0]->value]->possibly_undefined
             ) {
                 return null;
             }
@@ -2886,6 +2891,16 @@ final class ArrayAssignmentAnalyzer
                 $parent_var_id,
                 $array_type,
             );
+
+            // the append creates the array if it is missing, and its key is then 0
+            if (!$child_stmt->dim
+                && $array_type->possibly_undefined
+                && (($array = $array_type->getAtomicTypes()['array'] ?? null) instanceof TKeyedArray
+                    || $array instanceof TArray)
+                && $array->next_key !== null
+            ) {
+                $array_type = Type::combineUnionTypes($array_type, Type::getEmptyArray(), $codebase);
+            }
 
             // a string's negative offset counts from its end; an ArrayAccess is taken to key its items as an array does
             if ($written_offset !== null && !self::isArrayOnWrite($array_type)) {
