@@ -4645,6 +4645,45 @@ final class AssertionReconciler extends Reconciler
     }
 
     /**
+     * What each part of a type of strings is once it names a class of $assertion_type, without the parts that can't
+     *
+     * @param array<string, array<string, Union>> $template_type_map
+     * @return list<Atomic>
+     */
+    private static function narrowClassStrings(
+        Codebase $codebase,
+        Union $existing_type,
+        TNamedObject $assertion_type,
+        Union $asserted_class_string,
+        array $template_type_map,
+    ): array {
+        $narrowed_parts = [];
+
+        foreach ($existing_type->getAtomicTypes() as $part) {
+            if ($part instanceof TTemplateParamClass) {
+                $narrowed_parts[] = self::narrowClassString($codebase, $part, $assertion_type, $template_type_map);
+            } elseif ($part instanceof TClassString && $part->as_type !== null) {
+                foreach (self::getAcceptableParts($codebase, $part->as_type, $assertion_type) as $class) {
+                    if ($class instanceof TNamedObject) {
+                        $narrowed_parts[] = $part->setAs($class->value, $class);
+                    }
+                }
+            } else {
+                $any_scalar_type_match_found = false;
+                $narrowed_part = self::filterTypeWithAnother(
+                    $codebase,
+                    new Union([$part]),
+                    $asserted_class_string,
+                    $any_scalar_type_match_found,
+                );
+                $narrowed_parts = [...$narrowed_parts, ...array_values($narrowed_part?->getAtomicTypes() ?? [])];
+            }
+        }
+
+        return $narrowed_parts;
+    }
+
+    /**
      * @param array<string, array<string, Union>> $template_type_map
      * @param array<string>           $suppressed_issues
      * @return Atomic|Union the type the variable gets, or what it is reconciled further from
@@ -4765,45 +4804,16 @@ final class AssertionReconciler extends Reconciler
                         )
                     )
                 ) {
-                    $new_type_part = $assertion_type;
+                    $narrowed_class_strings = self::narrowClassStrings(
+                        $codebase,
+                        $existing_var_type,
+                        $assertion_type,
+                        $new_type,
+                        $template_type_map,
+                    );
 
-                    $acceptable_atomic_types = [];
-
-                    foreach ($existing_var_type->getAtomicTypes() as $existing_var_type_part) {
-                        if (!$existing_var_type_part instanceof TClassString) {
-                            $acceptable_atomic_types = [];
-
-                            break;
-                        }
-
-                        if (!$existing_var_type_part->as_type instanceof TNamedObject) {
-                            $acceptable_atomic_types = [];
-
-                            break;
-                        }
-
-                        $existing_var_type_part = $existing_var_type_part->as_type;
-
-                        if (AtomicTypeComparator::isContainedBy(
-                            $codebase,
-                            $existing_var_type_part,
-                            $new_type_part,
-                        )) {
-                            $acceptable_atomic_types[] = $existing_var_type_part;
-                            continue;
-                        }
-
-                        if ((self::canBeInterface($codebase, $existing_var_type_part->value)
-                                || $codebase->classExists($existing_var_type_part->value))
-                            && self::canBeIntersected($codebase, $existing_var_type_part, $new_type_part)
-                        ) {
-                            $existing_var_type_part = $existing_var_type_part->addIntersectionType($new_type_part);
-                            $acceptable_atomic_types[] = $existing_var_type_part;
-                        }
-                    }
-
-                    if (count($acceptable_atomic_types) === 1) {
-                        return new Union([new TClassString('object', $acceptable_atomic_types[0])]);
+                    if ($narrowed_class_strings) {
+                        return new Union($narrowed_class_strings);
                     }
                 }
             }
