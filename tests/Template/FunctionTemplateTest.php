@@ -6862,6 +6862,62 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'templateOrListOfItOrNullBindsTheItemsOfANullableList' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|list<T>|null $value
+                     * @return T
+                     */
+                    function first($value) {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @template T
+                     * @param T|list<T>|false|null $value
+                     * @return list<T>
+                     */
+                    function wrap($value): array {
+                        return [];
+                    }
+
+                    /**
+                     * @template T
+                     * @param T|list<T>|null $value
+                     * @return T
+                     */
+                    function forward($value) {
+                        return first($value);
+                    }
+
+                    /**
+                     * @template T
+                     * @param T|null $value
+                     * @return T
+                     */
+                    function notNull($value) {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @template T
+                     * @param T|null $value
+                     * @return T
+                     */
+                    function forwardNotNull($value) {
+                        return notNull($value);
+                    }
+
+                    /** @param list<int>|null $ids */
+                    function test(?array $ids): void {
+                        $first = first($ids);
+                        /** @psalm-check-type-exact $first = int */;
+
+                        $wrapped = wrap($ids ?? false);
+                        /** @psalm-check-type-exact $wrapped = list<int> */;
+                    }',
+            ],
             'templateOrContainerOfItBindsTheItemsOfAnUnparameterisedArrayAndTheOtherPart' => [
                 'code' => '<?php
                     /**
@@ -8140,6 +8196,39 @@ final class FunctionTemplateTest extends TestCase
                     function addListener(string $eventName, string $className): void {}
 
                     addListener(RemoteWipeStarted::class, RemoteWipeListener::class);',
+            ],
+            'classStringOfGenericInterfaceGivenALiteralClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {}
+
+                    /** @implements Box<int> */
+                    class IntBox implements Box {}
+
+                    /**
+                     * @template U
+                     * @implements Box<U>
+                     */
+                    class AnyBox implements Box {}
+
+                    /**
+                     * @template T
+                     * @param class-string<Box<T>> $class
+                     * @return T
+                     */
+                    function make(string $class) {
+                        throw new Exception();
+                    }
+
+                    $int = make(IntBox::class);
+                    $any = make(AnyBox::class);
+                    $box = make(Box::class);',
+                'assertions' => [
+                    '$int===' => 'int',
+                    '$any===' => 'mixed',
+                    '$box===' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
             ],
             'iterableTemplateFromSingleArgIterableSubclass' => [
                 'code' => '<?php
