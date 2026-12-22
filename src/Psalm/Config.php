@@ -84,6 +84,8 @@ use stdClass;
 use function array_any;
 use function array_fill_keys;
 use function array_filter;
+use function array_flip;
+use function array_intersect_key;
 use function array_is_list;
 use function array_key_exists;
 use function array_keys;
@@ -4021,8 +4023,10 @@ final class Config
      */
     public function forgetPredefinedFunctions(array $function_names): void
     {
-        foreach ($function_names as $function_name) {
-            if (function_exists($function_name) && (new ReflectionFunction($function_name))->isUserDefined()) {
+        $functions = array_intersect_key($this->predefined_functions, array_flip($function_names));
+
+        foreach (array_keys($functions) as $function_name) {
+            if ((new ReflectionFunction($function_name))->isUserDefined()) {
                 unset($this->predefined_functions[$function_name]);
             }
         }
