@@ -1224,8 +1224,7 @@ final class AtomicPropertyFetchAnalyzer
         $graph->addPath(
             $var_node,
             $property_node,
-            'property-fetch'
-                . ($stmt->name instanceof PhpParser\Node\Identifier ? '-' . $stmt->name : ''),
+            'property-fetch-' . explode('::$', $property_id, 2)[1],
         );
 
         if ($var_type && $var_type->parent_nodes) {
@@ -1390,14 +1389,10 @@ final class AtomicPropertyFetchAnalyzer
         } else {
             $data_flow_graph->addPath($property_node, $localized_property_node, 'property-fetch');
 
-            if ($statements_analyzer->taint_flow_graph
-                && $stmt instanceof PropertyFetch
-                && $stmt->name instanceof PhpParser\Node\Identifier
-            ) {
+            if ($statements_analyzer->taint_flow_graph && $stmt instanceof PropertyFetch) {
                 // The object may have got its property through a parent class (see
                 // InstancePropertyAssignmentAnalyzer::taintUnspecializedProperty())
-                [$fq_class_name] = explode('::$', $property_id, 2);
-                $prop_name = $stmt->name->name;
+                [$fq_class_name, $prop_name] = explode('::$', $property_id, 2);
                 $inheriting_node = $localized_property_node;
 
                 foreach (InstancePropertyAssignmentAnalyzer::getPropertyAncestors(
