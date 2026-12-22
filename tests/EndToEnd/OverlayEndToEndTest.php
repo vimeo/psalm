@@ -34,12 +34,14 @@ use function glob;
 use function hash_file;
 use function implode;
 use function is_dir;
+use function is_file;
 use function is_resource;
 use function json_decode;
 use function json_encode;
 use function ksort;
 use function microtime;
 use function mkdir;
+use function posix_geteuid;
 use function posix_kill;
 use function preg_match;
 use function preg_replace;
@@ -795,6 +797,189 @@ final class OverlayEndToEndTest extends TestCase
         yield 'a file' => ['src/B.php', str_replace('final class', 'class', self::B), 'src/B.php changed'];
         yield 'a new file' => ['src/D.php', '<?php namespace App; final class D {}', 'src/D.php is new'];
         yield 'the config' => ['psalm.xml', str_replace('errorLevel="1"', 'errorLevel="2"', self::CONFIG), 'psalm.xml changed'];
+    }
+
+    public function testPassesTakeTurnsWhereThereIsMemoryForOne(): void
+    {
+        $this->skipWithoutServer();
+        [$server, $input] = $this->startServerWithMemoryForOnePass();
+        $overlays = [
+            1 => ['src/A.php' => str_replace('public function', 'private function', self::A)],
+            2 => ['src/B.php' => str_replace('foo()', 'bar()', self::B)],
+        ];
+        $lines = '';
+        foreach ($overlays as $id => $overlay) {
+            $lines .= self::encodeMessage(self::analyzeMessage($id, $overlay));
+        }
+        $input->write($lines);
+
+        $answers = [];
+        foreach ($overlays as $_) {
+            $answer = $this->readMessage($server);
+            $answers[(int) ($answer['id'] ?? 0)] = $answer['result'] ?? $answer;
+        }
+        $passes = $this->takePassLog();
+        $this->stopServer($server, $input);
+
+        ksort($answers);
+        $this->assertSame(
+            [1 => $this->overlay($overlays[1])[1], 2 => $this->overlay($overlays[2])[1]],
+            $answers,
+        );
+        // no pass starts before the one before it has ended
+        $this->assertSame(str_repeat('start end ', 4), $passes);
+    }
+
+    public function testARequestThatWaitsForMemoryTimesOutAndIsCancelled(): void
+    {
+        $this->skipWithoutServer();
+        [$server, $input] = $this->startServerWithMemoryForOnePass();
+        $overlay = ['src/A.php' => str_replace('public function', 'private function', self::A)];
+        $waiting = self::analyzeMessage(2, $overlay);
+        $waiting['params']['timeout_ms'] = 200;
+
+        $input->write(self::encodeMessage(self::analyzeMessage(1, $overlay)) . self::encodeMessage($waiting)
+            . self::encodeMessage(self::analyzeMessage(3, $overlay))
+            . self::encodeMessage(['method' => '$/cancel', 'params' => ['id' => 3]]));
+
+        $outcomes = [];
+        for ($i = 0; $i < 3; $i++) {
+            $answer = $this->readMessage($server);
+            $outcomes[(int) ($answer['id'] ?? 0)] = $answer['error']['data']['kind'] ?? 'answered';
+        }
+        $this->assertSame([3 => 'cancelled', 2 => 'timeout', 1 => 'answered'], $outcomes);
+        $this->assertSame('start end start end ', $this->takePassLog(), 'the others started no pass');
+
+        // and left their room to the next one
+        $this->assertArrayHasKey('result', $this->ask($server, $input, self::analyzeMessage(4, $overlay)));
+        $this->stopServer($server, $input);
+    }
+
+    public function testAServerWithoutMemoryForAPassSaysSo(): void
+    {
+        $this->skipWithoutServer();
+        $this->writePassLogProject();
+        [$server, $input] = $this->startServer([PHP_BINARY, $this->psalm, '--overlay-server', '--memory-limit=256M']);
+
+        $initialized = $this->ask($server, $input, ['id' => 0, 'method' => 'initialize', 'params' => ['protocol' => 1]]);
+        $this->assertSame('memory_limit', $initialized['error']['data']['kind'] ?? $initialized);
+        $answer = $this->ask($server, $input, self::analyzeMessage(1, ['src/A.php' => self::A]));
+        $this->assertSame('memory_limit', $answer['error']['data']['kind'] ?? $answer);
+        $this->assertSame('', $this->takePassLog());
+        $this->stopServer($server, $input);
+    }
+
+    /**
+     * @return array{Process, InputStream}
+     */
+    private function startServerWithMemoryForOnePass(): array
+    {
+        $this->writePassLogProject();
+        $command = [PHP_BINARY, $this->psalm, '--overlay-server', '--threads=3'];
+        $initialize = ['id' => 0, 'method' => 'initialize', 'params' => ['protocol' => 1]];
+
+        // the server says how much it needs
+        [$server, $input] = $this->startServer([...$command, '--memory-limit=256M']);
+        $refused = json_encode($this->ask($server, $input, $initialize), JSON_THROW_ON_ERROR);
+        $this->stopServer($server, $input);
+        $this->assertSame(1, preg_match('/needs (\d+) MB.* allows 256 MB/', $refused, $matches), $refused);
+
+        // the memory of a run varies a little
+        [$server, $input] = $this->startServer([...$command, '--memory-limit=' . ((int) $matches[1] + 10) . 'M']);
+        $this->ask($server, $input, $initialize);
+
+        return [$server, $input];
+    }
+
+    /**
+     * With a plugin that logs each pass, which takes half a second
+     */
+    private function writePassLogProject(): void
+    {
+        file_put_contents($this->project . '/PassLogPlugin.php', '<?php
+            use Psalm\Plugin\EventHandler\Event\AfterCodebasePopulatedEvent;
+            final class PassLogPlugin implements \Psalm\Plugin\EventHandler\AfterCodebasePopulatedInterface {
+                public static function afterCodebasePopulated(AfterCodebasePopulatedEvent $event): void {
+                    file_put_contents(__DIR__ . "/pass.log", "start ", FILE_APPEND);
+                    usleep(500_000);
+                    file_put_contents(__DIR__ . "/pass.log", "end ", FILE_APPEND);
+                }
+            }');
+        file_put_contents($this->project . '/psalm.xml', str_replace(
+            '</psalm>',
+            '<plugins><plugin filename="PassLogPlugin.php" /></plugins></psalm>',
+            self::CONFIG,
+        ));
+        $this->writeFiles(['A.php' => self::A, 'B.php' => self::B]);
+        $this->recordReferences();
+        $this->takePassLog();
+    }
+
+    private function takePassLog(): string
+    {
+        $log = $this->project . '/pass.log';
+        if (!is_file($log)) {
+            return '';
+        }
+
+        $passes = (string) file_get_contents($log);
+        unlink($log);
+
+        return $passes;
+    }
+
+    /**
+     * @param array<string, string> $overlays path => contents
+     * @return array{id: int, method: string, params: array<string, mixed>}
+     * @psalm-pure
+     */
+    private static function analyzeMessage(int $id, array $overlays): array
+    {
+        $params = ['overlays' => []];
+        foreach ($overlays as $path => $contents) {
+            $params['overlays'][] = ['path' => $path, 'contents' => $contents];
+        }
+
+        return ['id' => $id, 'method' => 'analyze', 'params' => $params];
+    }
+
+    public function testAForkThatFailsFailsTheRequestAndNotTheServer(): void
+    {
+        $this->skipWithoutServer();
+        if (posix_geteuid() === 0) {
+            $this->markTestSkipped('The system does not limit the processes of root');
+        }
+
+        // the pass with the overlay finds the class below, and lets the snapshot start no process from then on
+        file_put_contents($this->project . '/NoForkPlugin.php', '<?php
+            use Psalm\Plugin\EventHandler\Event\AfterClassLikeVisitEvent;
+            final class NoForkPlugin implements \Psalm\Plugin\EventHandler\AfterClassLikeVisitInterface {
+                public static function afterClassLikeVisit(AfterClassLikeVisitEvent $event): void {
+                    if ($event->getStorage()->name === "App\\\\NoFork") {
+                        posix_kill(posix_getppid(), SIGUSR1);
+                    }
+                }
+            }
+            pcntl_signal(SIGUSR1, static function (): void {
+                $hard = posix_getrlimit()["hard maxproc"];
+                posix_setrlimit(POSIX_RLIMIT_NPROC, 1, is_int($hard) ? $hard : POSIX_RLIMIT_INFINITY);
+            });');
+        file_put_contents($this->project . '/psalm.xml', str_replace(
+            '</psalm>',
+            '<plugins><plugin filename="NoForkPlugin.php" /></plugins></psalm>',
+            self::CONFIG,
+        ));
+        $this->writeFiles(['A.php' => self::A, 'B.php' => self::B]);
+        $this->recordReferences();
+        [$server, $input] = $this->startServer([PHP_BINARY, $this->psalm, '--overlay-server']);
+
+        $overlay = ['src/A.php' => self::A . ' final class NoFork {}'];
+        foreach ([1, 2] as $id) {
+            $answer = $this->ask($server, $input, self::analyzeMessage($id, $overlay));
+            $this->assertSame('worker_failed', $answer['error']['data']['kind'] ?? $answer);
+            $this->assertStringContainsString('Could not fork', json_encode($answer, JSON_THROW_ON_ERROR));
+        }
+        $this->stopServer($server, $input);
     }
 
     public function testNotCheckedListsWhatTheConfigRuns(): void

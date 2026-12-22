@@ -15,6 +15,7 @@ use function fmod;
 use function fread;
 use function fwrite;
 use function implode;
+use function intdiv;
 use function is_array;
 use function is_float;
 use function is_int;
@@ -30,7 +31,9 @@ use function strlen;
 use function strpos;
 use function substr;
 use function trim;
+use function unserialize;
 
+use const PHP_INT_MAX;
 use const PSALM_VERSION;
 use const STDIN;
 use const STDOUT;
@@ -48,6 +51,12 @@ final class SnapshotServer
     /** The base passes it keeps, by the files they analysed */
     private const MEMO_BYTES = 256 * 1024 * 1024;
 
+    /**
+     * The memory a pass takes besides the snapshot, as a multiple of it. A forked pass was measured to own 1.0 to 1.8
+     * snapshots, from a changed method body to every file of the project, and a new process 2.4.
+     */
+    private const SNAPSHOTS_PER_PASS = 2;
+
     private const TIMEOUT_MESSAGE = 'The request did not finish in time';
 
     /** @var array<string, array{Job, int|string}> */
@@ -59,13 +68,14 @@ final class SnapshotServer
     /** What the supervisor sent after the last complete line */
     private string $input = '';
 
-    /** @var array<string, array{string, list<IssueArray>}> least recently used first */
+    /** @var array<string, string> the serialized issues, least recently used first */
     private array $memo = [];
 
     private int $memo_bytes = 0;
 
     /**
      * @param positive-int $threads
+     * @param int|null $max_passes how many run at once, for all requests together: see getMaxPasses()
      * @param Closure(SpawnedPass, ?float): Worker $spawn see Job
      */
     public function __construct(
@@ -73,8 +83,34 @@ final class SnapshotServer
         private readonly ?OverlayFailure $failure,
         private readonly string $root,
         private readonly int $threads,
+        private readonly ?int $max_passes,
         private readonly Closure $spawn,
     ) {
+    }
+
+    /**
+     * How many passes fit in the memory with the snapshot and the answers the server keeps
+     *
+     * @param int $snapshot bytes
+     * @param int|null $limit bytes, null for no limit
+     * @return int<0, max>|null null for any number
+     * @psalm-pure
+     */
+    public static function getMaxPasses(int $snapshot, ?int $limit): ?int
+    {
+        return $limit === null
+            ? null
+            : max(0, intdiv($limit - self::MEMO_BYTES - $snapshot, self::SNAPSHOTS_PER_PASS * $snapshot));
+    }
+
+    /**
+     * What a server that runs one pass at a time takes
+     *
+     * @psalm-pure
+     */
+    public static function getRequiredMemory(int $snapshot): int
+    {
+        return self::MEMO_BYTES + (1 + self::SNAPSHOTS_PER_PASS) * $snapshot;
     }
 
     public function run(): void
@@ -129,20 +165,54 @@ final class SnapshotServer
                 }
             }
 
-            foreach ($this->running as $key => [$job, $id]) {
+            foreach ($this->running as [$job]) {
                 $job->poll();
-
-                if ($job->isDone()) {
-                    unset($this->running[$key]);
-                    $job->failure !== null
-                        ? $this->sendError($id, $job->failure)
-                        : $this->send(['jsonrpc' => '2.0', 'id' => $id, 'result' => $job->envelope]);
-                }
             }
 
             $this->expireQueued();
-            $this->startQueued();
+            do {
+                $this->answerDone();
+                $this->startQueued();
+            } while (!$this->startPasses());
         }
+    }
+
+    private function answerDone(): void
+    {
+        foreach ($this->running as $key => [$job, $id]) {
+            if ($job->isDone()) {
+                unset($this->running[$key]);
+                $job->failure !== null
+                    ? $this->sendError($id, $job->failure)
+                    : $this->send(['jsonrpc' => '2.0', 'id' => $id, 'result' => $job->envelope]);
+            }
+        }
+    }
+
+    /**
+     * Gives the passes that ended to those that wait. The oldest request goes first, and a younger one never overtakes
+     * it: each gets its turn.
+     *
+     * @return bool false if a request failed on the way
+     */
+    private function startPasses(): bool
+    {
+        foreach ($this->running as [$job]) {
+            $passes = 0;
+            foreach ($this->running as [$other]) {
+                $passes += $other->countPasses();
+            }
+
+            $all_started = $job->startPasses(($this->max_passes ?? PHP_INT_MAX) - $passes);
+            if ($job->isDone()) {
+                return false;
+            }
+            if (!$all_started) {
+                break;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -240,7 +310,6 @@ final class SnapshotServer
                 }
 
                 $this->queue[] = [$request, $id, $deadline];
-                $this->startQueued();
 
                 return true;
 
@@ -267,6 +336,9 @@ final class SnapshotServer
         }
     }
 
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
     private function startQueued(): void
     {
         while ($this->queue && count($this->running) < $this->threads && $this->engine !== null) {
@@ -280,14 +352,6 @@ final class SnapshotServer
                 $this->setMemo(...),
                 $this->spawn,
             );
-
-            try {
-                $job->start();
-            } catch (OverlayFailure $failure) {
-                $this->sendError($id, $failure);
-                continue;
-            }
-
             $this->running[(string) $id] = [$job, $id];
         }
     }
@@ -341,7 +405,6 @@ final class SnapshotServer
     /**
      * @param list<string> $files
      * @return list<IssueArray>|null
-     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private function getMemo(array $files, bool $whole_project): ?array
     {
@@ -350,11 +413,12 @@ final class SnapshotServer
             return null;
         }
 
-        $entry = $this->memo[$key];
+        $issues = $this->memo[$key];
         unset($this->memo[$key]);
-        $this->memo[$key] = $entry;
+        $this->memo[$key] = $issues;
 
-        return $entry[1];
+        /** @var list<IssueArray> */
+        return unserialize($issues, ['allowed_classes' => false]);
     }
 
     /**
@@ -368,13 +432,12 @@ final class SnapshotServer
             return;
         }
 
-        $size = strlen($key) + strlen(serialize($issues));
-        $this->memo[$key] = [(string) $size, $issues];
-        $this->memo_bytes += $size;
+        $this->memo[$key] = serialize($issues);
+        $this->memo_bytes += strlen($key) + strlen($this->memo[$key]);
 
         while ($this->memo_bytes > self::MEMO_BYTES && $this->memo) {
             $oldest = array_key_first($this->memo);
-            $this->memo_bytes -= (int) $this->memo[$oldest][0];
+            $this->memo_bytes -= strlen($oldest) + strlen($this->memo[$oldest]);
             unset($this->memo[$oldest]);
         }
     }

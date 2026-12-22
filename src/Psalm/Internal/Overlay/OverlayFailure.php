@@ -23,6 +23,7 @@ final class OverlayFailure extends RuntimeException
     public const TIMEOUT = 'timeout';
     public const CANCELLED = 'cancelled';
     public const CONFIG = 'config';
+    public const MEMORY_LIMIT = 'memory_limit';
 
     /** Every kind, for the one that arrives as a string in the answer of another process */
     public const KINDS = [
@@ -36,6 +37,7 @@ final class OverlayFailure extends RuntimeException
         self::TIMEOUT,
         self::CANCELLED,
         self::CONFIG,
+        self::MEMORY_LIMIT,
     ];
 
     /**

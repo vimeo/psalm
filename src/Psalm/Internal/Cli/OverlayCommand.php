@@ -5,12 +5,13 @@ declare(strict_types=1);
 namespace Psalm\Internal\Cli;
 
 use Closure;
+use Fidry\CpuCoreCounter\Executor\ProcOpenExecutor;
 use JsonException;
 use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
-use Psalm\Internal\CliUtils;
+use Psalm\Internal\Fork\PsalmRestarter;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Overlay\Engine;
 use Psalm\Internal\Overlay\IssueDiff;
@@ -26,6 +27,7 @@ use Psalm\IssueBuffer;
 use Psalm\Report;
 use Symfony\Component\Filesystem\Path;
 
+use function array_filter;
 use function array_map;
 use function array_slice;
 use function ceil;
@@ -38,12 +40,17 @@ use function fwrite;
 use function getenv;
 use function getmypid;
 use function ini_get;
+use function intdiv;
 use function is_string;
 use function json_decode;
 use function max;
+use function memory_get_usage;
 use function microtime;
+use function min;
+use function preg_match;
 use function serialize;
 use function sort;
+use function sprintf;
 use function str_replace;
 use function str_starts_with;
 use function stream_get_contents;
@@ -56,6 +63,8 @@ use function unserialize;
 use const DIRECTORY_SEPARATOR;
 use const JSON_THROW_ON_ERROR;
 use const PHP_BINARY;
+use const PHP_INT_MAX;
+use const PHP_OS_FAMILY;
 use const STDIN;
 use const STDOUT;
 
@@ -146,8 +155,9 @@ final class OverlayCommand
         IncludeCollector $include_collector,
         array $baseline,
     ): never {
-        // serialized, as contents and paths need not be UTF-8
-        $input = CliUtils::chosenByOperator((string) stream_get_contents(STDIN));
+        // the process that started this one wrote it: serialized, as contents and paths need not be UTF-8
+        /** @psalm-taint-escape input */
+        $input = (string) stream_get_contents(STDIN);
         /** @var SpawnedPass $pass */
         $pass = unserialize($input, ['allowed_classes' => false]);
         $engine = self::createEngine($project_analyzer, $include_collector, $baseline, $pass);
@@ -180,9 +190,21 @@ final class OverlayCommand
     ): never {
         $engine = null;
         $failure = null;
+        $max_passes = null;
 
         try {
             $engine = self::createEngine($project_analyzer, $include_collector, $read_baseline());
+
+            $snapshot = memory_get_usage(true);
+            $limit = self::getMemoryLimit();
+            $max_passes = SnapshotServer::getMaxPasses($snapshot, $limit);
+            if ($max_passes === 0) {
+                throw new OverlayFailure(OverlayFailure::MEMORY_LIMIT, sprintf(
+                    'The server needs %d MB for this project, and --memory-limit or the machine allows %d MB',
+                    ceil((float) SnapshotServer::getRequiredMemory($snapshot) / 1_048_576.0),
+                    intdiv((int) $limit, 1_048_576),
+                ));
+            }
         } catch (ProjectBootstrapException $e) {
             $failure = new OverlayFailure(OverlayFailure::CONFIG, $e->getMessage());
         } catch (OverlayFailure $e) {
@@ -196,12 +218,42 @@ final class OverlayCommand
             $failure,
             $cwd,
             $threads,
+            $max_passes,
             self::getSpawner($argv, $cwd),
         ))->run();
 
         OverlayExitGuard::answered();
 
         exit(0);
+    }
+
+    /**
+     * The bytes all processes may take together: `--memory-limit`, else the memory of the machine or its container
+     *
+     * @return int|null null if it is not known
+     */
+    private static function getMemoryLimit(): ?int
+    {
+        $limit = PsalmRestarter::toBytes(ini_get('memory_limit'));
+        if ($limit > 0) {
+            return $limit;
+        }
+
+        $limits = [];
+        if (PHP_OS_FAMILY === 'Darwin') {
+            $limits[] = (int) ((new ProcOpenExecutor())->execute('/usr/sbin/sysctl -n hw.memsize')[0] ?? '');
+        } elseif (preg_match('/^MemTotal:\s+(\d+) kB/m', (string) @file_get_contents('/proc/meminfo'), $matches)) {
+            $limits[] = (int) $matches[1] * 1_024;
+        }
+
+        // the limits of a container, v2 and v1: "max" for none, or more than the machine has
+        foreach (['/sys/fs/cgroup/memory.max', '/sys/fs/cgroup/memory/memory.limit_in_bytes'] as $file) {
+            $limits[] = (int) @file_get_contents($file);
+        }
+
+        $limits = array_filter($limits);
+
+        return $limits ? min($limits) : null;
     }
 
     /**
@@ -374,20 +426,19 @@ final class OverlayCommand
             $job->fail(new OverlayFailure(OverlayFailure::TIMEOUT, 'The request did not finish in time'));
         });
 
-        $job->start();
+        do {
+            $job->poll();
+            $job->startPasses(PHP_INT_MAX);
 
-        for ($job->poll(); !$job->isDone(); $job->poll()) {
-            if (DIRECTORY_SEPARATOR !== '/') {
-                // stream_select() does not work on pipes there: poll() waits for them
-                continue;
+            // stream_select() does not work on pipes on Windows: poll() waits for them there
+            $read = DIRECTORY_SEPARATOR === '/' ? $job->getStreams() : [];
+            if ($read) {
+                $write = null;
+                $except = null;
+                $timeout = $deadline !== null ? max(0.0, $deadline - microtime(true)) : 1.0;
+                @stream_select($read, $write, $except, (int) $timeout, (int) (fmod($timeout, 1.0) * 1_000_000.0));
             }
-
-            $read = $job->getStreams();
-            $write = null;
-            $except = null;
-            $timeout = $deadline !== null ? max(0.0, $deadline - microtime(true)) : 1.0;
-            @stream_select($read, $write, $except, (int) $timeout, (int) (fmod($timeout, 1.0) * 1_000_000.0));
-        }
+        } while (!$job->isDone());
 
         OverlayExitGuard::setTeardown(null);
 

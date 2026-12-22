@@ -6,9 +6,12 @@ namespace Psalm\Internal\Overlay;
 
 use Closure;
 
+use function array_shift;
 use function in_array;
 use function is_string;
 use function microtime;
+
+use const PHP_INT_MAX;
 
 /**
  * One request answered by two passes, each in a process of its own: a plugin keeps what it likes in static properties,
@@ -43,6 +46,9 @@ final class Job
     /** @var list<string>|null */
     public ?array $files = null;
 
+    /** @var list<Closure(): void> what starts each pass that is still to run, the first one first */
+    private array $waiting;
+
     private ?Worker $overlay_worker = null;
 
     private ?Worker $base_worker = null;
@@ -59,6 +65,7 @@ final class Job
      * @param Closure(list<string>, bool): (list<IssueArray>|null) $memo_get
      * @param Closure(list<string>, bool, list<IssueArray>): void $memo_set
      * @param Closure(SpawnedPass, ?float): Worker $spawn a new process that runs one pass, given the deadline
+     * @psalm-capabilities read-props
      */
     public function __construct(
         private readonly Engine $engine,
@@ -69,9 +76,43 @@ final class Job
         private readonly Closure $memo_set,
         private readonly Closure $spawn,
     ) {
+        $this->waiting = [$this->startOverlayPass(...)];
     }
 
-    public function start(): void
+    /**
+     * How many passes run in processes of their own
+     *
+     * @psalm-capabilities read-props
+     */
+    public function countPasses(): int
+    {
+        return ($this->overlay_worker !== null ? 1 : 0) + ($this->base_worker !== null ? 1 : 0);
+    }
+
+    /**
+     * Starts the passes that wait, at most that many
+     *
+     * @return bool false if one still waits
+     */
+    public function startPasses(int $room): bool
+    {
+        while ($this->waiting) {
+            if ($room-- < 1) {
+                return false;
+            }
+
+            $start = array_shift($this->waiting);
+            try {
+                $start();
+            } catch (OverlayFailure $failure) {
+                $this->fail($failure);
+            }
+        }
+
+        return true;
+    }
+
+    private function startOverlayPass(): void
     {
         $engine = $this->engine;
         $request = $this->request;
@@ -87,9 +128,19 @@ final class Job
 
         if ($this->can_fork) {
             $this->overlay_worker = Worker::fork($pass);
-        } else {
-            $pass($this->onOverlayPassFrame(...));
+
+            return;
         }
+
+        $pass(function (array $frame): void {
+            /** @var array<string, mixed> $frame */
+            $this->onOverlayPassFrame($frame);
+            // the other pass runs while this process analyses
+            $this->startPasses(PHP_INT_MAX);
+            if ($this->failure !== null) {
+                throw $this->failure;
+            }
+        });
     }
 
     /**
@@ -117,7 +168,7 @@ final class Job
     }
 
     /**
-     * Reads what the processes sent and moves on
+     * Reads what the processes sent. It starts none: a pass that is due then waits for startPasses().
      */
     public function poll(): void
     {
@@ -241,20 +292,30 @@ final class Job
         if ($this->strategy === Strategy::FRESH) {
             // the process that chose the files scanned the project as it is first
             $this->overlay_worker?->kill();
-            $this->overlay_worker = $this->spawn($files, $this->request->overlays, $removed);
+            $this->overlay_worker = null;
+            $this->waiting[] = function () use ($files, $removed): void {
+                $this->overlay_worker = $this->spawn($files, $this->request->overlays, $removed);
+            };
         }
 
         $this->base_issues = $files ? ($this->memo_get)($files, $this->request->whole_project) : [];
 
         if ($this->base_issues === null) {
-            $engine = $this->engine;
-            $whole_project = $this->request->whole_project;
-            $this->base_worker = $this->can_fork
-                ? Worker::fork(static function (Closure $send) use ($engine, $files, $whole_project): void {
-                    $send(['issues' => $engine->analyze($files, $whole_project)]);
-                })
-                : $this->spawn($files, [], ['functions' => [], 'constants' => []]);
+            $this->waiting[] = $this->startBasePass(...);
         }
+    }
+
+    private function startBasePass(): void
+    {
+        $engine = $this->engine;
+        $files = $this->files ?? [];
+        $whole_project = $this->request->whole_project;
+
+        $this->base_worker = $this->can_fork
+            ? Worker::fork(static function (Closure $send) use ($engine, $files, $whole_project): void {
+                $send(['issues' => $engine->analyze($files, $whole_project)]);
+            })
+            : $this->spawn($files, [], ['functions' => [], 'constants' => []]);
     }
 
     /**
@@ -275,6 +336,7 @@ final class Job
 
     private function stop(): void
     {
+        $this->waiting = [];
         $this->overlay_worker?->kill();
         $this->base_worker?->kill();
         $this->overlay_worker = null;

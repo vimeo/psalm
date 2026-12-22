@@ -71,7 +71,7 @@ vendor/bin/psalm --overlay=src/A.php=/tmp/A.php --report=psalm.sarif            
 vendor/bin/psalm --overlay=src/A.php=/tmp/A.php --no-reference-cache               # exit 255: the reference index is in that cache
 ```
 
-With `--output-format=json` a failure prints `{"protocol":1,"error":{"kind":"...","message":"..."}}`. The kinds are `invalid_request`, `invalid_overlay`, `unsupported`, `references_not_recorded`, `references_stale`, `project_changed`, `worker_failed`, `timeout`, `cancelled` and `config`.
+With `--output-format=json` a failure prints `{"protocol":1,"error":{"kind":"...","message":"..."}}`. The kinds are `invalid_request`, `invalid_overlay`, `unsupported`, `references_not_recorded`, `references_stale`, `project_changed`, `worker_failed`, `timeout`, `cancelled`, `config` and `memory_limit` (the server only).
 
 ## Which files are analysed
 
@@ -184,9 +184,21 @@ The envelope, the issues in it and the server's answers can gain keys without a 
 → {"jsonrpc":"2.0","id":4,"method":"shutdown"}
 ```
 
-Up to `--threads` requests run at once, and answers may come out of order. The id of a request must not be the id of another one that has no answer yet: such a request is answered with `invalid_request`.
+Up to `--threads` requests run at once, as far as the memory allows, and answers may come out of order. The id of a request must not be the id of another one that has no answer yet: such a request is answered with `invalid_request`.
 
 `identity` is another one when the config, the version of Psalm or a recorded file is another one: until then, also after a restart of the server with the same options, the same request has the same answer.
+
+A request takes two passes over its files, with and without the overlays, each in a process of its own. `--memory-limit` is for the server and all its passes together; without it the limit is the memory of the machine or its container. Psalm counts 256 MB for the answers it keeps, the scanned project once, and twice its size for each pass:
+
+```bash
+# a project that takes 600 MB once scanned
+vendor/bin/psalm --overlay-server --threads=8 --memory-limit=8G    # 6 passes at once, the others wait
+vendor/bin/psalm --overlay-server --threads=8 --memory-limit=3G    # 1 pass at once: slower, the same answers
+vendor/bin/psalm --overlay-server --threads=8 --memory-limit=2G    # every request gets memory_limit
+# The server needs 2056 MB for this project, and --memory-limit or the machine allows 2048 MB
+```
+
+The time a request waits for memory counts towards its `timeout_ms`, and `$/cancel` works meanwhile.
 
 When the snapshot process cannot start (a config error or a baseline it cannot read, for example), every request is answered with the kind of the failure (`config`), and the server tries again after a few seconds, or at once after `projectChanged`. Without pcntl (Windows) the server answers every request with `unsupported`: run `psalm --overlays-from=-` for each request there.
 

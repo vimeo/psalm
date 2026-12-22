@@ -76,13 +76,14 @@ final class Worker
      */
     public static function fork(Closure $work): self
     {
-        $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+        // a warning of what fails here would be thrown as another exception
+        $pair = @stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
         if ($pair === false || !isset($pair[0], $pair[1])) {
             throw new OverlayFailure(OverlayFailure::WORKER_FAILED, 'Could not create a socket pair');
         }
 
         $parent_pid = posix_getpid();
-        $pid = pcntl_fork();
+        $pid = @pcntl_fork();
 
         if ($pid < 0) {
             throw new OverlayFailure(OverlayFailure::WORKER_FAILED, 'Could not fork a worker');
@@ -128,12 +129,12 @@ final class Worker
     public static function spawn(array $command, string $cwd, array $env, string $input): self
     {
         // not a pipe: this process would wait until the new one reads it
-        $file = tmpfile();
-        if ($file === false || fwrite($file, $input) !== strlen($input) || !rewind($file)) {
+        $file = @tmpfile();
+        if ($file === false || @fwrite($file, $input) !== strlen($input) || !rewind($file)) {
             throw new OverlayFailure(OverlayFailure::WORKER_FAILED, 'Could not write the input of a Psalm process');
         }
 
-        $process = proc_open(
+        $process = @proc_open(
             $command,
             [0 => $file, 1 => ['pipe', 'w'], 2 => STDERR],
             $pipes,
@@ -237,6 +238,10 @@ final class Worker
         }
 
         proc_close($this->process);
+        $input = $this->input;
+        if ($input !== null) {
+            fclose($input);
+        }
     }
 
     /**
