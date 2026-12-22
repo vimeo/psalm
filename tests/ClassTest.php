@@ -2612,6 +2612,115 @@ final class ClassTest extends TestCase
                         return "declared when the file is compiled";
                     }',
             ],
+            'functionDeclaredAfterATopLevelReturnAndAClosureIsDeclared' => [
+                'code' => '<?php
+                    echo hoisted();
+
+                    return;
+
+                    $f = static fn(): int => 1;
+
+                    function hoisted(): string {
+                        return "declared when the file is compiled";
+                    }',
+            ],
+            'functionDeclaredPerPhpVersionAfterAClosureInASkippedBranch' => [
+                'code' => '<?php
+                    if (\PHP_VERSION_ID < 70000) {
+                        $f = static function (): int { return 1; };
+                        echo $f();
+                    }
+
+                    if (\PHP_VERSION_ID < 70000) {
+                        function version(): string { return "5"; }
+                    } else {
+                        function version(): int { return 7; }
+                    }
+
+                    $v = version();',
+                'assertions' => ['$v' => 'int'],
+            ],
+            'classDeclaredPerPhpVersionAfterAnArrowFunctionInASkippedClass' => [
+                'code' => '<?php
+                    if (\PHP_VERSION_ID < 70000) {
+                        final class Old {
+                            /** @return array<int> */
+                            public function f(): array { return array_map(fn(int $a): int => $a, [1]); }
+                        }
+                    }
+
+                    if (\PHP_VERSION_ID < 70000) {
+                        final class Feature { public function before70(): void {} }
+                    } else {
+                        final class Feature { public function since70(): void {} }
+                    }
+
+                    (new Feature())->since70();',
+            ],
+            'classDeclaredPerPhpVersionAfterAPropertyHookInASkippedClass' => [
+                'code' => '<?php
+                    if (\PHP_VERSION_ID < 80000) {
+                        final class Old {
+                            public int $p { get => 1; }
+                        }
+                    }
+
+                    if (\PHP_VERSION_ID < 80000) {
+                        final class Feature { public function before80(): void {} }
+                    } else {
+                        final class Feature { public function since80(): void {} }
+                    }
+
+                    (new Feature())->since80();',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'anonymousClassInASkippedBranch' => [
+                'code' => '<?php
+                    if (\PHP_VERSION_ID < 70000) {
+                        $o = new class {
+                            public int $p = 1;
+
+                            /** @return array<int> */
+                            public function f(): array { return array_map(fn(int $a): int => $a + $this->p, [1]); }
+                        };
+
+                        foreach ($o->f() as $i) {
+                            echo $i;
+                        }
+                    }
+
+                    if (\PHP_VERSION_ID < 70000) {
+                        final class Feature { public function before70(): void {} }
+                    } else {
+                        final class Feature { public function since70(): void {} }
+                    }
+
+                    (new Feature())->since70();',
+            ],
+            'classDeclaredPerPhpVersionAfterAnAnonymousClassInASkippedFunction' => [
+                'code' => '<?php
+                    if (\PHP_VERSION_ID < 70000) {
+                        function old(): object {
+                            return new class {
+                                public function f(): int {
+                                    final class Nested { public function g(): int { return (fn(): int => 1)(); } }
+
+                                    return 1;
+                                }
+                            };
+                        }
+                    }
+
+                    if (\PHP_VERSION_ID < 70000) {
+                        final class Feature { public function before70(): void {} }
+                    } else {
+                        final class Feature { public function since70(): void {} }
+                    }
+
+                    (new Feature())->since70();',
+            ],
             'classDeclaredAfterATopLevelReturnIsDeclared' => [
                 'code' => '<?php
                     echo (new AfterReturn())->f();
