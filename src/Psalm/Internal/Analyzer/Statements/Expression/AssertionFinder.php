@@ -39,6 +39,7 @@ use Psalm\Internal\Codebase\UrlHosts;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\AtomicKind;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -5992,10 +5993,16 @@ final class AssertionFinder
             return;
         }
 
+        $template_type_map = $source->getTemplateTypeMap() ?? [];
+
         if (UnionTypeComparator::canExpressionTypesBeIdentical(
             $codebase,
-            ArrayAnalyzer::addHiddenIntKey($other_type),
-            ArrayAnalyzer::addHiddenIntKey($var_type),
+            ArrayAnalyzer::addHiddenIntKey(
+                AssertionReconciler::withEveryTemplateBoundClass($other_type, $template_type_map),
+            ),
+            ArrayAnalyzer::addHiddenIntKey(
+                AssertionReconciler::withEveryTemplateBoundClass($var_type, $template_type_map),
+            ),
         )) {
             return;
         }

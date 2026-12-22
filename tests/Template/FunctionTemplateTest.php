@@ -47,6 +47,81 @@ final class FunctionTemplateTest extends TestCase
         );
     }
 
+    public function testListIterableCountableAndTraversableChecksNarrowTheBoundOfATemplate(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /**
+                 * @template T of array
+                 * @param T $a
+                 */
+                function isList(array $a): void {
+                    if (array_is_list($a)) {
+                        /** @psalm-trace $a */;
+                    }
+                }
+
+                /**
+                 * @template T of iterable|int
+                 * @param T $a
+                 */
+                function isIterable($a): void {
+                    if (is_iterable($a)) {
+                        /** @psalm-trace $a */;
+                    }
+                }
+
+                /**
+                 * @template T of array|int
+                 * @param T $a
+                 */
+                function isCountable($a): void {
+                    if (is_countable($a)) {
+                        /** @psalm-trace $a */;
+                    }
+                }
+
+                /**
+                 * @template T
+                 * @param T $t
+                 */
+                function isCountableUnbounded($t): void {
+                    if (is_countable($t)) {
+                        /** @psalm-trace $t */;
+                    }
+                }
+
+                /**
+                 * @template T
+                 * @param T $t
+                 */
+                function isTraversable($t): void {
+                    if ($t instanceof Traversable) {
+                        /** @psalm-trace $t */;
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            [
+                '$a: T:fn-islist as list<mixed>',
+                '$a: T:fn-isiterable as iterable<mixed, mixed>',
+                '$a: T:fn-iscountable as array<array-key, mixed>',
+                '$t: T:fn-iscountableunbounded as Countable|array<array-key, mixed>',
+                '$t: T:fn-istraversable as Traversable',
+            ],
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'message'),
+        );
+    }
+
     public function testTemplateOfAStringBoundTakesTheClassesOfTheGetClassOfAUnionApart(): void
     {
         $file_path = self::$src_dir_path . 'somefile.php';
@@ -149,6 +224,170 @@ final class FunctionTemplateTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'listIterableCountableAndTraversableChecksNarrowTheBoundOfATemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param T $a
+                     * @return T
+                     */
+                    function f(array $a): array {
+                        if (array_is_list($a)) {
+                            return $a;
+                        }
+
+                        return $a;
+                    }
+
+                    /**
+                     * @template T of iterable|int
+                     * @param T $a
+                     * @return T
+                     */
+                    function g($a) {
+                        if (is_iterable($a)) {
+                            return $a;
+                        }
+
+                        return $a;
+                    }
+
+                    /**
+                     * @template T of array|int
+                     * @param T $a
+                     * @return T
+                     */
+                    function h($a) {
+                        if (is_countable($a)) {
+                            return $a;
+                        }
+
+                        return $a;
+                    }
+
+                    /**
+                     * @template U of array
+                     * @template T of U
+                     * @param T $a
+                     * @return U
+                     */
+                    function ofATemplate(array $a): array {
+                        if (array_is_list($a)) {
+                            return $a;
+                        }
+
+                        return $a;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $t
+                     * @return T
+                     */
+                    function countable($t) {
+                        if (is_countable($t)) {
+                            echo count($t);
+                            return $t;
+                        }
+
+                        return $t;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $a
+                     * @param T|string $u
+                     * @return T
+                     */
+                    function k($a, $u) {
+                        if ($a instanceof Traversable) {
+                            return $a;
+                        }
+
+                        if (is_iterable($u)) {
+                            return $u;
+                        }
+
+                        return $a;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'iteratorCheckInsideACountableCheckOfAnIterableOfATemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param iterable<T> $iterable
+                     * @return ($iterable is non-empty-array ? false : true)
+                     */
+                    function is_empty(iterable $iterable): bool {
+                        if (is_array($iterable)) {
+                            return [] === $iterable;
+                        }
+
+                        if (is_countable($iterable)) {
+                            if ($iterable instanceof Iterator) {
+                                return !$iterable->valid();
+                            }
+
+                            return 0 === count($iterable);
+                        }
+
+                        return true;
+                    }
+
+                    /**
+                     * @template V
+                     * @template T of iterable<V>
+                     * @param T $iterable
+                     * @return T|null
+                     */
+                    function countableIterator(iterable $iterable): ?iterable {
+                        if (is_countable($iterable) && $iterable instanceof Iterator) {
+                            return $iterable;
+                        }
+
+                        return null;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'negatedChecksOfATemplateLeaveTheOtherBranchNarrowedThroughItsBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array|int
+                     * @param T $a
+                     */
+                    function countable($a): int {
+                        if (!is_countable($a)) {
+                            return 0;
+                        }
+
+                        return count($a);
+                    }
+
+                    /**
+                     * @template T of list<int>|int
+                     * @param T $a
+                     * @return list<int>
+                     */
+                    function aList($a): array {
+                        if (is_int($a)) {
+                            return [$a];
+                        }
+
+                        if (!array_is_list($a)) {
+                            return [];
+                        }
+
+                        return $a;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'isFloatKeepsTheTemplateOfAUnionBound' => [
                 'code' => '<?php
                     function takesFloat(float $_f): void {}
@@ -10903,6 +11142,19 @@ final class FunctionTemplateTest extends TestCase
 
                     map(fn($i) => $i->foo(), $ints);',
                 'error_message' => 'InvalidMethodCall',
+            ],
+            'iterableCheckOfATemplateWhoseBoundIsNotIterable' => [
+                'code' => '<?php
+                    /**
+                     * @template I of int
+                     * @param I $i
+                     */
+                    function f($i): void {
+                        if (is_iterable($i)) {
+                            echo "iterable";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'isFloatNarrowsTheBoundOfAnIntOrFloatTemplate' => [
                 'code' => '<?php

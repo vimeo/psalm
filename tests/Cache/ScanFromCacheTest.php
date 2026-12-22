@@ -22,6 +22,8 @@ use Psalm\Internal\Provider\ParserCacheProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\RuntimeCaches;
 use Psalm\IssueBuffer;
+use Psalm\Plugin\EventHandler\AfterClassLikeVisitInterface;
+use Psalm\Plugin\EventHandler\Event\AfterClassLikeVisitEvent;
 use Psalm\Progress\Phase;
 use Psalm\Progress\Progress;
 use Psalm\Storage\FileStorage;
@@ -29,6 +31,7 @@ use Psalm\Tests\Internal\Provider\HashRecordingFileProvider;
 use Psalm\Tests\Internal\Provider\ProjectCacheProvider;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\TestConfig;
+use Psalm\Tests\fixtures\ScanHookAndAutoloadFiles\ScanHookPlugin;
 use RuntimeException;
 
 use function array_combine;
@@ -38,6 +41,7 @@ use function basename;
 use function microtime;
 use function sprintf;
 use function str_contains;
+use function strtolower;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -289,6 +293,43 @@ final class ScanFromCacheTest extends TestCase
 
         self::assertSame([], $this->analyze($config, $providers, 'polyfill.php'), 'cold');
         self::assertSame([], $this->analyze($config, $providers, 'polyfill.php'), 'warm');
+    }
+
+    /**
+     * The plugin is not called for a class that comes from the cache
+     */
+    public function testClassThatAPluginQueuesForACachedFile(): void
+    {
+        $plugin = new class implements AfterClassLikeVisitInterface {
+            #[Override]
+            public static function afterClassLikeVisit(AfterClassLikeVisitEvent $event): void
+            {
+                if ($event->getStorage()->name === 'Services') {
+                    $event->getCodebase()->queueClassLikeForScanning('\\' . ScanHookPlugin::class);
+                }
+            }
+        };
+        [, $file_provider, $providers] = $this->createProviders();
+        $file_provider->registerFile($this->srcPath('Services.php'), '<?php class Services {}');
+        $file_provider->registerFile($this->srcPath('Other.php'), '<?php class Other {}');
+
+        foreach (['cold', 'warm'] as $run) {
+            $config = $this->createConfig();
+            $config->eventDispatcher->registerClass($plugin::class);
+            self::assertSame([], $this->analyze($config, $providers), $run);
+            self::assertArrayHasKey(strtolower(ScanHookPlugin::class), ClassLikeStorageProvider::getAll(), $run);
+            // it is no reference of the code: that would make the functions of its file known to this one
+            self::assertSame(
+                [],
+                $providers->file_storage_provider->get($this->srcPath('Services.php'))->referenced_classlikes,
+                $run,
+            );
+            self::assertSame(
+                [],
+                $providers->file_storage_provider->get($this->srcPath('Other.php'))->classlikes_queued_by_plugins,
+                $run,
+            );
+        }
     }
 
     public function testClassDeclaredByAnotherFileSinceTheStorageWasCached(): void
