@@ -3494,6 +3494,11 @@ final class LoopAnalyzer
      */
     private static function getArrayDepth(Union $type, ?array $keys = null): ?int
     {
+        // each read of a recursive alias unfolds it once more
+        if ($type->getRecursiveParts() !== null) {
+            return null;
+        }
+
         $values = self::getArrayValues($type);
         $depth = $values === [] ? 0 : 1;
 
