@@ -4515,16 +4515,7 @@ final class Config
                 }
             }
 
-            if ($file_path === null) {
-                foreach ($this->eventDispatcher->file_path_provider_interface as $provider) {
-                    /** @psalm-suppress ArgumentTypeCoercion */
-                    $candidate = $provider::getClassFilePath($fq_classlike_name);
-                    if ($candidate !== null && file_exists($candidate)) {
-                        $file_path = $candidate;
-                        break;
-                    }
-                }
-            }
+            $file_path ??= $this->eventDispatcher->dispatchClassFilePath($fq_classlike_name);
 
             if ($file_path !== null) {
                 $found[] = $file_path;
