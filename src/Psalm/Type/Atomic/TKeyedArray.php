@@ -614,7 +614,11 @@ final class TKeyedArray extends Atomic
         return Type::combineUnionTypes(
             $this->fallback_params[1] ?? null,
             $value_type,
-            possibly_undefined: $possibly_undefined,
+            null,
+            false,
+            true,
+            TypeCombiner::LITERAL_LIMIT,
+            $possibly_undefined,
         );
     }
 
@@ -780,56 +784,85 @@ final class TKeyedArray extends Atomic
         bool $add_lower_bound = false,
         int $depth = 0,
     ): self|TArray {
-        $standin = static fn(Union $type, ?Union $input, int $depth): Union => TemplateStandinTypeReplacer::replace(
-            $type,
-            $template_result,
-            $codebase,
-            $statements_analyzer,
-            $input,
-            $input_arg_offset,
-            $calling_class,
-            $calling_function,
-            $replace,
-            $add_lower_bound,
-            null,
-            $depth,
-        );
-
         $input_array = $input_type instanceof self ? $input_type : null;
 
         // the items of a list whose first ones are known all are items of this one
         if ($input_array?->is_list && !$input_array->isGenericList() && $this->isGenericList()) {
-            $item_type = $standin($this->fallback_params[1], $input_array->getGenericValueType(), $depth + 1);
+            $replaced_list_type = $this
+                ->getGenericArrayType()
+                ->replaceTemplateTypesWithStandins(
+                    $template_result,
+                    $codebase,
+                    $statements_analyzer,
+                    $input_array->getGenericArrayType(),
+                    $input_arg_offset,
+                    $calling_class,
+                    $calling_function,
+                    $replace,
+                    $add_lower_bound,
+                    $depth,
+                )
+                ->type_params[1]
+                ->setPossiblyUndefined(!$this->isNonEmpty());
 
-            if ($item_type->isNever()) {
-                $item_type = $item_type->setPossiblyUndefined(false);
-                return new TArray([$item_type, $item_type], $this->from_docblock);
+            if ($replaced_list_type->isNever()) {
+                $replaced_list_type = $replaced_list_type->setPossiblyUndefined(false);
+                return new TArray([
+                    $replaced_list_type, $replaced_list_type,
+                ], $this->from_docblock);
             }
-
-            $item_type = $item_type->setPossiblyUndefined(!$this->isNonEmpty());
             $cloned = clone $this->setDisjointShapes([]);
-            $cloned->properties = [$item_type];
-            $cloned->fallback_params = [$this->fallback_params[0], $item_type];
+            $cloned->properties = [$replaced_list_type];
+            $cloned->fallback_params = [$this->fallback_params[0], $replaced_list_type];
 
             return $cloned;
         }
 
         $properties = $this->properties;
 
-        foreach ($properties as $key => $property) {
-            $properties[$key] = $standin($property, $input_array?->properties[$key] ?? null, $depth);
+        foreach ($properties as $offset => $property) {
+            $input_type_param = $input_array->properties[$offset] ?? null;
+
+            $properties[$offset] = TemplateStandinTypeReplacer::replace(
+                $property,
+                $template_result,
+                $codebase,
+                $statements_analyzer,
+                $input_type_param,
+                $input_arg_offset,
+                $calling_class,
+                $calling_function,
+                $replace,
+                $add_lower_bound,
+                null,
+                $depth,
+            );
         }
 
         $fallback_params = $this->fallback_params;
-
-        if ($fallback_params !== null
+        // a leaf type has no template to look the input up for
+        $unlisted_items = $fallback_params !== null
             && !(LeafTypes::isLeafUnion($fallback_params[0]) && LeafTypes::isLeafUnion($fallback_params[1]))
-        ) {
-            $unlisted_items = $this->getUnlistedItems($input_type);
-            $fallback_params = [
-                $standin($fallback_params[0], $unlisted_items[0] ?? null, $depth),
-                $standin($fallback_params[1], $unlisted_items[1] ?? null, $depth),
-            ];
+            ? $this->getUnlistedItems($input_type)
+            : null;
+
+        foreach ($fallback_params ?? [] as $offset => $property) {
+            $input_type_param = $unlisted_items[$offset] ?? null;
+
+            $fallback_params[$offset] = TemplateStandinTypeReplacer::replace(
+                $property,
+                $template_result,
+                $codebase,
+                $statements_analyzer,
+                $input_type_param,
+                $input_arg_offset,
+                $calling_class,
+                $calling_function,
+                $replace,
+                $add_lower_bound,
+                null,
+                $depth,
+            );
         }
 
         if ($properties === $this->properties && $fallback_params === $this->fallback_params) {
@@ -930,10 +963,10 @@ final class TKeyedArray extends Atomic
                 $items = $input_type->fallback_params;
             }
         } else {
-            $items = $input_type instanceof TArray && !$input_type->isEmptyArray() ? $input_type->type_params : null;
+            $items = $input_type instanceof TArray ? $input_type->type_params : null;
         }
 
-        return $items === null ? null : [ArrayAnalyzer::getReadKeyType($items[0]), $items[1]];
+        return $items === null || $items[1]->isNever() ? null : [ArrayAnalyzer::getReadKeyType($items[0]), $items[1]];
     }
 
     /**

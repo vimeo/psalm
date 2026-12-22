@@ -10375,6 +10375,64 @@ final class FunctionTemplateTest extends TestCase
                     '$first===' => "list{'name'|int, float|string}",
                 ],
             ],
+            'templateOfTheStringKeysAShapeDoesNotListMayBeAnInt' => [
+                'code' => '<?php
+                    /**
+                     * @template K of array-key
+                     * @param array{id: int, ...<K, mixed>} $row
+                     * @return K
+                     */
+                    function firstKey(array $row) {
+                        throw new RuntimeException();
+                    }
+
+                    /** @var array{id: int, ...<string, float>} */
+                    $row = ["id" => 1];
+                    $key = firstKey($row);
+                    if (is_int($key)) {
+                        echo "int";
+                    }',
+                'assertions' => [
+                    '$key===' => 'string',
+                ],
+            ],
+            'templateOfTheItemsAShapeDoesNotListGivenDisjointShapes' => [
+                'code' => '<?php
+                    /**
+                     * @template V
+                     * @param array{id: int, kind: string, ...<string, V>} $row
+                     * @return V
+                     */
+                    function firstOption(array $row) {
+                        throw new RuntimeException();
+                    }
+
+                    /** @var array{id: int, kind: "a", x: float}|array{id: int, kind: "b", y: string} */
+                    $row = ["id" => 1, "kind" => "a", "x" => 1.5];
+                    $first = firstOption($row);',
+                'assertions' => [
+                    '$first===' => 'float|string',
+                ],
+            ],
+            'templateOfTheItemsAShapeDoesNotListGivenAnImpossibleItem' => [
+                'code' => '<?php
+                    /**
+                     * @template V
+                     * @param array{id: int, ...<string, V>} $row
+                     * @return array<string, V>
+                     */
+                    function options(array $row): array {
+                        unset($row["id"]);
+                        return $row;
+                    }
+
+                    /** @var array{id: int, name?: never} */
+                    $row = ["id" => 1];
+                    $options = options($row);',
+                'assertions' => [
+                    '$options===' => 'array<string, mixed>',
+                ],
+            ],
             'templateOfTheItemsAShapeDoesNotListGivenAGenericArray' => [
                 'code' => '<?php
                     /**
