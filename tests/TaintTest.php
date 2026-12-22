@@ -22755,6 +22755,15 @@ final class TaintTest extends TestCase
                     [$printer, "show"]((string) $_GET["x"]);',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintedArgumentOfACallableNamedByAClassConstantAndAMethodWithAnUnderscore' => [
+                'code' => '<?php
+                    class A {
+                        public static function echo_it(string $s): string { echo $s; return $s; }
+                    }
+
+                    array_map(A::class . "::echo_it", [(string) $_GET["a"]]);',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintedArgumentOfACallableStringOrANamedFunction' => [
                 'code' => '<?php
                     final class A {
