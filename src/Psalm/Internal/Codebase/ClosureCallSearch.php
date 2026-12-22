@@ -74,8 +74,11 @@ final class ClosureCallSearch
     /** @var array<int, true> the numbers of the nodes any call may read what another left in */
     private array $shared = [];
 
-    /** @var array<int, list<int>> the number of a node => the steps from it: `$to_number << 32 | $effect` */
+    /** @var list<int> the steps from all the nodes, in the order of their numbers: `$to_number << 32 | $effect` */
     private array $steps = [];
+
+    /** @var list<int> the number of a node => the offset of its first step, up to the one of the next node */
+    private array $first_steps = [];
 
     /** @var list<string> what the steps do to the context */
     private array $effects = [self::NOTHING];
@@ -125,6 +128,7 @@ final class ClosureCallSearch
                 $this->shared[$number] = true;
             }
 
+            $this->first_steps[] = count($this->steps);
             $steps = self::getSteps($id, $edges, $specializations, $despecialized_calls);
             // the graphs of the forked workers are merged in any order
             ksort($steps);
@@ -139,9 +143,11 @@ final class ClosureCallSearch
                     $this->effects[] = $effect;
                 }
 
-                $this->steps[$number][] = $this->numbers[$to_id] << 32 | $effect_ids[$effect];
+                $this->steps[] = $this->numbers[$to_id] << 32 | $effect_ids[$effect];
             }
         }
+
+        $this->first_steps[] = count($this->steps);
     }
 
     /**
@@ -164,13 +170,13 @@ final class ClosureCallSearch
         // closures are often given one after the other to the same function-like: what is found past it is the same
         while (!isset($this->callees[$number]) && !isset($passed[$number])) {
             $passed[$number] = true;
-            $steps = $this->steps[$number] ?? [];
-            $step = $steps[0] ?? null;
+            $first_step = $this->first_steps[$number];
 
-            if ($step === null || count($steps) !== 1) {
+            if ($this->first_steps[$number + 1] - $first_step !== 1) {
                 break;
             }
 
+            $step = $this->steps[$first_step];
             $context = $this->getContextAfter($context, $step);
 
             if ($context === -1) {
@@ -195,7 +201,10 @@ final class ClosureCallSearch
         for ($i = 0; isset($queue[$i]); $i++) {
             [$number, $context] = $queue[$i];
 
-            foreach ($this->steps[$number] ?? [] as $step) {
+            $end = $this->first_steps[$number + 1];
+
+            for ($j = $this->first_steps[$number]; $j < $end; $j++) {
+                $step = $this->steps[$j];
                 $to_context = $this->getContextAfter($context, $step);
                 $to_number = $step >> 32;
                 $state = $to_number << 32 | $to_context;
@@ -317,10 +326,9 @@ final class ClosureCallSearch
         $returned = [];
         $queue = [];
         // The nodes a node is reached from, as linked lists: an array for each of them would take hundreds of MB.
-        // Node => its last origin; origin => its node, the origin before it
+        // Node => its last origin; origin => `$from_node << 32 | $previous_origin`, 0 for none
         $last_origins = [];
-        $origin_nodes = [-1];
-        $previous_origins = [0];
+        $origins = [0];
 
         foreach ($closure_ids as $closure_id) {
             $reached[$closure_id] = count($ids);
@@ -350,9 +358,8 @@ final class ClosureCallSearch
                     $queue[] = $to_node;
                 }
 
-                $previous_origins[] = $last_origins[$to_node];
-                $last_origins[$to_node] = count($origin_nodes);
-                $origin_nodes[] = $node;
+                $origins[] = $node << 32 | $last_origins[$to_node];
+                $last_origins[$to_node] = count($origins) - 1;
             }
         }
 
@@ -363,9 +370,12 @@ final class ClosureCallSearch
             }
         }
 
+        // as big as what is built below
+        unset($reached, $returned);
+
         while (($node = array_pop($queue)) !== null) {
-            for ($origin = $last_origins[$node]; $origin !== 0; $origin = $previous_origins[$origin]) {
-                $from_node = $origin_nodes[$origin];
+            for ($origin = $last_origins[$node]; $origin !== 0; $origin = $origins[$origin] & 0xFFFFFFFF) {
+                $from_node = $origins[$origin] >> 32;
 
                 if (!isset($this->numbers[$ids[$from_node]])) {
                     $this->numbers[$ids[$from_node]] = count($this->numbers);
