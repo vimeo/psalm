@@ -3043,7 +3043,14 @@ final class FunctionCallReturnTypeFetcher
                 $arg_position_removed_taints,
                 $arg_restored_taints,
             ] = $function_id === 'sprintf' || $function_id === 'vsprintf'
-                ? self::taintFormattedValues($statements_analyzer, $args, $function_id === 'vsprintf')
+                ? self::taintFormattedValues(
+                    $statements_analyzer,
+                    $taint_flow_graph,
+                    $function_storage,
+                    $function_id,
+                    $args,
+                    $specialization_location,
+                )
                 : [[], 0, [], []];
 
             if (!self::taintUndoneEncoding(
@@ -3227,8 +3234,8 @@ final class FunctionCallReturnTypeFetcher
     }
 
     /**
-     * What sprintf(), or vsprintf() with $values_in_array, does to the values it formats: where they are in the string
-     * returned, and what they are formatted as. Adds the sinks of the places they are in.
+     * What sprintf() or vsprintf() does to the values it formats: where they are in the string returned, and what they
+     * are formatted as. Adds the sinks of the places they are in.
      *
      * @param array<int, PhpParser\Node\Arg> $args
      * @return array{array<int, int>, int, array<int, int>, array<int, int>} $arg_removed_taints,
@@ -3236,9 +3243,13 @@ final class FunctionCallReturnTypeFetcher
      */
     private static function taintFormattedValues(
         StatementsAnalyzer $statements_analyzer,
+        TaintFlowGraph $graph,
+        FunctionLikeStorage $function_storage,
+        string $function_id,
         array $args,
-        bool $values_in_array,
+        ?CodeLocation $specialization_location,
     ): array {
+        $values_in_array = $function_id === 'vsprintf';
         $format_arg = self::getSprintfFormatArg($args);
         $format_type = $format_arg ? $statements_analyzer->node_data->getType($format_arg->value) : null;
         $formats = $format_type && $format_type->allStringLiterals()
@@ -3296,13 +3307,30 @@ final class FunctionCallReturnTypeFetcher
             // the flows are by parameter: the values of vsprintf() are its second, even before a named format
             $param_offset = $values_in_array ? 1 : $i;
             $arg_context = $arg_contexts[$param_offset] ?? StringContext::getUnknown();
-            $removed_from_arg = ($arg_removed_taints[$i] ?? 0) | $arg_context->getRemovedTaints();
+            $removed_by_format = $arg_removed_taints[$i] ?? 0;
             unset($arg_removed_taints[$i]);
-            $arg_removed_taints[$param_offset] = $removed_from_arg;
+            $arg_removed_taints[$param_offset] = $removed_by_format | $arg_context->getRemovedTaints();
             $arg_position_removed_taints[$param_offset] = ($arg_position_removed_taints[$param_offset] ?? 0)
                 | $arg_context->getPositionRemovedTaints();
 
-            ConcatAnalyzer::addPositionSinksForExpression($statements_analyzer, $arg_context, $arg->value);
+            if ($arg_context->getSinkTaints() !== 0) {
+                // the node of the argument has what the string an object converts to has
+                $argument_node = self::addArgumentNode(
+                    $function_storage,
+                    $graph,
+                    $function_id,
+                    $param_offset,
+                    $specialization_location,
+                );
+
+                ConcatAnalyzer::addPositionSinks(
+                    $statements_analyzer,
+                    $arg_context,
+                    [$argument_node->id => $argument_node],
+                    $removed_by_format,
+                    new CodeLocation($statements_analyzer, $arg->value),
+                );
+            }
         }
 
         return [$arg_removed_taints, $position_removed_taints, $arg_position_removed_taints, $arg_restored_taints];

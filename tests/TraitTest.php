@@ -384,6 +384,109 @@ final class TraitTest extends TestCase
     }
 
     /**
+     * An issue about a member of `self` in a trait names the trait, whichever class using it is analysed first
+     *
+     * @param list<string> $messages
+     * @param list<string> $classes
+     */
+    #[DataProvider('providerChecksOfSelfInClassOrders')]
+    public function testIssueAboutAMemberOfSelfInATraitNamesTheTrait(string $code, array $messages, array $classes): void
+    {
+        $this->project_analyzer->setPhpVersion('8.2', 'tests');
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $code = '<?php
+            trait HasDefaults {
+                private const MAP = ["a" => [1]];
+                private static string $key = "a";
+                private static array $defaults = [];
+                private static array $lists = [];
+                private static ArrayObject $object;
+                public static function reset(): void {
+                    ' . $code . '
+                }
+            }
+            trait HasNestedDefaults { use HasDefaults; }';
+
+        foreach ($classes as $class) {
+            $code .= "\nfinal class $class { public static array \$list = []; use "
+                . ($class === 'CurlClient' ? 'HasNestedDefaults' : 'HasDefaults') . '; }';
+        }
+
+        $this->addFile($file_path, $code);
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame($messages, array_map(
+            static fn(IssueData $issue): string => $issue->message,
+            IssueBuffer::getIssuesDataForFile($file_path),
+        ));
+    }
+
+    /**
+     * @return iterable<string, array{string, list<string>, list<string>}>
+     * @psalm-pure
+     */
+    public static function providerChecksOfSelfInClassOrders(): iterable
+    {
+        $checks = [
+            'is_array' => [
+                'if (is_array(self::$defaults)) { self::$defaults = []; }',
+                ['Type array<array-key, mixed> for HasDefaults::$defaults is always array<array-key, mixed>'],
+            ],
+            'negation' => [
+                'if (!self::$object) { self::$defaults = []; }',
+                ['Type ArrayObject for HasDefaults::$object is never falsy'],
+            ],
+            'isset' => [
+                'self::$defaults = [1]; if (!isset(self::$defaults)) { self::$defaults = []; }',
+                ['Cannot resolve types for HasDefaults::$defaults with type list{1} and !isset assertion'],
+            ],
+            'static property in an offset' => [
+                '$lists = ["a" => [1]]; if (is_array($lists[self::$key])) { self::$defaults = []; }',
+                ['Type list{1} for $lists[HasDefaults::$key] is always array<array-key, mixed>'],
+            ],
+            'constant' => [
+                'if (is_array(self::MAP["a"])) { self::$defaults = []; }',
+                ["Type list{1} for HasDefaults::MAP['a'] is always array<array-key, mixed>"],
+            ],
+            'class named in the trait' => [
+                'if (is_array(AmpClient::$list)) { self::$defaults = []; }',
+                ['Type array<array-key, mixed> for AmpClient::$list is always array<array-key, mixed>'],
+            ],
+            'class named in the trait, offset of self' => [
+                'AmpClient::$list = ["a" => [1]]; if (is_array(AmpClient::$list[self::$key])) { self::$defaults = []; }',
+                ['Type list{1} for AmpClient::$list[HasDefaults::$key] is always array<array-key, mixed>'],
+            ],
+            'ternary' => [
+                'self::$defaults = is_array(self::$defaults) ? [1] : [2];',
+                [
+                    'Type array<array-key, mixed> for HasDefaults::$defaults is always array<array-key, mixed>',
+                    'Type array<array-key, mixed> for HasDefaults::$defaults is always array<array-key, mixed>'
+                        . ', so its negation can never be true',
+                ],
+            ],
+            'match' => [
+                'self::$defaults = match (true) { is_array(self::$defaults) => [1], default => [2] };',
+                [
+                    'Type array<array-key, mixed> for HasDefaults::$defaults is always array<array-key, mixed>'
+                        . ', so its negation can never be true',
+                ],
+            ],
+            'literal key that looks like a member' => [
+                'self::$lists = [\'see AmpClient::$defaults\' => [1]];
+                if (is_array(self::$lists[\'see AmpClient::$defaults\'])) { self::$defaults = []; }',
+                ["Type list{1} for HasDefaults::\$lists['see AmpClient::\$defaults'] is always array<array-key, mixed>"],
+            ],
+        ];
+
+        foreach ($checks as $name => $check) {
+            yield $name . ', alphabetical order' => [...$check, ['AmpClient', 'CurlClient', 'NativeClient']];
+            yield $name . ', reverse order' => [...$check, ['NativeClient', 'CurlClient', 'AmpClient']];
+        }
+    }
+
+    /**
      * @param list<string> $expected_issues line and type of each issue
      */
     #[DataProvider('providerTraitsThatUseEachOther')]
@@ -425,6 +528,19 @@ final class TraitTest extends TestCase
                     }
                     final class UsesCycle { use CycA; }',
                 'expected_issues' => ['2 CircularReference', '5 InvalidReturnType'],
+            ],
+            'checkOfAStaticPropertyInTheCycle' => [
+                'code' => '<?php
+                    trait CycA {
+                        use CycB;
+                        private static array $items = [];
+                        public static function reset(): void {
+                            if (is_array(self::$items)) { self::$items = []; }
+                        }
+                    }
+                    trait CycB { use CycA; }
+                    final class UsesCycle { use CycA; }',
+                'expected_issues' => ['2 CircularReference', '6 RedundantCondition'],
             ],
             'traitThatUsesItself' => [
                 'code' => '<?php

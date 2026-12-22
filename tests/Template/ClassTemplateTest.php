@@ -3869,7 +3869,7 @@ final class ClassTemplateTest extends TestCase
                         public function fromInstance() { return self::id($this->value); }
 
                         /** @return T */
-                        public static function fromSelf() { return self::id(self::make()); }
+                        public static function fromSelf() { return self::id(static::make()); }
 
                         /** @return T */
                         public static function fromStatic() { return static::id(static::make()); }

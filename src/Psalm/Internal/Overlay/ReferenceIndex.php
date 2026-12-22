@@ -31,6 +31,7 @@ use function hash_file;
  *     members: array<string, list<string>>,
  *     stamps: array<string, ?string>,
  *     project_files: list<string>,
+ *     functions: list<string>,
  *     issues: array<array-key, true>,
  * }
  * @internal
@@ -43,6 +44,7 @@ final class ReferenceIndex
      * @param array<string, list<string>> $members code use graph node of a class member => the files referencing it
      * @param array<string, ?string> $stamps file => its content hash, null if it did not exist
      * @param list<string> $project_files
+     * @param list<string> $functions see CalledFunctions::getDeclared()
      * @param array<array-key, true> $issues what the run reported, see getIssueKey()
      */
     public function __construct(
@@ -50,6 +52,7 @@ final class ReferenceIndex
         public readonly array $members,
         public readonly array $stamps,
         public readonly array $project_files,
+        public readonly array $functions,
         public readonly array $issues,
     ) {
     }
@@ -97,7 +100,14 @@ final class ReferenceIndex
             }
         }
 
-        return new self($files, $members, $stamps, $project_files, $issues);
+        return new self(
+            $files,
+            $members,
+            $stamps,
+            $project_files,
+            CalledFunctions::getDeclared($codebase),
+            $issues,
+        );
     }
 
     /**
@@ -117,6 +127,7 @@ final class ReferenceIndex
             'members' => $this->members,
             'stamps' => $this->stamps,
             'project_files' => $this->project_files,
+            'functions' => $this->functions,
             'issues' => $this->issues,
         ]);
     }
@@ -134,6 +145,7 @@ final class ReferenceIndex
             $data['members'],
             $data['stamps'],
             $data['project_files'],
+            $data['functions'],
             $data['issues'],
         );
     }
