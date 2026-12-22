@@ -491,16 +491,16 @@ final class NodeDataProvider implements NodeTypeProvider
      *
      * @param array<string, true> $var_ids
      */
-    public function setVarIdsWrittenByCall(Expr $callable, array $var_ids): void
+    public function setVarIdsWrittenByCall(Expr $expr, array $var_ids): void
     {
         if ($this->trial_log !== null) {
-            $this->logWrite($this->vars_written_by_call, $callable);
+            $this->logWrite($this->vars_written_by_call, $expr);
         }
 
         if ($var_ids) {
-            $this->vars_written_by_call[$callable] = $var_ids;
+            $this->vars_written_by_call[$expr] = $var_ids;
         } else {
-            unset($this->vars_written_by_call[$callable]);
+            unset($this->vars_written_by_call[$expr]);
         }
     }
 
@@ -508,9 +508,9 @@ final class NodeDataProvider implements NodeTypeProvider
      * @return array<string, true>
      * @psalm-capabilities read-props
      */
-    public function getVarIdsWrittenByCall(Expr $callable): array
+    public function getVarIdsWrittenByCall(Expr $expr): array
     {
-        return $this->vars_written_by_call[$callable] ?? [];
+        return $this->vars_written_by_call[$expr] ?? [];
     }
 
     /**
