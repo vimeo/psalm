@@ -879,7 +879,9 @@ final class ConstFetchAnalyzer
             \Psalm\Internal\ReadLog::$lists['constants'] = true;
         }
 
-        $const_names = $codebase->global_constant_names ??= self::getGlobalConstNames($codebase);
+        $const_names = $codebase->global_constant_names ??= \Psalm\Internal\ReadLog::withoutReads(
+            static fn(): array => self::getGlobalConstNames($codebase),
+        );
         $const_name = $type->imported_constant ?? $type->value;
 
         if (!isset($const_names[$const_name])) {
@@ -940,10 +942,6 @@ final class ConstFetchAnalyzer
      */
     public static function getGlobalConstTypesByWildcard(Codebase $codebase, string $pattern): array
     {
-        if (\Psalm\Internal\ReadLog::$on) {
-            \Psalm\Internal\ReadLog::$lists['constants'] = true;
-        }
-
         return $codebase->global_constant_types_by_wildcard[$pattern]
             ??= self::findGlobalConstTypesByWildcard($codebase, $pattern);
     }

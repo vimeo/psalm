@@ -49,7 +49,12 @@ final class ReadLog
     /** @var array<string, true> paths checked for existence */
     public static array $paths = [];
 
-    /** @var array<string, true> 'classes' and 'files': a loop over all of them, or what a loop once collected */
+    /**
+     * 'classes' and 'files' for a loop over all of them, 'constants' and 'news' for the names of all the global
+     * constants and the `new` of all the classes, which one loop collects for the run
+     *
+     * @var array<string, true>
+     */
     public static array $lists = [];
 
     /** @var array{string, string}|null */
@@ -94,6 +99,25 @@ final class ReadLog
         }
 
         return $keys;
+    }
+
+    /**
+     * Runs what fills a memo of the whole run, read under a name of its own by every file, not only by the first one
+     *
+     * @template T
+     * @param callable(): T $fill
+     * @return T
+     */
+    public static function withoutReads(callable $fill): mixed
+    {
+        $was_on = self::$on;
+        self::$on = false;
+
+        try {
+            return $fill();
+        } finally {
+            self::$on = $was_on;
+        }
     }
 
     public static function trace(string $key): void

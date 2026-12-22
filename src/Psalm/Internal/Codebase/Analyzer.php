@@ -1990,6 +1990,7 @@ final class Analyzer
 
         $codebase->taint_flow_graph?->forgetDispatches();
         InheritedMethodTaints::clearCache();
+        $codebase->global_constant_types_by_wildcard = [];
 
         \Psalm\Internal\UnitLog::begin($file_path);
 

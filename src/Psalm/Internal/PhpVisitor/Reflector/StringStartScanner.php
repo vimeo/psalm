@@ -359,12 +359,12 @@ final class StringStartScanner
     private static function getNews(Codebase $codebase, string $class): array
     {
         if (\Psalm\Internal\ReadLog::$on) {
-            \Psalm\Internal\ReadLog::$lists['classes'] = true;
+            \Psalm\Internal\ReadLog::$lists['news'] = true;
         }
 
         if ($codebase->constructor_argument_starts === null) {
             $news = [];
-            foreach (ClassLikeStorageProvider::getAll() as $storage) {
+            foreach (\Psalm\Internal\ReadLog::withoutReads(ClassLikeStorageProvider::getAll(...)) as $storage) {
                 foreach ($storage->string_starts as $key => $calls) {
                     if (strpos($key, 'new:') !== 0) {
                         continue;
