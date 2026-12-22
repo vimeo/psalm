@@ -659,6 +659,206 @@ final class ReturnTypeTest extends TestCase
                         }
                     }',
             ],
+            'staticIntersectedWithAnInterfaceTheClassDoesNotImplementIsReturnedAsStatic' => [
+                'code' => '<?php
+                    interface Marker {}
+                    interface Other {}
+
+                    /** @psalm-consistent-constructor */
+                    abstract class Base {
+                        /** @var (Marker&static)|null */
+                        private ?object $stored = null;
+
+                        final public function __construct() {}
+
+                        /** @param Marker&static $other */
+                        public function store(object $other): void {
+                            $this->stored = $other;
+                        }
+
+                        public function getStored(): static {
+                            return $this->stored ?? $this;
+                        }
+
+                        public static function make(): static {
+                            /** @var Marker&static $made */
+                            $made = new static();
+                            return $made;
+                        }
+
+                        public static function makeStaticFirst(): static {
+                            /** @var static&Marker $made */
+                            $made = new static();
+                            return $made;
+                        }
+
+                        public static function makeWithTwoInterfaces(): static {
+                            /** @var Marker&Other&static $made */
+                            $made = new static();
+                            return $made;
+                        }
+
+                        public function getThis(): static {
+                            /** @var Marker&static $self */
+                            $self = $this;
+                            return $self;
+                        }
+
+                        /** @param Marker&static $other */
+                        public function getParam(object $other): static {
+                            return $other;
+                        }
+
+                        public function getNarrowed(): static {
+                            return $this instanceof Marker ? $this->getMarked() : $this;
+                        }
+
+                        /** @return Marker&static */
+                        abstract public function getMarked(): static;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'docblockReturnTypeIntersectsNativeStaticWithAnInterface' => [
+                'code' => '<?php
+                    interface Marker {
+                        public function mark(): int;
+                    }
+
+                    abstract class Base {
+                        /** @return Marker&static */
+                        public function marked(): static {
+                            if (!$this instanceof Marker) {
+                                throw new Exception();
+                            }
+
+                            return $this;
+                        }
+
+                        /** @return static&Marker */
+                        abstract public function markedStaticFirst(): static;
+
+                        public function own(): int {
+                            return $this->marked()->own() + $this->marked()->mark();
+                        }
+                    }
+
+                    abstract class Child extends Base {
+                        abstract public function childOnly(): int;
+
+                        /** @return Marker&static */
+                        public function marked(): static {
+                            return parent::marked();
+                        }
+                    }
+
+                    function f(Child $child): int {
+                        return $child->marked()->childOnly()
+                            + $child->marked()->mark()
+                            + $child->markedStaticFirst()->childOnly();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticIntersectedWithAnInterfaceHasTheMembersOfTheClass' => [
+                'code' => '<?php
+                    interface Marker {
+                        public function mark(): int;
+                    }
+
+                    class Base {
+                        public int $count = 0;
+
+                        public function own(): int { return 1; }
+
+                        /** @param Marker&static $other */
+                        public function sum(object $other): int {
+                            $other->count = 2;
+                            return $other->own() + $other->count + $other->mark();
+                        }
+                    }',
+            ],
+            'staticIntersectedWithAGenericInterfaceIsReturnedAsStatic' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Holder {
+                        /** @return T */
+                        public function held();
+                    }
+
+                    /** @implements Holder<int> */
+                    abstract class Implementing implements Holder {
+                        /** @return Holder<int>&static */
+                        public function getThis(): static {
+                            return $this;
+                        }
+
+                        /** @param Holder<int>&static $other */
+                        public function getParam(object $other): static {
+                            return $other;
+                        }
+                    }
+
+                    /** @template T */
+                    abstract class Box {
+                        /** @param Holder<string>&static $other */
+                        public function getParam(object $other): static {
+                            return $other;
+                        }
+
+                        /** @param Holder<string>&static $other */
+                        public function getHeld(object $other): string {
+                            return $other->held();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticIntersectedWithAnInterfaceInATraitAnInterfaceAndAFinalClass' => [
+                'code' => '<?php
+                    interface Marker {}
+
+                    trait Marking {
+                        /** @param Marker&static $other */
+                        public function getParam(object $other): static {
+                            return $other;
+                        }
+                    }
+
+                    class UsesTrait {
+                        use Marking;
+                    }
+
+                    final class FinalUsesTrait {
+                        use Marking;
+                    }
+
+                    interface Markable {
+                        /** @return Marker&static */
+                        public function marked(): static;
+                    }
+
+                    abstract class Implementing implements Markable {
+                        public function unmarked(): static {
+                            return $this->marked();
+                        }
+                    }
+
+                    enum Suit implements Marker {
+                        case Hearts;
+
+                        /** @return Marker&static */
+                        public function get(): static {
+                            return $this;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'docblockStringLiteralWithAUnicodeEscapeWithLeadingZeros' => [
                 'code' => '<?php
                     /** @return "\u{0000000000e9}" */
@@ -4126,7 +4326,7 @@ final class ReturnTypeTest extends TestCase
                             return $this;
                         }
                     }',
-                'error_message' => 'LessSpecificReturnStatement',
+                'error_message' => 'InvalidReturnStatement',
             ],
             'thisOfAFinalClassIsNotAGenericInterfaceWithOtherTypeArguments' => [
                 'code' => '<?php
@@ -4141,6 +4341,52 @@ final class ReturnTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidReturnStatement',
+            ],
+            'classIntersectedWithAnInterfaceIsNotReturnedAsStatic' => [
+                'code' => '<?php
+                    interface Marker {}
+
+                    class Base {
+                        /** @param Marker&Base $other */
+                        public function get(object $other): static {
+                            return $other;
+                        }
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticOfAnotherClassIntersectedWithAnInterfaceIsNotReturnedAsStatic' => [
+                'code' => '<?php
+                    interface Marker {}
+
+                    abstract class Other {
+                        /** @return Marker&static */
+                        abstract public function marked(): static;
+                    }
+
+                    class Base {
+                        public function get(Other $other): static {
+                            return $other->marked();
+                        }
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'thisIsNotAnInterfaceItsClassDoesNotImplementIntersectedWithStatic' => [
+                'code' => '<?php
+                    interface Marker {}
+
+                    class Base {
+                        /** @return Marker&static */
+                        public function get(): static {
+                            return $this;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'doWhileLeftByGoto' => [
                 'code' => '<?php
