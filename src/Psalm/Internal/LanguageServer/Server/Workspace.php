@@ -53,7 +53,7 @@ final class Workspace
             'workspace/didChangeWatchedFiles',
         );
 
-        $composer_lock_file = realpath(Composer::getLockFilePath($this->codebase->config->base_dir));
+        $composer_lock_file = realpath(Composer::getLockFilePath($this->codebase->config->getProjectRoot()));
 
         // the open files may use what the changed files declare
         $reanalyze = false;
