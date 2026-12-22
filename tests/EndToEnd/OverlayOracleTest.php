@@ -67,6 +67,8 @@ final class OverlayOracleTest extends TestCase
                     function negate(int $i): int { return $i; }
                     function twice(int $i): int { return (static fn(int $j): int => $j * 2)($i); }
                     function fallback(): void { define('ACME_SIZE', 1); }
+                    define('RATE', 1);
+                    function useRate(int $rate): void { define('RATE', $rate); }
                     function start(): void {
                         define('BOOTED', true);
                     }
