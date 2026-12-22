@@ -208,6 +208,37 @@ final class TGenericObject extends TNamedObject
         return $cloned;
     }
 
+    /**
+     * @internal
+     */
+    #[Override]
+    public function isSameAs(Atomic $other): bool
+    {
+        if ($this === $other) {
+            return true;
+        }
+
+        if (!$other instanceof self
+            || count($this->type_params) !== count($other->type_params)
+            || $this->projections !== $other->projections
+            // the combiner drops them
+            || $this->remapped_params
+            || $other->remapped_params
+            || $this->from_mixed
+            || !$this->isSameClassAs($other)
+        ) {
+            return false;
+        }
+
+        foreach ($this->type_params as $i => $type_param) {
+            if (!$type_param->isSameAs($other->type_params[$i])) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     #[Override]
     public function getKey(bool $include_extra = true): string
     {

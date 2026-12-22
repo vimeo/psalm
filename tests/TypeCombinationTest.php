@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace Psalm\Tests;
 
+use Closure;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\CodeLocation\Raw;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Perf\Collector;
+use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\TypeVisitor\ClassStringMapBoundReplacer;
 use Psalm\Storage\Capabilities;
@@ -22,7 +24,9 @@ use Psalm\Type\Atomic\TCallableString;
 use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TDependentGetClass;
+use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFalse;
+use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TKeyedArray;
@@ -463,6 +467,26 @@ final class TypeCombinationTest extends TestCase
         yield 'typeVariable' => [new TInt(), (new TInt())->setFromTypeVariable(true)];
         yield 'binary' => [new TString(), new TString(is_php_binary: true)];
         yield 'loopIsset' => [new TMixed(), new TMixed(true)];
+
+        $object = new TNamedObject('A');
+        $static = $object->setIsStatic(true, false);
+        yield 'class' => [$object, new TNamedObject('B')];
+        yield 'static' => [$object, $static];
+        yield 'boundStatic' => [$static, $object->setIsStatic(true, true)];
+        yield 'definiteClass' => [$object, new TNamedObject('A', definite_class: true)];
+        yield 'objectFromMixed' => [$object, $object->setFromMixed(true)];
+        yield 'objectDocblock' => [$object, new TNamedObject('A', from_docblock: true)];
+        yield 'objectTypeVariable' => [$object, $object->setFromTypeVariable(true)];
+        yield 'intersection' => [$object, new TNamedObject('A', extra_types: ['B' => new TNamedObject('B')])];
+        yield 'enumCase' => [new TEnumCase('A', 'X'), new TEnumCase('A', 'Y')];
+
+        $generic = new TGenericObject('A', [Type::getInt()]);
+        yield 'genericClass' => [$generic, new TGenericObject('B', [Type::getInt()])];
+        yield 'noTypeArgument' => [$generic, $object];
+        yield 'typeArgument' => [$generic, new TGenericObject('A', [Type::getString()])];
+        yield 'typeArgumentCount' => [$generic, new TGenericObject('A', [Type::getInt(), Type::getInt()])];
+        yield 'typeArgumentFlag' => [$generic, new TGenericObject('A', [Type::getInt(true)])];
+        yield 'projection' => [$generic, $generic->setProjections([TypeArgumentProjection::Star])];
     }
 
     #[DataProvider('providerItemsThatDifferByAProperty')]
@@ -472,6 +496,89 @@ final class TypeCombinationTest extends TestCase
         $this->assertFalse(
             TKeyedArray::make(['k' => new Union([$item_1])])->isSameAs(TKeyedArray::make(['k' => new Union([$item_2])])),
         );
+    }
+
+    /**
+     * @return iterable<string, array{Closure(): Atomic}>
+     * @psalm-pure
+     */
+    public static function providerObjects(): iterable
+    {
+        yield 'object' => [static fn(): Atomic => new TNamedObject('A')];
+        yield 'genericObject' => [static fn(): Atomic => new TGenericObject('A', [Type::getInt(), Type::getString()])];
+        yield 'nestedGenericObject' => [static fn(): Atomic => new TGenericObject(
+            'A',
+            [new Union([new TGenericObject('B', [new Union([new TNamedObject('C')])])])],
+        )];
+        yield 'projection' => [static fn(): Atomic => (new TGenericObject('A', [Type::getMixed()]))
+            ->setProjections([TypeArgumentProjection::Star])];
+    }
+
+    /**
+     * @param Closure(): Atomic $object
+     */
+    #[DataProvider('providerObjects')]
+    public function testArraysOfEqualObjectsAreNotCombinedAgain(Closure $object): void
+    {
+        $array = static fn(): Union => new Union([
+            TKeyedArray::make(['a' => new Union([$object()]), 'b' => Type::getInt()]),
+        ]);
+
+        $this->assertTrue($object()->isSameAs($object()));
+        $this->assertSame(1, $this->countCombinations($array(), $array()));
+    }
+
+    public function testTheSameTypesWithAGenericObjectAreNotCombinedAgain(): void
+    {
+        $union = static fn(): Union => new Union([
+            new TGenericObject('A', [Type::getInt(), Type::getString()]),
+            new TString(),
+        ]);
+
+        $this->assertSame(1, $this->countCombinations($union(), $union()));
+    }
+
+    /**
+     * What combining leaves out of a generic object is still left out
+     */
+    public function testRemappedGenericObjectsAreCombined(): void
+    {
+        $union = static fn(): Union => new Union([new TGenericObject('A', [Type::getInt()], remapped_params: true)]);
+
+        $object = Type::combineUnionTypes($union(), $union())->getSingleAtomic();
+
+        $this->assertInstanceOf(TGenericObject::class, $object);
+        $this->assertFalse($object->remapped_params);
+    }
+
+    public function testGenericObjectsFromMixedAreCombined(): void
+    {
+        $union = static fn(): Union => new Union([
+            (new TGenericObject('A', [Type::getInt()]))->setFromMixed(true),
+        ]);
+
+        $object = Type::combineUnionTypes($union(), $union())->getSingleAtomic();
+
+        $this->assertInstanceOf(TGenericObject::class, $object);
+        $this->assertFalse($object->from_mixed);
+    }
+
+    private function countCombinations(Union $type_1, Union $type_2): int
+    {
+        Collector::start(null, []);
+
+        try {
+            $combined = Type::combineUnionTypes($type_1, $type_2);
+
+            $result = Collector::finish(0, 0);
+        } finally {
+            Collector::reset();
+        }
+
+        $this->assertSame($type_1->getId(), $combined->getId());
+        $this->assertNotNull($result);
+
+        return $result['work']['type.union_combinations'];
     }
 
     public function testEntriesOfManyKeyedArraysCombineTheirLiteralsOneArrayAtATime(): void
