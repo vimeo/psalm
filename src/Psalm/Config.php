@@ -84,6 +84,8 @@ use stdClass;
 use function array_any;
 use function array_fill_keys;
 use function array_filter;
+use function array_flip;
+use function array_intersect_key;
 use function array_is_list;
 use function array_key_exists;
 use function array_keys;
@@ -4021,8 +4023,10 @@ final class Config
      */
     public function forgetPredefinedFunctions(array $function_names): void
     {
-        foreach ($function_names as $function_name) {
-            if (function_exists($function_name) && (new ReflectionFunction($function_name))->isUserDefined()) {
+        $functions = array_intersect_key($this->predefined_functions, array_flip($function_names));
+
+        foreach (array_keys($functions) as $function_name) {
+            if ((new ReflectionFunction($function_name))->isUserDefined()) {
                 unset($this->predefined_functions[$function_name]);
             }
         }
@@ -4049,33 +4053,6 @@ final class Config
         }
         foreach ($defined_functions['internal'] as $function_name) {
             $this->predefined_functions[$function_name] = true;
-        }
-    }
-
-    /**
-     * Functions and constants this process defines, which the analysed code no longer declares: they are not taken
-     * from the process
-     *
-     * @param list<string> $functions lowercase ids
-     * @param list<string> $constants
-     * @internal
-     * @psalm-capabilities read-props|write-this-props|write-refs
-     */
-    public function forgetPredefined(array $functions, array $constants): void
-    {
-        foreach ($functions as $function) {
-            unset($this->predefined_functions[$function]);
-        }
-
-        foreach ($constants as $constant) {
-            // the namespace of a constant is case-insensitive
-            $separator = strrpos($constant, '\\');
-            unset(
-                $this->predefined_constants[$constant],
-                $this->predefined_constants[$separator === false
-                    ? $constant
-                    : strtolower(substr($constant, 0, $separator)) . substr($constant, $separator)],
-            );
         }
     }
 
