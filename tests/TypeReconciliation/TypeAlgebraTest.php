@@ -2366,6 +2366,54 @@ final class TypeAlgebraTest extends TestCase
                         }
                     }',
             ],
+            'anElseifReassigningAKeyDoesNotNarrowTheNewItemInTheNextElseif' => [
+                'code' => '<?php
+                    /** @param array<int, ?string> $a */
+                    function f(array $a, int $i, int $j, bool $b): void {
+                        if ($a[$i] === null) {
+                            echo 1;
+                        } elseif (($i = $j) > 5) {
+                            echo 2;
+                        } elseif ($b) {
+                            $v = $a[$i];
+                            /** @psalm-check-type-exact $v = null|string */
+                            echo 3;
+                        }
+                    }',
+            ],
+            'anElseifNarrowingAKeyTestsTheSameItem' => [
+                'code' => '<?php
+                    function takesInt(int $i): bool {
+                        return $i > 0;
+                    }
+
+                    /** @param array<array-key, ?string> $a */
+                    function body(array $a, mixed $i, bool $b): void {
+                        if ($a[$i] === null && $b) {
+                            echo 1;
+                        } elseif (takesInt($i) && $b) {
+                            $v = $a[$i];
+                            /** @psalm-check-type-exact $v = string */
+                            echo $v;
+                        }
+                    }
+
+                    /** @param array<array-key, ?string> $a */
+                    function nextElseif(array $a, mixed $i, bool $b): void {
+                        if ($a[$i] === null) {
+                            echo 1;
+                        } elseif (takesInt($i)) {
+                            echo 2;
+                        } elseif ($b) {
+                            $v = $a[$i];
+                            /** @psalm-check-type-exact $v = string */
+                            echo $v;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument', 'MixedArrayOffset'],
+                'php_version' => '8.0',
+            ],
             'anElseifReassigningAVariableInALongChainOfOrsGivesTheNextOperandItsNewType' => [
                 'code' => '<?php
                     /** @return non-empty-string|null */
@@ -10026,6 +10074,35 @@ final class TypeAlgebraTest extends TestCase
                         }
                     }',
                 'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:62',
+            ],
+            'itemOfAKeyReassignedInAnElseifIsNotTheCheckedOne' => [
+                'code' => '<?php
+                    /** @param array<int, ?ArrayObject> $a */
+                    function f(array $a, int $i, int $j, bool $b): void {
+                        if ($a[$i] === null && $b) {
+                            echo 1;
+                        } elseif (($i = $j) > 5 && $b) {
+                            $a[$i]->count();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:37',
+            ],
+            'elseifRepeatingAConditionAfterItsKeyIsNarrowedIsParadoxical' => [
+                'code' => '<?php
+                    function takesInt(int $i): bool {
+                        return $i > 0;
+                    }
+
+                    /** @param array<int, int> $a */
+                    function f(array $a, ?int $i): void {
+                        if ($a[$i] === 1) {
+                            echo 1;
+                        } elseif (takesInt($i) && $a[$i] === 1) {
+                            echo 2;
+                        }
+                    }',
+                'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:35',
+                'error_levels' => ['PossiblyNullArgument', 'PossiblyNullArrayOffset'],
             ],
             'elseifRepeatingAConditionAfterAnotherKeyIsReassignedIsParadoxical' => [
                 'code' => '<?php
