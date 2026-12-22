@@ -9943,7 +9943,46 @@ final class TaintTest extends TestCase
                     $html = htmlspecialchars(...);
                     echo $html((string) $_GET["a"]);
                     $number = filter_var(...);
-                    echo (string) $number($_GET["a"], FILTER_SANITIZE_NUMBER_INT);',
+                    echo (string) $number($_GET["a"], FILTER_SANITIZE_NUMBER_INT);
+                    $json = json_encode(...);
+                    header("X-Data: " . (string) $json((string) $_GET["a"]));',
+                'php_version' => '8.1',
+            ],
+            'callableStringOfABuiltinEscapingDependingOnItsArguments' => [
+                'code' => '<?php // --taint-analysis
+                    $html = "htmlspecialchars";
+                    echo $html((string) $_GET["a"]);
+                    echo call_user_func("htmlspecialchars", (string) $_GET["a"]);',
+                'php_version' => '8.1',
+            ],
+            'valueBoundByACallableOfExecuteIsNotReadFromAnotherTable' => [
+                'code' => '<?php // --taint-analysis
+                    function store(PDO $db): void {
+                        $statement = $db->prepare("INSERT INTO notes (text) VALUES (?)");
+                        $execute = $statement->execute(...);
+                        $execute([(string) $_GET["a"]]);
+                    }
+
+                    function show(PDO $db): void {
+                        $result = $db->query("SELECT name FROM users");
+                        echo (string) $result->fetchColumn();
+                    }',
+                'php_version' => '8.1',
+            ],
+            'callableOfAnInheritedMethodWritingIntoTheStoreOfItsOwnClass' => [
+                'code' => '<?php // --taint-analysis
+                    abstract class Registry {
+                        /** @psalm-flow ($value) -> static::$data[$key] */
+                        public static function set(string $key, string $value): void {}
+                        /** @psalm-flow static::$data[$key] -> return */
+                        public static function get(string $key): string { return ""; }
+                    }
+                    final class A extends Registry {}
+                    final class B extends Registry {}
+
+                    $set = A::set(...);
+                    $set("a", (string) $_GET["a"]);
+                    echo B::get("a");',
                 'php_version' => '8.1',
             ],
             'callableOfAFunctionOrMethodWithAConditionalEscape' => [
@@ -40286,6 +40325,40 @@ final class TaintTest extends TestCase
 
                     $f = echoback(...);
                     echo $f((string) $_GET["untrusted"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintRemovedByOneOfTheBranchesOfAnUndecidedEscape' => [
+                'code' => '<?php
+                    /** @psalm-taint-escape ($attribute is true ? "has_quotes" : "html") */
+                    function show(string $s, bool $attribute): string {
+                        return $attribute ? str_replace("\'", "", $s) : htmlspecialchars($s);
+                    }
+
+                    function render(bool $attribute): void {
+                        echo show((string) $_GET["a"], $attribute);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedInputFromFirstClassCallableOfARawDigest' => [
+                'code' => '<?php
+                    function render(bool $raw): void {
+                        $f = md5(...);
+                        echo $f((string) $_GET["a"], $raw);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedInputFromFirstClassCallableOfAnInheritedConditionalSource' => [
+                'code' => '<?php
+                    interface Reader {
+                        /** @psalm-taint-source ($key is "body" ? "input" : null) */
+                        public function read(string $key): string;
+                    }
+                    final class Request implements Reader {
+                        public function read(string $key): string { return ""; }
+                    }
+
+                    $read = (new Request())->read(...);
+                    echo $read("body");',
                 'error_message' => 'TaintedHtml',
             ],
             'taintedInputFromFirstClassCallableNotEscapingForItsArguments' => [

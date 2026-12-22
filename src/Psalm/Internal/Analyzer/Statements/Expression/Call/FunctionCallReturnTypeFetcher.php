@@ -73,6 +73,7 @@ use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TCallableString;
 use Psalm\Type\Atomic\TClosure;
+use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralInt;
@@ -828,14 +829,7 @@ final class FunctionCallReturnTypeFetcher
             $statements_analyzer,
             $graph,
             $graph,
-            // the handlers know the functions by the name called
-            $method_id === null
-                ? new VirtualFuncCall(
-                    new VirtualFullyQualified($callable_id, $stmt->name->getAttributes()),
-                    $args,
-                    $stmt->getAttributes(),
-                )
-                : $stmt,
+            $stmt,
             $target_id,
             $target_id,
             $storage,
@@ -1880,6 +1874,8 @@ final class FunctionCallReturnTypeFetcher
 
     /**
      * The number of arguments a call to the target of a `@psalm-flow proxy` annotation needs, 0 if it is unknown.
+     *
+     * @param non-empty-string $fqn
      */
     private static function proxyTargetRequiredArgumentCount(StatementsAnalyzer $statements_analyzer, string $fqn): int
     {
@@ -2653,15 +2649,14 @@ final class FunctionCallReturnTypeFetcher
         $conditionally_removed_taints = 0;
 
         foreach ($storage->conditionally_removed_taints as $conditionally_removed_taint) {
-            $conditionally_removed_taint = TemplateInferredTypeReplacer::replace(
-                $conditionally_removed_taint,
-                $template_result,
+            $branches = [];
+            $possible_branches = TypeExpander::expandUnion(
                 $codebase,
-            );
-
-            $expanded_type = TypeExpander::expandUnion(
-                $codebase,
-                $conditionally_removed_taint,
+                TemplateInferredTypeReplacer::replace(
+                    self::numberBranches($conditionally_removed_taint, $branches),
+                    $template_result,
+                    $codebase,
+                ),
                 null,
                 null,
                 null,
@@ -2669,17 +2664,50 @@ final class FunctionCallReturnTypeFetcher
                 true,
             );
 
-            if (!$expanded_type->isNullable()) {
-                foreach ($expanded_type->getLiteralStrings() as $literal_string) {
+            // only what every branch the arguments leave possible removes is removed
+            $removed_taints = null;
+            foreach ($possible_branches->getAtomicTypes() as $branch_number) {
+                $branch_taints = 0;
+                $branch = $branch_number instanceof TLiteralInt ? $branches[$branch_number->value] ?? null : null;
+                foreach ($branch?->getLiteralStrings() ?? [] as $literal_string) {
                     $taint = $codebase->getOrRegisterEscapedTaint($literal_string->value, $storage->location);
                     if ($taint !== null) {
-                        $conditionally_removed_taints |= TaintFlowGraph::withSecretKeys($taint);
+                        $branch_taints |= TaintFlowGraph::withSecretKeys($taint);
                     }
                 }
+
+                $removed_taints = ($removed_taints ?? $branch_taints) & $branch_taints;
             }
+
+            $conditionally_removed_taints |= $removed_taints ?? 0;
         }
 
         return $conditionally_removed_taints;
+    }
+
+    /**
+     * $type with the types its conditional types can give replaced by their offsets in $branches: several types of a
+     * union are then as many possible branches, not the taints of one of them (`"html"|"has_quotes"`)
+     *
+     * @param list<Union> $branches
+     * @param-out list<Union> $branches
+     */
+    private static function numberBranches(Union $type, array &$branches): Union
+    {
+        $conditional = $type->isSingleAtomic() ? $type->getSingleAtomic() : null;
+
+        if (!$conditional instanceof TConditional) {
+            $branches[] = $type;
+
+            return Type::getInt(false, count($branches) - 1);
+        }
+
+        return new Union([$conditional->setTypes(
+            null,
+            null,
+            self::numberBranches($conditional->if_type, $branches),
+            self::numberBranches($conditional->else_type, $branches),
+        )]);
     }
 
     /**
@@ -2743,7 +2771,15 @@ final class FunctionCallReturnTypeFetcher
     ): array {
         $codebase = $statements_analyzer->codebase;
 
-        [$added_taints, $removed_taints] = $statements_analyzer->getHandlerTaints($stmt, $context);
+        // the handlers know a function by the name called
+        $named_call = $stmt->name instanceof PhpParser\Node\Name || $function_storage instanceof MethodStorage
+            ? $stmt
+            : new VirtualFuncCall(
+                new VirtualFullyQualified($function_id, $stmt->name->getAttributes()),
+                $stmt->getArgs(),
+                $stmt->getAttributes(),
+            );
+        [$added_taints, $removed_taints] = $statements_analyzer->getHandlerTaints($named_call, $context);
 
         [$call_added_taints, $call_removed_taints] = $taint_flow_graph
             ? $codebase->config->eventDispatcher->dispatchAddRemoveCallTaints(
@@ -2941,27 +2977,31 @@ final class FunctionCallReturnTypeFetcher
         ?CodeLocation $specialization_location,
         Union $stmt_type,
     ): Union {
-        $stmt_type = TaintStore::taintCall(
-            $statements_analyzer,
-            $graph,
-            $storage,
-            $args,
-            $call_location,
-            $stmt_type,
-            $cased_function_id,
-            $method_id,
-            $specialization_location,
-        );
+        // the stores (`static::$data`) and the statements of a method depend on the object or the class it is called
+        // on, which a callable doesn't tell
+        if ($method_id === null) {
+            $stmt_type = TaintStore::taintCall(
+                $statements_analyzer,
+                $graph,
+                $storage,
+                $args,
+                $call_location,
+                $stmt_type,
+                $cased_function_id,
+                null,
+                $specialization_location,
+            );
 
-        $stmt_type = DatabaseTaints::taintCall(
-            $statements_analyzer,
-            $graph,
-            DatabaseTaints::getSpecs($cased_function_id, $storage),
-            $storage,
-            $args,
-            $call_location,
-            $stmt_type,
-        );
+            $stmt_type = DatabaseTaints::taintCall(
+                $statements_analyzer,
+                $graph,
+                DatabaseTaints::getSpecs($cased_function_id, $storage),
+                $storage,
+                $args,
+                $call_location,
+                $stmt_type,
+            );
+        }
 
         ConditionalTaintSinks::taintCall(
             $statements_analyzer,
