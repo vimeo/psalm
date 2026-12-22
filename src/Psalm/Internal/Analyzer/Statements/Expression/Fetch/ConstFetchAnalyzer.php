@@ -52,7 +52,6 @@ use function count;
 use function dirname;
 use function get_defined_constants;
 use function in_array;
-use function ltrim;
 use function preg_match;
 use function preg_quote;
 use function spl_object_id;
@@ -67,6 +66,9 @@ use function substr;
  */
 final class ConstFetchAnalyzer
 {
+    /** The constants of the standard streams, which only the command line has */
+    private const STREAMS = ['STDIN' => true, 'STDOUT' => true, 'STDERR' => true];
+
     /** @var ?array<string, int> */
     private static ?array $constant_introductions = null;
 
@@ -81,7 +83,9 @@ final class ConstFetchAnalyzer
         PhpParser\Node\Expr\ConstFetch $stmt,
         Context $context,
     ): void {
-        $literal_type = match (strtolower(ltrim($stmt->name->toCodeString(), '\\'))) {
+        [$fq_const_name, $fallback_const_name] = self::resolveName($stmt->name, $statements_analyzer->getAliases());
+
+        $literal_type = match (strtolower($fallback_const_name ?? $fq_const_name)) {
             'null' => Type::getNull(),
             'false' => Type::getFalse(),
             'true' => Type::getTrue(),
@@ -95,7 +99,6 @@ final class ConstFetchAnalyzer
         }
 
         $codebase = $statements_analyzer->codebase;
-        [$fq_const_name, $fallback_const_name] = self::resolveName($stmt->name, $statements_analyzer->getAliases());
 
         // the constant PHP reads: the global one when the namespace has none of an unqualified name
         $const_name = $fq_const_name;
@@ -401,6 +404,11 @@ final class ConstFetchAnalyzer
         }
     }
 
+    /**
+     * Whether a `new` gives a value to a parameter of the constructor
+     *
+     * @psalm-capabilities read-props
+     */
     private static function isPassed(PhpParser\Node\Expr\New_ $stmt, PhpParser\Node\Param $param, int $offset): bool
     {
         foreach ($stmt->args as $arg_offset => $arg) {
@@ -669,10 +677,7 @@ final class ConstFetchAnalyzer
         Codebase $codebase,
         string $const_name,
     ): ?Union {
-        if ($const_name === 'STDERR'
-            || $const_name === 'STDOUT'
-            || $const_name === 'STDIN'
-        ) {
+        if (isset(self::STREAMS[$const_name])) {
             return Type::getResource();
         }
 
@@ -993,8 +998,11 @@ final class ConstFetchAnalyzer
         string $const_name,
         ?Context $context,
     ): ?Union {
-        // constant() and defined() accept a leading backslash
-        $const_name = ltrim($const_name, '\\');
+        // whatever a polyfill defines, whose fopen() may fail
+        if (isset(self::STREAMS[$const_name])) {
+            return Type::getResource();
+        }
+
         [$namespace_name, $short_const_name] = self::splitName($const_name);
         $namespace_constants = NamespaceAnalyzer::getConstantsForNamespace($namespace_name);
 

@@ -148,6 +148,30 @@ final class ClassLoadOrderTest extends TestCase
         $this->analyzeFile('main.php', new Context());
     }
 
+    public function testUnqualifiedConstantOfANamespaceAnotherFileDeclaresIsNotTheGlobalOneTheFileDefines(): void
+    {
+        $this->addFile(
+            'lib.php',
+            '<?php
+                namespace Ns;
+
+                const VALUE = 1;',
+        );
+        $this->addFile(
+            'main.php',
+            '<?php
+                namespace Ns;
+
+                define("VALUE", "global");
+
+                /** @psalm-check-type-exact $value = 1 */
+                $value = VALUE;',
+        );
+
+        $this->expectNotToPerformAssertions();
+        $this->analyzeFile('main.php', new Context());
+    }
+
     public function testUnqualifiedConstantOfANamespaceAnotherFileDeclaresIsNotTheGlobalOneDeclaredFurtherDown(): void
     {
         $this->addFile(
