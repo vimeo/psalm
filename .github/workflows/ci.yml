@@ -355,3 +355,70 @@ jobs:
       # mean docker/HHVM was unavailable, which must fail rather than pass silently).
       - name: Run Hack conformance tests
         run: vendor/bin/phpunit tests/HackConformanceTest.php --fail-on-skipped
+
+  # Informational: lists the test cases a pull request adds or changes that pass without its change to Psalm
+  base-check:
+    name: Test cases that pass on the base branch
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # setup-php downloads PHP with curl, which waits 5 minutes for a server that doesn't answer before trying a mirror
+      - name: Limit how long curl waits for a connection
+        run: echo 'connect-timeout = 10' | sudo tee /root/.curlrc
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
+        with:
+          php-version: '8.4'
+          ini-values: zend.assertions=1, assert.exception=1
+          tools: composer:v2
+          coverage: none
+          extensions: none, curl, dom, filter, intl, json, libxml, mbstring, opcache, openssl, pcntl, pcre, phar, posix, reflection, simplexml, spl, tokenizer, xml, xmlwriter
+        env:
+          fail-fast: true
+
+      # the merge commit of the pull request and, as its first parent, the base branch
+      # git waits 5 minutes for a server that doesn't answer, with no setting to change it
+      - name: Check out the code
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        timeout-minutes: 1
+        continue-on-error: true
+        with:
+          fetch-depth: 2
+
+      - name: Check out the code again if it failed
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        with:
+          fetch-depth: 2
+
+      - name: Get Composer Cache Directories
+        id: composer-cache
+        run: |
+          echo "files_cache=$(composer config cache-files-dir)" >> $GITHUB_OUTPUT
+          echo "vcs_cache=$(composer config cache-vcs-dir)" >> $GITHUB_OUTPUT
+
+      - name: Generate composer.lock
+        run: composer update --no-install
+        env:
+          COMPOSER_ROOT_VERSION: dev-master
+
+      - name: Cache composer cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
+        with:
+          path: |
+            ${{ steps.composer-cache.outputs.files_cache }}
+            ${{ steps.composer-cache.outputs.vcs_cache }}
+          key: ${{ runner.os }}-composer-${{ hashFiles('**/composer.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-composer-
+
+      - name: Run composer install
+        run: composer install
+        env:
+          COMPOSER_ROOT_VERSION: dev-master
+
+      - name: Run the added and changed test cases on the base branch
+        run: php bin/ci/base-check.php HEAD^1
