@@ -1387,6 +1387,45 @@ final class IntersectionTypeTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedMethodCall'],
             ],
+            'staticIsTheClassOfTheObjectInWhatAShapeIsIntersectedWith' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {
+                        /** @return T */
+                        public function get();
+                    }
+
+                    class P {
+                        /** @return object{x: int}&Box<static> */
+                        public function shape() {
+                            throw new Exception();
+                        }
+
+                        /** @return iterable<int, int>&Box<static> */
+                        public function iterable() {
+                            throw new Exception();
+                        }
+
+                        /** @return callable-object&Box<static> */
+                        public function callable() {
+                            throw new Exception();
+                        }
+                    }
+
+                    final class C extends P {}
+
+                    $shape = (new C())->shape();
+                    $x = $shape->x;
+                    $c = $shape->get();
+                    $iterable = (new C())->iterable();
+                    $callable = (new C())->callable();',
+                'assertions' => [
+                    '$x===' => 'int',
+                    '$c===' => 'C',
+                    '$iterable===' => 'iterable<int, int>&Box<C>',
+                    '$callable===' => 'Box<C>&callable-object',
+                ],
+            ],
             'propertyOfAnArrayWithFewerKeysThanAListKeepsItsType' => [
                 'code' => '<?php
                     final class C {

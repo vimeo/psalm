@@ -8,6 +8,8 @@ use Override;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use const DIRECTORY_SEPARATOR;
+
 final class PropertiesOfTest extends TestCase
 {
     use ValidCodeAnalysisTestTrait;
@@ -513,6 +515,119 @@ final class PropertiesOfTest extends TestCase
                         return $a["b"]["s"] ?? "";
                     }',
             ],
+            'propertiesOfAClassWhosePropertiesNameSelf' => [
+                'code' => '<?php
+                    final class Q {
+                        /** @var ?self */
+                        public $next = null;
+
+                        public function hi(): int {
+                            return 1;
+                        }
+                    }
+
+                    /** @param properties-of<Q> $p */
+                    function getHi(array $p): int {
+                        return $p["next"] ? $p["next"]->hi() : 0;
+                    }',
+            ],
+            'propertiesOfAClassWhosePropertiesNameConstantsParentAndAliases' => [
+                'code' => '<?php
+                    class Base {}
+
+                    /** @psalm-type Point = array{x: int} */
+                    final class Col extends Base {
+                        const RED = 1;
+                        const BLUE = 2;
+                        const NAMES = ["r" => self::RED];
+
+                        /** @var self::RED|self::BLUE */
+                        public $color = 1;
+                        /** @var key-of<self::NAMES> */
+                        public $name = "r";
+                        /** @var ?parent */
+                        public $base = null;
+                        /** @var Point */
+                        public $point = ["x" => 1];
+                    }
+
+                    /** @return properties-of<Col> */
+                    function get(): array {
+                        return ["color" => Col::BLUE, "name" => "r", "base" => null, "point" => ["x" => 2]];
+                    }
+
+                    $color = get()["color"];
+                    $name = get()["name"];
+                    $base = get()["base"];
+                    $point = get()["point"];',
+                'assertions' => [
+                    '$color===' => '1|2',
+                    '$name===' => "'r'",
+                    '$base===' => 'Base|null',
+                    '$point===' => 'array{x: int}',
+                ],
+            ],
+            'propertiesOfAPropertyHeldInAList' => [
+                'code' => '<?php
+                    final class B {
+                        public string $s = "";
+                    }
+
+                    final class A {
+                        /** @var list<properties-of<B>> */
+                        public array $l = [];
+                        /** @var list<properties-of<self>> */
+                        public array $me = [];
+                    }
+
+                    /** @param properties-of<A> $a */
+                    function getS(array $a): string {
+                        return $a["l"][0]["s"] ?? "";
+                    }',
+            ],
+            'propertiesOfStaticAreThoseOfTheObject' => [
+                'code' => '<?php
+                    class A {
+                        public int $a = 1;
+
+                        /** @return properties-of<static> */
+                        public function asArray(): array {
+                            throw new Exception();
+                        }
+                    }
+
+                    final class B extends A {
+                        public string $b = "";
+                    }
+
+                    $b = (new B())->asArray();',
+                'assertions' => [
+                    '$b===' => 'array{a: int, b: string}',
+                ],
+            ],
+            'propertiesOfParentInATrait' => [
+                'code' => '<?php
+                    trait T {
+                        /** @return properties-of<parent> */
+                        public function parentProperties(): array {
+                            throw new Exception();
+                        }
+                    }
+
+                    class A {
+                        public int $a = 1;
+                    }
+
+                    final class B extends A {
+                        use T;
+                        public string $b = "";
+                    }
+
+                    $a = (new B())->parentProperties()["a"];',
+                'assertions' => [
+                    '$a===' => 'int',
+                ],
+            ],
         ];
     }
 
@@ -692,6 +807,21 @@ final class PropertiesOfTest extends TestCase
                     }
                 ',
                 'error_message' => 'InvalidReturnStatement',
+            ],
+            'propertiesOfAClassWithAConstantPropertyRejectsAnotherValue' => [
+                'code' => '<?php
+                    final class Col {
+                        const RED = 1;
+                        /** @var self::* */
+                        public int $c = 1;
+                    }
+
+                    /** @param properties-of<Col> $p */
+                    function make(array $p): void {}
+
+                    make(["c" => Col::RED]);
+                    make(["c" => 5]);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:26',
             ],
         ];
     }
