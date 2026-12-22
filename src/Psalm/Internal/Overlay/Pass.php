@@ -131,7 +131,6 @@ final class Pass
      * @param 'changed'|'added'|'removed' $kind
      * @param array<string, string> $members
      * @return key-of<self::RANK>
-     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function classifyDifference(
         string $leaf,
