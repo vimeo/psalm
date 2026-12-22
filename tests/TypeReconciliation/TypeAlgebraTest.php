@@ -2786,6 +2786,152 @@ final class TypeAlgebraTest extends TestCase
                         }
                     }',
             ],
+            'anItemPassedByReferenceLosesTheClausesAboutIt' => [
+                'code' => '<?php
+                    final class C {
+                        /** @var array{k: ?int} */
+                        public array $items = ["k" => null];
+                        /** @var array{k: ?int} */
+                        public static array $static_items = ["k" => null];
+                    }
+
+                    /** @param-out ?int $x */
+                    function set(?int &$x, int $v): void {
+                        $x = $v > 0 ? $v : null;
+                    }
+
+                    /** @param array{k: ?int} $a */
+                    function local(array $a, bool $b): void {
+                        if ($b && $a["k"] === null) {
+                            return;
+                        }
+                        set($a["k"], 0);
+                        if ($b && $a["k"] === null) {
+                            echo "null";
+                        }
+                    }
+
+                    /** @param array{k: ?int} $a */
+                    function inABranch(array $a, bool $b, bool $c): void {
+                        if ($b && $a["k"] === null) {
+                            return;
+                        }
+                        if ($c) {
+                            set($a["k"], 0);
+                        }
+                        if ($b && $a["k"] === null) {
+                            echo "null";
+                        }
+                    }
+
+                    /** @param array<string, ?int> $a */
+                    function underAVariableKey(array $a, string $k, bool $b): void {
+                        if ($b && $a[$k] === null) {
+                            return;
+                        }
+                        set($a[$k], 0);
+                        if ($b && $a[$k] === null) {
+                            echo "null";
+                        }
+                    }
+
+                    function property(C $c, bool $b): void {
+                        if ($b && $c->items["k"] === null) {
+                            return;
+                        }
+                        set($c->items["k"], 0);
+                        if ($b && $c->items["k"] === null) {
+                            echo "null";
+                        }
+                    }
+
+                    function staticProperty(bool $b): void {
+                        if ($b && C::$static_items["k"] === null) {
+                            return;
+                        }
+                        set(C::$static_items["k"], 0);
+                        if ($b && C::$static_items["k"] === null) {
+                            echo "null";
+                        }
+                    }',
+            ],
+            'aWriteLosesTheClausesAboutWhatMayBeTheSameProperty' => [
+                'code' => '<?php
+                    class S {
+                        public static ?int $value = null;
+                        /** @var array{k: ?int} */
+                        public static array $static_items = ["k" => null];
+                        /** @var array{k: ?int} */
+                        public array $items = ["k" => null];
+                    }
+                    final class Child extends S {}
+
+                    function staticProperty(bool $b): void {
+                        if ($b && Child::$value === null) {
+                            return;
+                        }
+                        S::$value = null;
+                        if ($b && Child::$value === null) {
+                            echo "null";
+                        }
+                    }
+
+                    function staticItem(bool $b): void {
+                        if ($b && Child::$static_items["k"] === null) {
+                            return;
+                        }
+                        S::$static_items["k"] = null;
+                        if ($b && Child::$static_items["k"] === null) {
+                            echo "null";
+                        }
+                    }
+
+                    function item(S $s, S $other, bool $b): void {
+                        if ($b && $other->items["k"] === null) {
+                            return;
+                        }
+                        $s->items["k"] = null;
+                        if ($b && $other->items["k"] === null) {
+                            echo "null";
+                        }
+                    }',
+            ],
+            'aWriteUnderAVariableKeyLosesTheClausesAboutTheItemsItMayWrite' => [
+                'code' => '<?php
+                    /** @param-out ?int $x */
+                    function set(?int &$x, int $v): void {
+                        $x = $v > 0 ? $v : null;
+                    }
+
+                    /**
+                     * @param array{k: ?int, l: ?int} $a
+                     * @param "k"|"l" $key
+                     */
+                    function assigned(array $a, string $key, bool $b): void {
+                        if ($b && $a["k"] === null) {
+                            return;
+                        }
+                        echo (int) $a[$key];
+                        $a[$key] = null;
+                        if ($b && $a["k"] === null) {
+                            echo "null";
+                        }
+                    }
+
+                    /**
+                     * @param array{k: ?int, l: ?int} $a
+                     * @param "k"|"l" $key
+                     */
+                    function byReference(array $a, string $key, bool $b): void {
+                        if ($b && $a["k"] === null) {
+                            return;
+                        }
+                        set($a[$key], 0);
+                        if ($b && $a["k"] === null) {
+                            echo "null";
+                        }
+                    }',
+            ],
             'aBuiltinTakingAnArgumentByReferenceOnTheRightOfAnAndLosesWhatTheLeftSideTestedOfIt' => [
                 'code' => '<?php
                     /**
@@ -6841,6 +6987,22 @@ final class TypeAlgebraTest extends TestCase
                         return 1;
                     }',
             ],
+            'staticPropertyOfANamespacedClassAssignedInTheConditionMayBeNullAgain' => [
+                'code' => '<?php
+                    namespace N;
+
+                    final class C {
+                        public static ?string $s = null;
+                    }
+
+                    function f(): string {
+                        if (C::$s === null || (C::$s = null) === null) {
+                            return C::$s ?? "";
+                        }
+
+                        return "";
+                    }',
+            ],
             'staticPropertyPropertyStaysNarrowedWhenACallWritesAPropertyOfAVariableOfTheSameName' => [
                 'code' => '<?php
                     final class Leaf {
@@ -8441,6 +8603,59 @@ final class TypeAlgebraTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'copyingAPropertyToAnotherObjectKeepsTheClausesAboutIt' => [
+                'code' => '<?php
+                    final class A {
+                        public ?int $p = null;
+                    }
+
+                    function f(A $a, A $other, bool $b): void {
+                        if ($b && $other->p === null) {
+                            return;
+                        }
+                        $a->p = $other->p;
+                        if ($b && $other->p === null) {
+                            echo "null";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainNull',
+            ],
+            'aWriteUnderAVariableKeyKeepsTheClausesAboutTheItemsItCannotWrite' => [
+                'code' => '<?php
+                    /**
+                     * @param array{k: ?int, l: ?int, m: ?int} $a
+                     * @param "l"|"m" $key
+                     */
+                    function f(array $a, string $key, bool $b): void {
+                        if ($b && $a["k"] === null) {
+                            return;
+                        }
+                        echo (int) $a[$key];
+                        $a[$key] = null;
+                        if ($b && $a["k"] === null) {
+                            echo "null";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'anItemPassedByReferenceKeepsTheClausesAboutAnotherItem' => [
+                'code' => '<?php
+                    function set(?int &$x): void {
+                        $x = null;
+                    }
+
+                    /** @param array{k: ?int, other: ?int} $a */
+                    function f(array $a, bool $b): void {
+                        if ($b && $a["other"] === null) {
+                            return;
+                        }
+                        set($a["k"]);
+                        if ($b && $a["other"] === null) {
+                            echo "null";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
             'propertyNarrowedBeforeATryIsForgottenInFinallyWhenTheTryReassignsItsObject' => [
                 'code' => '<?php
                     final class D {
@@ -8685,6 +8900,27 @@ final class TypeAlgebraTest extends TestCase
                         return A::$x->y;
                     }',
                 'error_message' => 'NullableReturnStatement',
+            ],
+            'staticPropertyOfANamespacedClassIsForgottenWhenTheConditionAssignsIt' => [
+                'code' => '<?php
+                    namespace N;
+
+                    final class A {
+                        public function onlyA(): void {}
+                    }
+                    final class B {}
+                    final class C {
+                        public static A|B|null $p = null;
+                    }
+
+                    function f(A|B|null $value): void {
+                        if (C::$p instanceof A && (C::$p = $value)) {
+                            C::$p->onlyA();
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedMethod',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'staticPropertyOffsetIsRedundantlyCheckedAfterAVariableOfTheSameNameIsAssigned' => [
                 'code' => '<?php

@@ -721,6 +721,26 @@ final class CallableTest extends TestCase
                     '$result===' => 'int|null',
                 ],
             ],
+            'isCallableKeepsALiteralNamingAFunctionFromTheRoot' => [
+                'code' => '<?php
+                    namespace Lib {
+                        function handle(int $x): int { return $x; }
+                    }
+
+                    namespace {
+                        /**
+                         * @param "\\\\ctype_alnum"|"\\\\Lib\\\\handle"|"\\\\nope" $name
+                         * @return "\\\\ctype_alnum"|"\\\\Lib\\\\handle"
+                         */
+                        function callableNames(string $name): string {
+                            if (is_callable($name)) {
+                                return $name;
+                            }
+
+                            return "\\\\ctype_alnum";
+                        }
+                    }',
+            ],
             'callableArrayOfAMethodTag' => [
                 'code' => '<?php
                     /**

@@ -7018,6 +7018,26 @@ final class ArrayAssignmentTest extends TestCase
                 'ignored_issues' => ['PossiblyInvalidOperand'],
                 'php_version' => '8.1',
             ],
+            'unpackRenumbersTheIntKeys' => [
+                'code' => '<?php
+                    /** @param array<positive-int, string> $positive */
+                    function f(array $positive): void {
+                        $unpacked = ["id" => 1, ...$positive];
+                        /** @psalm-check-type-exact $unpacked = array{id: 1, ...<int<0, max>, string>} */;
+                        foreach ($unpacked as $key => $_) {
+                            if ($key === 0) {
+                            }
+                        }
+
+                        $after_int_key = [10 => "a", ...$positive];
+                        /** @psalm-check-type-exact $after_int_key = array{10: "a", ...<int<11, max>, string>} */;
+                        $after_negative_key = [-5 => "a", ...$positive];
+                        /** @psalm-check-type-exact $after_negative_key = array{-5: "a", ...<int<-4, max>, string>} */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'unpackKeepsClassStringKeys' => [
                 'code' => '<?php
                     final class A {}

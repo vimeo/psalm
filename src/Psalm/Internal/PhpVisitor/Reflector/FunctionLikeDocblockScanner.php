@@ -1023,7 +1023,7 @@ final class FunctionLikeDocblockScanner
             // the function
             if (str_starts_with($token_body, '$')
                 && !ParseTreeCreator::isCallableParamName($tokens, $i)
-                && !ParseTreeCreator::isShapeKeyAt($tokens, $i)
+                && !TypeTokenizer::isShapeKey($tokens, $i)
                 && ($param_offset = $storage->getParamOffset(substr($token_body, 1))) !== null
             ) {
                 $param_storage = $storage->params[$param_offset];
