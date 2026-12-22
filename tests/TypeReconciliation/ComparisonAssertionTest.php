@@ -631,6 +631,19 @@ final class ComparisonAssertionTest extends TestCase
                         if ($x != "1") {}
                     }',
             ],
+            'notIdenticalToALiteralUnfoldsARecursiveType' => [
+                'code' => '<?php
+                    $unfolded = null;
+
+                    foreach ($_GET as $value) {
+                        if ($value !== "a") {
+                            $unfolded = $value;
+                        }
+                    }',
+                'assertions' => [
+                    '$unfolded===' => 'array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|null|string',
+                ],
+            ],
             'notIdenticalToALiteralOfARecursiveType' => [
                 'code' => '<?php
                     /** @psalm-type Json = array<string, Json>|"a"|"b"|null */
