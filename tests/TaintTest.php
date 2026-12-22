@@ -46464,6 +46464,37 @@ final class TaintTest extends TestCase
                     echo $argv[1] ?? "";',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintArgvFirstReadAfterEval' => [
+                'code' => '<?php
+                    eval("");
+                    echo $argv[1] ?? "";',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintArgvCapturedByClosure' => [
+                'code' => '<?php
+                    $f = function () use ($argv): void {
+                        echo $argv[1] ?? "";
+                    };
+                    $f();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintArgvReadInArrowFunction' => [
+                'code' => '<?php
+                    $f = fn(): string => $argv[1] ?? "";
+                    echo $f();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintGlobalWrittenByAFunctionAndReadAfterEval' => [
+                'code' => '<?php
+                    eval("");
+                    echo (string) $page;
+
+                    function setPage(): void {
+                        global $page;
+                        $page = $_GET["page"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintArgvBoundWithGlobal' => [
                 'code' => '<?php
                     function run(): void {
