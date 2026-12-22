@@ -363,6 +363,30 @@ echo stripMarkup((string) $_GET['text']); // no issue
 echo (string) $_GET['text']; // TaintedHtml
 ```
 
+On an interface or abstract method the annotation only escapes what the method's own `@psalm-flow` or taint source
+(or that of a method it overrides) brings to its return value; a call through it runs an implementation that may escape
+nothing:
+
+```php
+<?php
+interface Escaper {
+    /** @psalm-taint-escape html */
+    public function clean(string $s): string; // InvalidDocblock: put it on the implementations
+}
+
+interface FlowEscaper {
+    /**
+     * @psalm-flow ($s) -> return
+     * @psalm-taint-escape html
+     */
+    public function clean(string $s): string; // no issue
+}
+
+function show(FlowEscaper $e): void {
+    echo $e->clean((string) $_GET['text']); // no TaintedHtml
+}
+```
+
 Use a conditional type when escaping depends on an argument:
 
 ```php
