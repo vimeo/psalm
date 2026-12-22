@@ -284,6 +284,11 @@ final class ExpressionAnalyzer
                 }
 
                 $suffix = $right_type->getSingleStringLiteral()->value . $suffix;
+
+                // what comes before can only complete the name of the method, or the `::`
+                if (preg_match('/^:?[a-zA-Z0-9_\x80-\xff]*$/D', $suffix) !== 1) {
+                    break;
+                }
             }
 
             if (preg_match('/::([a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*)$/D', $suffix, $matches) === 1) {
@@ -452,10 +457,7 @@ final class ExpressionAnalyzer
                 $statements_analyzer,
                 $stmt,
                 $context,
-                false,
-                null,
                 $array_assignment,
-                false,
                 $assigned_to_reference,
             );
         }
@@ -576,14 +578,10 @@ final class ExpressionAnalyzer
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\BinaryOp) {
-            /** @var int $nesting */
-            $nesting = $stmt->getAttribute(BinaryOpAnalyzer::NESTING_ATTRIBUTE, 0);
-
             return BinaryOpAnalyzer::analyze(
                 $statements_analyzer,
                 $stmt,
                 $context,
-                $nesting,
                 $from_stmt !== null,
             );
         }

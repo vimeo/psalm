@@ -9174,6 +9174,18 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'ImpureStaticProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:25 - The context is write-globals but reading a static property requires read-globals',
             ],
+            'variableVariableAfterExtractNeedsReadProps' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-capabilities write-refs
+                     * @param array<string, mixed> $vars
+                     */
+                    function has(array $vars, string $name): bool {
+                        extract($vars);
+                        return isset($$name);
+                    }',
+                'error_message' => 'ImpureVariable',
+            ],
             'pureMethodCannotUseThis' => [
                 'code' => '<?php
                     final class Obj {
