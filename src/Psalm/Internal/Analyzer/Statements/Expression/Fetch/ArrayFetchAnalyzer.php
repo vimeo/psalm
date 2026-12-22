@@ -2470,10 +2470,11 @@ final class ArrayFetchAnalyzer
 
         foreach ($properties as $key => $property) {
             $may_be_written = match (true) {
-                // an append may fill a missing item after the last int key
+                // an append may fill a missing item after the last int key, if the key before it can be the last one
                 $appends => is_int($key)
                     && $property->possibly_undefined
-                    && ($last_int_key === null || $key > $last_int_key),
+                    && ($last_int_key === null || $key > $last_int_key)
+                    && ($key === 0 || isset($type->properties[$key - 1])),
                 $existing_keys !== null => in_array($key, $existing_keys, true),
                 default => is_int($key) ? $can_be_int : $can_be_string,
             };

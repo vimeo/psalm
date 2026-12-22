@@ -551,6 +551,33 @@ final class ArrayAssignmentAnalyzer
     }
 
     /**
+     * An append to an array that may be missing, as an array holding it may be, creates it: its key is then 0, not
+     * the one after the items unset() removed
+     */
+    private static function addArrayAnAppendCreates(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\ArrayDimFetch $append_stmt,
+        Union $array_type,
+    ): Union {
+        $array = $array_type->getAtomicTypes()['array'] ?? null;
+
+        if ((!$array instanceof TKeyedArray && !$array instanceof TArray) || $array->next_key === null) {
+            return $array_type;
+        }
+
+        $may_be_missing = $array_type->possibly_undefined;
+
+        for ($expr = $append_stmt->var; !$may_be_missing && $expr instanceof PhpParser\Node\Expr\ArrayDimFetch;) {
+            $expr = $expr->var;
+            $may_be_missing = $statements_analyzer->node_data->getType($expr)?->possibly_undefined ?? false;
+        }
+
+        return $may_be_missing
+            ? Type::combineUnionTypes($array_type, Type::getEmptyArray(), $statements_analyzer->getCodebase())
+            : $array_type;
+    }
+
+    /**
      * An array that cannot be (in code a condition proved unreachable) is not made by writing to it, nor changed by
      * writing to an item a condition proved to have no value where the array has one under its offset (an item that
      * may be undefined, as in an empty array or after `!isset()`, is only not set): the array and the items the
@@ -2897,14 +2924,8 @@ final class ArrayAssignmentAnalyzer
                 $array_type,
             );
 
-            // the append creates the array if it is missing, and its key is then 0
-            if (!$child_stmt->dim
-                && $array_type->possibly_undefined
-                && (($array = $array_type->getAtomicTypes()['array'] ?? null) instanceof TKeyedArray
-                    || $array instanceof TArray)
-                && $array->next_key !== null
-            ) {
-                $array_type = Type::combineUnionTypes($array_type, Type::getEmptyArray(), $codebase);
+            if (!$child_stmt->dim) {
+                $array_type = self::addArrayAnAppendCreates($statements_analyzer, $child_stmt, $array_type);
             }
 
             // a string's negative offset counts from its end; an ArrayAccess is taken to key its items as an array does

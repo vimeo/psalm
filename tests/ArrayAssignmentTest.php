@@ -1840,6 +1840,21 @@ final class ArrayAssignmentTest extends TestCase
                     '$x===' => "array{d: non-empty-array<int, 'a'|'c'>}",
                 ],
             ],
+            'appendAfterUnsetInAnItemOfAnArrayThatMayBeMissing' => [
+                'code' => '<?php
+                    $x = [];
+                    if (rand(0, 1)) {
+                        $x["p"]["d"] = ["a", "b"];
+                        unset($x["p"]["d"][1]);
+                    }
+                    $x["p"]["d"][] = "c";
+                    if ($x["p"]["d"][0] === "c") {
+                        echo "created";
+                    }',
+                'assertions' => [
+                    '$x===' => "array{p: array{d: non-empty-array<int, 'a'|'c'>}}",
+                ],
+            ],
             'foreachAppendingAfterUnsetOfTheLastItemOfAList' => [
                 'code' => '<?php
                     $a = ["a", "b"];
@@ -1889,6 +1904,14 @@ final class ArrayAssignmentTest extends TestCase
                     '$a===' => "array{0: 'a', 1?: 'b'|'d', ...<int<0, max>, 'd'>}",
                     '$b===' => "array{1?: 'b', 3: 'a', 4?: 'b'|'d', k: 1, ...<int<0, max>, 'd'>}",
                 ],
+            ],
+            'appendDoesNotFillAMissingItemAfterAGap' => [
+                'code' => '<?php
+                    /** @param array{id: string, 5?: int} $a */
+                    function f(array $a): ?int {
+                        $a[] = "x";
+                        return $a[5] ?? null;
+                    }',
             ],
             'arrayUnshiftOfAClassStringMap' => [
                 'code' => '<?php
