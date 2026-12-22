@@ -55,6 +55,7 @@ use Psalm\Node\VirtualArg;
 use Psalm\Plugin\EventHandler\Event\AddRemoveCallTaintsEvent;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
+use Psalm\Storage\MethodStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\Scalar;
@@ -87,6 +88,7 @@ use UnexpectedValueException;
 use function array_any;
 use function array_filter;
 use function array_keys;
+use function array_map;
 use function array_shift;
 use function array_values;
 use function count;
@@ -3434,18 +3436,35 @@ final class ArgumentAnalyzer
      */
     private static function getOverrideParams(Codebase $codebase, MethodIdentifier $method_id, int $offset): array
     {
+        return array_map(
+            static fn(array $override): FunctionLikeParameter => $override[1]->params[$override[2]],
+            self::getOverridesTakingArgument($codebase, $method_id, $offset),
+        );
+    }
+
+    /**
+     * The methods of the classes extending or implementing the class of $method_id that override it, with their storage
+     * and the offset of the parameter that takes the argument at $offset
+     *
+     * @return list<array{MethodIdentifier, MethodStorage, int}>
+     * @psalm-capabilities read-props
+     */
+    private static function getOverridesTakingArgument(
+        Codebase $codebase,
+        MethodIdentifier $method_id,
+        int $offset,
+    ): array {
         if (!$codebase->classlike_storage_provider->has($method_id->fq_class_name)) {
             return [];
         }
 
         $class_storage = $codebase->classlike_storage_provider->get($method_id->fq_class_name);
         $declaring_method_id = (string) $codebase->methods->getDeclaringMethodId($method_id);
-        $params = [];
+        $overrides = [];
 
         foreach ($class_storage->dependent_classlikes as $dependent_classlike_lc => $_) {
-            $dependent_declaring_method_id = $codebase->methods->getDeclaringMethodId(
-                new MethodIdentifier($dependent_classlike_lc, $method_id->method_name),
-            );
+            $dependent_method_id = new MethodIdentifier($dependent_classlike_lc, $method_id->method_name);
+            $dependent_declaring_method_id = $codebase->methods->getDeclaringMethodId($dependent_method_id);
 
             if ($dependent_declaring_method_id === null
                 || (string) $dependent_declaring_method_id === $declaring_method_id
@@ -3454,17 +3473,20 @@ final class ArgumentAnalyzer
                 continue;
             }
 
-            $dependent_params = $codebase->methods->getStorage($dependent_declaring_method_id)->params;
-            $last_param = $dependent_params === [] ? null : $dependent_params[count($dependent_params) - 1];
+            $dependent_storage = $codebase->methods->getStorage($dependent_declaring_method_id);
             // an argument after the first its variadic parameter is given has the offset of its own position
-            $dependent_param = $dependent_params[$offset] ?? ($last_param?->is_variadic ? $last_param : null);
+            $dependent_offset = isset($dependent_storage->params[$offset])
+                ? $offset
+                : count($dependent_storage->params) - 1;
 
-            if ($dependent_param !== null) {
-                $params[] = $dependent_param;
+            if ($dependent_offset === $offset || ($dependent_offset >= 0
+                && $dependent_storage->params[$dependent_offset]->is_variadic)
+            ) {
+                $overrides[] = [$dependent_method_id, $dependent_storage, $dependent_offset];
             }
         }
 
-        return $params;
+        return $overrides;
     }
 
     /**
@@ -4028,38 +4050,19 @@ final class ArgumentAnalyzer
         CodeLocation $call_location,
     ): void {
         $codebase = $statements_analyzer->codebase;
-        $class_storage = $codebase->classlike_storage_provider->get($method_id->fq_class_name);
-        $declaring_method_id = (string) $codebase->methods->getDeclaringMethodId($method_id);
         $done = [];
 
-        foreach ($class_storage->dependent_classlikes as $dependent_classlike_lc => $_) {
-            $dependent_method_id = new MethodIdentifier($dependent_classlike_lc, $method_id->method_name);
-            $dependent_declaring_method_id = $codebase->methods->getDeclaringMethodId($dependent_method_id);
-
-            if ($dependent_declaring_method_id === null
-                || (string) $dependent_declaring_method_id === $declaring_method_id
-                || !$codebase->methods->hasStorage($dependent_declaring_method_id)
-            ) {
-                continue;
-            }
-
-            $dependent_storage = $codebase->methods->getStorage($dependent_declaring_method_id);
+        // a variadic parameter of the override takes the callables given at its position and after it, and its flows
+        // and body call them all as the parameter
+        foreach (self::getOverridesTakingArgument($codebase, $method_id, $param_offset) as [
+            $dependent_method_id,
+            $dependent_storage,
+            $dependent_param_offset,
+        ]) {
             $cased_body_method_id = FunctionLikeAnalyzer::getCasedBodyMethodId($codebase, $dependent_method_id);
 
             if (isset($done[$cased_body_method_id])) {
                 continue;
-            }
-
-            // a variadic parameter of the override takes the callables given at its position and after it, and its
-            // flows and body call them all as the parameter
-            $dependent_param_offset = $param_offset;
-
-            if (!isset($dependent_storage->params[$param_offset])) {
-                $dependent_param_offset = count($dependent_storage->params) - 1;
-
-                if ($dependent_param_offset < 0 || !$dependent_storage->params[$dependent_param_offset]->is_variadic) {
-                    continue;
-                }
             }
 
             $done[$cased_body_method_id] = true;
