@@ -43,6 +43,7 @@ use Psalm\Internal\GzipSerializer;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Lz4Serializer;
 use Psalm\Internal\Perf;
+use Psalm\Internal\PluginInputSet;
 use Psalm\Internal\Provider\AddRemoveTaints\HtmlFunctionTainter;
 use Psalm\Internal\Provider\AddRemoveTaints\JsonFunctionTainter;
 use Psalm\Internal\Provider\FileStorageProvider;
@@ -64,6 +65,8 @@ use Psalm\Issue\VariableIssue;
 use Psalm\Plugin\PluginEntryPointInterface;
 use Psalm\Plugin\PluginFileExtensionsInterface;
 use Psalm\Plugin\PluginFixableIssuesInterface;
+use Psalm\Plugin\PluginInputs;
+use Psalm\Plugin\PluginInputsInterface;
 use Psalm\Plugin\PluginInterface;
 use Psalm\Plugin\Shepherd;
 use Psalm\Progress\Progress;
@@ -954,6 +957,11 @@ final class Config
      * @var array<class-string, PluginInterface>
      */
     private array $plugins = [];
+
+    /** @var array<string, Throwable> plugin class => what loading it threw */
+    private array $plugin_load_failures = [];
+
+    private ?PluginInputSet $plugin_inputs = null;
 
     /** @var list<string> */
     public array $config_warnings = [];
@@ -2499,6 +2507,51 @@ final class Config
     }
 
     /**
+     * The files the plugins say they read, asked once. A plugin that does not say is not constructed for it.
+     *
+     * @internal
+     * @throws ConfigException if a plugin fails to answer
+     */
+    public function getPluginInputs(): PluginInputSet
+    {
+        if ($this->plugin_inputs !== null) {
+            return $this->plugin_inputs;
+        }
+
+        $names = $this->getPluginNamesByKey();
+        $declarations = [];
+        foreach ($this->plugin_classes as ['class' => $class, 'config' => $plugin_config]) {
+            try {
+                $has_inputs = is_a($this->loadPluginClass(null, $class), PluginInputsInterface::class, true);
+            } catch (ConfigException) {
+                // loadPlugin() tries again, and reports it
+                $has_inputs = false;
+            }
+
+            $inputs = null;
+            $plugin = $has_inputs ? $this->loadPlugin(null, $class) : null;
+            if ($plugin instanceof PluginInputsInterface) {
+                try {
+                    $inputs = ErrorHandler::runProjectCode(
+                        'getting the inputs of the plugin ' . $class,
+                        static fn(): PluginInputs => $plugin->getInputs($plugin_config),
+                    );
+                } catch (Throwable $t) {
+                    throw new ConfigException('Failed to get the inputs of plugin ' . $class, 1_635_800_584, $t);
+                }
+            }
+
+            $declarations[] = [$names['class:' . strtolower(ltrim($class, '\\'))], $inputs];
+        }
+
+        foreach ($this->plugin_paths as $path) {
+            $declarations[] = [$names['file:' . self::resolvePath($path)], null];
+        }
+
+        return $this->plugin_inputs = new PluginInputSet($this->base_dir, $declarations);
+    }
+
+    /**
      * The names the startup output shows for the enabled plugins:
      * - `psalm/phpunit` for a class a Composer package declares (see stripPluginAffixes());
      * - `MyPlugin` for any other class, `Acme\Foo\Plugin` when its short name is `Plugin`;
@@ -2508,6 +2561,14 @@ final class Config
      * @return list<string>
      */
     public function getPluginNames(): array
+    {
+        return array_values($this->getPluginNamesByKey());
+    }
+
+    /**
+     * @return array<string, string> `class:` and the lowercase class, or `file:` and the resolved path => the name
+     */
+    private function getPluginNamesByKey(): array
     {
         $package_by_class = [];
         if ($this->plugin_classes !== []) {
@@ -2547,7 +2608,7 @@ final class Config
                 : $path;
         }
 
-        return array_values($names);
+        return $names;
     }
 
     /**
@@ -2567,12 +2628,16 @@ final class Config
 
     public function processPluginFileExtensions(ProjectAnalyzer $projectAnalyzer): void
     {
+        // a run without caches has not asked yet
+        $this->getPluginInputs();
+
         $projectAnalyzer->progress->debug('Process plugin adjustments...' . PHP_EOL);
         $socket = new PluginFileExtensionsSocket($this);
         foreach ($this->plugin_classes as $pluginClassEntry) {
             $pluginClassName = $pluginClassEntry['class'];
             $pluginConfig = $pluginClassEntry['config'];
             $plugin = $this->loadPlugin($projectAnalyzer, $pluginClassName);
+            $projectAnalyzer->progress->debug('Loaded plugin ' . $pluginClassName . PHP_EOL);
             if (!$plugin instanceof PluginFileExtensionsInterface) {
                 continue;
             }
@@ -2745,37 +2810,67 @@ final class Config
         }
     }
 
-    private function loadPlugin(ProjectAnalyzer $projectAnalyzer, string $pluginClassName): PluginInterface
+    private function loadPlugin(?ProjectAnalyzer $projectAnalyzer, string $pluginClassName): PluginInterface
     {
         if (isset($this->plugins[$pluginClassName])) {
             return $this->plugins[$pluginClassName];
         }
+        $class = $this->loadPluginClass($projectAnalyzer, $pluginClassName);
+        if ($this->plugin_inputs !== null && is_a($class, PluginInputsInterface::class, true)) {
+            throw new ConfigException(
+                'Failed to get the inputs of plugin ' . $class . ': an autoloader must find the class of a plugin that'
+                    . ' declares its inputs before the plugins are constructed',
+            );
+        }
         try {
-            // Below will attempt to load plugins from the project directory first.
-            // Failing that, it will use registered autoload chain, which will load
-            // plugins from Psalm directory or phar file. If that fails as well, it
-            // will fall back to project autoloader. It may seem that the last step
-            // will always fail, but it's only true if project uses Composer autoloader
-            if (false !== $pluginclas_class_path = $this->getComposerFilePathForClassLike($pluginClassName)) {
-                $projectAnalyzer->progress->debug(
-                    'Loading plugin ' . $pluginClassName . ' via require' . PHP_EOL,
-                );
+            return $this->plugins[$class] = new $class;
+        } catch (Throwable $e) {
+            throw new ConfigException('Failed to load plugin ' . $pluginClassName, 0, $e);
+        }
+    }
 
-                self::requirePath($pluginclas_class_path);
-            } else {
-                if (!self::pluginClassExists($pluginClassName)) {
-                    throw new UnexpectedValueException(
-                        $pluginClassName . ' is not a known class:'
-                        . ' is the Composer package that provides it installed?',
+    /**
+     * @return class-string<PluginInterface>
+     * @throws ConfigException
+     */
+    private function loadPluginClass(?ProjectAnalyzer $projectAnalyzer, string $pluginClassName): string
+    {
+        try {
+            // PHP cannot always include a file that threw again: what it threw the first time is the reason
+            if (isset($this->plugin_load_failures[$pluginClassName])) {
+                throw $this->plugin_load_failures[$pluginClassName];
+            }
+
+            try {
+                // Below will attempt to load plugins from the project directory first.
+                // Failing that, it will use registered autoload chain, which will load
+                // plugins from Psalm directory or phar file. If that fails as well, it
+                // will fall back to project autoloader. It may seem that the last step
+                // will always fail, but it's only true if project uses Composer autoloader
+                if (false !== $pluginclas_class_path = $this->getComposerFilePathForClassLike($pluginClassName)) {
+                    $projectAnalyzer?->progress->debug(
+                        'Loading plugin ' . $pluginClassName . ' via require' . PHP_EOL,
                     );
+
+                    self::requirePath($pluginclas_class_path);
+                    $is_known = true;
+                } else {
+                    $is_known = self::pluginClassExists($pluginClassName);
                 }
+            } catch (Throwable $e) {
+                throw $this->plugin_load_failures[$pluginClassName] = $e;
+            }
+
+            if (!$is_known) {
+                throw new UnexpectedValueException(
+                    $pluginClassName . ' is not a known class:'
+                    . ' is the Composer package that provides it installed?',
+                );
             }
             if (!is_a($pluginClassName, PluginInterface::class, true)) {
                 throw new UnexpectedValueException($pluginClassName . ' is not a PluginInterface implementation');
             }
-            $this->plugins[$pluginClassName] = new $pluginClassName;
-            $projectAnalyzer->progress->debug('Loaded plugin ' . $pluginClassName . PHP_EOL);
-            return $this->plugins[$pluginClassName];
+            return $pluginClassName;
         } catch (Throwable $e) {
             throw new ConfigException('Failed to load plugin ' . $pluginClassName, 0, $e);
         }

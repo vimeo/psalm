@@ -30,7 +30,7 @@ final class FileStorageCacheProvider
         $this->cache = new Cache(
             $config,
             self::FILE_STORAGE_CACHE_DIRECTORY,
-            self::getStorageCacheDependencies($config, $composerLock),
+            $mode === CacheMode::Memory ? [] : self::getStorageCacheDependencies($config, $composerLock),
             $mode,
         );
     }
@@ -67,6 +67,7 @@ final class FileStorageCacheProvider
         return [
             $composerLock,
             ...$config->getPluginCacheDependencies(),
+            ...$config->getPluginInputs()->getCacheDependencies(),
             (int) $config->run_taint_analysis,
             ...Cache::hashFiles($dependent_files),
         ];

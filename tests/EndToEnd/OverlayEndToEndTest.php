@@ -8,6 +8,7 @@ use FilesystemIterator;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Psalm\Tests\Config\Plugin\FactsPlugin;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use SplFileInfo;
@@ -489,6 +490,32 @@ final class OverlayEndToEndTest extends TestCase
         [$code, $envelope, $stderr] = $this->overlay($signature, $debug, false, $options);
         $this->assertStringContainsString('"strategy":"S3-fresh"', $stderr);
         $this->assertSame([0, $plugins], [$code, $envelope['not_modelled'] ?? null]);
+    }
+
+    /** @param list<string> $options */
+    #[DataProvider('provideCacheOptions')]
+    public function testAChangedPluginInputLeavesNoRecording(array $options): void
+    {
+        $this->writeFiles(['A.php' => self::A, 'B.php' => self::B]);
+        $this->writeFacts();
+        $this->recordReferences($options);
+
+        file_put_contents($this->project . '/facts/deprecated.txt', 'App\A');
+
+        $this->assertSame(
+            'references_not_recorded',
+            $this->failure(['--overlay=src/A.php=src/A.php', ...$options])[0],
+        );
+    }
+
+    /**
+     * @return iterable<string, array{list<string>}>
+     * @psalm-pure
+     */
+    public static function provideCacheOptions(): iterable
+    {
+        yield 'every cache' => [[]];
+        yield 'reflection cache off' => [['--no-reflection-cache']];
     }
 
     public function testAnAnswerThatCannotBeWrittenExits255(): void
@@ -1100,6 +1127,18 @@ final class OverlayEndToEndTest extends TestCase
         foreach ($files as $name => $contents) {
             file_put_contents($this->project . '/src/' . $name, $contents);
         }
+    }
+
+    /** Enables FactsPlugin, which reads a file that deprecates no class */
+    private function writeFacts(): void
+    {
+        mkdir($this->project . '/facts');
+        file_put_contents($this->project . '/facts/deprecated.txt', '');
+        file_put_contents($this->project . '/psalm.xml', str_replace(
+            '</psalm>',
+            '<plugins>' . FactsPlugin::DECLARATION . '</plugins></psalm>',
+            self::CONFIG,
+        ));
     }
 
     /** @param list<string> $options */

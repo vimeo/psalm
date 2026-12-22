@@ -39,7 +39,11 @@ final class FileReferenceCacheProvider
 
     public function __construct(Config $config, string $composerLock, CacheMode $mode = CacheMode::Persistent)
     {
-        $this->cache = new Cache($config, 'file_reference', [$composerLock], $mode);
+        // not left to the key of the storage caches, which can be in memory (--no-reflection-cache)
+        $dependencies = $mode === CacheMode::Memory
+            ? []
+            : [$composerLock, ...$config->getPluginInputs()->getCacheDependencies()];
+        $this->cache = new Cache($config, 'file_reference', $dependencies, $mode);
     }
 
     public function consolidate(): void
