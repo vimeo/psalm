@@ -17,11 +17,15 @@ use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function in_array;
 use function is_string;
 
 use const FILTER_CALLBACK;
 use const FILTER_DEFAULT;
 use const FILTER_FLAG_NONE;
+use const INPUT_COOKIE;
+use const INPUT_GET;
+use const INPUT_POST;
 
 /**
  * The shape filter_var_array() and filter_input_array() give for a definition whose keys are known
@@ -66,6 +70,20 @@ final class FilterArrayReturnTypeProvider implements FunctionReturnTypeProviderI
             $args[$name] = $statements_analyzer->node_data->getType($arg->value) ?? Type::getMixed();
         }
 
+        $is_input = $function_id === 'filter_input_array';
+
+        // the strings of the request as they are, whatever the arrays nesting them; the filter also makes strings of
+        // the ints and arrays $_SERVER and $_ENV may hold
+        if ($is_input && self::isDefaultFilter($args['options'] ?? null)) {
+            $type = $args['type'] ?? null;
+
+            return $type !== null
+                && $type->isSingleIntLiteral()
+                && in_array($type->getSingleIntLiteral()->value, [INPUT_GET, INPUT_POST, INPUT_COOKIE], true)
+                    ? Type::combineUnionTypes(self::getInputType($statements_analyzer, $type), Type::getNull())
+                    : null;
+        }
+
         $definition = isset($args['options']) && $args['options']->isSingleAtomic()
             ? $args['options']->getSingleAtomic()
             : null;
@@ -78,7 +96,6 @@ final class FilterArrayReturnTypeProvider implements FunctionReturnTypeProviderI
             return null;
         }
 
-        $is_input = $function_id === 'filter_input_array';
         $values = $is_input
             ? self::getInputType($statements_analyzer, $args['type'] ?? null)
             : $args['array'] ?? Type::getMixed();
@@ -125,6 +142,15 @@ final class FilterArrayReturnTypeProvider implements FunctionReturnTypeProviderI
         return new Union($is_input ? [$result, new TNull()] : [$result]);
     }
 
+    /**
+     * @psalm-pure
+     */
+    private static function isDefaultFilter(?Union $options): bool
+    {
+        return $options === null
+            || ($options->isSingleIntLiteral() && $options->getSingleIntLiteral()->value === FILTER_DEFAULT);
+    }
+
     private static function getInputType(StatementsAnalyzer $statements_analyzer, ?Union $type): Union
     {
         $global_name = $type !== null && $type->isSingleIntLiteral()
@@ -140,7 +166,7 @@ final class FilterArrayReturnTypeProvider implements FunctionReturnTypeProviderI
     /**
      * The type of the value under $key, null if there is none
      *
-     * @psalm-capabilities read-props
+     * @psalm-pure
      */
     private static function getValueType(Union $values, string $key): ?Union
     {

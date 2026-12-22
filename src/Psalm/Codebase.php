@@ -1130,7 +1130,7 @@ final class Codebase
         $this->loadAnalyzer();
 
         if ($force) {
-            FileReferenceProvider::clearCache();
+            $this->file_reference_provider->forgetAnalysis();
         }
 
         $this->file_reference_provider->loadReferenceCache(false);
@@ -1149,10 +1149,13 @@ final class Codebase
             $parser_cache_provider = $this->statements_provider->parser_cache_provider;
 
             foreach ($candidate_files as $candidate_file_path) {
-                if ($parser_cache_provider->hasChanged(
-                    $candidate_file_path,
-                    $this->file_provider->getContents($candidate_file_path),
-                )) {
+                // a new file has nothing to compare its contents with
+                if (!$this->file_storage_provider->has($candidate_file_path)
+                    || $parser_cache_provider->hasChanged(
+                        $candidate_file_path,
+                        $this->file_provider->getContents($candidate_file_path),
+                    )
+                ) {
                     $diff_files[] = $candidate_file_path;
                 }
             }
@@ -1161,7 +1164,10 @@ final class Codebase
         // a deleted file that is created again has nothing left to compare its contents with
         $created_again_files = [];
         foreach ($candidate_files as $candidate_file_path) {
-            if (isset($this->deleted_files[$candidate_file_path])) {
+            // the editor may still have a deleted file open
+            if (isset($this->deleted_files[$candidate_file_path])
+                && $this->file_provider->fileExists($candidate_file_path)
+            ) {
                 unset($this->deleted_files[$candidate_file_path]);
                 $created_again_files[] = $candidate_file_path;
             }
@@ -1179,6 +1185,11 @@ final class Codebase
         // the files inheriting from a file deleted since the last reload are scanned again too
         $deleted_files = array_keys($this->deleted_files, true, true);
         $this->deleted_files = array_fill_keys(array_keys($this->deleted_files), false);
+
+        // read before the scan replaces them
+        $previous_classlikes = $this->file_reference_provider->getClassLikesOfFiles(
+            [...$diff_files, ...$deleted_files],
+        );
 
         $referenced_files = $project_analyzer->getReferencedFilesFromDiff([...$diff_files, ...$deleted_files], false);
 
@@ -1276,6 +1287,9 @@ final class Codebase
         // the classes scanned again may make other `new`
         $this->constructor_argument_starts = null;
         $this->populator->populateCodebase();
+        $this->file_reference_provider->forgetAnalysisOfNodes(
+            $this->file_reference_provider->getNodesReferencingRedeclaredClassLikes($this, $previous_classlikes),
+        );
         // the files scanned again may declare other constants
         $this->global_constant_types_by_wildcard = [];
         $this->global_constant_names = null;

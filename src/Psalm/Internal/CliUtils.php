@@ -185,7 +185,10 @@ final class CliUtils
 
         $autoloaders = [];
         foreach ($autoload_files as $file) {
-            $autoloader = self::requireComposerAutoloader($file);
+            $autoloader = ErrorHandler::runProjectCode(
+                'loading the autoloader ' . $file,
+                static fn(): ?ClassLoader => self::requireComposerAutoloader($file),
+            );
 
             if ($autoloader !== null) {
                 $autoloaders []= $autoloader;
@@ -990,7 +993,8 @@ final class CliUtils
                     );
                 }
             }
-        } catch (ConfigException | ConfigCreationException $e) {
+        } catch (ConfigException | ConfigCreationException | UnexpectedValueException $e) {
+            // Config throws an UnexpectedValueException if it can't read the composer.json of the project
             fwrite(
                 STDERR,
                 $e->getMessage() . PHP_EOL,

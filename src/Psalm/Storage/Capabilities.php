@@ -413,6 +413,10 @@ final class Capabilities
      */
     private static function holdsOnlyPurities(Union $type, bool $allow_type_aliases): bool
     {
+        if ($type->getRecursiveParts() !== null) {
+            return false;
+        }
+
         foreach ($type->getAtomicTypes() as $atomic) {
             if ($atomic instanceof TCapabilities) {
                 continue;
