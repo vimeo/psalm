@@ -46,6 +46,7 @@ final class OverlayFailure extends RuntimeException
     {
         parent::__construct($message);
     }
+
     /**
      * @psalm-pure
      */
