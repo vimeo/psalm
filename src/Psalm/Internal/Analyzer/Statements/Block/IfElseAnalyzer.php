@@ -143,7 +143,8 @@ final class IfElseAnalyzer
         if ($else_evaluates_operands) {
             // each branch defines what the operands assign: the body as they left it, the else as derived below
             foreach (array_diff_key($assigned_in_conditional_var_ids, $pre_cond_vars) as $var_id => $_) {
-                if (($context->vars_in_scope[$var_id]->possibly_undefined ?? false)
+                if (isset($if_context->vars_in_scope[$var_id])
+                    && ($context->vars_in_scope[$var_id]->possibly_undefined ?? false)
                     && ExpressionIdentifier::isPlainVarId($var_id)
                 ) {
                     unset($context->vars_in_scope[$var_id], $post_if_context->vars_in_scope[$var_id]);

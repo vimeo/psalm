@@ -446,12 +446,21 @@ final class OrAnalyzer
         $right_changed_vars = array_diff_assoc($right_context->parent_remove_vars, $pre_right_remove_vars);
 
         if ($right_changed_vars) {
+            $right_vars_in_scope = $right_context->vars_in_scope;
+
             self::applyClauses(
                 $statements_analyzer,
                 $right_context,
                 self::getLastingClauses($right_clauses, $right_changed_vars, $right_assigned_var_ids),
                 $right_changed_vars,
             );
+
+            // `never` would not keep, once combined, that a variable only the right side defines may be undefined
+            foreach (array_diff_key($right_changed_vars, $left_context->vars_in_scope) as $var_id => $_) {
+                if (isset($right_vars_in_scope[$var_id]) && $right_context->vars_in_scope[$var_id]->isNever()) {
+                    $right_context->vars_in_scope[$var_id] = $right_vars_in_scope[$var_id];
+                }
+            }
         }
 
         $if_body_context->mergeChangesOfPossiblySkippedBranch($left_context, $pre_left_remove_vars, $codebase);
