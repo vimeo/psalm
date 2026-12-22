@@ -978,7 +978,6 @@ final class PreloaderList {
         \Psalm\Internal\Overlay\Protocol::class,
         \Psalm\Internal\Overlay\ReferenceIndex::class,
         \Psalm\Internal\Overlay\Request::class,
-        \Psalm\Internal\Overlay\RuntimeConstants::class,
         \Psalm\Internal\Overlay\RuntimeDeclarations::class,
         \Psalm\Internal\Overlay\SkippedPasses::class,
         \Psalm\Internal\Overlay\StorageFingerprint::class,

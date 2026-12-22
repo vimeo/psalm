@@ -7,11 +7,11 @@ namespace Psalm\Tests\EndToEnd;
 use FilesystemIterator;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use SplFileInfo;
-use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Filesystem\Path;
 use Symfony\Component\Process\InputStream;
 use Symfony\Component\Process\Process;
@@ -21,7 +21,6 @@ use function array_combine;
 use function array_keys;
 use function array_map;
 use function assert;
-use function basename;
 use function dirname;
 use function explode;
 use function extension_loaded;
@@ -428,15 +427,21 @@ final class OverlayEndToEndTest extends TestCase
         $this->assertSame('invalid_overlay', self::decodeError($process->getOutput()));
     }
 
-    public function testAnEditedStubFileMakesTheIndexStale(): void
+    #[TestWith(['<stubs><file name="stub.phpstub" /></stubs>'])]
+    #[TestWith(['<plugins><pluginClass class="App\StubPlugin" /></plugins>'])]
+    public function testAnEditedStubFileMakesTheIndexStale(string $config): void
     {
         file_put_contents($this->project . '/stub.phpstub', '<?php class StubBase {}');
-        file_put_contents($this->project . '/psalm.xml', str_replace(
-            '</psalm>',
-            '<stubs><file name="stub.phpstub" /></stubs></psalm>',
-            self::CONFIG,
-        ));
-        $this->writeFiles(['A.php' => self::A, 'B.php' => self::B]);
+        file_put_contents($this->project . '/psalm.xml', str_replace('</psalm>', $config . '</psalm>', self::CONFIG));
+        $this->writeFiles(['A.php' => self::A, 'B.php' => self::B, 'StubPlugin.php' => '<?php namespace App;
+            final class StubPlugin implements \Psalm\Plugin\PluginEntryPointInterface {
+                public function __invoke(
+                    \Psalm\Plugin\RegistrationInterface $registration,
+                    ?\SimpleXMLElement $config = null,
+                ): void {
+                    $registration->addStubFile(dirname(__DIR__) . "/stub.phpstub");
+                }
+            }']);
         $this->recordReferences();
 
         file_put_contents($this->project . '/stub.phpstub', '<?php class StubBase { public int $x = 1; }');
@@ -444,72 +449,6 @@ final class OverlayEndToEndTest extends TestCase
         [$kind, $message] = $this->failure(['--overlay=src/A.php=src/A.php']);
         $this->assertSame('references_stale', $kind);
         $this->assertStringContainsString('stub.phpstub changed', $message);
-    }
-
-    /**
-     * The changed file is one that only the run itself finds
-     *
-     * @param array<string, string> $files
-     * @param array{string, string} $change a file and its contents once the references are recorded
-     */
-    #[DataProvider('provideInputsOfTheRun')]
-    public function testAChangedInputThatTheConfigDoesNotNameMakesTheIndexStale(
-        string $config,
-        array $files,
-        array $change,
-    ): void {
-        file_put_contents($this->project . '/psalm.xml', $config);
-        $filesystem = new Filesystem();
-        foreach ([...$files, 'src/A.php' => self::A] as $path => $contents) {
-            $filesystem->dumpFile($this->project . '/' . $path, $contents);
-        }
-        $this->recordReferences();
-        $this->assertSame([], $this->overlay(['src/A.php' => self::A])[1]['new_issues']);
-
-        file_put_contents($this->project . '/' . $change[0], $change[1]);
-
-        [$kind, $message] = $this->failure(['--overlay=src/A.php=src/A.php']);
-        $this->assertSame('references_stale', $kind);
-        $this->assertStringContainsString($change[0] . ' changed', $message);
-    }
-
-    /**
-     * @return iterable<string, array{string, array<string, string>, array{string, string}}>
-     * @psalm-pure
-     */
-    public static function provideInputsOfTheRun(): iterable
-    {
-        $with_plugin = str_replace(
-            '</psalm>',
-            '<plugins><pluginClass class="App\\Plugin\\Plugin" /></plugins></psalm>',
-            str_replace('name="src" />', 'name="src" /><ignoreFiles><directory name="src/Plugin" /></ignoreFiles>', self::CONFIG),
-        );
-        $plugin = '<?php namespace App\\Plugin;
-            final class Plugin implements \\Psalm\\Plugin\\PluginEntryPointInterface {
-                public function __invoke(
-                    \\Psalm\\Plugin\\RegistrationInterface $registration,
-                    ?\\SimpleXMLElement $config = null,
-                ): void {
-                    array_map($registration->addStubFile(...), glob(dirname(__DIR__, 2) . "/stubs/*.phpstub"));
-                }
-            }';
-        yield 'stub a plugin registers since the references were recorded' => [
-            $with_plugin,
-            ['src/Plugin/Plugin.php' => $plugin, 'stubs/one.phpstub' => '<?php class One {}'],
-            ['stubs/two.phpstub', '<?php class Two {}'],
-        ];
-
-        $meta = '<?php namespace PHPSTORM_META { override(\\App\\make(0), map(["a" => \\App\\A::class])); }';
-        yield '.phpstorm.meta.php' => [
-            self::CONFIG,
-            ['.phpstorm.meta.php' => $meta],
-            ['.phpstorm.meta.php', str_replace('"a"', '"b"', $meta)],
-        ];
-        yield 'new file in the directory .phpstorm.meta.php' => [
-            self::CONFIG,
-            ['.phpstorm.meta.php/one.meta.php' => $meta],
-            ['.phpstorm.meta.php/two.meta.php', $meta],
-        ];
     }
 
     /**
@@ -1769,44 +1708,6 @@ final class OverlayEndToEndTest extends TestCase
             . '; }';
     }
 
-    public function testAFileNothingScansIsNoFileOfTheProject(): void
-    {
-        $this->writeFiles(['A.php' => self::A]);
-        file_put_contents($this->project . '/outside.php', self::B);
-        $this->recordReferences();
-
-        [$kind, $message] = $this->failure(['--overlay=outside.php=src/A.php']);
-
-        $this->assertSame('invalid_overlay', $kind);
-        $this->assertStringContainsString('outside.php is not a file Psalm analyses or scans', $message);
-    }
-
-    /**
-     * There is no such file, or the file system ignores the case: then PHP gives the name of the file, or the given one
-     */
-    public function testAFileInAnotherCase(): void
-    {
-        $this->writeFiles(['A.php' => self::A, 'B.php' => self::B]);
-        $this->recordReferences();
-        $path = realpath($this->project . '/src/a.php');
-
-        if ($path !== false && basename($path) === 'A.php') {
-            [$code, $envelope] = $this->overlay(['src/a.php' => self::B]);
-
-            $this->assertSame(2, $code);
-            // like a normal run, which reads A.php first
-            $this->assertSame([['DuplicateClass', 'src/B.php', 'error']], self::summarize($envelope));
-            $this->assertSame(['src/A.php', 'src/B.php'], $envelope['analyzed_files']);
-
-            return;
-        }
-
-        [$kind, $message] = $this->failure(['--overlay=src/a.php=src/B.php']);
-
-        $this->assertSame($path === false ? 'unsupported' : 'invalid_overlay', $kind);
-        $this->assertStringContainsString('a.php', $message);
-    }
-
     public function testAColdCacheIsNotRecorded(): void
     {
         $this->writeFiles(['A.php' => self::A, 'B.php' => self::B]);
@@ -1924,6 +1825,8 @@ final class OverlayEndToEndTest extends TestCase
         yield 'baseline update' => ['invalid_request', true, ['--overlay=src/A.php=src/A.php', '--update-baseline']];
         yield 'baseline that is another XML file' => ['config', true, ['--overlay=src/A.php=src/A.php', '--use-baseline=psalm.xml']];
         yield 'overlay of the config' => ['invalid_overlay', true, ['--overlay=psalm.xml=psalm.xml']];
+        yield 'overlay of a file that is not scanned'
+            => ['invalid_overlay', true, ['--overlay=vendor/autoload.php=src/A.php']];
         yield 'deadline' => ['timeout', true, ['--overlay=src/A.php=src/B.php', '--overlay-timeout=0.001']];
         yield 'global cache removal' => ['invalid_request', true, ['--overlay=src/A.php=src/A.php', '--clear-global-cache']];
         yield 'cache consolidation' => ['invalid_request', true, ['--overlay=src/A.php=src/A.php', '--consolidate-cache']];
@@ -1932,6 +1835,42 @@ final class OverlayEndToEndTest extends TestCase
         yield 'version' => ['invalid_request', true, ['--overlay=src/A.php=src/A.php', '--version']];
         yield 'file option' => ['invalid_request', true, ['--overlay=src/A.php=src/A.php', '-f', 'missing.php']];
         yield 'reference cache off' => ['invalid_request', true, ['--overlay=src/A.php=src/A.php', '--no-reference-cache']];
+    }
+
+    /**
+     * The process has them as they are on disk
+     */
+    public function testAnOverlayCannotChangeTheConstantsAndClassAliasesOfAnAutoloadedFile(): void
+    {
+        $functions = '<?php namespace App;
+            const LIMIT = 1;
+            if (!defined("App\\\\MODE")) { define("App\\\\MODE", PHP_INT_SIZE); }
+            class_alias(\ArrayObject::class, "App\\\\Items");
+            function helper(int $i): int { return $i; }';
+        $this->writeFiles(['functions.php' => $functions]);
+        $this->autoloadFunctions();
+        $this->recordReferences();
+
+        foreach ([
+            ['LIMIT = 1', 'LIMIT = 2'],
+            ['const LIMIT = 1;', ''],
+            ['const LIMIT = 1;', 'const LIMIT = 1, MORE = 2;'],
+            ['namespace App;', 'namespace Other;'],
+            ['!defined', 'defined'],
+            ['ArrayObject', 'ArrayIterator'],
+        ] as [$search, $replace]) {
+            file_put_contents($this->project . '/changed.php', str_replace($search, $replace, $functions));
+            $this->assertSame('unsupported', $this->failure(['--overlay=src/functions.php=changed.php'])[0], $replace);
+        }
+
+        [$code, $envelope] = $this->overlay([
+            'src/functions.php' => str_replace(['const', 'return $i'], ["// more\nconst", 'return "a"'], $functions),
+        ]);
+        $this->assertSame(2, $code);
+        $this->assertSame([
+            ['InvalidReturnStatement', 'src/functions.php', 'error'],
+            ['InvalidReturnType', 'src/functions.php', 'error'],
+        ], self::summarize($envelope));
     }
 
     /**
@@ -2227,67 +2166,6 @@ final class OverlayEndToEndTest extends TestCase
             ['src/functions.php' => '<?php
                     if (!function_exists("unix_os")) { function unix_os(): bool { return true; } }'],
             [['MixedReturnStatement', 'src/UseFn.php', 'error'], ['UndefinedFunction', 'src/UseFn.php', 'error']],
-        ];
-
-        yield 'constant removed from an autoloaded file' => [
-            [
-                'functions.php' => '<?php namespace App; const LIMIT = 1; function helper(): int { return 1; }',
-                'UseFn.php' => '<?php namespace App; final class UseFn { public function f(): int { return LIMIT; } }',
-            ],
-            ['src/functions.php' => '<?php namespace App; function helper(): int { return 1; }'],
-            [['MixedReturnStatement', 'src/UseFn.php', 'error'], ['UndefinedConstant', 'src/UseFn.php', 'error']],
-        ];
-
-        yield 'constant with a computed name removed from an autoloaded file' => [
-            [
-                'functions.php' => '<?php namespace App; define(__NAMESPACE__ . "\\\\LIMIT", 3); function helper(): int { return 1; }',
-                'UseFn.php' => '<?php namespace App; final class UseFn { public function f(): int { return LIMIT; } }',
-            ],
-            ['src/functions.php' => '<?php namespace App; function helper(): int { return 1; }'],
-            [['MixedReturnStatement', 'src/UseFn.php', 'error'], ['UndefinedConstant', 'src/UseFn.php', 'error']],
-        ];
-
-        yield 'constant with a computed name renamed in an autoloaded file' => [
-            [
-                'functions.php' => '<?php namespace App; define(__NAMESPACE__ . "\\\\LIMIT", 3); function helper(): int { return 1; }',
-                'UseFn.php' => '<?php namespace App; final class UseFn { public function f(): int { return LIMIT; } }',
-            ],
-            ['src/functions.php' => '<?php namespace App;
-                define(__NAMESPACE__ . "\\\\MAXIMUM", 3); function helper(): int { return 1; }'],
-            [['MixedReturnStatement', 'src/UseFn.php', 'error'], ['UndefinedConstant', 'src/UseFn.php', 'error']],
-        ];
-
-        yield 'constant with a null value removed from an autoloaded file' => [
-            [
-                'functions.php' => '<?php namespace App; const OPTIONAL_LIMIT = null; function helper(): int { return 1; }',
-                'UseFn.php' => '<?php namespace App; final class UseFn { public function f(): ?int { return OPTIONAL_LIMIT; } }',
-            ],
-            ['src/functions.php' => '<?php namespace App; function helper(): int { return 1; }'],
-            [['MixedReturnStatement', 'src/UseFn.php', 'error'], ['UndefinedConstant', 'src/UseFn.php', 'error']],
-        ];
-
-        yield 'constant with a null value renamed in an autoloaded file' => [
-            [
-                'functions.php' => '<?php namespace App; const OPTIONAL_LIMIT = null; function helper(): int { return 1; }',
-                'UseFn.php' => '<?php namespace App; final class UseFn { public function f(): ?int { return OPTIONAL_LIMIT; } }',
-            ],
-            ['src/functions.php' => '<?php namespace App; const OPTIONAL_MAXIMUM = null; function helper(): int { return 1; }'],
-            [['MixedReturnStatement', 'src/UseFn.php', 'error'], ['UndefinedConstant', 'src/UseFn.php', 'error']],
-        ];
-
-        // the call is to App\define: PHP_OS stays what PHP defines
-        yield 'call removed to a function of the project named define' => [
-            [
-                'functions.php' => '<?php namespace App;
-                    function define(string $name, int $value): void {}
-                    define("PHP_OS", 99);
-                    function helper(): int { return 1; }',
-                'UseFn.php' => '<?php namespace App; final class UseFn { public function f(): string { return PHP_OS; } }',
-            ],
-            ['src/functions.php' => '<?php namespace App;
-                    function define(string $name, int $value): void {}
-                    function helper(): int { return 1; }'],
-            [],
         ];
 
         yield 'first-class callables in an ordinary and an autoloaded file' => [

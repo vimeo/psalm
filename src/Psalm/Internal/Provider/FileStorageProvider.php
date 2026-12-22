@@ -53,8 +53,7 @@ final class FileStorageProvider
      */
     public function remove(string $file_path): void
     {
-        $file_path_lc = strtolower($file_path);
-        unset(self::$storage[$file_path_lc], self::$new_storage[$file_path_lc]);
+        unset(self::$storage[strtolower($file_path)]);
 
         // the copy in the cache's memory was populated in place, a rescan of the file must not get it back
         $this->cache?->evict($file_path);

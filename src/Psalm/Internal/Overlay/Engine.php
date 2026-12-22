@@ -12,10 +12,9 @@ use Psalm\Internal\RuntimeCaches;
 use Psalm\IssueBuffer;
 use Symfony\Component\Filesystem\Path;
 
-use function array_fill_keys;
+use function array_diff_key;
 use function array_keys;
 use function array_map;
-use function array_values;
 use function file_get_contents;
 use function fwrite;
 use function getenv;
@@ -40,7 +39,7 @@ final class Engine
      * @param array<string, string> $project_files
      * @param array<string, array<string, array{o: int, s: array<int, string>}>> $baseline
      * @param list<string> $registry_files files whose functions and constants the scan registered globally
-     * @param list<key-of<SkippedPasses::ISSUES>> $not_checked the passes over the whole project the configuration runs
+     * @param list<string> $not_checked the passes over the whole project the configuration runs
      * @param list<string> $not_modelled the names of the plugins: what their hooks read is not known
      * @param bool $taint whether the configuration runs a taint analysis
      * @param Closure(): ProjectAnalyzer $rebootstrap a new, configured, unscanned ProjectAnalyzer
@@ -62,15 +61,13 @@ final class Engine
      * Builds the snapshot: what check() scans, nothing populated, no taint analysis
      *
      * @param array<string, string> $overlays registered before anything is scanned (a fresh run of the overlays)
-     * @param Removed $removed what the overlays no longer declare, see RuntimeDeclarations
+     * @param Removed $removed the functions the overlays no longer declare, see RuntimeDeclarations
      * @return array{array<string, string>, bool} the project files, and whether the configuration runs taints
-     * @throws OverlayFailure
      */
     public static function scanSnapshot(
         ProjectAnalyzer $project_analyzer,
-        ReferenceIndex $index,
         array $overlays = [],
-        array $removed = RuntimeDeclarations::NOTHING,
+        array $removed = [],
     ): array {
         $codebase = $project_analyzer->getCodebase();
         $taint = $codebase->taint_flow_graph !== null;
@@ -83,14 +80,8 @@ final class Engine
             $codebase->addTemporaryFileChanges($path, $contents);
         }
 
-        $project_analyzer->getConfig()->outdated_constants = array_fill_keys($removed['constants'], true)
-            + array_fill_keys($removed['changed_constants'], false);
         $project_files = $project_analyzer->scanWithoutPopulating();
-        $stale = $index->getStaleInputReason($project_analyzer->getConfig());
-        if ($stale !== null) {
-            throw OverlayFailure::staleReferences($stale);
-        }
-        RuntimeDeclarations::forget($project_analyzer->getConfig(), $removed);
+        $project_analyzer->getConfig()->forgetPredefinedFunctions($removed);
 
         return [$project_files, $taint];
     }
@@ -106,10 +97,10 @@ final class Engine
             $snapshot_inputs[] = $config->source_filename;
         }
         $snapshot_inputs = array_map(self::canonical(...), $snapshot_inputs);
+        $codebase = $this->project_analyzer->getCodebase();
+        $scanned_files = $codebase->scanner->getScannedFiles();
 
-        $scanned_files = $this->project_analyzer->getCodebase()->scanner->getScannedFiles();
-
-        foreach (array_keys($request->overlays) as $path) {
+        foreach ($request->overlays as $path => $contents) {
             if (in_array(self::canonical($path), $snapshot_inputs, true)) {
                 throw new OverlayFailure(
                     OverlayFailure::INVALID_OVERLAY,
@@ -124,6 +115,8 @@ final class Engine
                     $path . ' is not a file Psalm analyses or scans in this project',
                 );
             }
+
+            RuntimeDeclarations::requireSameDefinitions($codebase, $path, $contents);
         }
     }
 
@@ -138,29 +131,18 @@ final class Engine
      * The overlay pass up to the choice of the files to analyse, in a process that is not usable afterwards
      *
      * @return array{Strategy::*, list<string>, Removed} and what a fresh run forgets, see RuntimeDeclarations
-     * @throws OverlayFailure
      */
     public function chooseFiles(Request $request): array
     {
         $paths = array_keys($request->overlays);
         $codebase = $this->project_analyzer->getCodebase();
-        $declarations = RuntimeDeclarations::getDeclarations($codebase, $paths);
-        $class_aliases = RuntimeDeclarations::getClassAliases($codebase, $paths);
+        $functions = RuntimeDeclarations::getFunctions($codebase, $paths);
         $signatures = CalledFunctions::withoutUndeclared(
             Pass::applyOverlays($this->project_analyzer, $request->overlays),
             $this->index->functions,
         );
-        RuntimeDeclarations::requireSameClassAliases(
-            $class_aliases,
-            RuntimeDeclarations::getClassAliases($codebase, $paths),
-        );
-        $declarations_after = RuntimeDeclarations::getDeclarations(
-            $codebase,
-            $declarations ? [...$paths, ...array_values($codebase->getAutoloadedFiles())] : [],
-        );
-        RuntimeConstants::requireKnownValues($codebase, $declarations, $declarations_after, $signatures);
-        $removed = RuntimeDeclarations::getRemoved($declarations, $declarations_after);
-        RuntimeDeclarations::forget($this->project_analyzer->getConfig(), $removed);
+        $removed = array_keys(array_diff_key($functions, RuntimeDeclarations::getFunctions($codebase, $paths)));
+        $this->project_analyzer->getConfig()->forgetPredefinedFunctions($removed);
 
         if (getenv(Strategy::DEBUG_ENV) === '1') {
             foreach ($signatures as $path => $signature) {
@@ -283,12 +265,12 @@ final class Engine
      */
     private function rebuildSnapshot(
         array $overlays,
-        array $removed = RuntimeDeclarations::NOTHING,
+        array $removed = [],
     ): ProjectAnalyzer {
         // the reset Psalm's own tests make between two analyses, with a new config, new providers and new caches
         RuntimeCaches::clearAll();
         $project_analyzer = ($this->rebootstrap)();
-        self::scanSnapshot($project_analyzer, $this->index, $overlays, $removed);
+        self::scanSnapshot($project_analyzer, $overlays, $removed);
 
         return $project_analyzer;
     }

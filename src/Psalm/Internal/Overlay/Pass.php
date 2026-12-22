@@ -48,13 +48,9 @@ final class Pass
         $codebase = $project_analyzer->getCodebase();
         $scanned_files = $codebase->scanner->getScannedFiles();
 
-        // before any is gone: a constant can depend on a class of another overlaid file
         $signatures = [];
-        foreach ($overlays as $path => $_) {
-            $signatures[$path] = [StorageFingerprint::getSignature($codebase, $path), null];
-        }
-
         foreach ($overlays as $path => $contents) {
+            $signatures[$path] = [StorageFingerprint::getSignature($codebase, $path), null];
             $codebase->addTemporaryFileChanges($path, $contents);
             $codebase->invalidateInformationForFile($path);
         }
@@ -138,18 +134,11 @@ final class Pass
         bool $is_registry_file,
         array &$members,
     ): string {
-        // a function or a constant registered globally stays registered as it was, and other files have the values of
-        // such constants since they were scanned; the constants of a namespace are global whatever file has them, but
-        // for those that only a function defines
-        if (preg_match('#^/file/(?!registered_)\w*constants/[^/]*\\\\#', $leaf)
-            || ($is_registry_file && preg_match('#^/file/(functions|\w*constants)/#', $leaf))
+        // the process loaded the file as it is on disk, or the scan made what it declares known to every file. Other
+        // files have the value of a constant, and the class an alias stands for, since they were scanned
+        if (($is_registry_file && str_starts_with($leaf, '/file/functions/'))
+            || preg_match('#^/file/\w*(constants|class_aliases|classlike_aliases)/#', $leaf)
         ) {
-            return Strategy::FRESH;
-        }
-
-        // the class-likes extending an alias have the name it stands for since they were scanned, and the index doesn't
-        // know what uses a name that another file declares the class-like of
-        if (preg_match('#^/file/(classlike|possible_class)_aliases/#', $leaf)) {
             return Strategy::FRESH;
         }
 
@@ -178,13 +167,9 @@ final class Pass
 
         if ($kind !== 'changed'
             && (preg_match('#^/classlikes/[^/]+$#', $leaf)
-                || preg_match('#^/file/(functions|constants)/[^/]+$#', $leaf)
+                || preg_match('#^/file/functions/[^/]+$#', $leaf)
                 || preg_match('#^/classlikes/[^/]+/(methods|properties|constants|enum_cases)/[^/]+$#', $leaf))
         ) {
-            return Strategy::DECLARATIONS;
-        }
-
-        if (str_starts_with($leaf, '/file/constants/')) {
             return Strategy::DECLARATIONS;
         }
 

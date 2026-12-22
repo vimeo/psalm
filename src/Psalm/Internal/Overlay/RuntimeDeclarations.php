@@ -4,186 +4,104 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Overlay;
 
-use JsonException;
+use PhpParser\Node;
+use PhpParser\Node\Expr\FuncCall;
+use PhpParser\Node\Name;
+use PhpParser\Node\Stmt\Const_;
+use PhpParser\Node\Stmt\Namespace_;
+use PhpParser\NodeDumper;
+use PhpParser\NodeFinder;
 use Psalm\Codebase;
-use Psalm\Config;
-use Psalm\Type\Union;
+use Psalm\Internal\Provider\StatementsProvider;
 
-use function array_diff_key;
 use function array_fill_keys;
 use function array_filter;
 use function array_flip;
-use function array_intersect_key;
-use function array_key_exists;
 use function array_keys;
-use function array_map;
 use function array_values;
-use function get_defined_constants;
-use function get_defined_functions;
 use function get_included_files;
 use function getenv;
+use function in_array;
 use function is_array;
-use function is_numeric;
 use function is_string;
 use function json_decode;
 use function json_encode;
-use function str_contains;
-use function strrpos;
-use function strtolower;
-use function substr;
 
 use const JSON_THROW_ON_ERROR;
 
 /**
- * The functions and constants of an overlaid file that the process defines already: Composer loaded the file as it is
- * on disk (`autoload.files`). What the scan of the file declares and the scan of its overlay no longer does must not
- * be taken from the process.
+ * What an overlaid file declares in this process already: Composer loaded the file as it is on disk (`autoload.files`)
  *
- * @psalm-type Declarations = array{
- *     functions: array<string, true>,
- *     classlikes: array<string, true>,
- *     constants: array<string, string>
- * } the constants with their types
- * @psalm-type Removed = array{functions: list<string>, constants: list<string>, changed_constants: list<string>}
+ * @psalm-type Removed = list<string> the lowercase ids of functions
  * @internal
  */
 final class RuntimeDeclarations
 {
-    /** What a fresh process forgets: the declarations the overlay pass found removed, as JSON */
+    /** What a fresh process forgets: the functions the overlay pass found removed, as JSON */
     public const REMOVED_ENV = 'PSALM_OVERLAY_REMOVED';
 
-    public const NOTHING = ['functions' => [], 'constants' => [], 'changed_constants' => []];
-
     /**
-     * What the scans of the files this process loaded declare: lowercase ids of named functions, class-likes with the
-     * names class_alias() gives them, and constants
+     * What the scans of the files this process loaded declare. The functions the scan of an overlay no longer has must
+     * not be taken from the process.
      *
      * @param list<string> $paths
-     * @return array<string, Declarations> by path
+     * @return array<string, true> by lowercase id
      */
-    public static function getDeclarations(Codebase $codebase, array $paths): array
+    public static function getFunctions(Codebase $codebase, array $paths): array
     {
         $loaded = array_flip(get_included_files());
-        $declarations = [];
+        $functions = [];
 
         foreach ($paths as $path) {
-            if (!isset($loaded[$path]) || !$codebase->file_storage_provider->has($path)) {
-                continue;
-            }
-
-            $file_storage = $codebase->file_storage_provider->get($path);
-            $declarations[$path] = [
-                // the id of a closure has the path of the file
-                'functions' => array_fill_keys(array_filter(
-                    array_keys($file_storage->functions),
-                    static fn(string $function): bool => !str_contains($function, ':'),
-                ), true),
-                'classlikes' => array_fill_keys($file_storage->classlikes_in_file, true)
-                    + array_fill_keys(array_keys($file_storage->possible_class_aliases), true),
-                'constants' => array_map(
-                    static fn(Union $type): string => $type->getId(),
-                    $file_storage->registered_constants,
-                ),
-            ];
-        }
-
-        return $declarations;
-    }
-
-    /**
-     * The class_alias() calls of the files. The scan skips one behind `!class_exists()` if this process ran it.
-     *
-     * @param list<string> $paths
-     * @return array<string, array{array<string, string>, array<string, true>}> path => those it ran, names of all
-     */
-    public static function getClassAliases(Codebase $codebase, array $paths): array
-    {
-        $aliases = [];
-        foreach ($paths as $path) {
-            if ($codebase->file_storage_provider->has($path)) {
-                $file_storage = $codebase->file_storage_provider->get($path);
-                $aliases[$path] = [$file_storage->classlike_aliases, $file_storage->possible_class_aliases];
-            }
-        }
-
-        return $aliases;
-    }
-
-    /**
-     * @param array<string, array{array<string, string>, array<string, true>}> $before see getClassAliases()
-     * @param array<string, array{array<string, string>, array<string, true>}> $after
-     * @throws OverlayFailure if this process ran a class_alias() that changes: PHP finds the class under that name
-     */
-    public static function requireSameClassAliases(array $before, array $after): void
-    {
-        foreach (array_intersect_key($before, array_flip(get_included_files())) as $path => $aliases) {
-            if ($aliases !== ($after[$path] ?? null)) {
-                throw new OverlayFailure(
-                    OverlayFailure::UNSUPPORTED,
-                    'The process loaded ' . $path . ', and a class_alias() in it cannot be undone',
+            if (isset($loaded[$path]) && $codebase->file_storage_provider->has($path)) {
+                $functions += array_fill_keys(
+                    array_keys($codebase->file_storage_provider->get($path)->functions),
+                    true,
                 );
             }
         }
+
+        return $functions;
     }
 
     /**
-     * What no loaded file declares any more, and the constants with another value. The new ints are among the removed
-     * ones: an int-mask takes the int of the process, but nothing from a constant that is none.
-     *
-     * @param array<string, Declarations> $before of the overlaid files, see getDeclarations()
-     * @param array<string, Declarations> $after of all files
-     * @return Removed
-     * @psalm-pure
+     * @throws OverlayFailure if this process has a constant or a class alias of the file that the overlay changes: it
+     *     cannot be undone, and only running the project tells what else is made of it
      */
-    public static function getRemoved(array $before, array $after): array
+    public static function requireSameDefinitions(Codebase $codebase, string $path, string $contents): void
     {
-        $functions = [];
-        $constants = [];
-        $changed_constants = [];
-        foreach ($before as $path => $declarations) {
-            $functions += $declarations['functions'];
-            foreach ($declarations['constants'] as $constant => $type) {
-                $new_type = $after[$path]['constants'][$constant] ?? null;
-                if ($new_type === null || ($new_type !== $type && is_numeric($new_type))) {
-                    $constants[] = $constant;
-                } elseif ($new_type !== $type) {
-                    $changed_constants[] = $constant;
+        if (in_array($path, get_included_files(), true)
+            && self::dumpDefinitions($codebase, $codebase->file_provider->getContents($path, true))
+                !== self::dumpDefinitions($codebase, $contents)
+        ) {
+            throw new OverlayFailure(
+                OverlayFailure::UNSUPPORTED,
+                'Psalm has loaded ' . $path . ': an overlay cannot change its constants and class aliases',
+            );
+        }
+    }
+
+    /**
+     * The top-level statements that define a constant or a class alias, with the conditions around the definition, and
+     * without comments and positions
+     */
+    private static function dumpDefinitions(Codebase $codebase, string $contents): string
+    {
+        $is_definition = static fn(Node $node): bool => $node instanceof Const_
+            || ($node instanceof FuncCall
+                && $node->name instanceof Name
+                && in_array($node->name->toLowerString(), ['define', 'class_alias'], true));
+
+        $definitions = [];
+        foreach (StatementsProvider::parseStatements($contents, $codebase->analysis_php_version_id) as $stmt) {
+            foreach ($stmt instanceof Namespace_ ? $stmt->stmts : [$stmt] as $statement) {
+                if ((new NodeFinder())->findFirst($statement, $is_definition) !== null) {
+                    $definitions[] = [$stmt instanceof Namespace_ ? $stmt->name : null, $statement];
                 }
             }
         }
-        foreach ($after as $declarations) {
-            $functions = array_diff_key($functions, $declarations['functions']);
-        }
 
-        return [
-            'functions' => array_keys($functions),
-            'constants' => $constants,
-            'changed_constants' => $changed_constants,
-        ];
-    }
-
-    /**
-     * Only what the process defines from its own code: what PHP and its extensions define stays
-     *
-     * @param Removed $removed
-     */
-    public static function forget(Config $config, array $removed): void
-    {
-        $user_functions = array_flip(get_defined_functions()['user']);
-        $user_constants = get_defined_constants(true)['user'] ?? [];
-
-        $config->forgetPredefined(
-            array_values(array_filter(
-                $removed['functions'],
-                static fn(string $function): bool => isset($user_functions[$function]),
-            )),
-            array_values(array_filter(
-                $removed['constants'],
-                // a constant can be null
-                static fn(string $constant): bool => array_key_exists($constant, $user_constants)
-                    || array_key_exists(self::getRuntimeName($constant), $user_constants),
-            )),
-        );
+        return (new NodeDumper())->dump($definitions);
     }
 
     /**
@@ -202,41 +120,9 @@ final class RuntimeDeclarations
      */
     public static function fromEnvironment(): array
     {
-        $json = getenv(self::REMOVED_ENV);
-        $removed = self::NOTHING;
-        if (!is_string($json)) {
-            return $removed;
-        }
+        /** @var mixed $removed */
+        $removed = json_decode((string) getenv(self::REMOVED_ENV), true);
 
-        try {
-            /** @var mixed $data */
-            $data = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
-        } catch (JsonException) {
-            return $removed;
-        }
-
-        foreach (array_keys(self::NOTHING) as $kind) {
-            /** @var mixed $names */
-            $names = is_array($data) ? $data[$kind] ?? [] : [];
-            if (is_array($names)) {
-                $removed[$kind] = array_values(array_filter($names, is_string(...)));
-            }
-        }
-
-        return $removed;
-    }
-
-    /**
-     * The name PHP gives a constant: its namespace in lowercase
-     *
-     * @psalm-pure
-     */
-    private static function getRuntimeName(string $constant): string
-    {
-        $separator = strrpos($constant, '\\');
-
-        return $separator === false
-            ? $constant
-            : strtolower(substr($constant, 0, $separator)) . substr($constant, $separator);
+        return is_array($removed) ? array_values(array_filter($removed, is_string(...))) : [];
     }
 }

@@ -291,7 +291,10 @@ final class OverlayCommand
             ...array_values($config->getPreloadedStubFiles()),
         ]);
         if ($stale !== null) {
-            throw OverlayFailure::staleReferences($stale);
+            throw new OverlayFailure(
+                OverlayFailure::REFERENCES_STALE,
+                'The reference index is out of date (' . $stale . '): run `psalm --record-references` again',
+            );
         }
 
         $fresh = getenv(self::FRESH_ENV) === '1' && $fresh_request !== null;
@@ -300,13 +303,8 @@ final class OverlayCommand
             OverlayExitGuard::setPhase(OverlayFailure::WORKER_FAILED);
         }
         [$project_files, $taint] = $fresh
-            ? Engine::scanSnapshot(
-                $project_analyzer,
-                $index,
-                $fresh_request->overlays,
-                RuntimeDeclarations::fromEnvironment(),
-            )
-            : Engine::scanSnapshot($project_analyzer, $index);
+            ? Engine::scanSnapshot($project_analyzer, $fresh_request->overlays, RuntimeDeclarations::fromEnvironment())
+            : Engine::scanSnapshot($project_analyzer);
 
         $codebase = $project_analyzer->getCodebase();
         $not_checked = [];

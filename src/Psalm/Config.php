@@ -679,15 +679,6 @@ final class Config
      */
     private array $collected_constants = [];
 
-    /**
-     * The constants to which the analysed code gives another value than the code this process ran, and whether that
-     * matters to an int-mask
-     *
-     * @internal
-     * @var array<string, bool>
-     */
-    public array $outdated_constants = [];
-
     /** @var array<callable-string, bool> */
     private array $predefined_functions = [];
 
@@ -3690,7 +3681,24 @@ final class Config
             }
         }
 
-        $stub_files = array_merge($this->internal_stubs, $this->stub_files, $this->getPhpStormMetaFiles());
+        $stub_files = array_merge($this->internal_stubs, $this->stub_files);
+
+        if ($this->use_phpstorm_meta_path) {
+            $phpstorm_meta_path = $this->base_dir . DIRECTORY_SEPARATOR . '.phpstorm.meta.php';
+
+            if (is_file($phpstorm_meta_path)) {
+                $stub_files[] = $phpstorm_meta_path;
+            } elseif (is_dir($phpstorm_meta_path)) {
+                $phpstorm_meta_path = (string) realpath($phpstorm_meta_path);
+                $phpstorm_meta_files = glob($phpstorm_meta_path . '/*.meta.php', GLOB_NOSORT);
+
+                foreach ($phpstorm_meta_files ?: [] as $glob) {
+                    if (is_file($glob) && realpath(dirname($glob)) === $phpstorm_meta_path) {
+                        $stub_files[] = $glob;
+                    }
+                }
+            }
+        }
 
         $user_stub_paths = [];
         $this->extension_stub_paths = [];
@@ -3967,7 +3975,6 @@ final class Config
     {
         $this->collected_constants = get_defined_constants();
         $this->predefined_constants = $this->collected_constants;
-        $this->forgetPredefinedConstants(array_keys($this->outdated_constants));
     }
 
     /**
@@ -4034,33 +4041,6 @@ final class Config
         }
         foreach ($defined_functions['internal'] as $function_name) {
             $this->predefined_functions[$function_name] = true;
-        }
-    }
-
-    /**
-     * Functions and constants this process defines, which the analysed code no longer declares: they are not taken
-     * from the process
-     *
-     * @param list<string> $functions lowercase ids
-     * @param list<string> $constants
-     * @internal
-     * @psalm-capabilities read-props|write-this-props|write-refs
-     */
-    public function forgetPredefined(array $functions, array $constants): void
-    {
-        foreach ($functions as $function) {
-            unset($this->predefined_functions[$function]);
-        }
-
-        foreach ($constants as $constant) {
-            // the namespace of a constant is case-insensitive
-            $separator = strrpos($constant, '\\');
-            unset(
-                $this->predefined_constants[$constant],
-                $this->predefined_constants[$separator === false
-                    ? $constant
-                    : strtolower(substr($constant, 0, $separator)) . substr($constant, $separator)],
-            );
         }
     }
 
@@ -4715,29 +4695,6 @@ final class Config
     public function getStubFiles(): array
     {
         return $this->stub_files;
-    }
-
-    /**
-     * The .phpstorm.meta.php of the project, or the files in its directory of that name
-     *
-     * @internal
-     * @return list<string>
-     */
-    public function getPhpStormMetaFiles(): array
-    {
-        $path = $this->base_dir . DIRECTORY_SEPARATOR . '.phpstorm.meta.php';
-
-        if (!$this->use_phpstorm_meta_path || !is_dir($path)) {
-            return $this->use_phpstorm_meta_path && is_file($path) ? [$path] : [];
-        }
-
-        $directory = (string) realpath($path);
-        $files = glob($directory . '/*.meta.php', GLOB_NOSORT);
-
-        return array_values(array_filter(
-            $files === false ? [] : $files,
-            static fn(string $file): bool => is_file($file) && realpath(dirname($file)) === $directory,
-        ));
     }
 
     /**

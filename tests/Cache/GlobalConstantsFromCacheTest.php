@@ -475,15 +475,11 @@ final class GlobalConstantsFromCacheTest extends TestCase
     #[DataProvider('provideNamesOfAnotherFile')]
     public function testNameOfAnotherFileThatChanges(array $files, string $changed, array $expected): void
     {
-        self::defineMask();
-
         $config = self::createConfig(true);
         $providers = self::createProviders($config, $files);
         self::assertSame([], $this->analyze($config, $providers));
 
         $files['a.php'] = $changed;
-        // the next runs are in this process too, which can't define the constant again
-        $config->outdated_constants = ['PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER' => true];
         self::assertSame($expected, $this->analyze($config, self::createProviders($config, $files)), 'cold');
         $providers = self::createProviders($config, $files, $providers);
         self::assertSame($expected, $this->analyze($config, $providers), 'warm');
@@ -543,19 +539,6 @@ final class GlobalConstantsFromCacheTest extends TestCase
                 'c.php' => $returns_int,
             ],
             '<?php define("BASE", "a");',
-            $invalid_return,
-        ];
-
-        yield 'constant in an int-mask' => [
-            [
-                'a.php' => '<?php const PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER = 1;',
-                'b.php' => '<?php abstract class B {
-                    /** @return int-mask<PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER, 4> */
-                    public function f(): int { return 4; }
-                }',
-                'c.php' => '<?php final class C extends B { /** @return int-mask<1, 4> */ public function g(): int { return $this->f(); } }',
-            ],
-            '<?php const PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER = 2;',
             $invalid_return,
         ];
 

@@ -1326,16 +1326,6 @@ final class Codebase
     }
 
     /**
-     * @internal
-     * @return array<string, string>
-     * @psalm-mutation-free
-     */
-    public function getAutoloadedFiles(): array
-    {
-        return $this->autoloaded_files;
-    }
-
-    /**
      * After a change of some autoloaded files: another autoloaded file or a stub may declare what they declared before,
      * and the last declaration of a constant is the global one, as after a scan of all of them
      *

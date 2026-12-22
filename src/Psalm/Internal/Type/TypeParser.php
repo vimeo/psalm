@@ -1637,7 +1637,7 @@ final class TypeParser
 
         $name = ltrim($atomic_type->value, '\\');
 
-        if (defined($name) && !($codebase->config->outdated_constants[$name] ?? false)) {
+        if (defined($name)) {
             if (!ConstFetchAnalyzer::isProvidedByPhp($name)) {
                 $codebase->scanner->doNotCacheCurrentFile();
             }
