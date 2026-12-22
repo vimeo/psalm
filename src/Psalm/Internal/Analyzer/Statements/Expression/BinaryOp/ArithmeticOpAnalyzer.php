@@ -1052,7 +1052,7 @@ final class ArithmeticOpAnalyzer
     /**
      * The sum of two arrays: the keys of the left one win
      */
-    private static function addArrays(
+    public static function addArrays(
         ?Codebase $codebase,
         TArray|TKeyedArray $left,
         TArray|TKeyedArray $right,
