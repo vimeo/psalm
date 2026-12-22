@@ -43,6 +43,7 @@ use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TNumericString;
 use Psalm\Type\Atomic\TString;
 
 use function array_map;
@@ -980,9 +981,9 @@ final class AlgebraTest extends TestCase
         yield 'identical to another operand is not a negation' => [
             [
                 ['$a' => [new IsIdentical(new TString(), '$b')]],
-                ['$a' => [new IsNotIdentical(new TString(), '$c'), new IsType(new TInt())]],
+                ['$a' => [new IsNotIdentical(new TString(), '$c'), new IsType(new TNumericString())]],
             ],
-            ['$a is string', '($a is not string) || ($a is int)'],
+            ['$a is string', '($a is not string) || ($a is numeric-string)'],
         ];
 
         yield 'single clause' => [

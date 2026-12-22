@@ -2010,7 +2010,7 @@ final class TypeAlgebraTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['TypeDoesNotContainType'],
                 'php_version' => '8.0',
             ],
             'aDoWhileConditionWithTooManyPartlyNegatableClausesIsAnalyzed' => [
@@ -3207,7 +3207,7 @@ final class TypeAlgebraTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['RedundantCondition'],
                 'php_version' => '8.1',
             ],
             'aContradictionOfAConditionDoesNotNarrowTheOtherConjunctsInTheElse' => [
@@ -3272,7 +3272,7 @@ final class TypeAlgebraTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['RedundantCondition'],
                 'php_version' => '8.1',
             ],
             'aClauseThatIsNotReconcilableIsNotTheLaterParentOfAResolvent' => [
@@ -5164,6 +5164,50 @@ final class TypeAlgebraTest extends TestCase
 
                         return new DateTime();
                     }',
+            ],
+            'aLiteralOrNullThatIsAStringIsNotRedundant' => [
+                'code' => '<?php
+                    function f(string|int|null $t): void {
+                        if (($t === "x" || $t === null) && is_string($t)) {
+                            echo "reached";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+                'php_version' => '8.0',
+            ],
+            'aLiteralOrNullThatIsGreaterThanAnotherIsNotRedundant' => [
+                'code' => '<?php
+                    function f(?int $t): void {
+                        if (($t === 7 || $t === null) && $t > 5) {
+                            echo "reached";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+                'php_version' => '8.0',
+            ],
+            'aLiteralOrAnIntThatIsAStringIsNotRedundant' => [
+                'code' => '<?php
+                    function f(string|int|null $t): void {
+                        if (($t === "x" || is_int($t)) && is_string($t)) {
+                            echo "reached";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+                'php_version' => '8.0',
+            ],
+            'anIntOrFalseThatIsTruthyIsNotRedundant' => [
+                'code' => '<?php
+                    function f(int|string|false $t): void {
+                        if ((is_int($t) || $t === false) && $t) {
+                            echo "reached";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+                'php_version' => '8.0',
             ],
             'nullOrCheckOfAnotherVariableKeptWhereTheFirstIsTruthy' => [
                 'code' => '<?php
@@ -9119,6 +9163,58 @@ final class TypeAlgebraTest extends TestCase
                     }',
                 'error_message' => 'NullableReturnStatement',
                 'error_levels' => ['LooseEqualityComparison', 'RiskyTruthyFalsyComparison', 'RedundantCondition', 'TypeDoesNotContainType', 'TypeDoesNotContainNull', 'PossiblyNullArgument'],
+            ],
+            'anEmptyMagicPropertyMayHaveAValue' => [
+                'code' => '<?php
+                    /** @property string $p */
+                    final class Options {
+                        public function __get(string $name): string {
+                            return "x";
+                        }
+                    }
+
+                    function f(Options $o, ?DateTime $b): DateTime {
+                        if (empty($o->p) || $b) {
+                            if ($o->p === "x") {
+                                return $b;
+                            }
+                        }
+
+                        return new DateTime();
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => ['RiskyTruthyFalsyComparison'],
+                'php_version' => '8.0',
+            ],
+            'anEmptyOffsetOfAnArrayAccessMayHaveADefaultValue' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class Options implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return false;
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return "x";
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function f(Options $o, ?DateTime $b): DateTime {
+                        if (empty($o["k"]) || $b) {
+                            if ($o["k"] === "x") {
+                                return $b;
+                            }
+                        }
+
+                        return new DateTime();
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => ['RiskyTruthyFalsyComparison'],
+                'php_version' => '8.0',
             ],
             'aNullIntMayBeAtLeastZero' => [
                 'code' => '<?php

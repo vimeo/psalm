@@ -457,10 +457,14 @@ final class Clause implements Stringable
      * The clause with other possibilities for a variable, or without the variable if there are none
      *
      * @param array<string, Assertion> $var_possibilities
+     * @param int|null $conditional_id the conditional of the new clause, 0 for none, null for that of this clause
      * @return self|null null if nothing is left of the clause
      */
-    public function withVarPossibilities(string $var_id, array $var_possibilities): ?self
-    {
+    public function withVarPossibilities(
+        string $var_id,
+        array $var_possibilities,
+        ?int $conditional_id = null,
+    ): ?self {
         $possibilities = $this->possibilities;
 
         if ($var_possibilities) {
@@ -475,7 +479,7 @@ final class Clause implements Stringable
 
         return new self(
             $possibilities,
-            $this->creating_conditional_id,
+            $conditional_id ?? $this->creating_conditional_id,
             $this->creating_object_id,
             $this->wedge,
             $this->reconcilable,

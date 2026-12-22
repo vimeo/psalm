@@ -41,12 +41,14 @@ use Psalm\Type\Atomic\TNull;
 use UnexpectedValueException;
 
 use function array_diff_key;
+use function array_filter;
 use function array_key_first;
 use function array_keys;
 use function array_pop;
 use function array_values;
 use function assert;
 use function count;
+use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
 use function strcspn;
@@ -423,11 +425,25 @@ final class Algebra
                         $impossible_types,
                     );
 
+                    if ($clause_var_possibilities === [] && count($clause_b->possibilities) === 1) {
+                        // the clauses contradict each other: only the negation is removed, if it isn't all there is
+                        $clause_var_possibilities = array_diff_key(
+                            $clause_b->possibilities[$clause_var],
+                            array_filter($impossible_types),
+                        );
+                    }
+
                     if (count($clause_var_possibilities) === count($clause_b->possibilities[$clause_var])) {
                         continue;
                     }
 
-                    $updated_clause = $clause_b->withVarPossibilities($clause_var, $clause_var_possibilities);
+                    // what is left of `is_int($a) || $a === false` once `$a` is truthy is not written in the condition,
+                    // so it isn't redundant with what is already known
+                    $updated_clause = $clause_b->withVarPossibilities(
+                        $clause_var,
+                        $clause_var_possibilities,
+                        $clause_var_possibilities === [] ? $clause_b->creating_conditional_id : 0,
+                    );
 
                     // nothing is left of the clause: it contradicts the other one, and both stay
                     // for the reconciler to find the contradiction
@@ -466,7 +482,7 @@ final class Algebra
     {
         $clause_a_count = count($clause_a->possibilities);
         $clause_a_keys = array_keys($clause_a->possibilities);
-        $first_var_id = $clause_a_keys[0] ?? null;
+        $first_var_id = array_key_first($clause_a->possibilities);
 
         foreach ($clauses as $clause_b) {
             // the same count and first key are needed for the same keys, and are cheaper to compare
@@ -523,7 +539,7 @@ final class Algebra
                 $clauses[$clause_a->hash] = $clause_a;
                 $clause_a_keys = array_keys($clause_a->possibilities);
                 $clause_a_count = count($clause_a_keys);
-                $first_var_id = $clause_a_keys[0];
+                $first_var_id = array_key_first($clause_a->possibilities);
             }
         }
 
@@ -535,7 +551,7 @@ final class Algebra
      *
      * @param non-empty-array<string, Assertion> $known_possibilities
      * @param array<string, Assertion> $present_possibilities
-     * @return array<string, true>
+     * @return array<string, bool> whether each is the negation of the known one
      * @psalm-pure
      */
     private static function getImpossiblePossibilities(
@@ -581,7 +597,7 @@ final class Algebra
                 }
             }
 
-            $impossible_types[$possibility_key] = true;
+            $impossible_types[$possibility_key] ??= false;
         }
 
         return $impossible_types;
@@ -634,8 +650,11 @@ final class Algebra
         }
 
         if ($assertion instanceof Falsy || $assertion instanceof Empty_) {
-            // an object of a class or interface may be a falsy one of a child class
-            return AtomicKind::isSingleValue($type) && $type->isTruthy();
+            // an object of a class or interface may be a falsy one of a child class, and empty() is true for an
+            // offset or a magic property said not to be set, whatever reading it gives
+            return AtomicKind::isSingleValue($type)
+                && $type->isTruthy()
+                && ($assertion instanceof Falsy || (!str_ends_with($var_id, ']') && !str_contains($var_id, '->')));
         }
 
         if (!$type instanceof TNull) {
@@ -829,9 +848,11 @@ final class Algebra
      */
     private static function getArrayType(Assertion $assertion): TArray|TKeyedArray|null
     {
-        $type = $assertion->type ?? null;
+        if (!isset($assertion->type)) {
+            return null;
+        }
 
-        return $type instanceof TArray || $type instanceof TKeyedArray ? $type : null;
+        return $assertion->type instanceof TArray || $assertion->type instanceof TKeyedArray ? $assertion->type : null;
     }
 
     /**
