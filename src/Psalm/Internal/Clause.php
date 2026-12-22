@@ -431,7 +431,7 @@ final class Clause implements Stringable
             ? $to_conditional_id
             : $this->creating_object_id;
 
-        // the hash of the other clauses doesn't depend on the ids
+        // only the hash of a wedge or of a clause that is not reconcilable holds an id
         if (!$this->wedge && $this->reconcilable) {
             $clause = clone $this;
             $clause->creating_conditional_id = $creating_conditional_id;
