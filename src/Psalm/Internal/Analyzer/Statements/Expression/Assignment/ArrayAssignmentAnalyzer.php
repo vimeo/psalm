@@ -3283,6 +3283,8 @@ final class ArrayAssignmentAnalyzer
                     );
                 }
             }
+
+            $context->removeVarFromConflictingClauses($alias_id . $item);
         }
     }
 

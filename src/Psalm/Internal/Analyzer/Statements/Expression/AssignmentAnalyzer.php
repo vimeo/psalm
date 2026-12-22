@@ -143,9 +143,7 @@ use function is_string;
 use function reset;
 use function spl_object_id;
 use function str_contains;
-use function str_ends_with;
 use function str_starts_with;
-use function strlen;
 use function strncasecmp;
 use function strpos;
 use function strtolower;
@@ -1106,15 +1104,6 @@ final class AssignmentAnalyzer
             }
         }
 
-        if ($extended_var_id !== null && $assign_var instanceof PhpParser\Node\Expr\PropertyFetch) {
-            self::removeClausesOfPossibleAliases(
-                $context,
-                $extended_var_id,
-                $assign_value_type,
-                $statements_analyzer,
-            );
-        }
-
         if ($assign_value_type->hasMixed()) {
             $statements_analyzer->countMixed($context, true);
 
@@ -1293,50 +1282,6 @@ final class AssignmentAnalyzer
             : null;
 
         return $stored_value_type ?? $assign_value_type;
-    }
-
-    /**
-     * Another object may be the one whose property is assigned (`$other` may be `$this`): a clause about its property
-     * holds afterwards only if it holds for the assigned value too, which filterClauses() keeps. Their types get the
-     * assigned one in InstancePropertyAssignmentAnalyzer.
-     */
-    private static function removeClausesOfPossibleAliases(
-        Context $context,
-        string $assigned_var_id,
-        Union $assigned_type,
-        StatementsAnalyzer $statements_analyzer,
-    ): void {
-        [$assigned_object_id, $suffix] = InstancePropertyAssignmentAnalyzer::splitPropertyVarId($assigned_var_id);
-
-        if ($suffix === null) {
-            return;
-        }
-
-        $alias_ids = [];
-
-        foreach ($context->clauses as $clause) {
-            foreach ($clause->possibilities as $var_id => $_) {
-                if ($var_id === $assigned_var_id || !str_ends_with($var_id, $suffix)) {
-                    continue;
-                }
-
-                // an object that can't be the assigned one has its own property
-                if (!InstancePropertyAssignmentAnalyzer::mayBeTheSameObject(
-                    $statements_analyzer,
-                    $context,
-                    substr($var_id, 0, -strlen($suffix)),
-                    $assigned_object_id,
-                )) {
-                    continue;
-                }
-
-                $alias_ids[$var_id] = true;
-            }
-        }
-
-        foreach ($alias_ids as $alias_id => $_) {
-            $context->removeVarFromConflictingClauses($alias_id, $assigned_type, $statements_analyzer);
-        }
     }
 
     /**
