@@ -2668,7 +2668,7 @@ final class AssertionReconciler extends Reconciler
      * declare its properties, but can't change the type of a property the class declares), or null if one of the
      * types isn't an object shape and the other such an object
      */
-    private static function getShapedObject(Codebase $codebase, Atomic $type_1, Atomic $type_2): ?Atomic
+    public static function getShapedObject(Codebase $codebase, Atomic $type_1, Atomic $type_2): ?Atomic
     {
         [$shape, $object] = $type_1 instanceof TObjectWithProperties ? [$type_1, $type_2] : [$type_2, $type_1];
 
@@ -2682,17 +2682,18 @@ final class AssertionReconciler extends Reconciler
         $storage = $codebase->classlike_storage_provider->get($object->value);
 
         // a final class has the properties it declares, unless it reads others through __get() or takes dynamic ones
-        if ($storage->final
+        $has_only_declared_properties = $storage->final
             && !isset($storage->declaring_method_ids['__get'])
-            && !$storage->hasAttributeIncludingParents('AllowDynamicProperties', $codebase)
-        ) {
-            return null;
-        }
+            && !$storage->hasAttributeIncludingParents('AllowDynamicProperties', $codebase);
 
         foreach ($shape->properties as $name => $property_type) {
             $declaring_class = $storage->declaring_property_ids[$name] ?? null;
 
             if ($declaring_class === null) {
+                if ($has_only_declared_properties && !$property_type->possibly_undefined) {
+                    return null;
+                }
+
                 continue;
             }
 
