@@ -274,8 +274,11 @@ final class GlobalConstantsFromCacheTest extends TestCase
      * @param list<string> $expected
      */
     #[DataProvider('provideDefinitionsOfOneConstant')]
-    public function testConstantThatAFunctionDefinesToo(string $contents, array $expected): void
-    {
+    public function testConstantDefinedTwice(
+        string $contents,
+        array $expected,
+        string $constant = 'PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER',
+    ): void {
         self::defineMask();
 
         $this->assertWarmScanMatchesColdScan(
@@ -283,7 +286,7 @@ final class GlobalConstantsFromCacheTest extends TestCase
                 'a.php' => '<?php ' . $contents,
                 'b.php' => '<?php final class B {
                     /** @return 2 */
-                    public function f(): int { return PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER; }
+                    public function f(): int { return ' . $constant . '; }
                 }',
             ],
             $expected,
@@ -291,7 +294,7 @@ final class GlobalConstantsFromCacheTest extends TestCase
     }
 
     /**
-     * @return iterable<string, array{string, list<string>}>
+     * @return iterable<string, array{0: string, 1: list<string>, 2?: string}>
      * @psalm-pure
      */
     public static function provideDefinitionsOfOneConstant(): iterable
@@ -302,6 +305,12 @@ final class GlobalConstantsFromCacheTest extends TestCase
         yield 'function first' => ['function f(): void { ' . $one . ' } ' . $two, []];
         yield 'function last' => [$one . ' function f(): void { ' . $two . ' }', []];
         yield 'only in a method' => ['final class A { public static function f(): void { ' . $two . ' } }', []];
+        yield 'type the scan does not know last, in a process without the constant' => [
+            'if (PHP_SAPI === "cli") { define("PSALM_TEST_UNDEFINED", 2); }
+                else { define("PSALM_TEST_UNDEFINED", getenv("PSALM_TEST_UNDEFINED")); }',
+            ['b.php:MixedReturnStatement', 'b.php:MixedReturnStatement'],
+            'PSALM_TEST_UNDEFINED',
+        ];
         yield 'function last, whose type the scan does not know' => [
             $one . ' function f(int $i): void { define("PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER", $i); }',
             ['b.php:InvalidReturnStatement', 'b.php:InvalidReturnType'],

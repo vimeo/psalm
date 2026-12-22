@@ -189,6 +189,9 @@ final class Scanner
      */
     private array $names_looked_up = [];
 
+    /** Whether what the current file registers would differ if this process had, or had not, one of its constants */
+    private bool $depends_on_process = false;
+
     /**
      * The deep-scanned files whose classes queueFilesOfInheritedMethods() went through => true
      *
@@ -854,6 +857,7 @@ final class Scanner
             && $this->file_storage_provider->has($file_path, $file_contents);
         unset($this->files_to_scan_afresh[$file_path]);
         $this->names_looked_up = [];
+        $this->depends_on_process = false;
 
         if (Perf\Collector::$enabled) {
             Perf\Collector::setScan($from_cache ? 'reused' : 'cold', strlen($file_contents));
@@ -1034,12 +1038,43 @@ final class Scanner
     }
 
     /**
-     * Whether what the scan found so far depends on another file
+     * Keeps the type of a constant for the scans that take the file from the cache
+     *
+     * @param Union $type of the definition
+     * @param Union $registered_type also of the earlier definitions in the same scope
+     * @return bool whether the scan makes it known: this process has the value of one whose type the scan can't tell
+     */
+    public function registerConstant(
+        FileStorage $file_storage,
+        string $name,
+        Union $type,
+        Union $registered_type,
+    ): bool {
+        $is_known = !$type->isMixed() || !defined($name);
+        $earlier_type = $file_storage->registered_constants[$name] ?? null;
+
+        if ($type->isMixed() ? $earlier_type?->isMixed() === false : $registered_type->isMixed()) {
+            $this->depends_on_process = true;
+        }
+
+        if ($is_known || $earlier_type === null) {
+            $file_storage->registered_constants[$name] = $registered_type;
+        }
+
+        return $is_known;
+    }
+
+    /**
+     * Whether what the scan found so far depends on another file, or on what this process has
      *
      * @psalm-capabilities read-props
      */
     public function dependsOnAnotherFile(FileStorage $file_storage): bool
     {
+        if ($this->depends_on_process) {
+            return true;
+        }
+
         foreach ($this->names_looked_up as $name => $_) {
             // the value of a constant whose type the scan can't tell is the one it has in this process
             if (!isset($file_storage->classlike_aliases[$name])
