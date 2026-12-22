@@ -104,6 +104,8 @@ final class CommentAnalyzer
 
     /**
      * For a scan that does not report what is wrong with the docblock
+     *
+     * @psalm-capabilities read-props
      */
     public static function ignoreError(DocblockParseException $_): void
     {
