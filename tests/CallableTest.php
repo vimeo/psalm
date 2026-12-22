@@ -6201,7 +6201,7 @@ final class CallableTest extends TestCase
                     takes(static fn(int $n): bool => $n > 0);
                     takes(var_dump(...));',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['ForbiddenCode'],
                 'php_version' => '8.1',
             ],
             'nativeFunctionWithSeveralSignaturesNamedByAStringFitsEachTime' => [

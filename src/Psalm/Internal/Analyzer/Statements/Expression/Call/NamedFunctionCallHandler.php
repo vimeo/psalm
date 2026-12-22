@@ -292,33 +292,7 @@ final class NamedFunctionCallHandler
         }
 
         if (in_array($function_id, ['is_file', 'file_exists'], true) && $first_arg) {
-            $var_id = ExpressionIdentifier::getExtendedVarId($first_arg->value, null)
-                ?? IncludeAnalyzer::getConstantPhantomFileId($first_arg->value);
-
-            if (!$var_id) {
-                // literal string or (magic) const in file path
-                $path_to_file = IncludeAnalyzer::getPathTo(
-                    $first_arg->value,
-                    $statements_analyzer->node_data,
-                    $statements_analyzer,
-                    $statements_analyzer->getFileName(),
-                    $codebase->config,
-                );
-
-                if (!$path_to_file) {
-                    return;
-                }
-
-                $var_id = IncludeAnalyzer::normalizeFilePath($path_to_file);
-            }
-
-            $context->phantom_files[$var_id] = true;
-
-            if ($context->inside_negation) {
-                $context->negated_phantom_files[$var_id] = true;
-            } else {
-                unset($context->negated_phantom_files[$var_id]);
-            }
+            self::handleFileCheck($statements_analyzer, $codebase, $first_arg, $context);
 
             return;
         }
@@ -351,39 +325,7 @@ final class NamedFunctionCallHandler
         }
 
         if ($function_id === 'defined') {
-            $fq_const_name = self::getNamedConstant($statements_analyzer, $first_arg);
-
-            if ($fq_const_name === null) {
-                $context->check_consts = false;
-
-                return;
-            }
-
-            $const_type = ConstFetchAnalyzer::getConstType($statements_analyzer, $fq_const_name, true, $context);
-
-            if (!$const_type) {
-                ConstFetchAnalyzer::setConstType(
-                    $statements_analyzer,
-                    $fq_const_name,
-                    Type::getMixed(),
-                    $context,
-                );
-
-                // `if (!defined('X')) { exit; }` defines X for the code after it, but says nothing
-                // about the other constants
-                if (!$context->inside_negation) {
-                    $context->check_consts = false;
-                }
-            } elseif (isset($codebase->file_storage_provider->get($statements_analyzer->getFilePath())
-                    ->declared_constants[CodeUseGraph::constantMemberId($fq_const_name)])
-                && !$context->hasVariable(ltrim($fq_const_name, '\\'))
-            ) {
-                $fq_const_name = ltrim($fq_const_name, '\\');
-                // a constant the file declares further down is known with its type once it is checked,
-                // in this context only: setConstType() would count it as declared for the whole file
-                $context->vars_in_scope[$fq_const_name] = $const_type;
-                $context->constants[$fq_const_name] = $const_type;
-            }
+            self::handleDefined($statements_analyzer, $codebase, $first_arg, $context);
 
             return;
         }
@@ -399,39 +341,7 @@ final class NamedFunctionCallHandler
         }
 
         if ($function_id === 'compact') {
-            $new_items = [];
-
-            foreach ($stmt->getArgs() as $arg) {
-                $arg_type = $statements_analyzer->node_data->getType($arg->value);
-
-                if (!$arg_type || !$arg_type->isSingleStringLiteral()) {
-                    $statements_analyzer->markVariablesInScopeUsed(
-                        $context,
-                        self::getCompactedVarIds($statements_analyzer, $stmt),
-                    );
-
-                    return;
-                }
-
-                $var_name = $arg_type->getSingleStringLiteral()->value;
-
-                $new_items[] = new VirtualArrayItem(
-                    new VirtualVariable($var_name, $arg->value->getAttributes()),
-                    new VirtualString($var_name, $arg->value->getAttributes()),
-                    false,
-                    $arg->getAttributes(),
-                );
-            }
-
-            $arr = new VirtualArray($new_items, $stmt->getAttributes());
-
-            ExpressionAnalyzer::analyze($statements_analyzer, $arr, $context);
-
-            $arr_type = $statements_analyzer->node_data->getType($arr);
-
-            if ($arr_type) {
-                $statements_analyzer->node_data->setType($stmt, $arr_type);
-            }
+            self::handleCompact($statements_analyzer, $stmt, $context);
 
             return;
         }
@@ -465,32 +375,7 @@ final class NamedFunctionCallHandler
         }
 
         if ($function_id === 'define') {
-            if (!$first_arg) {
-                $context->check_consts = false;
-
-                return;
-            }
-
-            $fq_const_name = self::getNamedConstant($statements_analyzer, $first_arg);
-
-            if ($fq_const_name === null) {
-                return;
-            }
-
-            ConstFetchAnalyzer::checkDeprecatedName(
-                $statements_analyzer,
-                $fq_const_name,
-                new CodeLocation($statements_analyzer, $stmt),
-            );
-
-            if (isset($args[1])) {
-                ConstFetchAnalyzer::setConstType(
-                    $statements_analyzer,
-                    $fq_const_name,
-                    $statements_analyzer->node_data->getType($args[1]->value) ?? Type::getMixed(),
-                    $context,
-                );
-            }
+            self::handleDefine($statements_analyzer, $stmt, $args, $context);
 
             return;
         }
@@ -659,6 +544,168 @@ final class NamedFunctionCallHandler
                     );
                 }
             }
+        }
+    }
+
+    /**
+     * The file is_file() or file_exists() checks can be included after it
+     */
+    private static function handleFileCheck(
+        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
+        PhpParser\Node\Arg $first_arg,
+        Context $context,
+    ): void {
+        $var_id = ExpressionIdentifier::getExtendedVarId($first_arg->value, null)
+            ?? IncludeAnalyzer::getConstantPhantomFileId($first_arg->value);
+
+        if ($var_id === null) {
+            // literal string or (magic) const in file path
+            $path_to_file = IncludeAnalyzer::getPathTo(
+                $first_arg->value,
+                $statements_analyzer->node_data,
+                $statements_analyzer,
+                $statements_analyzer->getFileName(),
+                $codebase->config,
+            );
+
+            if ($path_to_file === null || $path_to_file === '') {
+                return;
+            }
+
+            $var_id = IncludeAnalyzer::normalizeFilePath($path_to_file);
+        }
+
+        $context->phantom_files[$var_id] = true;
+
+        if ($context->inside_negation) {
+            $context->negated_phantom_files[$var_id] = true;
+        } else {
+            unset($context->negated_phantom_files[$var_id]);
+        }
+    }
+
+    /**
+     * The constant defined() checks can be read after it
+     */
+    private static function handleDefined(
+        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
+        ?PhpParser\Node\Arg $first_arg,
+        Context $context,
+    ): void {
+        $fq_const_name = self::getNamedConstant($statements_analyzer, $first_arg);
+
+        if ($fq_const_name === null) {
+            $context->check_consts = false;
+
+            return;
+        }
+
+        $const_type = ConstFetchAnalyzer::getConstType($statements_analyzer, $fq_const_name, true, $context);
+
+        if (!$const_type) {
+            ConstFetchAnalyzer::setConstType(
+                $statements_analyzer,
+                $fq_const_name,
+                Type::getMixed(),
+                $context,
+            );
+
+            // `if (!defined('X')) { exit; }` defines X for the code after it, but says nothing
+            // about the other constants
+            if (!$context->inside_negation) {
+                $context->check_consts = false;
+            }
+        } elseif (isset($codebase->file_storage_provider->get($statements_analyzer->getFilePath())
+                ->declared_constants[CodeUseGraph::constantMemberId($fq_const_name)])
+            && !$context->hasVariable(ltrim($fq_const_name, '\\'))
+        ) {
+            $fq_const_name = ltrim($fq_const_name, '\\');
+            // a constant the file declares further down is known with its type once it is checked,
+            // in this context only: setConstType() would count it as declared for the whole file
+            $context->vars_in_scope[$fq_const_name] = $const_type;
+            $context->constants[$fq_const_name] = $const_type;
+        }
+    }
+
+    /**
+     * Types a compact() of known names as the array it stands for, and marks the variables another one may read as used
+     */
+    private static function handleCompact(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        Context $context,
+    ): void {
+        $new_items = [];
+
+        foreach ($stmt->getArgs() as $arg) {
+            $arg_type = $statements_analyzer->node_data->getType($arg->value);
+
+            if (!$arg_type || !$arg_type->isSingleStringLiteral()) {
+                $statements_analyzer->markVariablesInScopeUsed(
+                    $context,
+                    self::getCompactedVarIds($statements_analyzer, $stmt),
+                );
+
+                return;
+            }
+
+            $var_name = $arg_type->getSingleStringLiteral()->value;
+
+            $new_items[] = new VirtualArrayItem(
+                new VirtualVariable($var_name, $arg->value->getAttributes()),
+                new VirtualString($var_name, $arg->value->getAttributes()),
+                false,
+                $arg->getAttributes(),
+            );
+        }
+
+        $arr = new VirtualArray($new_items, $stmt->getAttributes());
+
+        ExpressionAnalyzer::analyze($statements_analyzer, $arr, $context);
+
+        $arr_type = $statements_analyzer->node_data->getType($arr);
+
+        if ($arr_type) {
+            $statements_analyzer->node_data->setType($stmt, $arr_type);
+        }
+    }
+
+    /**
+     * @param array<int, PhpParser\Node\Arg> $args the arguments by the position of their parameter
+     */
+    private static function handleDefine(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        array $args,
+        Context $context,
+    ): void {
+        if (!isset($args[0])) {
+            $context->check_consts = false;
+
+            return;
+        }
+
+        $fq_const_name = self::getNamedConstant($statements_analyzer, $args[0]);
+
+        if ($fq_const_name === null) {
+            return;
+        }
+
+        ConstFetchAnalyzer::checkDeprecatedName(
+            $statements_analyzer,
+            $fq_const_name,
+            new CodeLocation($statements_analyzer, $stmt),
+        );
+
+        if (isset($args[1])) {
+            ConstFetchAnalyzer::setConstType(
+                $statements_analyzer,
+                $fq_const_name,
+                $statements_analyzer->node_data->getType($args[1]->value) ?? Type::getMixed(),
+                $context,
+            );
         }
     }
 

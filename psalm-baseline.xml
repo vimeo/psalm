@@ -697,10 +697,6 @@
   <file src="src/Psalm/Internal/Analyzer/Statements/Expression/Call/NamedFunctionCallHandler.php">
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$get_class_name = $statements_analyzer->getFQCLN()]]></code>
-      <code><![CDATA[$path_to_file]]></code>
-      <code><![CDATA[$var_id]]></code>
-      <code><![CDATA[strpos($var_id, '>')]]></code>
-      <code><![CDATA[strpos($var_id, '[')]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/Expression/Call/NewAnalyzer.php">
