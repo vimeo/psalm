@@ -140,7 +140,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
 
             $fake_function_call = new VirtualFuncCall(
                 $stmt->var,
-                $args,
+                $stmt->isFirstClassCallable() ? $stmt->args : $args,
                 $stmt->getAttributes(),
             );
 
