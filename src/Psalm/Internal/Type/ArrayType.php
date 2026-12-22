@@ -141,7 +141,7 @@ final class ArrayType
         }
 
         if ($refined) {
-            return $key_type->getBuilder()->setTypes($types)->freeze();
+            return $key_type->setTypes($types);
         }
 
         return null;

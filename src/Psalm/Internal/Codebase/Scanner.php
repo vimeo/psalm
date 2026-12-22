@@ -84,6 +84,7 @@ use const SORT_STRING;
  *     scanner_data: ThreadData,
  *     issues:array<string, list<IssueData>>,
  *     issue_handlers: array{type: string, index: int, count: int}[],
+ *     accepted_issue_files: array<string, true>,
  *     changed_members:array<string, array<string, bool>>,
  *     unchanged_signature_members:array<string, array<string, bool>>,
  *     diff_map:array<string, array<int, array{int, int, int, int}>>,
@@ -181,6 +182,16 @@ final class Scanner
      * @var array<string, true>
      */
     private array $files_to_scan_afresh = [];
+
+    /** Whether the contents of the current file alone tell what its storage has so far */
+    private bool $is_current_file_cacheable = true;
+
+    /**
+     * The global constants the current file defined so far, with the types they were registered with
+     *
+     * @var array<string, Union>
+     */
+    private array $own_constants = [];
 
     /**
      * The deep-scanned files whose classes queueFilesOfInheritedMethods() went through => true
@@ -691,6 +702,7 @@ final class Scanner
         Perf\Collector::addWorkerData($pool_data['perf'] ?? null);
 
         IssueBuffer::addIssues($pool_data['issues']);
+        IssueBuffer::addAcceptedIssueFiles($pool_data['accepted_issue_files']);
 
         if ($this->config->find_unused_issue_handler_suppression) {
             $this->config->combineIssueHandlerSuppressions($pool_data['issue_handlers']);
@@ -846,6 +858,8 @@ final class Scanner
         $from_cache = !isset($this->files_to_scan_afresh[$file_path])
             && $this->file_storage_provider->has($file_path, $file_contents);
         unset($this->files_to_scan_afresh[$file_path]);
+        $this->is_current_file_cacheable = true;
+        $this->own_constants = [];
 
         if (Perf\Collector::$enabled) {
             Perf\Collector::setScan($from_cache ? 'reused' : 'cold', strlen($file_contents));
@@ -933,7 +947,10 @@ final class Scanner
         }
 
         if (!$from_cache) {
-            if (!$file_storage->has_visitor_issues && $this->file_storage_provider->cache) {
+            if (!$file_storage->has_visitor_issues
+                && $this->file_storage_provider->cache
+                && $this->isCurrentFileCacheable()
+            ) {
                 $this->file_storage_provider->cache->writeToCache($file_storage, $file_contents);
             }
         } else {
@@ -979,7 +996,11 @@ final class Scanner
             $all_constants_global = $this->codebase->register_autoload_files
                 || $this->codebase->all_constants_global;
 
-            foreach ($file_storage->constants as $name => $type) {
+            // a shallow scan does not visit the functions
+            $constants = $all_constants_global && $will_analyze
+                ? $file_storage->registered_constants
+                : $file_storage->constants;
+            foreach ($constants as $name => $type) {
                 // like on a fresh scan (see ReflectorVisitor, ExpressionScanner): the constants of a namespace are
                 // known in every file, and a declaration that doesn't tell its type doesn't replace the constant
                 // defined in this process (native, or by the autoloader)
@@ -1008,6 +1029,74 @@ final class Scanner
                 $this->codebase->classlikes->addNeverDeclaredClassLike($fq_classlike_name_lc);
             }
         }
+    }
+
+    /**
+     * The storage of the current file has something that another file or this process tells: it is not cached, as the
+     * key of the cache is the contents of the file
+     *
+     * @psalm-external-mutation-free
+     */
+    public function doNotCacheCurrentFile(): void
+    {
+        $this->is_current_file_cacheable = false;
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    public function isCurrentFileCacheable(): bool
+    {
+        return $this->is_current_file_cacheable;
+    }
+
+    /**
+     * The type of a global constant the current file defined before
+     *
+     * @psalm-mutation-free
+     */
+    public function getOwnConstantType(string $name): ?Union
+    {
+        return $this->own_constants[$name] ?? null;
+    }
+
+    /**
+     * The current file reads a global constant, which another file can define unless this one did before
+     *
+     * @param ?Union $type what it reads, null if that is only known after the scan
+     * @psalm-external-mutation-free
+     */
+    public function addConstantRead(string $name, ?Union $type): void
+    {
+        $own_type = $this->getOwnConstantType($name);
+
+        // this process may have the value of a constant whose type the scan can't tell
+        if ($own_type === null || ($type !== null && ($type !== $own_type || $type->isMixed()))) {
+            $this->is_current_file_cacheable = false;
+        }
+    }
+
+    /**
+     * Keeps the type of a constant for the scans that take the file from the cache
+     *
+     * @param Union $type of the definition
+     * @param Union $registered_type also of the earlier definitions in the same scope
+     */
+    public function registerConstant(
+        FileStorage $file_storage,
+        string $name,
+        Union $type,
+        Union $registered_type,
+    ): void {
+        $earlier_type = $this->own_constants[$name] ?? null;
+
+        // a definition whose type the scan can't tell counts only if this process does not have the constant
+        if ($earlier_type !== null && $earlier_type->isMixed() !== $type->isMixed()) {
+            $this->is_current_file_cacheable = false;
+        }
+
+        $this->own_constants[$name] = $registered_type;
+        $file_storage->registered_constants[$name] = $registered_type;
     }
 
     /**
