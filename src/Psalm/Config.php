@@ -85,6 +85,7 @@ use UnexpectedValueException;
 use stdClass;
 
 use function array_any;
+use function array_fill_keys;
 use function array_filter;
 use function array_is_list;
 use function array_key_exists;
@@ -966,6 +967,13 @@ final class Config
     private array $extension_stub_paths = [];
 
     /**
+     * The stubs the config and the plugins add, by the path the scanner gives them
+     *
+     * @var array<string, true>
+     */
+    private array $user_stub_paths = [];
+
+    /**
      * @internal
      * @psalm-mutation-free
      */
@@ -1095,10 +1103,7 @@ final class Config
 
         self::validateXmlConfig($base_dir, $file_contents);
 
-        $config = self::fromXmlAndPaths($base_dir, $file_contents, $current_dir, $file_path);
-        $config->hash = hash('xxh128', $file_contents);
-
-        return $config;
+        return self::fromXmlAndPaths($base_dir, $file_contents, $current_dir, $file_path);
     }
 
     private static function getDefaultCacheDirectory(): string
@@ -1513,6 +1518,8 @@ final class Config
         $config = new static();
 
         $dom_document = self::loadDomDocument($base_dir, $file_contents);
+        // with what it includes through XInclude
+        $config->hash = hash('xxh128', (string) $dom_document->saveXML());
 
         if (null !== $config_path) {
             self::processConfigDeprecations(
@@ -3473,7 +3480,10 @@ final class Config
         return $this->mock_classes;
     }
 
-    public function visitPreloadedStubFiles(Codebase $codebase, ?Progress $progress = null): void
+    /**
+     * @param bool $populate false for overlay analysis, where each pass populates what it scanned
+     */
+    public function visitPreloadedStubFiles(Codebase $codebase, ?Progress $progress = null, bool $populate = true): void
     {
         if ($progress === null) {
             $progress = new VoidProgress();
@@ -3544,10 +3554,15 @@ final class Config
 
         $codebase->register_stub_files = true;
 
-        $codebase->scanFiles(1, 'scan.stubs');
+        if ($populate) {
+            $codebase->scanFiles(1, 'scan.stubs');
+        } else {
+            $codebase->scanFilesWithoutPopulating(1, 'scan.stubs');
+        }
 
         $codebase->register_stub_files = false;
 
+        $this->user_stub_paths += array_fill_keys($user_stub_paths, true);
         self::reportStubDocblockIssues($codebase, $user_stub_paths);
 
         $progress->debug('Finished registering preloaded stub files' . "\n");
@@ -3731,6 +3746,7 @@ final class Config
 
         $codebase->register_stub_files = false;
 
+        $this->user_stub_paths += array_fill_keys($user_stub_paths, true);
         self::reportStubDocblockIssues($codebase, $user_stub_paths);
     }
 
@@ -3867,6 +3883,17 @@ final class Config
         }
 
         return $classlikes;
+    }
+
+    /**
+     * Reports again the docblock issues of the stubs the config and the plugins add, which a scan of changed files
+     * doesn't visit
+     *
+     * @internal
+     */
+    public function reportUserStubDocblockIssues(Codebase $codebase): void
+    {
+        self::reportStubDocblockIssues($codebase, array_keys($this->user_stub_paths));
     }
 
     /**
@@ -4038,6 +4065,33 @@ final class Config
         }
         foreach ($defined_functions['internal'] as $function_name) {
             $this->predefined_functions[$function_name] = true;
+        }
+    }
+
+    /**
+     * Functions and constants this process defines, which the analysed code no longer declares: they are not taken
+     * from the process
+     *
+     * @param list<string> $functions lowercase ids
+     * @param list<string> $constants
+     * @internal
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function forgetPredefined(array $functions, array $constants): void
+    {
+        foreach ($functions as $function) {
+            unset($this->predefined_functions[$function]);
+        }
+
+        foreach ($constants as $constant) {
+            // the namespace of a constant is case-insensitive
+            $separator = strrpos($constant, '\\');
+            unset(
+                $this->predefined_constants[$constant],
+                $this->predefined_constants[$separator === false
+                    ? $constant
+                    : strtolower(substr($constant, 0, $separator)) . substr($constant, $separator)],
+            );
         }
     }
 
@@ -4845,6 +4899,18 @@ final class Config
     }
 
     /**
+     * @param string $path with the directory separators of the platform
+     * @internal
+     */
+    public function isInProjectVendorDir(string $path): bool
+    {
+        $this->project_vendor_dir ??= str_replace('/', DIRECTORY_SEPARATOR, $this->getProjectVendorDir());
+
+        return $path === $this->project_vendor_dir
+            || str_starts_with($path, $this->project_vendor_dir . DIRECTORY_SEPARATOR);
+    }
+
+    /**
      * @return array{extensions: array<string, true>, lowest_php_version_id: ?int}|null
      */
     private function readComposerPackageOf(string $directory): ?array
@@ -4856,10 +4922,7 @@ final class Config
             return null;
         }
 
-        $this->project_vendor_dir ??= str_replace('/', DIRECTORY_SEPARATOR, $this->getProjectVendorDir());
-        if ($directory === $this->project_vendor_dir
-            || str_starts_with($directory, $this->project_vendor_dir . DIRECTORY_SEPARATOR)
-        ) {
+        if ($this->isInProjectVendorDir($directory)) {
             return null;
         }
 

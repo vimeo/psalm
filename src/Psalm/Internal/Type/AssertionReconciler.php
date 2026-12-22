@@ -866,7 +866,7 @@ final class AssertionReconciler extends Reconciler
             foreach ($refined_type->getAtomicTypes() as $part) {
                 $refined_parts[] = $part instanceof TNamedObject ? $part->setFromMixed(true) : $part;
             }
-            $refined_type = $refined_type->getBuilder()->setTypes($refined_parts)->freeze();
+            $refined_type = $refined_type->setTypes($refined_parts);
         }
 
         return TypeExpander::expandUnion(
@@ -2306,7 +2306,9 @@ final class AssertionReconciler extends Reconciler
         foreach ($array_1->properties as $key => $property_1) {
             $property_2 = $array_2->properties[$key];
 
-            if ($property_1->possibly_undefined || $property_2->possibly_undefined) {
+            // an optional key of shapes compared with === or == is left to intersectOverlappingKeyedArrays(), at every
+            // level of the comparison
+            if (self::$compares && ($property_1->possibly_undefined || $property_2->possibly_undefined)) {
                 return null;
             }
 
@@ -2323,7 +2325,10 @@ final class AssertionReconciler extends Reconciler
                 return null;
             }
 
-            $properties[$key] = $property;
+            // a key is missing only from the arrays of both shapes that may lack it
+            $properties[$key] = $property->setPossiblyUndefined(
+                $property_1->possibly_undefined && $property_2->possibly_undefined,
+            );
         }
 
         return TKeyedArray::make(
@@ -2668,7 +2673,7 @@ final class AssertionReconciler extends Reconciler
      * declare its properties, but can't change the type of a property the class declares), or null if one of the
      * types isn't an object shape and the other such an object
      */
-    private static function getShapedObject(Codebase $codebase, Atomic $type_1, Atomic $type_2): ?Atomic
+    public static function getShapedObject(Codebase $codebase, Atomic $type_1, Atomic $type_2): ?Atomic
     {
         [$shape, $object] = $type_1 instanceof TObjectWithProperties ? [$type_1, $type_2] : [$type_2, $type_1];
 
@@ -2681,22 +2686,42 @@ final class AssertionReconciler extends Reconciler
 
         $storage = $codebase->classlike_storage_provider->get($object->value);
 
-        // a final class has the properties it declares, unless it reads others through __get() or takes dynamic ones
-        if ($storage->final
-            && !isset($storage->declaring_method_ids['__get'])
-            && !$storage->hasAttributeIncludingParents('AllowDynamicProperties', $codebase)
-        ) {
-            return null;
+        // a final class has the public members it declares, unless it takes others through __call(), __get() or
+        // dynamic properties
+        if ($storage->final) {
+            $missing_methods = array_diff_key($shape->methods, $storage->declaring_method_ids);
+
+            // PHP never calls __toString() through __call()
+            if (isset($missing_methods['__tostring'])
+                || ($missing_methods && !isset($storage->declaring_method_ids['__call']))
+            ) {
+                return null;
+            }
         }
+
+        $has_only_public_properties = $storage->final && !isset($storage->declaring_method_ids['__get']);
+        $has_only_declared_properties = $has_only_public_properties
+            && !$storage->hasAttributeIncludingParents('AllowDynamicProperties', $codebase);
 
         foreach ($shape->properties as $name => $property_type) {
             $declaring_class = $storage->declaring_property_ids[$name] ?? null;
 
             if ($declaring_class === null) {
+                if ($has_only_declared_properties && !$property_type->possibly_undefined) {
+                    return null;
+                }
+
                 continue;
             }
 
             $property_storage = $codebase->properties->getStorage($declaring_class . '::$' . $name);
+
+            if ($has_only_public_properties
+                && !$property_type->possibly_undefined
+                && $property_storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PUBLIC
+            ) {
+                return null;
+            }
 
             if ($property_storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE
                 && $property_storage->signature_type !== null

@@ -2279,6 +2279,55 @@ final class MagicMethodAnnotationTest extends TestCase
                     /** @psalm-suppress UndefinedMagicMethod */
                     $child->foo();',
             ],
+            'noSealMethodsOfAClassWinsOverItsSealedParentTraitOrInterface' => [
+                'code' => '<?php
+                    /** @method int known() */
+                    class SealedParent {
+                        public function __call(string $name, array $args): mixed { return 1; }
+                    }
+                    /** @psalm-no-seal-methods */
+                    class OpenChild extends SealedParent {}
+                    class OpenGrandchild extends OpenChild {}
+
+                    /** @method int known() */
+                    trait SealedTrait {}
+                    /** @psalm-no-seal-methods */
+                    class OpenUser {
+                        use SealedTrait;
+                        public function __call(string $name, array $args): mixed { return 1; }
+                    }
+
+                    /** @psalm-seal-methods */
+                    interface SealedInterface {
+                        public function __call(string $name, array $args): mixed;
+                    }
+                    /** @psalm-no-seal-methods */
+                    interface OpenInterface extends SealedInterface {}
+
+                    function call(OpenChild $a, OpenGrandchild $b, OpenUser $c, OpenInterface $d): void {
+                        $a->anything();
+                        $b->anything();
+                        $c->anything();
+                        $d->anything();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'methodTagOfAChildOfAnUnsealedClassDoesNotSealIt' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-methods */
+                    class OpenParent {
+                        public function __call(string $name, array $args): mixed { return 1; }
+                    }
+                    /** @method int known() */
+                    class Child extends OpenParent {}
+
+                    (new Child())->anything();',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'allowFinalOverrider' => [
                 'code' => '<?php
                     class A {

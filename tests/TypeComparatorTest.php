@@ -649,6 +649,22 @@ final class TypeComparatorTest extends TestCase
                 'string',
                 'non-decimal-int-string',
             ],
+            'intOrStringAcceptsArrayKey' => [
+                'int|string',
+                'array-key',
+            ],
+            'intOrFloatOrNumericStringAcceptsNumeric' => [
+                'int|float|numeric-string',
+                'numeric',
+            ],
+            'intOrFloatOrNonEmptyStringAcceptsNumeric' => [
+                'int|float|non-empty-string',
+                'numeric',
+            ],
+            'scalarsAcceptArrayKeyAndNumeric' => [
+                'int|float|string|null',
+                'array-key|numeric|null',
+            ],
             'literalIntsAcceptSomeOfThem' => [
                 '1|2|3',
                 '3|1',
@@ -688,6 +704,18 @@ final class TypeComparatorTest extends TestCase
     {
         yield 'arrayKeyDoesNotAcceptNumeric' => [
             'array-key',
+            'numeric',
+        ];
+        yield 'intOrNonEmptyStringDoesNotAcceptArrayKey' => [
+            'int|non-empty-string',
+            'array-key',
+        ];
+        yield 'intOrNumericStringDoesNotAcceptNumeric' => [
+            'int|numeric-string',
+            'numeric',
+        ];
+        yield 'intOrFloatOrLowercaseStringDoesNotAcceptNumeric' => [
+            'int|float|lowercase-string',
             'numeric',
         ];
         yield 'iterableIntersectionDoesNotAcceptIterable' => [

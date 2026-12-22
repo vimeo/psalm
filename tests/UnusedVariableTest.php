@@ -1499,6 +1499,63 @@ final class UnusedVariableTest extends TestCase
                     }
                     example();',
             ],
+            'globalAssignedAfterTheFunctionReadingIt' => [
+                'code' => '<?php
+                    function example(bool $b): void {
+                        if ($b) {
+                            global $a;
+                            echo (string) $a;
+                        }
+                    }
+                    $a = "hello";
+                    example(true);',
+            ],
+            'globalReadInAMethodOrAClosure' => [
+                'code' => '<?php
+                    $a = "hello";
+                    $b = "hello";
+                    class A {
+                        public static function example(): void {
+                            /** @var string $a */
+                            global $a;
+                            echo $a;
+                        }
+                    }
+                    $closure = function (): void {
+                        global $b;
+                        echo $b;
+                    };
+                    $b = "bye";
+                    A::example();
+                    $closure();',
+            ],
+            'globalReadThroughGlobals' => [
+                'code' => '<?php
+                    $a = "hello";
+                    function example(): void {
+                        echo (string) $GLOBALS["a"];
+                    }
+                    example();',
+            ],
+            'globalReadThroughGlobalsByAVariableName' => [
+                'code' => '<?php
+                    $a = "hello";
+                    /** @param non-empty-string $name */
+                    function example(string $name): void {
+                        echo (string) $GLOBALS[$name];
+                    }
+                    example("a");',
+            ],
+            'globalReadInAFileWithANamespace' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    $a = "hello";
+                    function example(): void {
+                        echo (string) $GLOBALS["a"];
+                    }
+                    example();',
+            ],
             'staticVar' => [
                 'code' => '<?php
                     function use_static() : void {
@@ -2982,6 +3039,24 @@ final class UnusedVariableTest extends TestCase
                         }
 
                         return $lines;
+                    }',
+            ],
+            'varAnnotationOfATemplateBoundByAnUnboundedTemplateIsNotUnnecessary' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @template U of T
+                     * @param T $t
+                     * @param U $u
+                     * @return array{T, U}
+                     */
+                    function f($t, $u): array {
+                        /** @var T $a */
+                        $a = $t;
+                        /** @var U $b */
+                        $b = $u;
+
+                        return [$a, $b];
                     }',
             ],
             'necessaryVarAnnotation' => [
@@ -5820,6 +5895,21 @@ final class UnusedVariableTest extends TestCase
                     }
                 ',
                 'error_message' => 'UnusedVariable',
+            ],
+            'unusedLocalVariableNamedLikeAGlobal' => [
+                'code' => '<?php
+                    $a = "hello";
+                    function example(): void {
+                        global $a;
+                        echo $a;
+                    }
+                    function other(): void {
+                        $a = "hello";
+                    }
+                    example();
+                    other();
+                ',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:25',
             ],
             'reportWillReportFloatAsItIsAfterRequiredParameterAndUnused' => [
                 'code' => '<?php
