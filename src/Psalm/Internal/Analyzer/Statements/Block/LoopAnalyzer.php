@@ -68,6 +68,7 @@ use function in_array;
 use function is_array;
 use function is_numeric;
 use function is_string;
+use function max;
 use function preg_match_all;
 use function reset;
 use function sort;
@@ -146,7 +147,7 @@ final class LoopAnalyzer
         $condition_written_var_ids = [];
 
         // only the last of the comma separated conditions of a for decides whether the loop goes on
-        $first_deciding_condition = $only_last_condition_decides ? count($pre_conditions) - 1 : 0;
+        $first_deciding_condition = $only_last_condition_decides ? max(0, count($pre_conditions) - 1) : 0;
 
         // as for an `if`, a condition of several (`while ($a && $b)`) keeps what it says of an item of a mixed
         // variable (see FormulaGenerator::forgetItemsOfMixedVarsOf())
@@ -238,7 +239,7 @@ final class LoopAnalyzer
                 $pre_condition_clauses,
                 $post_expressions,
                 $does_always_break ? $loop_context : $continue_context,
-                $loop_parent_context,
+                $loop_scope,
                 $is_do && !$does_always_break,
                 $inner_do_context,
                 $condition_written_var_ids,
@@ -356,7 +357,7 @@ final class LoopAnalyzer
                 $pre_condition_clauses,
                 $post_expressions,
                 $continue_context,
-                $loop_parent_context,
+                $loop_scope,
                 $is_do,
                 $inner_do_context,
                 $first_condition_written_var_ids,
@@ -739,7 +740,7 @@ final class LoopAnalyzer
                     $pre_condition_clauses,
                     $post_expressions,
                     $continue_context,
-                    $loop_parent_context,
+                    $loop_scope,
                     $is_do,
                     $inner_do_context,
                     $condition_written_var_ids,
@@ -1223,17 +1224,24 @@ final class LoopAnalyzer
                 );
 
                 foreach ($written_when_false_var_ids as $var_id => $_) {
+                    if (isset($condition_written_var_ids[$var_id])) {
+                        $condition_written_var_ids[$var_id] = $condition_written_var_ids[$var_id]
+                            ->setPossiblyUndefined(false);
+                    }
+
                     // what only the right operand of the `||` assigns is not in scope once the condition is evaluated
                     $type = $loop_parent_context->vars_in_scope[$var_id]
                         ?? $condition_written_var_ids[$var_id]
-                        ?? $assigned_types[$var_id]
-                        ?? null;
+                        ?? (self::isLoopVar($var_id) ? $assigned_types[$var_id] ?? null : null);
 
-                    if ($type !== null && self::isLoopVar($var_id)) {
+                    if ($type !== null) {
                         $loop_parent_context->vars_in_scope[$var_id] = $type->setPossiblyUndefined(false);
                         unset($loop_parent_context->vars_possibly_in_scope[$var_id]);
                     }
                 }
+
+                $loop_scope->condition_written_vars = $condition_written_var_ids;
+                $loop_scope->condition_always_written_var_ids = $written_when_false_var_ids;
             }
 
             self::applyExitTruths(
@@ -1376,7 +1384,11 @@ final class LoopAnalyzer
         array &$written_var_ids,
         bool $forgets_mixed_items,
     ): void {
+        $types_written_by_evaluation = [];
+
         foreach ($pre_conditions as $offset => $pre_condition) {
+            $types_written_by_condition = [];
+
             self::applyPreConditionToLoopContext(
                 $statements_analyzer,
                 $pre_condition,
@@ -1384,11 +1396,32 @@ final class LoopAnalyzer
                 $context,
                 $loop_scope->loop_parent_context,
                 false,
-                written_var_ids: $written_var_ids,
+                written_var_ids: $types_written_by_condition,
                 decides: $offset >= $first_deciding_condition,
                 changed_var_ids_in_condition: $loop_scope->vars_changed_by_condition,
                 forgets_mixed_items: $forgets_mixed_items,
             );
+
+            foreach ($types_written_by_condition as $var_id => $type) {
+                // each operand of the `&&` of a while may be the last one evaluated, but all the comma separated
+                // conditions of a for are: a later one overrides what an earlier one wrote
+                $types_written_by_evaluation[$var_id] = $offset > $first_deciding_condition
+                    ? Type::combineUnionTypes($types_written_by_evaluation[$var_id] ?? null, $type)
+                    : $type;
+            }
+        }
+
+        foreach ($types_written_by_evaluation as $var_id => $type) {
+            // a later condition may change a property or an array item without assigning it (`$c->reset()`)
+            if (!self::isLoopVar($var_id) && count($pre_conditions) > 1) {
+                if (!isset($context->vars_in_scope[$var_id])) {
+                    continue;
+                }
+
+                $type = Type::combineUnionTypes($type, $context->vars_in_scope[$var_id]);
+            }
+
+            $written_var_ids[$var_id] = Type::combineUnionTypes($written_var_ids[$var_id] ?? null, $type);
         }
     }
 
@@ -2729,7 +2762,7 @@ final class LoopAnalyzer
         array &$pre_condition_clauses,
         array $post_expressions,
         Context $context,
-        Context $loop_parent_context,
+        LoopScope $loop_scope,
         bool $is_do,
         ?Context &$inner_do_context,
         array &$written_var_ids,
@@ -2742,6 +2775,14 @@ final class LoopAnalyzer
         }
 
         if ($is_do) {
+            // the condition is evaluated after a `continue` too, where what the end of the body says may not hold
+            if ($loop_scope->vars_at_continues !== null) {
+                $start_context = clone $loop_scope->loop_parent_context;
+                $start_context->removeClausesOfVarsChangedIn($context);
+                $start_context->removeClausesOfVarsChangedWith($loop_scope->parent_remove_vars_at_jumps);
+                $context->clauses = $start_context->clauses;
+            }
+
             $inner_do_context = clone $context;
 
             foreach ($pre_conditions as $condition_offset => $pre_condition) {
@@ -2752,7 +2793,7 @@ final class LoopAnalyzer
                     $pre_condition,
                     $pre_condition_clauses[$condition_offset],
                     $context,
-                    $loop_parent_context,
+                    $loop_scope->loop_parent_context,
                     true,
                     $vars_after_condition,
                     $written_var_ids,
@@ -2993,6 +3034,7 @@ final class LoopAnalyzer
      *
      * @param array<string, true> $post_expression_var_ids
      * @return array<string, Union>
+     * @psalm-capabilities read-props
      */
     private static function getVarsStartingNextIteration(
         Context $continue_context,
