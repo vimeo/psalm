@@ -2493,7 +2493,7 @@ final class ArrayAssignmentAnalyzer
      * the write replaces what the array held under the key of $item, what $item keeps only flows through it. The
      * variable use graph follows the array through that write whatever the key.
      */
-    private static function fetchItemOfAnOverwrittenKey(
+    public static function fetchItemOfAnOverwrittenKey(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr $item,
         ?string $item_var_id,
@@ -3950,7 +3950,7 @@ final class ArrayAssignmentAnalyzer
      *
      * @psalm-pure
      */
-    private static function getOnlyLiteralKey(Union $written_key_type): int|string|null
+    public static function getOnlyLiteralKey(Union $written_key_type): int|string|null
     {
         // not isSingle(): that takes several literals of one kind for a single type
         $written_atomics = $written_key_type->getAtomicTypes();
