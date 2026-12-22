@@ -112,9 +112,6 @@ final class MinMaxReturnTypeProvider implements FunctionReturnTypeProviderInterf
                         $arg_max_bounds[] = $int_range->max_bound;
                     }
 
-                    assert($arg_min_bounds !== []);
-                    assert($arg_max_bounds !== []);
-
                     $arg_min = in_array(null, $arg_min_bounds, true) ? null : min($arg_min_bounds);
                     $arg_max = in_array(null, $arg_max_bounds, true) ? null : max($arg_max_bounds);
 

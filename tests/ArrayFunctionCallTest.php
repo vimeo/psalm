@@ -4193,6 +4193,57 @@ final class ArrayFunctionCallTest extends TestCase
                     '$e' => 'int<0, 1>',
                 ],
             ],
+            'arrayFunctionsKeepTheTemplateInAUnionWithAnArray' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, string>
+                     * @param list<int>|T $a
+                     */
+                    function f(string $needle, array $a): void {
+                        $found = in_array($needle, $a, true);
+                        /** @psalm-check-type-exact $found = bool */;
+                        $filtered = array_filter($a);
+                        /** @psalm-check-type-exact $filtered = array<array-key, non-empty-mixed> */;
+                        /** @psalm-suppress MixedAssignment */
+                        $key = array_rand($a);
+                        /** @psalm-check-type-exact $key = mixed */;
+                        $replaced = $a;
+                        $removed = array_splice($a, 0, 1);
+                        /** @psalm-check-type-exact $removed = array<array-key, mixed> */;
+                        /** @psalm-check-type-exact $a = array<array-key, mixed> */;
+                        array_splice($replaced, 0, 1, [$needle]);
+                        /** @psalm-check-type-exact $replaced = array<array-key, mixed> */;
+                    }',
+            ],
+            'arrayFilterCallbackTakesTheKeysOfTheTemplateInAUnionWithAnArray' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, string>
+                     * @param list<int>|T $a
+                     */
+                    function f(array $a): void {
+                        array_filter($a, fn($k) => is_string($k), ARRAY_FILTER_USE_KEY);
+                        array_filter($a, fn(string $v, int|string $k) => $v . $k !== "ab", ARRAY_FILTER_USE_BOTH);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument', 'UnusedFunctionCall'],
+                'php_version' => '8.0',
+            ],
+            'arrayFunctionsIgnoreWhatIsNoArrayInAUnionWithAnArray' => [
+                'code' => '<?php
+                    /** @param list<int>|null $a */
+                    function f(string $needle, ?array $a): void {
+                        /** @psalm-suppress PossiblyNullArgument */
+                        $found = in_array($needle, $a, true);
+                        /** @psalm-check-type-exact $found = false */;
+                        /** @psalm-suppress PossiblyNullArgument */
+                        $filtered = array_filter($a);
+                        /** @psalm-check-type-exact $filtered = array<int<0, max>, int> */;
+                        /** @psalm-suppress PossiblyNullArgument */
+                        $key = array_rand($a);
+                        /** @psalm-check-type-exact $key = int<0, max> */;
+                    }',
+            ],
             'arrayRandMultiple' => [
                 'code' => '<?php
                     $vars = ["x" => "a", "y" => "b"];
@@ -6427,6 +6478,31 @@ final class ArrayFunctionCallTest extends TestCase
                     '$b' => 'array<int, string>',
                     '$c' => 'list<string>',
                     '$d' => 'list<string>',
+                ],
+            ],
+            'arraySliceRenumbersIntKeysNextToStringKeys' => [
+                'code' => '<?php
+                    /**
+                     * @param array<non-empty-string|positive-int, string> $a
+                     * @param array<non-empty-string|int<-5, 5>, string> $by_offset
+                     */
+                    function f(array $a, array $by_offset, bool $preserve): void {
+                        $b = array_slice($a, 1);
+                        /** @psalm-check-type-exact $b = array<int<0, max>|non-empty-string, string> */;
+                        $c = array_slice($a, 1, null, true);
+                        /** @psalm-check-type-exact $c = array<int<1, max>|non-empty-string, string> */;
+                        $d = array_slice($by_offset, 1, null, $preserve);
+                        /** @psalm-check-type-exact $d = array<int<-5, max>|non-empty-string, string> */;
+                    }
+
+                    /** @param array{name: string, 5: string} $row */
+                    function g(array $row): string {
+                        return array_slice($row, 0)[0];
+                    }
+
+                    $e = array_slice(["a" => 1, 5 => 2, 6 => 3], 1);',
+                'assertions' => [
+                    '$e===' => "array<'a'|int<0, max>, 1|2|3>",
                 ],
             ],
             'arraySliceNamedPreserveKeys' => [
@@ -11207,6 +11283,15 @@ final class ArrayFunctionCallTest extends TestCase
                         return key_exists("a", $a);
                     }',
                 'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:43 - Cannot check offset',
+            ],
+            'arrayKeyExistsInAnotherCaseWithStringKeyOnList' => [
+                'code' => '<?php
+                    /** @param list<int> $a */
+                    function f(array $a): bool {
+                        return Array_Key_Exists("a", $a);
+                    }',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:49 - Cannot check offset',
+                'error_levels' => ['WrongCaseFunction'],
             ],
             'arrayKeyExistsWithStringKeyOnListInAForeach' => [
                 'code' => '<?php

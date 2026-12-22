@@ -235,20 +235,15 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                 $closure_atomic_type = reset($closure_types);
                 assert($closure_atomic_type !== false);
 
-                $template_expression_visitor = new ContainsTemplateExpressionVisitor();
-
-                if ($closure_atomic_type->return_type) {
-                    $template_expression_visitor->traverse($closure_atomic_type->return_type);
-                }
-
                 // a type computed from the templates of a function (`list<key-of<T>>`) is not known without the
                 // elements, so its closure `f(...)` maps like its name `'f'`: by a call with them
                 $computed_from_templates_id = null;
 
                 if ($closure_atomic_type instanceof TClosure
-                    && $template_expression_visitor->matches()
                     && $closure_atomic_type->callable_id !== null
                     && !str_contains($closure_atomic_type->callable_id, '::')
+                    && $closure_atomic_type->return_type
+                    && (new ContainsTemplateExpressionVisitor())->isIn($closure_atomic_type->return_type)
                     && $statements_source->getCodebase()->functions->functionExists(
                         $statements_source,
                         $closure_atomic_type->callable_id,
@@ -470,9 +465,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                     }
 
                     $value_type = Type::combineUnionTypes($array->value, $value_type, $codebase);
-                    $array_non_empty = $array_non_empty
-                        && ($part instanceof TNonEmptyArray
-                            || ($part instanceof TKeyedArray && $part->isNonEmpty()));
+                    $array_non_empty = $array_non_empty && ArrayType::isNonEmpty($part);
                 }
             }
 
@@ -800,15 +793,23 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
      *
      * @psalm-pure
      */
-    private static function isPlainValue(Union $type): bool
+    private static function isPlainValue(Union $type, array $seen = []): bool
     {
+        if ($type->getRecursiveParts() !== null) {
+            if (isset($seen[$type->getId()])) {
+                return true;
+            }
+
+            $seen[$type->getId()] = true;
+        }
+
         foreach ($type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof Scalar || $atomic_type instanceof TNull) {
                 continue;
             }
 
             if ($atomic_type instanceof TArray) {
-                if (!self::isPlainValue($atomic_type->type_params[1])) {
+                if (!self::isPlainValue($atomic_type->type_params[1], $seen)) {
                     return false;
                 }
 
@@ -817,12 +818,14 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
 
             if ($atomic_type instanceof TKeyedArray) {
                 foreach ($atomic_type->properties as $property_type) {
-                    if (!self::isPlainValue($property_type)) {
+                    if (!self::isPlainValue($property_type, $seen)) {
                         return false;
                     }
                 }
 
-                if ($atomic_type->fallback_params !== null && !self::isPlainValue($atomic_type->fallback_params[1])) {
+                if ($atomic_type->fallback_params !== null
+                    && !self::isPlainValue($atomic_type->fallback_params[1], $seen)
+                ) {
                     return false;
                 }
 

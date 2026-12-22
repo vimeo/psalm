@@ -14,6 +14,7 @@ use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Cache;
 use Psalm\Internal\CacheMode;
 use Psalm\Internal\Codebase\Analyzer;
+use Psalm\Internal\Fork\InitAnalyzerTask;
 use Psalm\Internal\Fork\ShutdownAnalyzerTask;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
@@ -387,6 +388,44 @@ final class CacheTest extends TestCase
         $codebase->analyzer->mergeWorkerData($codebase, $data_of_another_worker);
 
         self::assertSame(['src/B.php' => ['b::h' => 1]], $codebase->analyzer->getAnalyzedMethods());
+    }
+
+    public function testAMethodThatAnEarlierRunRemovedCanBeAnalyzedAgain(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->analyzer->setAnalyzedMethod('src/B.php', 'b::g');
+        $data = ShutdownAnalyzerTask::collect($codebase);
+
+        $codebase->analyzer->removeAnalyzedMethod('src/B.php', 'b::g');
+        $codebase->analyzer->loadCachedResults($this->project_analyzer);
+        $codebase->analyzer->mergeWorkerData($codebase, $data);
+
+        self::assertSame(['src/B.php' => ['b::g' => 1]], $codebase->analyzer->getAnalyzedMethods());
+    }
+
+    public function testTheFileMapsOfAWorkerAreNotReplacedByThoseAnotherOneInherited(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $analyzer = $codebase->analyzer;
+        $analyzer->setAnalyzedMethod('src/A.php', 'a::unchanged');
+        $analyzer->addOffsetReference('src/A.php', 10, 15, 'old');
+        $parent = clone $analyzer;
+
+        InitAnalyzerTask::reset($codebase);
+        $data_of_idle_worker = ShutdownAnalyzerTask::collect($codebase);
+
+        $analyzer->setAnalyzedMethod('src/A.php', 'a::changed');
+        $analyzer->addOffsetReference('src/A.php', 10, 15, 'new');
+        $data = ShutdownAnalyzerTask::collect($codebase);
+
+        $parent->mergeWorkerData($codebase, $data);
+        $parent->mergeWorkerData($codebase, $data_of_idle_worker);
+
+        self::assertSame(['src/A.php' => [[10 => [15, 'new']], [], []]], $parent->getFileMaps());
+        self::assertEquals(
+            ['src/A.php' => ['a::unchanged' => 1, 'a::changed' => 1]],
+            $parent->getAnalyzedMethods(),
+        );
     }
 
     #[DataProvider('provideSaveItemRetention')]
@@ -1682,6 +1721,48 @@ final class CacheTest extends TestCase
                         ],
                         'src/B.php' => [
                             "InvalidArgument: Argument 1 of A::foo expects T, but 1 provided",
+                        ],
+                    ],
+                ],
+            ],
+        ];
+
+        yield 'codeUsingAClassWithoutMembersIsAnalysedWhenItsHeaderChanges' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => '<?php /** @api */ class A {}',
+                        'src/B.php' => '<?php final class B { public function foo(): void { new A(); } }',
+                    ],
+                ],
+                [
+                    'files' => ['src/A.php' => '<?php /** @api */ abstract class A {}'],
+                    'issues' => [
+                        'src/B.php' => [
+                            'AbstractInstantiation: Unable to instantiate an abstract class A',
+                        ],
+                    ],
+                ],
+            ],
+        ];
+
+        yield 'codeCallingAMethodIsAnalysedWhenAnImportOfItsSignatureChanges' => [
+            [
+                [
+                    'files' => [
+                        'src/X.php' => '<?php namespace X; final class Foo { public function a(): void {} }',
+                        'src/Y.php' => '<?php namespace Y; final class Foo {}',
+                        'src/A.php' => '<?php use X\Foo; final class A { public function get(): Foo { return new Foo(); } }',
+                        'src/B.php' => '<?php final class B { public function foo(): void { (new A())->get()->a(); } }',
+                    ],
+                ],
+                [
+                    'files' => [
+                        'src/A.php' => '<?php use Y\Foo; final class A { public function get(): Foo { return new Foo(); } }',
+                    ],
+                    'issues' => [
+                        'src/B.php' => [
+                            'UndefinedMethod: Method Y\Foo::a does not exist',
                         ],
                     ],
                 ],

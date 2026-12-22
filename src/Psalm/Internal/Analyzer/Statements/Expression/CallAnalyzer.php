@@ -22,6 +22,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\ParamPropertyMutationReso
 use Psalm\Internal\Analyzer\Statements\Expression\Call\UnionReceiverAssertions;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
+use Psalm\Internal\Clause;
 use Psalm\Internal\Codebase\AssertionsFromInheritanceResolver;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\DataFlow\DataFlowNode;
@@ -38,7 +39,6 @@ use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeVariableTracker;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
-use Psalm\Internal\TypeVisitor\TraitSelfResolver;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\ArgumentTypeCoercion;
 use Psalm\Issue\InvalidArgument;
@@ -431,17 +431,7 @@ abstract class CallAnalyzer
                 continue;
             }
 
-            $param = $arg->name === null ? $function_storage->params[$offset] ?? null : null;
-
-            if ($arg->name !== null) {
-                foreach ($function_storage->params as $named_param) {
-                    if ($named_param->name === $arg->name->name) {
-                        $param = $named_param;
-                        break;
-                    }
-                }
-            }
-
+            $param = ArgumentsAnalyzer::getParamOfArg($function_storage->params, $arg, $offset);
             $mutations = $param === null ? null : $param_property_mutations[$param->name] ?? null;
 
             if ($mutations === null) {
@@ -1070,17 +1060,10 @@ abstract class CallAnalyzer
                 continue;
             }
 
-            $param_offsets[$argument_offset] = $argument_offset;
+            $param_offset = ArgumentsAnalyzer::getParamOffsetOfArg($method_params, $arg, $argument_offset);
 
-            if ($arg->name !== null) {
-                unset($param_offsets[$argument_offset]);
-
-                foreach ($method_params as $offset => $method_param) {
-                    if ($method_param->name === $arg->name->name) {
-                        $param_offsets[$argument_offset] = $offset;
-                        break;
-                    }
-                }
+            if ($param_offset !== null) {
+                $param_offsets[$argument_offset] = $param_offset;
             }
         }
 
@@ -1089,11 +1072,10 @@ abstract class CallAnalyzer
 
         foreach ($param_offsets as $argument_offset => $i) {
             $arg = $args[$argument_offset];
-            $param = $method_params[$i] ?? null;
+            $param = $method_params[$i];
             $arg_type = $statements_analyzer->node_data->getType($arg->value);
 
             if ($argument_counts[$i] > 1
-                || $param === null
                 || $param->type === null
                 || $param->by_ref
                 || $param->is_variadic
@@ -1109,19 +1091,8 @@ abstract class CallAnalyzer
             $declared_types = [$param->type];
 
             foreach ($declared_params as [$other_class_storage, $other_params]) {
-                $other_param = $other_params[$i] ?? null;
-
                 // the other declaration may name its parameters in another order
-                if ($arg->name !== null) {
-                    $other_param = null;
-
-                    foreach ($other_params as $candidate_param) {
-                        if ($candidate_param->name === $arg->name->name) {
-                            $other_param = $candidate_param;
-                            break;
-                        }
-                    }
-                }
+                $other_param = ArgumentsAnalyzer::getParamOfArg($other_params, $arg, $argument_offset);
 
                 if ($other_param === null
                     || $other_param->by_ref
@@ -1163,8 +1134,7 @@ abstract class CallAnalyzer
             $method_params[$i] = $param;
         }
 
-        // only existing offsets were replaced
-        return array_values($method_params);
+        return $method_params;
     }
 
     /**
@@ -1203,6 +1173,8 @@ abstract class CallAnalyzer
                                 $atomic_type->param_name,
                                 $calling_class_storage->template_extended_params,
                                 $class_template_params + $template_types,
+                                // not bound yet, by the arguments of a `new`
+                                $atomic_type->as,
                             );
                         } else {
                             // the templates of the calling class in it are what the receiver bound them to, or
@@ -1280,6 +1252,7 @@ abstract class CallAnalyzer
         string $template_name,
         array $template_extended_params,
         array $found_generic_params,
+        ?Union $default = null,
     ): Union {
         if (isset($found_generic_params[$template_name][$fq_class_name])) {
             return $found_generic_params[$template_name][$fq_class_name];
@@ -1297,13 +1270,14 @@ abstract class CallAnalyzer
                             $extended_template_name,
                             $template_extended_params,
                             $found_generic_params,
+                            $default,
                         );
                     }
                 }
             }
         }
 
-        return Type::getMixed();
+        return $default ?? Type::getMixed();
     }
 
     /**
@@ -1667,10 +1641,10 @@ abstract class CallAnalyzer
 
             $has_named_arg = true;
 
-            foreach ($storage->params as $param_offset => $param) {
-                if ($param->name === $arg->name->name) {
-                    $arg_offsets[$param_offset] ??= $arg_offset;
-                }
+            $param_offset = $storage->getParamOffset($arg->name->name);
+
+            if ($param_offset !== null) {
+                $arg_offsets[$param_offset] ??= $arg_offset;
             }
         }
 
@@ -1909,6 +1883,8 @@ abstract class CallAnalyzer
 
     /**
      * `self` written in the assertions of a method of a trait, at any depth of the types, is the class using the trait
+     *
+     * @psalm-capabilities read-props
      */
     public static function resolveTraitSelf(Possibilities $possibilities, string $self_class): Possibilities
     {
@@ -1923,8 +1899,7 @@ abstract class CallAnalyzer
                 continue;
             }
 
-            $union = new Union([$atomic_type]);
-            (new TraitSelfResolver($self_class))->traverse($union);
+            $union = (new Union([$atomic_type]))->replaceClassLike('self', $self_class);
 
             foreach ($union->getAtomicTypes() as $resolved_atomic_type) {
                 $rules[] = $rule->setAtomicType($resolved_atomic_type);
@@ -2034,8 +2009,6 @@ abstract class CallAnalyzer
             return $return_type_candidate;
         }
 
-        $file_manipulations = [];
-
         $appearing_method_id = $codebase->methods->getAppearingMethodId($method_id);
         $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
 
@@ -2051,17 +2024,13 @@ abstract class CallAnalyzer
                 $context,
                 $statements_analyzer,
                 $codebase,
-                $file_manipulations,
+                [],
                 $return_type_candidate,
             );
 
             $event_dispatcher->dispatchAfterMethodCallAnalysis($event);
-            $file_manipulations = $event->getFileReplacements();
+            FileManipulationBuffer::add($statements_analyzer->getFilePath(), $event->getFileReplacements());
             $return_type_candidate = $event->getReturnTypeCandidate();
-        }
-
-        if ($file_manipulations) {
-            FileManipulationBuffer::add($statements_analyzer->getFilePath(), $file_manipulations);
         }
 
         return $return_type_candidate;
@@ -2621,11 +2590,20 @@ abstract class CallAnalyzer
                     $assertion_type_atomic = $assertion_rule->getAtomicType();
 
                     if ($assertion_type_atomic) {
-                        $assertion_type = TemplateInferredTypeReplacer::replace(
-                            new Union([$assertion_type_atomic]),
-                            $template_result,
+                        $assertion_type = TypeVariableResolver::resolveAsserted(
+                            TemplateInferredTypeReplacer::replace(
+                                new Union([$assertion_type_atomic]),
+                                $template_result,
+                                $codebase,
+                            ),
                             $codebase,
                         );
+
+                        if ($assertion_type === null) {
+                            $orred_rules = [];
+                            break;
+                        }
+
                         $assertion_static_type = is_string($static_class_type)
                             ? new TNamedObject($static_class_type)
                             : $static_class_type;
@@ -2676,27 +2654,12 @@ abstract class CallAnalyzer
                                     continue;
                                 }
 
-                                if ($assertion_type_atomic instanceof TTemplateParam
-                                    && ($assertion_rule instanceof IsIdentical
-                                        || $assertion_rule instanceof IsNotIdentical
-                                        || $assertion_rule instanceof IsLooselyEqual
-                                        || $assertion_rule instanceof IsNotLooselyEqual)
-                                ) {
-                                    // =T and !=T compare with one value of the type T stands for, not with all of them
-                                    $assertion_rule = new ($assertion_rule::class)(
-                                        $atomic_type,
-                                        AssertionFinder::getComparand(
-                                            $atomic_type,
-                                            '*' . (int) $expr->getAttribute('startFilePos')
-                                                . ':' . (int) $expr->getAttribute('endFilePos')
-                                                . ':' . $assertion_type_atomic->param_name,
-                                        ),
-                                    );
-                                } else {
-                                    $assertion_rule = $assertion_rule->setAtomicType($atomic_type);
-                                }
-
-                                $orred_rules[] = $assertion_rule;
+                                $orred_rules[] = self::getRuleOfType(
+                                    $assertion_rule,
+                                    $assertion_type_atomic,
+                                    $atomic_type,
+                                    $expr,
+                                );
                             }
                         } elseif ($assertion_rule instanceof IsType) {
                             self::reportImpossibleAssertion(
@@ -2731,7 +2694,7 @@ abstract class CallAnalyzer
                                     continue;
                                 }
                                 foreach ($intersection->getAtomicTypes() as $atomic_type) {
-                                    $orred_rules[] = new IsIdentical($atomic_type);
+                                    $orred_rules[] = $assertion_rule->setAtomicType($atomic_type);
                                 }
                             } else {
                                 // Ignore negations and loose assertions with union types
@@ -2755,56 +2718,12 @@ abstract class CallAnalyzer
             } elseif ($arg_value
                 && count($var_possibilities->rule) === 1
             ) {
-                $assert_clauses = [];
-
-                $single_rule = $var_possibilities->rule[0];
-
-                if ($single_rule instanceof Truthy) {
-                    $assert_clauses = FormulaGenerator::getFormula(
-                        spl_object_id($arg_value),
-                        spl_object_id($arg_value),
-                        $arg_value,
-                        $context->self,
-                        $statements_analyzer,
-                        $statements_analyzer->getCodebase(),
-                    );
-                } elseif ($single_rule instanceof Falsy) {
-                    try {
-                        $assert_clauses = FormulaGenerator::getNegatedFormula(
-                            FormulaGenerator::getFormula(
-                                spl_object_id($arg_value),
-                                spl_object_id($arg_value),
-                                $arg_value,
-                                $context->self,
-                                $statements_analyzer,
-                                $codebase,
-                            ),
-                            $arg_value,
-                            spl_object_id($arg_value),
-                            $context->self,
-                            $statements_analyzer,
-                            $codebase,
-                        );
-                    } catch (ComplicatedExpressionException) {
-                        $assert_clauses = [];
-                    }
-                } elseif ($single_rule instanceof IsType
-                    && $single_rule->type instanceof TTrue
-                ) {
-                    $conditional = new VirtualIdentical(
-                        $arg_value,
-                        new VirtualConstFetch(new VirtualName('true')),
-                    );
-
-                    $assert_clauses = FormulaGenerator::getFormula(
-                        spl_object_id($arg_value),
-                        spl_object_id($arg_value),
-                        $conditional,
-                        $context->self,
-                        $statements_analyzer,
-                        $codebase,
-                    );
-                }
+                $assert_clauses = self::getClausesOfRule(
+                    $var_possibilities->rule[0],
+                    $arg_value,
+                    $context->self,
+                    $statements_analyzer,
+                );
 
                 $simplified_clauses = Algebra::simplifyCNF(
                     [...$context->clauses, ...$assert_clauses],
@@ -2878,6 +2797,99 @@ abstract class CallAnalyzer
             $context->vars_in_scope = $op_vars_in_scope;
             $context->references_in_scope = $op_references_in_scope;
         }
+    }
+
+    /**
+     * What an assertion says of an argument that isn't a variable, as `assert($a && $b)`
+     *
+     * @return list<Clause>
+     */
+    private static function getClausesOfRule(
+        Assertion $rule,
+        PhpParser\Node\Expr $arg_value,
+        ?string $self_class,
+        StatementsAnalyzer $statements_analyzer,
+    ): array {
+        if ($rule instanceof Truthy) {
+            return FormulaGenerator::getFormula(
+                spl_object_id($arg_value),
+                spl_object_id($arg_value),
+                $arg_value,
+                $self_class,
+                $statements_analyzer,
+                $statements_analyzer->codebase,
+            );
+        }
+
+        if ($rule instanceof Falsy) {
+            try {
+                return FormulaGenerator::getNegatedFormula(
+                    FormulaGenerator::getFormula(
+                        spl_object_id($arg_value),
+                        spl_object_id($arg_value),
+                        $arg_value,
+                        $self_class,
+                        $statements_analyzer,
+                        $statements_analyzer->codebase,
+                    ),
+                    $arg_value,
+                    spl_object_id($arg_value),
+                    $self_class,
+                    $statements_analyzer,
+                    $statements_analyzer->codebase,
+                );
+            } catch (ComplicatedExpressionException) {
+                return [];
+            }
+        }
+
+        if ($rule instanceof IsType
+            && $rule->type instanceof TTrue
+        ) {
+            $conditional = new VirtualIdentical(
+                $arg_value,
+                new VirtualConstFetch(new VirtualName('true')),
+            );
+
+            return FormulaGenerator::getFormula(
+                spl_object_id($arg_value),
+                spl_object_id($arg_value),
+                $conditional,
+                $self_class,
+                $statements_analyzer,
+                $statements_analyzer->codebase,
+            );
+        }
+
+        return [];
+    }
+
+    /**
+     * The rule of an assertion for the type its written type stands for
+     */
+    private static function getRuleOfType(
+        Assertion $rule,
+        Atomic $written_type,
+        Atomic $type,
+        PhpParser\NodeAbstract $expr,
+    ): Assertion {
+        if ($written_type instanceof TTemplateParam
+            && ($rule instanceof IsIdentical
+                || $rule instanceof IsNotIdentical
+                || $rule instanceof IsLooselyEqual
+                || $rule instanceof IsNotLooselyEqual)
+        ) {
+            // =T and !=T compare with one value of the type T stands for, not with all of them
+            return new ($rule::class)(
+                $type,
+                AssertionFinder::getComparand(
+                    $type,
+                    ExpressionIdentifier::getPositionId($expr) . ':' . $written_type->param_name,
+                ),
+            );
+        }
+
+        return $rule->setAtomicType($type);
     }
 
     /**

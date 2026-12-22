@@ -133,7 +133,7 @@ final class FuncGetArgsTaints
     }
 
     /**
-     * The overrides a virtual call may run (see ArgumentAnalyzer::getDispatchNode())
+     * The overrides a virtual call may run (see ArgumentAnalyzer::getDispatchNodes())
      *
      * @param array<string, MethodStorage> $overrides see getVariadicOverrides()
      * @param array<int, PhpParser\Node\Arg> $args

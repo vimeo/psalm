@@ -128,6 +128,22 @@ final class TryScope
     }
 
     /**
+     * The nodes a variable had before a write in this try: an exception could be thrown at any point, so the catches
+     * and the finally of this try and of the ones around it use them too
+     *
+     * @param array<string, DataFlowNode> $parent_nodes
+     * @psalm-capabilities read-props|write-this-props|write-props
+     */
+    public function addOverwrittenNodes(string $var_id, array $parent_nodes): void
+    {
+        for ($try_scope = $this; $try_scope !== null; $try_scope = $try_scope->outer) {
+            foreach ($parent_nodes as $node_id => $node) {
+                $try_scope->overwritten_parent_nodes[$var_id][$node_id] = $node;
+            }
+        }
+    }
+
+    /**
      * What the variables hold after the finally blocks that run between the throw and the catch, or null when one of
      * them stops the exception
      *

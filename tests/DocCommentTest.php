@@ -209,6 +209,28 @@ final class DocCommentTest extends BaseTestCase
         $this->assertSame($expectedDoc, $docComment->render('    '));
     }
 
+    public function testEmptyLinesAroundADescriptionAreRemoved(): void
+    {
+        $parsed = DocComment::parsePreservingLength(
+            new Doc("/**\n *\n *   \n *     first\n *\n *  second\n *\n * @internal\n *\n */"),
+        );
+
+        $this->assertSame("first\n\nsecond", $parsed->description);
+        $this->assertSame('', DocComment::parsePreservingLength(new Doc("/**\n *\n *\n */"))->description);
+    }
+
+    public function testSinceIsAPhpVersionInAStubOrWithThePhpSuffix(): void
+    {
+        $version = DocComment::parsePreservingLength(new Doc('/** @since 8.3.1 */'));
+        $php_version = DocComment::parsePreservingLength(new Doc('/** @since 8.3.1 PHP */'));
+
+        $this->assertSame(80_300, $version->parseSincePhpVersionId('a.phpstub'));
+        $this->assertSame(80_300, $php_version->parseSincePhpVersionId('a.phpstub'));
+        $this->assertNull($version->parseSincePhpVersionId('a.php', true));
+        $this->assertSame(80_300, $php_version->parseSincePhpVersionId('a.php', true));
+        $this->assertNull($php_version->parseSincePhpVersionId('a.php'));
+    }
+
     public function testParsingWithCommonPrefixes(): void
     {
         ParsedDocblock::addNewLineBetweenAnnotations(true);

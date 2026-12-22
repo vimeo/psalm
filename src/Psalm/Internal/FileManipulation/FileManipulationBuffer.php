@@ -48,9 +48,11 @@ final class FileManipulationBuffer
      */
     public static function add(string $file_path, array $file_manipulations): void
     {
-        if (!isset(self::$file_manipulations[$file_path])) {
-            self::$file_manipulations[$file_path] = [];
+        if ($file_manipulations === []) {
+            return;
         }
+
+        self::$file_manipulations[$file_path] ??= [];
 
         foreach ($file_manipulations as $file_manipulation) {
             $key = $file_manipulation->getKey();

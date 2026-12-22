@@ -89,6 +89,32 @@ final class CreatorTest extends TestCase
 ', $contents);
     }
 
+    #[DataProvider('provideAbsoluteVendorDirs')]
+    public function testIgnoresAnAbsoluteVendorDirOfTheProject(string $vendor_dir, string $ignored): void
+    {
+        $fixtures = dirname(__DIR__, 1) . DIRECTORY_SEPARATOR . 'fixtures' . DIRECTORY_SEPARATOR . 'config_discovery';
+
+        $this->assertStringContainsString(
+            "<ignoreFiles>\n            $ignored\n        </ignoreFiles>",
+            Creator::getContents(
+                $fixtures . DIRECTORY_SEPARATOR . 'files_in_lib',
+                null,
+                1,
+                $fixtures . DIRECTORY_SEPARATOR . $vendor_dir,
+            ),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function provideAbsoluteVendorDirs(): iterable
+    {
+        yield 'in the project' => ['files_in_lib' . DIRECTORY_SEPARATOR . 'vendor', '<directory name="vendor" />'];
+        yield 'outside the project' => ['missing_autoload_dirs' . DIRECTORY_SEPARATOR . 'vendor', ''];
+    }
+
     public function testAnInvalidComposerJsonKeepsTheJsonError(): void
     {
         $dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . uniqid('psalm-creator-', true);

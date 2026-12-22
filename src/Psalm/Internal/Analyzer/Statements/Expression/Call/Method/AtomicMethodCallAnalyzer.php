@@ -546,7 +546,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         // the caller can't access the method, so PHP calls __call() of the class, which forwards to its mixins
         $hidden_by_magic_call = $naive_method_exists
             && isset($class_storage->declaring_method_ids['__call'])
-            && !MethodAnalyzer::isMethodVisible($method_id, $context, $statements_analyzer->getSource());
+            && !MethodAnalyzer::isMethodVisible($method_id, $context, $statements_analyzer);
 
         // what a return type provider of the class gives the call through __call(), asked once
         $return_type_provider_asked = $hidden_by_magic_call
@@ -570,7 +570,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 $method_exists = $codebase->methods->existence_provider->doesMethodExist(
                     $fq_class_name,
                     $method_id->method_name,
-                    $source,
+                    $statements_analyzer,
                     null,
                 );
 
@@ -684,7 +684,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             || !MethodAnalyzer::isMethodVisible(
                 $method_id,
                 $context,
-                $statements_analyzer->getSource(),
+                $statements_analyzer,
             )
         ) {
             $interface_has_method = false;
@@ -870,7 +870,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 MethodVisibilityAnalyzer::analyze(
                     $method_id,
                     $context,
-                    $statements_analyzer->getSource(),
+                    $statements_analyzer,
                     $name_location,
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -989,7 +989,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         array $intersection_siblings,
     ): bool {
         foreach (self::getIntersectionMethodIds($codebase, $method_id, $intersection_siblings) as $sibling_method_id) {
-            if (MethodAnalyzer::isMethodVisible($sibling_method_id, $context, $statements_analyzer->getSource())) {
+            if (MethodAnalyzer::isMethodVisible($sibling_method_id, $context, $statements_analyzer)) {
                 return true;
             }
         }

@@ -24,7 +24,6 @@ use function array_column;
 use function array_fill_keys;
 use function array_key_first;
 use function count;
-use function explode;
 use function preg_match;
 use function reset;
 use function strlen;
@@ -129,17 +128,6 @@ final class ClassLikeDocblockParser
 
         if (isset($parsed_docblock->tags['deprecated'])) {
             $info->deprecated = true;
-        }
-
-        if (isset($parsed_docblock->tags['since'])) {
-            $since = trim((string) reset($parsed_docblock->tags['since']));
-            // Only a PHP-version `@since` (major in 4/5/7/8, e.g. `8.5`) is meaningful here; the
-            // caller additionally restricts this to stub files, since `@since` is commonly used
-            // with a project version rather than the PHP version.
-            if (preg_match('/^([4578])\.(\d)(\.\d+)?(\s+PHP)?$/i', $since, $since_match)) {
-                $info->since_php_major_version = (int) $since_match[1];
-                $info->since_php_minor_version = (int) $since_match[2];
-            }
         }
 
         if (isset($parsed_docblock->tags['internal'])) {
@@ -313,8 +301,6 @@ final class ClassLikeDocblockParser
                 }
             }
 
-            $comment_lines = explode("\n", $comment->getText());
-
             foreach ($parsed_docblock->combined_tags['method'] as $offset => $method_entry) {
                 /** @var Doc $node_doc_comment */
                 $node_doc_comment = $node->getDocComment();
@@ -325,7 +311,6 @@ final class ClassLikeDocblockParser
                     $node,
                     $node_doc_comment,
                     $comment,
-                    $comment_lines,
                     $method_entry,
                     $offset,
                     $purity_template_map,
