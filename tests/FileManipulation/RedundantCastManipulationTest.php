@@ -266,6 +266,29 @@ final class RedundantCastManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['RedundantCastGivenDocblockType'],
                 'safe_types' => true,
             ],
+            'keepObjectCastOfATemplateThatMayNotBeAnObject' => [
+                'input' => '<?php
+                    /**
+                     * @template T of object|int
+                     * @param T $value
+                     */
+                    function f($value): object {
+                        return (object) $value;
+                    }
+                ',
+                'output' => '<?php
+                    /**
+                     * @template T of object|int
+                     * @param T $value
+                     */
+                    function f($value): object {
+                        return (object) $value;
+                    }
+                ',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['RedundantCastGivenDocblockType'],
+                'safe_types' => true,
+            ],
             'dontRemoveRedundantCastGivenDocblockTypeSuppressedByTheConfig' => [
                 'input' => '<?php
                     /** @param int $test */

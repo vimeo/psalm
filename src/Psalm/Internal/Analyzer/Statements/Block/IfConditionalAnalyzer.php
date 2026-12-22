@@ -187,8 +187,11 @@ final class IfConditionalAnalyzer
         // the condition may have been analysed on a copy of the context it was given
         $condition_context->phantom_classes += $outer_context->phantom_classes;
         $condition_context->negated_phantom_classes += $outer_context->negated_phantom_classes;
+        $condition_context->phantom_functions += $outer_context->phantom_functions;
         $condition_context->phantom_files = $outer_context->phantom_files;
         $condition_context->negated_phantom_files = $outer_context->negated_phantom_files;
+
+        $condition_context->addConstantsOf($outer_context);
 
         // where a negated condition about a class holds, the class is missing
         $if_context->demoteNegatedPhantomClasses($negated_phantom_classes_before_cond);

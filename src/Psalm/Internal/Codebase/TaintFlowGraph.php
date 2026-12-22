@@ -501,8 +501,9 @@ final class TaintFlowGraph extends DataFlowGraph
      * own, by the id of the node the calls dispatch to the other overrides through (see
      * MethodCallReturnTypeFetcher::getReturnDispatchNode()): the ids of the body of each (see
      * FunctionLikeAnalyzer::getBodyMethodId()), its storage, and for an argument the offsets of the parameters taking
-     * it, with the offset of the variadic parameter of the override taking the arguments after its first. Found once,
-     * only used while analysing, so never serialized nor merged by addGraph().
+     * it, with the offset of the variadic parameter of the override taking the arguments after its first. For what
+     * the calls return, also the overrides removing taints depending on their arguments. Found once, only used while
+     * analysing, so never serialized nor merged by addGraph().
      *
      * @var array<string, list<CallSpecializedOverride>>
      */
@@ -1551,8 +1552,8 @@ final class TaintFlowGraph extends DataFlowGraph
      * array property declares for it can't hold (see Union::getTaintsToRemove()), whichever way it gets there: a write
      * of the element, a flow of a method setting properties by name, a copy of all the properties of another object...
      * With `@var array{id: int|string|null, ...<string, mixed>}` on the property bag, the property `id` doesn't carry
-     * what only an array or an object can. Only the paths into that property lose them: the other properties of the
-     * class, and the node of any of its properties (`Class::$*`), keep theirs.
+     * what only an array or an object can. Only the paths into that property lose them, and those under its name into
+     * the node of any of the properties of the class (`Class::$*`): the other properties keep theirs.
      *
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
@@ -1563,8 +1564,15 @@ final class TaintFlowGraph extends DataFlowGraph
 
         foreach ($this->forward_edges as $from_id => $destinations) {
             foreach ($destinations as $to_id => $path) {
-                $removed_taints = $removed_taints_by_node[$to_id]
-                    ??= self::getTaintsPropertyTypeCantHold($codebase, $to_id, $input_taints);
+                $property_id = $to_id;
+                if (str_ends_with($to_id, '::$*')
+                    && preg_match('/^arrayvalue-assignment-\'(\w+)\'$/', $path->type, $matches) === 1
+                ) {
+                    $property_id = substr($to_id, 0, -1) . $matches[1];
+                }
+
+                $removed_taints = $removed_taints_by_node[$property_id]
+                    ??= self::getTaintsPropertyTypeCantHold($codebase, $property_id, $input_taints);
                 if ($removed_taints !== 0 && ($path->removed_taints & $removed_taints) !== $removed_taints) {
                     $this->forward_edges[$from_id][$to_id] = $this->getPath(
                         $path->type,
@@ -2035,8 +2043,8 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
-     * Records the overrides specialized by call that the virtual calls dispatching through $node go to with nodes of
-     * their own (see $call_specialized_dispatches)
+     * Records the overrides that the virtual calls dispatching through $node go to with nodes of their own (see
+     * $call_specialized_dispatches)
      *
      * @param list<CallSpecializedOverride> $overrides
      * @psalm-external-mutation-free
@@ -2047,8 +2055,8 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
-     * The overrides specialized by call that the virtual calls dispatching through $node go to with nodes of their own,
-     * or null if they weren't looked for yet (see $call_specialized_dispatches)
+     * The overrides that the virtual calls dispatching through $node go to with nodes of their own, or null if they
+     * weren't looked for yet (see $call_specialized_dispatches)
      *
      * @return list<CallSpecializedOverride>|null
      * @psalm-mutation-free
@@ -3100,10 +3108,12 @@ final class TaintFlowGraph extends DataFlowGraph
                 $mac_keys[$index] = [$this->getFlowOfFound(...$found, to_id: $operand), $operand_node];
             }
         }
-        $this->secret_search = null;
 
         Perf\Collector::step('taint.prepare.incoming_paths');
-        $incoming = $compared_hashes !== [] && $this->hasETags() ? self::getOrigins($this->forward_edges) : null;
+        $incoming = $compared_hashes !== [] && $this->hasETags()
+            ? $this->secret_search?->getOrigins() ?? self::getOrigins($this->forward_edges)
+            : null;
+        $this->secret_search = null;
 
         // the paths only secrets take were followed above, and the graph hasn't changed since they were found
         Perf\Collector::step('taint.prepare.secret_paths');
@@ -4084,7 +4094,7 @@ final class TaintFlowGraph extends DataFlowGraph
      * @return array{string, ?string}
      * @psalm-pure
      */
-    private static function splitSpecializedId(string $id): array
+    public static function splitSpecializedId(string $id): array
     {
         $separator_pos = strpos($id, self::SPECIALIZATION_SEPARATOR);
 

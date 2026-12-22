@@ -223,6 +223,7 @@ final class OverriddenTemplateReplacer extends MutableTypeVisitor
                 $type->is_interface,
                 $type->is_enum,
                 $type->template_bound,
+                $type->narrowed_bounds,
                 $type->union_bound,
             );
 

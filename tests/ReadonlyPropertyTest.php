@@ -72,6 +72,41 @@ final class ReadonlyPropertyTest extends TestCase
         );
     }
 
+    public function testPromotedPropertyOfAReadonlyClassWithoutANativeTypeIsReportedOnce(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.2', 'tests');
+        $this->testConfig->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final readonly class InAReadonlyClass {
+                    /** @param string $foo */
+                    public function __construct(public $foo) {}
+                }
+
+                final class Documented {
+                    /** @param string $foo */
+                    public function __construct(public readonly $foo) {}
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [
+                'Properties of readonly classes must have a type',
+                'Readonly property Documented::$foo must have a type',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     /**
      * @psalm-pure
      */
@@ -342,6 +377,22 @@ final class ReadonlyPropertyTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'readonlyPropertySetInConstructorUnderANameThatCanBeTheOneOfAnotherSetAlready' => [
+                'code' => '<?php
+                    final class A {
+                        public readonly int $p;
+                        public readonly ?int $q;
+
+                        /** @param "p"|"q" $name */
+                        public function __construct(string $name) {
+                            $this->p = 1;
+                            $this->$name = 2;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PropertyNotSetInConstructor'],
                 'php_version' => '8.1',
             ],
             'mixedReadonlyPropertySetInConstructor' => [
@@ -931,6 +982,22 @@ final class ReadonlyPropertyTest extends TestCase
                         }
                     }',
                 'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29'
+                    . ' - A::$p is readonly and already initialised',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'readonlyPropertySetTwiceByItsNameInConstructor' => [
+                'code' => '<?php
+                    final class A {
+                        public readonly int $p;
+
+                        public function __construct() {
+                            $name = "p";
+                            $this->$name = 1;
+                            $this->{"p"} = 2;
+                        }
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29'
                     . ' - A::$p is readonly and already initialised',
                 'error_levels' => [],
                 'php_version' => '8.1',

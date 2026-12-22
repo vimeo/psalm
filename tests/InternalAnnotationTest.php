@@ -2334,6 +2334,22 @@ final class InternalAnnotationTest extends TestCase
                     }',
                 'error_message' => 'The function a\foo is internal to A but called from Other',
             ],
+            'functionInternalByItsAttribute' => [
+                'code' => '<?php
+                    namespace A {
+                        #[\Psalm\Internal]
+                        function foo(): void {}
+
+                        foo();
+                    }
+
+                    namespace B {
+                        \A\foo();
+                    }',
+                'error_message' => 'InternalFunction - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:25',
+                'error_levels' => ['UndefinedAttributeClass'],
+                'php_version' => '8.0',
+            ],
             'psalmInternalFunctionCalledFromParentNamespace' => [
                 'code' => '<?php
                     namespace A {

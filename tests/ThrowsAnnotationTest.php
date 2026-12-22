@@ -294,6 +294,40 @@ final class ThrowsAnnotationTest extends TestCase
         );
     }
 
+    public function testIgnoredExceptionInterfaceAndItsDescendants(): void
+    {
+        $config = Config::getInstance();
+        $config->ignored_exceptions_and_descendants['Ignored'] = true;
+
+        $this->assertSame(
+            ['MissingThrowsDocblock 22: Other is thrown but not caught - please either catch'
+                . ' or add a @throws annotation'],
+            $this->analyzeThrows('<?php
+                interface Ignored extends Throwable {}
+                interface ChildOfIgnored extends Ignored {}
+                class Implementing extends Exception implements Ignored {}
+                class ImplementingAChild extends Exception implements ChildOfIgnored {}
+                class Descendant extends Implementing {}
+                class Other extends Exception {}
+
+                function f(int $i, ChildOfIgnored $e): void {
+                    if ($i === 1) {
+                        throw new Implementing();
+                    }
+                    if ($i === 2) {
+                        throw new ImplementingAChild();
+                    }
+                    if ($i === 3) {
+                        throw new Descendant();
+                    }
+                    if ($i === 4) {
+                        throw $e;
+                    }
+                    throw new Other();
+                }'),
+        );
+    }
+
     public function testIntersectionWithSelfInATraitAsThrows(): void
     {
         $this->assertSame(
@@ -489,6 +523,49 @@ final class ThrowsAnnotationTest extends TestCase
         $context = new Context();
 
         $this->analyzeFile('somefile.php', $context);
+    }
+
+    public function testThrowOfASwitchCaseThatNeverReachesItsEnd(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('MissingThrowsDocblock');
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                function f(int $i): void {
+                    switch ($i) {
+                        case 1:
+                            throw new LogicException();
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testThrowOfAnImpossibleDefaultIsNotReported(): void
+    {
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param "a"|"b" $s */
+                function f(string $s): int {
+                    switch ($s) {
+                        case "a":
+                            return 1;
+                        case "b":
+                            return 2;
+                        default:
+                            throw new LogicException();
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
     }
 
     public function testCatchingTheThrowableOfAnIntersectionCoversTheGroup(): void
@@ -923,6 +1000,84 @@ final class ThrowsAnnotationTest extends TestCase
         );
 
         $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testThrowInAFinallyIsReported(): void
+    {
+        $this->assertSame(
+            [
+                'MissingThrowsDocblock 6: Failure is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+                'MissingThrowsDocblock 13: Failure is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+            ],
+            $this->analyzeThrows('<?php
+                class Failure extends Exception {}
+
+                function throwsInTheFinally(): void {
+                    try { echo 1; } finally {
+                        throw new Failure();
+                    }
+                }
+
+                function callsInTheFinally(): void {
+                    $a = 1;
+                    try { echo $a; } finally {
+                        documented();
+                        $a = 2;
+                    }
+                }
+
+                /** @throws Failure */
+                function documented(): void {
+                    try { echo 1; } finally {
+                        if (rand(0, 1)) {
+                            throw new Failure();
+                        }
+                    }
+                }
+
+                function caughtByTheTryAround(): void {
+                    try {
+                        try { echo 1; } finally {
+                            documented();
+                        }
+                    } catch (Failure $_) {
+                    }
+                }'),
+        );
+    }
+
+    public function testExceptionDiscardedByAFinallyThatAlwaysLeavesIsNotReported(): void
+    {
+        $this->assertSame(
+            [
+                'MissingThrowsDocblock 16: Failure is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+            ],
+            $this->analyzeThrows('<?php
+                class Failure extends Exception {}
+                class Other extends Exception {}
+
+                /** @throws Other */
+                function replaced(): void {
+                    try {
+                        throw new Failure();
+                    } finally {
+                        throw new Other();
+                    }
+                }
+
+                function sometimesReplaced(): void {
+                    try {
+                        throw new Failure();
+                    } finally {
+                        if (rand(0, 1)) {
+                            exit;
+                        }
+                    }
+                }'),
+        );
     }
 
     public function testUndocumentedThrow(): void

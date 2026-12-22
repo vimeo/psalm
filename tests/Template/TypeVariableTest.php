@@ -3524,8 +3524,200 @@ final class TypeVariableTest extends TestCase
                     $b = new WithConstraint();',
                 'assertions' => [
                     '$a===' => 'WithDefault<int>',
-                    '$b===' => 'WithConstraint<string>',
+                    '$b' => 'WithConstraint<string>',
                 ],
+            ],
+            'constructionOfATemplateOnlyATemplateOfAnInheritedMethodNamesLikeIt' => [
+                'code' => '<?php
+                    class Collection {
+                        public function __construct() {}
+
+                        /**
+                         * @template T
+                         * @param T $x
+                         */
+                        public function add($x): void {}
+                    }
+
+                    /** @template T = int */
+                    final class ChildCollection extends Collection {
+                        public function __construct() {}
+                    }
+
+                    $c = new ChildCollection();',
+                'assertions' => [
+                    '$c===' => 'ChildCollection<int>',
+                ],
+            ],
+            'constructionOfATemplateOnlyAProtectedInheritedMethodTakes' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Collection {
+                        /** @param T $x */
+                        protected function add($x): void {}
+                    }
+
+                    /**
+                     * @template U = int
+                     * @extends Collection<U>
+                     */
+                    final class ChildCollection extends Collection {}
+
+                    $c = new ChildCollection();',
+                'assertions' => [
+                    '$c===' => 'ChildCollection<int>',
+                ],
+            ],
+            'constructionOfAnInvariantTemplateNothingCanConstrain' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {}
+
+                    /** @template T */
+                    final class Coll {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /** @return list<T> */
+                        public function all(): array {
+                            return $this->items;
+                        }
+                    }
+
+                    /** @return Box<int> */
+                    function box(): Box {
+                        return new Box();
+                    }
+
+                    /** @return Coll<int> */
+                    function ints(): Coll {
+                        return new Coll();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'constructionOfATemplateNothingCanConstrainWhereItsConstraintDoesNotFit' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @template L of list<T>
+                     */
+                    final class Lists {}
+
+                    /** @return Lists<stdClass, list<stdClass>> */
+                    function lists(): Lists {
+                        return new Lists();
+                    }',
+            ],
+            'constructionOfATemplateNothingCanConstrainOrADeclaredObject' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {}
+
+                    final class Boxes {
+                        /** @var array<string, Box<int>> */
+                        private array $boxes = [];
+
+                        /** @return Box<int> */
+                        public function get(string $name): Box {
+                            return $this->boxes[$name] ??= new Box();
+                        }
+                    }',
+            ],
+            'nullArgumentLeavesATemplateNothingCanConstrainOpen' => [
+                'code' => '<?php
+                    /** @template T of int|string */
+                    final class Listener {
+                        /** @param (callable(T): void)|null $callback */
+                        public function __construct(?callable $callback) {}
+                    }
+
+                    /** @return Listener<int> */
+                    function listener(): Listener {
+                        return new Listener(null);
+                    }
+
+                    /** @template-covariant T of int|string */
+                    final class Producer {
+                        /** @param (callable(): T)|null $callback */
+                        public function __construct(?callable $callback) {}
+                    }
+
+                    $producer = new Producer(null);',
+                'assertions' => [
+                    '$producer===' => 'Producer<never>',
+                ],
+            ],
+            'constructionInsideTheClassOfATemplateOnlyAPrivatePropertyHolds' => [
+                'code' => '<?php
+                    /**
+                     * @template K of array-key
+                     * @template V
+                     */
+                    final class Table {
+                        /** @var array<K, V> */
+                        private array $rows = [];
+
+                        /**
+                         * @template G of array-key
+                         * @param callable(V): G $key
+                         * @return Table<G, V>
+                         */
+                        public function keyBy(callable $key): self {
+                            $table = new Table();
+                            foreach ($this->rows as $row) {
+                                $table->rows[$key($row)] = $row;
+                            }
+
+                            return $table;
+                        }
+
+                        /**
+                         * @template G of array-key
+                         * @param callable(V): G $_key
+                         * @return Table<G, V>
+                         */
+                        public function emptyBy(callable $_key): self {
+                            return new Table();
+                        }
+                    }',
+            ],
+            'readsOfATemplateNothingCanConstrainGiveItsConstraint' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    final class Repository {
+                        /** @var list<T> */
+                        private array $items = [];
+
+                        public function __construct(string $file) {
+                            echo $file;
+                        }
+
+                        /** @return list<T> */
+                        public function all(): array {
+                            return $this->items;
+                        }
+
+                        /** @return T|null */
+                        public function first(): ?object {
+                            return $this->items[0] ?? null;
+                        }
+                    }
+
+                    $repository = new Repository("file");
+                    $first = $repository->first();
+                    $item = null;
+
+                    foreach ($repository->all() as $item) {
+                        echo $item::class;
+                    }',
+                'assertions' => [
+                    '$first' => 'null|object',
+                    '$item' => 'null|object',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'constructorlessWeakMapReturnedAsTypedGeneric' => [
                 'code' => '<?php
@@ -5236,6 +5428,120 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'conditionOnATemplateNothingBindsMayTakeEitherBranch' => [
+                'code' => '<?php
+                    class Dog {}
+
+                    /** @template T of object|null */
+                    final class Query {
+                        public function __construct(string $sql) {
+                            echo $sql;
+                        }
+
+                        /** @return (T is Dog ? int : string) */
+                        public function key(): int|string {
+                            return 1;
+                        }
+
+                        /** @return (T is null ? null : string) */
+                        public function name(): ?string {
+                            return null;
+                        }
+                    }
+
+                    /** @template T of int|string */
+                    final class Out {}
+
+                    /**
+                     * @template T of int|string
+                     * @param Out<T> $_out
+                     * @return (T is string ? 1 : 2)
+                     */
+                    function kind(Out $_out): int {
+                        return 1;
+                    }
+
+                    $query = new Query("");
+                    $key = $query->key();
+                    $name = $query->name();
+                    $kind = kind(new Out());
+
+                    if ($name !== null) {
+                        echo $name;
+                    }',
+                'assertions' => [
+                    '$key===' => 'int|string',
+                    '$name===' => 'null|string',
+                    '$kind===' => '1|2',
+                ],
+                'ignored_issues' => ['InvalidReturnStatement', 'InvalidReturnType'],
+                'php_version' => '8.0',
+            ],
+            'conditionOnATemplateIsOnTheValuesTheObjectHasSoFar' => [
+                'code' => '<?php
+                    class Dog {}
+                    class Cat {}
+
+                    /** @template T of object */
+                    final class Pets {
+                        /** @param T $pet */
+                        public function add(object $pet): void {}
+
+                        /** @return (T is Dog ? int : string) */
+                        public function key(): int|string {
+                            return 1;
+                        }
+                    }
+
+                    $pets = new Pets();
+                    $of_any = $pets->key();
+                    $pets->add(new Dog());
+                    $of_dogs = $pets->key();
+                    $pets->add(new Cat());
+                    $of_both = $pets->key();',
+                'assertions' => [
+                    '$of_any===' => 'int|string',
+                    '$of_dogs===' => 'int',
+                    '$of_both===' => 'int|string',
+                ],
+                'ignored_issues' => ['InvalidReturnStatement', 'InvalidReturnType'],
+                'php_version' => '8.0',
+            ],
+            'branchOfAConditionOnATemplateStaysOpenToWidening' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Coll {
+                        /** @param T $item */
+                        public function __construct(mixed $item) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void {}
+
+                        /** @return (T is null ? null : Coll<T>) */
+                        public function filled(): ?Coll {
+                            return null;
+                        }
+                    }
+
+                    $filled = (new Coll(1))->filled();
+                    $filled->add("a");
+
+                    /** @template T */
+                    final class Box {
+                        /** @return (T is null ? never : self<T>) */
+                        public function filled(): self {
+                            return $this;
+                        }
+                    }
+
+                    /** @return Box<int> */
+                    function ints(): Box {
+                        return (new Box())->filled();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidReturnStatement', 'InvalidReturnType'],
+                'php_version' => '8.0',
+            ],
             'callResultWidenedToWhatTheCallbackTakes' => [
                 'code' => '<?php
                     class Animal {}
@@ -6087,50 +6393,7 @@ final class TypeVariableTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
-            'constructionOfATemplateOnlyATemplateOfAnInheritedMethodNamesLikeIt' => [
-                'code' => '<?php
-                    class Collection {
-                        public function __construct() {}
-
-                        /**
-                         * @template T
-                         * @param T $x
-                         */
-                        public function add($x): void {}
-                    }
-
-                    /** @template T */
-                    final class ChildCollection extends Collection {
-                        public function __construct() {}
-                    }
-
-                    /** @return ChildCollection<int> */
-                    function collection(): ChildCollection {
-                        return new ChildCollection();
-                    }',
-                'error_message' => 'MixedReturnTypeCoercion',
-            ],
-            'constructionOfATemplateOnlyAProtectedInheritedMethodTakes' => [
-                'code' => '<?php
-                    /** @template T */
-                    class Collection {
-                        /** @param T $x */
-                        protected function add($x): void {}
-                    }
-
-                    /**
-                     * @template U
-                     * @extends Collection<U>
-                     */
-                    final class ChildCollection extends Collection {}
-
-                    /** @return ChildCollection<int> */
-                    function collection(): ChildCollection {
-                        return new ChildCollection();
-                    }',
-                'error_message' => 'MixedReturnTypeCoercion',
-            ],
-            'constructionOfAnInvariantTemplateNothingCanConstrain' => [
+            'constructionOfATemplateNothingCanConstrainTakenAsTwoTypeArguments' => [
                 'code' => '<?php
                     /** @template T */
                     final class Coll {
@@ -6140,11 +6403,33 @@ final class TypeVariableTest extends TestCase
                         }
                     }
 
-                    /** @return Coll<int> */
-                    function ints(): Coll {
-                        return new Coll();
+                    /** @param Coll<int> $_ints */
+                    function takesInts(Coll $_ints): void {}
+
+                    /** @param Coll<string> $_strings */
+                    function takesStrings(Coll $_strings): void {}
+
+                    $coll = new Coll();
+                    takesInts($coll);
+                    takesStrings($coll);',
+                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:34',
+            ],
+            'privatePropertyOfANewObjectGivenAnotherTypeThanTheOneReturned' => [
+                'code' => '<?php
+                    /** @template V */
+                    final class Table {
+                        /** @var list<V> */
+                        private array $rows = [];
+
+                        /** @return Table<int> */
+                        public static function ints(): self {
+                            $table = new Table();
+                            $table->rows[] = "a";
+
+                            return $table;
+                        }
                     }',
-                'error_message' => 'MixedReturnTypeCoercion',
+                'error_message' => 'IncompatibleTypeParameters',
             ],
             'falseArgumentIsCheckedAgainstADeclaredTypeArgument' => [
                 'code' => '<?php
@@ -9534,7 +9819,7 @@ final class TypeVariableTest extends TestCase
                         }
                     }',
                 'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR
-                    . 'somefile.php:19:34 - Cannot access value on variable $counts using a 42|string offset, '
+                    . 'somefile.php:19:34 - Cannot access value on variable $counts using a 42|string offset $name, '
                     . 'expecting string',
                 'error_levels' => [],
                 'php_version' => '8.1',

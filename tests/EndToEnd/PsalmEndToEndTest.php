@@ -29,6 +29,7 @@ use function ltrim;
 use function mkdir;
 use function preg_replace;
 use function realpath;
+use function scandir;
 use function sort;
 use function str_contains;
 use function str_repeat;
@@ -208,6 +209,61 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
             'loading the plugin Plugin: the code it ran called exit() or die().'
                 . ' The last file it included is %aPlugin.php',
         ];
+    }
+
+    public function testADeprecationInAPackageDoesNotFailThePluginThatLoadsIt(): void
+    {
+        $project_dir = TemporaryDirectory::create('PsalmEndToEndDeprecatedPackage_');
+        mkdir($project_dir . '/src');
+        mkdir($project_dir . '/lib');
+
+        try {
+            $files = [
+                'composer.json' => '{"autoload":{"classmap":["lib/Plugin.php"]}}',
+                'src/a.php' => "<?php\nfunction f(): int { return 1; }\n",
+                // PHP reports it when it compiles the file, so not in a run that has the file from opcache
+                'lib/Package.php' => "<?php\nfunction optional_first(\$a = 1, \$b) { return \$b; }\n",
+                'lib/Plugin.php' => <<<'PHP'
+                    <?php
+                    final class Plugin implements \Psalm\Plugin\PluginEntryPointInterface
+                    {
+                        public function __invoke(
+                            \Psalm\Plugin\RegistrationInterface $registration,
+                            ?SimpleXMLElement $config = null,
+                        ): void {
+                            require_once __DIR__ . '/Package.php';
+                            trigger_error('the package will change', E_USER_DEPRECATED);
+                        }
+                    }
+
+                    PHP,
+                'psalm.xml' => '<?xml version="1.0"?><psalm findUnusedCode="false">'
+                    . '<projectFiles><directory name="src"/></projectFiles>'
+                    . '<plugins><pluginClass class="Plugin"/></plugins></psalm>',
+            ];
+            foreach ($files as $file => $contents) {
+                file_put_contents($project_dir . '/' . $file, $contents);
+            }
+
+            self::newProcess(['composer', 'dump-autoload', '--no-interaction', '--no-plugins'], $project_dir)
+                ->mustRun();
+
+            $analysis = self::newProcess(
+                [PHP_BINARY, $this->psalm, '--no-cache', '--no-progress', '--threads=1'],
+                $project_dir,
+                self::agentEnvVarsToUnset(),
+            );
+            $analysis->run();
+        } finally {
+            self::recursiveRemoveDirectory($project_dir);
+        }
+
+        $this->assertSame(0, $analysis->getExitCode(), $analysis->getOutput() . $analysis->getErrorOutput());
+        // before PHP 8.5 the compiler prints its deprecation itself, whatever the error handler does
+        $this->assertStringNotContainsString(
+            'the package will change',
+            $analysis->getOutput() . $analysis->getErrorOutput(),
+        );
     }
 
     /**
@@ -2143,6 +2199,39 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertDirectoryDoesNotExist(self::$tmpDir . '/src/Sub');
     }
 
+    public function testRefactorMovesAFileDeclaringSeveralMovedClassesOnce(): void
+    {
+        $this->runPsalmInit(1);
+        mkdir(self::$tmpDir . '/src/Old');
+        file_put_contents(
+            self::$tmpDir . '/src/Old/Main.php',
+            "<?php\nnamespace Acme\\SampleProject\\Old;\nfinal class Helper {\npublic function make(): object { return new class {}; }\n}\nfinal class Main {\n}\nfinal class Other {\n}\n",
+        );
+
+        $process = self::newProcess(
+            [
+                PHP_BINARY,
+                __DIR__ . '/../../psalm-refactor',
+                '--move',
+                'Acme\\SampleProject\\Old\\*',
+                '--into',
+                'Acme\\SampleProject\\Fresh',
+                '--no-progress',
+            ],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $this->assertSame(0, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
+        $this->assertFileDoesNotExist(self::$tmpDir . '/src/Old/Main.php');
+        $this->assertSame(['.', '..', 'Main.php'], scandir(self::$tmpDir . '/src/Fresh'));
+        $this->assertStringContainsString(
+            'namespace Acme\\SampleProject\\Fresh;',
+            (string) file_get_contents(self::$tmpDir . '/src/Fresh/Main.php'),
+        );
+    }
+
     public function testRefactorHelpListsMonochromeOnceAndRejectsTheUnusedFileOption(): void
     {
         $help = self::newProcess([PHP_BINARY, $this->psalmRefactor, '--help'], self::$tmpDir, self::agentEnvVarsToUnset());
@@ -2675,6 +2764,35 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         } else {
             $this->assertStringNotContainsString('Scanning files', $process->getErrorOutput());
         }
+    }
+
+    /**
+     * @param list<string> $args
+     */
+    #[DataProvider('provideRecordingReferencesWithoutWritingTheCache')]
+    public function testRecordingReferencesWithoutWritingTheCacheIsAnError(string $attributes, array $args): void
+    {
+        $this->writeAProjectWithTypeCoverage($attributes);
+        $process = $this->runPsalmInTheProject(['--record-references', ...$args]);
+
+        $this->assertSame(1, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
+        $this->assertSame(
+            '--record-references needs a full run that writes the cache: no paths, no --init, no --no-cache or'
+                . ' --no-reference-cache, no noCache="true" in the config' . PHP_EOL,
+            $process->getErrorOutput(),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{string, list<string>}>
+     * @psalm-pure
+     */
+    public static function provideRecordingReferencesWithoutWritingTheCache(): iterable
+    {
+        yield 'paths' => ['', ['src/Typed.php']];
+        yield '--no-cache' => ['', ['--no-cache']];
+        yield '--no-reference-cache' => ['', ['--no-reference-cache']];
+        yield 'noCache in the config' => ['noCache="true"', []];
     }
 
     /**

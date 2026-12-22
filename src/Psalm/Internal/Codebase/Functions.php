@@ -124,10 +124,10 @@ final class Functions
 
             $file_storage = $this->file_storage_provider->get($root_file_path);
 
-            $function_analyzers = $statements_analyzer->getFunctionAnalyzers();
+            $function_analyzer = $statements_analyzer->getFunctionAnalyzer($function_id);
 
-            if (isset($function_analyzers[$function_id])) {
-                $function_id = $function_analyzers[$function_id]->getFunctionId();
+            if ($function_analyzer !== null) {
+                $function_id = $function_analyzer->getFunctionId();
 
                 if (isset($file_storage->functions[$function_id])) {
                     return $file_storage->functions[$function_id];
@@ -236,6 +236,27 @@ final class Functions
     public function addGlobalFunction(string $function_id, FunctionStorage $storage): void
     {
         self::$stubbed_functions[strtolower($function_id)] = $storage;
+    }
+
+    /**
+     * Makes a function that scanned code (not a stub) declares known in every file, if the functions of that code are.
+     * A polyfill of a native function must not replace the native signature (and its purity), whether the analysed
+     * version has the function or predates it: PHP skips the polyfill where the function exists. The polyfill is still
+     * known through its file.
+     */
+    public function addGlobalFunctionOfCode(
+        string $function_id,
+        FunctionStorage $storage,
+        string $file_path,
+        Codebase $codebase,
+    ): void {
+        if (($codebase->all_functions_global
+                || ($codebase->register_autoload_files && !$this->hasStubbedFunction($function_id)))
+            && !InternalCallMapHandler::isNativeFunction($function_id)
+            && !$this->isDeclaredInAnotherCodeFile($function_id, $file_path, $codebase->scanner)
+        ) {
+            $this->addGlobalFunction($function_id, $storage);
+        }
     }
 
     /**
@@ -377,7 +398,7 @@ final class Functions
             return true;
         }
 
-        if (isset($statements_analyzer->getFunctionAnalyzers()[$function_id])) {
+        if ($statements_analyzer->getFunctionAnalyzer($function_id) !== null) {
             return true;
         }
 

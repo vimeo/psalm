@@ -342,6 +342,19 @@ final class UnusedVariableTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
             ],
+            'argumentsOfAMagicStaticMethodAreNotThoseOfThePrivateMethodItHides' => [
+                'code' => '<?php
+                    /** @method static int load(string $id) */
+                    final class Repository {
+                        private static function load(int $a, int $b): int { return $a + $b; }
+
+                        public static function __callStatic(string $name, array $args): int {
+                            return self::load(1, 2);
+                        }
+                    }
+
+                    echo Repository::load("a");',
+            ],
             'methodNameOfAStaticCallOnAStringIsUsed' => [
                 'code' => '<?php
                     function f(string $class): void {
@@ -534,6 +547,29 @@ final class UnusedVariableTest extends TestCase
 
                         return $f();
                     }',
+            ],
+            'variablesCapturedThroughAnArrowFunctionAreUsed' => [
+                'code' => '<?php
+                    function f(): Closure {
+                        $a = 1;
+                        $b = 2;
+                        $c = 3;
+                        $x = 4;
+
+                        return fn(): array => [
+                            fn(int $x): int => $x + $a,
+                            function () use ($b): int {
+                                return $b;
+                            },
+                            new class ($c) {
+                                public function __construct(public int $c) {}
+                            },
+                            $x,
+                        ];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'incrementInTheKeyOfAnArrayItemIsReadByTheValue' => [
                 'code' => '<?php
@@ -1496,6 +1532,63 @@ final class UnusedVariableTest extends TestCase
                         global $a;
                         echo $a;
                         $a = "hello";
+                    }
+                    example();',
+            ],
+            'globalAssignedAfterTheFunctionReadingIt' => [
+                'code' => '<?php
+                    function example(bool $b): void {
+                        if ($b) {
+                            global $a;
+                            echo (string) $a;
+                        }
+                    }
+                    $a = "hello";
+                    example(true);',
+            ],
+            'globalReadInAMethodOrAClosure' => [
+                'code' => '<?php
+                    $a = "hello";
+                    $b = "hello";
+                    class A {
+                        public static function example(): void {
+                            /** @var string $a */
+                            global $a;
+                            echo $a;
+                        }
+                    }
+                    $closure = function (): void {
+                        global $b;
+                        echo $b;
+                    };
+                    $b = "bye";
+                    A::example();
+                    $closure();',
+            ],
+            'globalReadThroughGlobals' => [
+                'code' => '<?php
+                    $a = "hello";
+                    function example(): void {
+                        echo (string) $GLOBALS["a"];
+                    }
+                    example();',
+            ],
+            'globalReadThroughGlobalsByAVariableName' => [
+                'code' => '<?php
+                    $a = "hello";
+                    /** @param non-empty-string $name */
+                    function example(string $name): void {
+                        echo (string) $GLOBALS[$name];
+                    }
+                    example("a");',
+            ],
+            'globalReadInAFileWithANamespace' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    $a = "hello";
+                    function example(): void {
+                        echo (string) $GLOBALS["a"];
                     }
                     example();',
             ],
@@ -2984,6 +3077,24 @@ final class UnusedVariableTest extends TestCase
                         return $lines;
                     }',
             ],
+            'varAnnotationOfATemplateBoundByAnUnboundedTemplateIsNotUnnecessary' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @template U of T
+                     * @param T $t
+                     * @param U $u
+                     * @return array{T, U}
+                     */
+                    function f($t, $u): array {
+                        /** @var T $a */
+                        $a = $t;
+                        /** @var U $b */
+                        $b = $u;
+
+                        return [$a, $b];
+                    }',
+            ],
             'necessaryVarAnnotation' => [
                 'code' => '<?php
                     function foo(array $arr) : void {
@@ -4049,6 +4160,17 @@ final class UnusedVariableTest extends TestCase
                     echo get(new A(), "FOO");',
                 'assertions' => [],
                 'ignored_issues' => ['MixedReturnStatement'],
+                'php_version' => '8.3',
+            ],
+            'variableUsedAsDynamicConstantNameOfAMissingClass' => [
+                'code' => '<?php
+                    /** @psalm-suppress UndefinedClass, MixedArgument */
+                    function f(): void {
+                        $name = "NAME";
+                        echo Missing::{$name};
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
             'pipeUsesItsLeftHandSide' => [
@@ -5458,6 +5580,45 @@ final class UnusedVariableTest extends TestCase
                     }',
                 'error_message' => 'UnnecessaryVarAnnotation',
             ],
+            'arrowFunctionUnusedParamAfterExtract' => [
+                'code' => '<?php
+                    function f(array $values): Closure {
+                        extract($values);
+
+                        return fn(int $unused): int => 1;
+                    }',
+                'error_message' => 'UnusedClosureParam',
+            ],
+            'variableHiddenByAParamOfAnArrowFunction' => [
+                'code' => '<?php
+                    function f(): int {
+                        $x = 1;
+                        $f = fn(int $x): int => $x;
+
+                        return $f(2);
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25',
+            ],
+            'variableHiddenByAParamOfAClosureInAnArrowFunction' => [
+                'code' => '<?php
+                    function f(): Closure {
+                        $x = 1;
+
+                        return fn(): Closure => function (int $x): int {
+                            return $x;
+                        };
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25',
+            ],
+            'variableHiddenByAParamOfAnArrowFunctionInAnArrowFunction' => [
+                'code' => '<?php
+                    function f(): Closure {
+                        $x = 1;
+
+                        return fn(): Closure => fn(int $x): int => $x;
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25',
+            ],
             'arrowFunctionUnusedVariable' => [
                 'code' => '<?php
                     function f(callable $c): void {
@@ -5820,6 +5981,21 @@ final class UnusedVariableTest extends TestCase
                     }
                 ',
                 'error_message' => 'UnusedVariable',
+            ],
+            'unusedLocalVariableNamedLikeAGlobal' => [
+                'code' => '<?php
+                    $a = "hello";
+                    function example(): void {
+                        global $a;
+                        echo $a;
+                    }
+                    function other(): void {
+                        $a = "hello";
+                    }
+                    example();
+                    other();
+                ',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:25',
             ],
             'reportWillReportFloatAsItIsAfterRequiredParameterAndUnused' => [
                 'code' => '<?php

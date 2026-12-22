@@ -26,7 +26,7 @@ final class EchoAnalyzer
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Stmt\Echo_ $stmt,
         Context $context,
-    ): bool {
+    ): void {
         $echo_param = new FunctionLikeParameter(
             'var',
             false,
@@ -94,7 +94,5 @@ final class EchoAnalyzer
             ImpureFunctionCall::class,
             $stmt,
         );
-
-        return true;
     }
 }

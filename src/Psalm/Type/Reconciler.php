@@ -241,11 +241,15 @@ class Reconciler
         $codebase = $statements_analyzer->codebase;
 
         foreach ($new_types as $key => $new_type_parts) {
-            // a class constant is what it is, but the one of `static` depends on the called class
+            // a class constant of a single type is what it is, but the one of `static` depends on the called class.
+            // In a trait, the classes that Psalm knows may not be all those using it
             if (strpos($key, '::')
                 && !strpos($key, '$')
                 && !strpos($key, '[')
                 && !str_starts_with($key, 'static::')
+                && (!isset($existing_types[$key])
+                    || $existing_types[$key]->isSingleAtomic()
+                    || $statements_analyzer->getSource()->getSource() instanceof TraitAnalyzer)
             ) {
                 continue;
             }
@@ -483,6 +487,10 @@ class Reconciler
                 && str_starts_with($key, '$')
                 && !array_intersect(self::breakUpPathIntoParts($key), ['->', '::$']);
 
+            // a variable bound by reference to an item keeps the placeholder of the item when an offset of it is
+            // asserted, as the item does (see SimpleAssertionReconciler::reconcileStringArrayAccess())
+            $is_bound_to_an_item = $inside_loop && str_contains($existing_references[$key] ?? '', '[');
+
             foreach (self::orderExclusionOfEmptyStringFirst($new_type_parts) as $offset => $new_type_part_parts) {
                 $orred_type = null;
                 $may_stay_unset = false;
@@ -622,10 +630,11 @@ class Reconciler
                     $result_type_candidate = ($not_set_reads_through_magic_getter
                             && $result_type
                             && $new_type_part_part instanceof IsNotIsset)
-                        || ($keeps_loop_placeholder
+                        || ((($keeps_loop_placeholder
+                                    && !$new_type_part_part->isNegation()
+                                    && $new_type_part_part->getAtomicType() !== null)
+                                || ($is_bound_to_an_item && $new_type_part_part instanceof HasStringArrayAccess))
                             && $result_type
-                            && !$new_type_part_part->isNegation()
-                            && $new_type_part_part->getAtomicType() !== null
                             && $result_type->isSingleAtomic()
                             && ($placeholder = $result_type->getSingleAtomic()) instanceof TMixed
                             && $placeholder->from_loop_isset)
