@@ -234,6 +234,9 @@ foreach (array_slice($selected, 0, $max_cases) as $case) {
     @unlink($log);
     $run([
         PHP_BINARY,
+        // a case may be for an analysis that never ends there
+        '-d',
+        'max_execution_time=120',
         'vendor/bin/phpunit',
         $case['target'],
         '--filter',

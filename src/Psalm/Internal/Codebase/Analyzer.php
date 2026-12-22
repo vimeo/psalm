@@ -67,13 +67,12 @@ use function implode;
 use function ksort;
 use function number_format;
 use function pathinfo;
-use function preg_replace;
 use function sort;
+use function str_contains;
 use function str_ends_with;
 use function str_replace;
 use function str_starts_with;
 use function strlen;
-use function strpos;
 use function strtolower;
 use function substr;
 use function usort;
@@ -221,19 +220,11 @@ final class Analyzer
     private array $invalidated_nodes = [];
 
     /**
-     * @var array<string, array<int, array{0: int, 1: non-empty-string}>>
+     * The references, types and arguments of each file
+     *
+     * @var array<string, FileMapType>
      */
-    private array $reference_map = [];
-
-    /**
-     * @var array<string, array<int, array{0: int, 1: non-empty-string}>>
-     */
-    private array $type_map = [];
-
-    /**
-     * @var array<string, array<int, array{0: int, 1: non-empty-string, 2: int}>>
-     */
-    private array $argument_map = [];
+    private array $file_maps = [];
 
     /**
      * @var array<string, array<int, Union>>
@@ -430,7 +421,7 @@ final class Analyzer
         }
 
         $codebase->file_reference_provider->setAnalyzedMethods($this->analyzed_methods);
-        $codebase->file_reference_provider->setFileMaps($this->getFileMaps());
+        $codebase->file_reference_provider->setFileMaps($this->file_maps);
         $codebase->file_reference_provider->setTypeCoverage($this->mixed_counts);
         // the files referencing each file only tell what a changed file affects: a later run reads them from the cache,
         // a server and a diff run from memory
@@ -694,12 +685,7 @@ final class Analyzer
             FileManipulationBuffer::add($file_path, $manipulations);
         }
 
-        foreach ($pool_data['file_maps'] as $file_path => $file_maps) {
-            [$reference_map, $type_map, $argument_map] = $file_maps;
-            $this->reference_map[$file_path] = $reference_map;
-            $this->type_map[$file_path] = $type_map;
-            $this->argument_map[$file_path] = $argument_map;
-        }
+        $this->file_maps = $pool_data['file_maps'] + $this->file_maps;
     }
 
     /**
@@ -744,13 +730,7 @@ final class Analyzer
         if ($codebase->diff_methods) {
             $this->analyzed_methods = $file_reference_provider->getAnalyzedMethods();
             $this->existing_issues = $file_reference_provider->getExistingIssues();
-            $file_maps = $file_reference_provider->getFileMaps();
-
-            foreach ($file_maps as $file_path => [$reference_map, $type_map, $argument_map]) {
-                $this->reference_map[$file_path] = $reference_map;
-                $this->type_map[$file_path] = $type_map;
-                $this->argument_map[$file_path] = $argument_map;
-            }
+            $this->file_maps = $file_reference_provider->getFileMaps();
         }
 
         $code_use_graph = $codebase->code_use_graph;
@@ -759,195 +739,22 @@ final class Analyzer
 
         $method_param_uses = $file_reference_provider->getAllMethodParamUses();
 
-        $references_to_mixed_member_names = $file_reference_provider->getAllReferencesToMixedMemberNames();
-
         $this->mixed_counts = $file_reference_provider->getTypeCoverage();
         // Finish loading cached data from disk
 
-        $changed_members = $statements_provider->getChangedMembers();
-        $unchanged_signature_members = $statements_provider->getUnchangedSignatureMembers();
+        $invalidated_methods = $this->getInvalidatedMethods($project_analyzer, $method_dependencies);
 
-        $all_referencing_methods = $method_dependencies;
-
-        // only needed to invalidate the references to changed members, which a run with no changed files has none of
-        if ($changed_members || $unchanged_signature_members) {
-            foreach ($code_use_graph->getFunctionLikeReferencesToMembers() as $member_id => $referencing_methods) {
-                $all_referencing_methods[$member_id]
-                    = ($all_referencing_methods[$member_id] ?? []) + $referencing_methods;
-            }
+        foreach ($statements_provider->getChangedMembers() as $changed_members) {
+            $method_dependencies = array_diff_key($method_dependencies, $changed_members);
+            $method_param_uses = array_diff_key($method_param_uses, $changed_members);
         }
 
-        foreach ($changed_members as $file_path => $members_by_file) {
-            foreach ($members_by_file as $changed_member => $_) {
-                if (!strpos($changed_member, '&')) {
-                    continue;
-                }
-
-                [$base_class, $trait] = explode('&', $changed_member);
-
-                foreach ($all_referencing_methods as $member_id => $_) {
-                    if (!str_starts_with($member_id, $base_class . '::')) {
-                        continue;
-                    }
-
-                    $member_bit = substr($member_id, strlen($base_class) + 2);
-
-                    if (isset($all_referencing_methods[$trait . '::' . $member_bit])) {
-                        $changed_members[$file_path][$member_id] = true;
-                    }
-                }
-            }
-        }
-
-        $newly_invalidated_methods = [];
-
-        foreach ($unchanged_signature_members as $file_unchanged_signature_members) {
-            $newly_invalidated_methods = array_merge($newly_invalidated_methods, $file_unchanged_signature_members);
-
-            foreach ($file_unchanged_signature_members as $unchanged_signature_member_id => $_) {
-                // also check for things that might invalidate constructor property initialisation
-                if (isset($all_referencing_methods[$unchanged_signature_member_id])) {
-                    foreach ($all_referencing_methods[$unchanged_signature_member_id] as $referencing_method_id => $_) {
-                        if (str_ends_with($referencing_method_id, '::__construct')) {
-                            $referencing_base_classlike = explode('::', $referencing_method_id)[0];
-                            $unchanged_signature_classlike = explode('::', $unchanged_signature_member_id)[0];
-
-                            if ($referencing_base_classlike === $unchanged_signature_classlike) {
-                                $newly_invalidated_methods[$referencing_method_id] = true;
-                            } else {
-                                try {
-                                    $referencing_storage = $codebase->classlike_storage_provider->get(
-                                        $referencing_base_classlike,
-                                    );
-                                } catch (InvalidArgumentException) {
-                                    // Workaround for #3671
-                                    $newly_invalidated_methods[$referencing_method_id] = true;
-                                    $referencing_storage = null;
-                                }
-
-                                if (isset($referencing_storage->used_traits[$unchanged_signature_classlike])
-                                    || isset($referencing_storage->parent_classes[$unchanged_signature_classlike])
-                                ) {
-                                    $newly_invalidated_methods[$referencing_method_id] = true;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        $inheritors = $changed_members ? self::getInheritors($codebase, $changed_members) : [];
-        $changed_classlikes = [];
-
-        foreach ($changed_members as $file_changed_members) {
-            foreach ($file_changed_members as $member_id => $_) {
-                if (str_starts_with($member_id, FileStatementsDiffer::CHANGED_CLASS_PREFIX)) {
-                    /** @var lowercase-string $changed_class */
-                    $changed_class = substr($member_id, strlen(FileStatementsDiffer::CHANGED_CLASS_PREFIX));
-                    $changed_classlikes[$changed_class] = true;
-                    continue;
-                }
-
-                $newly_invalidated_methods[$member_id] = true;
-
-                $reference_member_id = str_starts_with($member_id, FileStatementsDiffer::CHANGED_CONSTANT_PREFIX)
-                    ? substr($member_id, strlen(FileStatementsDiffer::CHANGED_CONSTANT_PREFIX))
-                    : $member_id;
-
-                if (isset($all_referencing_methods[$reference_member_id])) {
-                    $newly_invalidated_methods = array_merge(
-                        $all_referencing_methods[$reference_member_id],
-                        $newly_invalidated_methods,
-                    );
-                }
-
-                // a use of the member through a class inheriting it, like `self::C` in a subclass, references the
-                // member of that class
-                $member_parts = explode('::', $member_id, 2);
-                if (isset($member_parts[1])) {
-                    foreach ($inheritors[$member_parts[0]] ?? [] as $inheritor) {
-                        $inherited_member_id = $inheritor . '::' . $member_parts[1];
-                        foreach ($all_referencing_methods[$inherited_member_id] ?? [] as $method_id => $_) {
-                            $newly_invalidated_methods[$method_id] = true;
-                        }
-                    }
-                }
-
-                unset(
-                    $method_dependencies[$member_id],
-                    $references_to_mixed_member_names[$member_id],
-                    $method_param_uses[$member_id],
-                );
-
-                $member_stub = (string) preg_replace('/::.*$/', '::*', $member_id, 1);
-
-                if (isset($all_referencing_methods[$member_stub])) {
-                    $newly_invalidated_methods = array_merge(
-                        $all_referencing_methods[$member_stub],
-                        $newly_invalidated_methods,
-                    );
-                }
-            }
-        }
-
-        // This could be optimized by storing method references to files
-        foreach ($file_reference_provider->getDeletedReferencedFiles() as $deleted_file) {
-            foreach ($file_reference_provider->getFilesReferencingFile($deleted_file) as $file_referencing_deleted) {
-                $methods_referencing_deleted = $this->analyzed_methods[$file_referencing_deleted] ?? [];
-                foreach ($methods_referencing_deleted as $method_referencing_deleted => $_) {
-                    $newly_invalidated_methods[$method_referencing_deleted] = true;
-                }
-            }
-
-            $code_use_graph->removeReferencesFromFile($deleted_file);
-        }
-
-        // the members a changed file changed are known only from comparing its statements with those the previous run
-        // saw, which the parser cache keeps of no file in a vendor directory (an extra file can be one), of none
-        // without the cache of the previous run, and of other contents after another run: any of its members may have
-        // changed
-        $diff_map = $statements_provider->getDiffMap();
-
-        foreach ($this->files_changed_since_previous_run as $changed_file => $has_previous_statements) {
-            if ($has_previous_statements && isset($diff_map[$changed_file])) {
-                continue;
-            }
-
-            foreach ($project_analyzer->getReferencedFilesFromDiff([$changed_file]) as $dependent_file) {
-                foreach ($this->analyzed_methods[$dependent_file] ?? [] as $trait_safe_method_id => $_) {
-                    $newly_invalidated_methods[explode('&', $trait_safe_method_id)[0]] = true;
-                }
-            }
-        }
-
-        $invalidated_nodes = $this->invalidated_nodes
-            + $file_reference_provider->getNodesReferencingChangedClassLikes($codebase, $changed_classlikes);
-
-        foreach ($invalidated_nodes as $node_id => $_) {
-            $function_like_id = CodeUseGraph::getFunctionLikeId($node_id);
-
-            if ($function_like_id !== null) {
-                $newly_invalidated_methods[$function_like_id] = true;
-            }
-        }
-
-        foreach ($newly_invalidated_methods as $method_id => $_) {
+        foreach ($invalidated_methods as $method_id => $_) {
             $code_use_graph->removeReferencesFrom(CodeUseGraph::functionLikeNode(strtolower($method_id)));
+        }
 
-            foreach ($method_dependencies as $i => $_) {
-                unset($method_dependencies[$i][$method_id]);
-            }
-
-            foreach ($references_to_mixed_member_names as $i => $_) {
-                unset($references_to_mixed_member_names[$i][$method_id]);
-            }
-
-            foreach ($method_param_uses as $i => $_) {
-                foreach ($method_param_uses[$i] as $j => $_) {
-                    unset($method_param_uses[$i][$j][$method_id]);
-                }
-            }
+        foreach ($method_dependencies as $member_id => $referencing_methods) {
+            $method_dependencies[$member_id] = array_diff_key($referencing_methods, $invalidated_methods);
         }
 
         foreach ($statements_provider->getErrors() as $file_path => $_) {
@@ -963,9 +770,9 @@ final class Analyzer
 
                 $correct_method_id = $correct_method_ids[0];
 
-                if (isset($newly_invalidated_methods[$correct_method_id])
+                if (isset($invalidated_methods[$correct_method_id])
                     || (isset($correct_method_ids[1])
-                        && isset($newly_invalidated_methods[$correct_method_ids[1]]))
+                        && isset($invalidated_methods[$correct_method_ids[1]]))
                 ) {
                     unset($this->analyzed_methods[$file_path][$trait_safe_method_id]);
                 }
@@ -986,7 +793,8 @@ final class Analyzer
             foreach ($offsets as $offset => $referencing_methods) {
                 foreach ($referencing_methods as $referencing_method_id => $file_path) {
                     $deleted_files[$file_path] ??= !$this->file_provider->fileExists($file_path);
-                    if ($deleted_files[$file_path]
+                    if (isset($invalidated_methods[$referencing_method_id])
+                        || $deleted_files[$file_path]
                         || (isset($this->files_to_analyze[$file_path])
                             && !isset($skipped_methods[$file_path][$referencing_method_id]))
                     ) {
@@ -1000,15 +808,23 @@ final class Analyzer
 
         foreach ($this->files_to_analyze as $file_path) {
             $file_reference_provider->clearExistingIssuesForFile($file_path);
-            $file_reference_provider->clearExistingFileMapsForFile($file_path);
 
             $this->setMixedCountsForFile($file_path, [0, 0]);
 
-            foreach ($references_to_mixed_member_names as $i => $_) {
-                unset($references_to_mixed_member_names[$i][$file_path]);
-            }
-
             $this->removeCodeUseReferencesForFile($codebase, $file_path);
+        }
+
+        if ($codebase->diff_methods) {
+            // the issues and maps of the files to analyse are only saved if the analysis succeeds: until then none of
+            // their methods counts as analysed, and the diffs applied above are not applied again
+            $file_reference_provider->setAnalyzedMethods(
+                array_diff_key($this->analyzed_methods, $this->files_to_analyze),
+            );
+            $file_reference_provider->setExistingIssues(
+                array_diff_key($this->existing_issues, $this->files_to_analyze),
+            );
+            $file_reference_provider->setFileMaps($this->file_maps);
+            $statements_provider->resetDiffs();
         }
 
         foreach ($this->existing_issues as $file_path => $issues) {
@@ -1021,30 +837,145 @@ final class Analyzer
             }
         }
 
-        $method_dependencies = array_filter(
-            $method_dependencies,
-        );
+        $file_reference_provider->setMethodDependencies(array_filter($method_dependencies));
+        $file_reference_provider->setMethodParamUses(array_filter($method_param_uses));
+    }
 
-        $references_to_mixed_member_names = array_filter(
-            $references_to_mixed_member_names,
-        );
+    /**
+     * The methods and functions whose cached analysis is out of date
+     *
+     * @param array<string, array<string, bool>> $method_dependencies
+     * @return array<string, bool>
+     */
+    private function getInvalidatedMethods(ProjectAnalyzer $project_analyzer, array $method_dependencies): array
+    {
+        $codebase = $project_analyzer->getCodebase();
+        $statements_provider = $codebase->statements_provider;
+        $file_reference_provider = $codebase->file_reference_provider;
+        $code_use_graph = $codebase->code_use_graph;
 
-        $method_param_uses = array_filter(
-            $method_param_uses,
-        );
+        $changed_members = $statements_provider->getChangedMembers();
+        $unchanged_signature_members = $statements_provider->getUnchangedSignatureMembers();
 
-        $file_reference_provider->setMethodDependencies(
-            $method_dependencies,
-        );
+        $all_referencing_methods = $method_dependencies;
 
+        // only needed to invalidate the references to changed members, which a run with no changed files has none of
+        if ($changed_members || $unchanged_signature_members) {
+            foreach ($code_use_graph->getFunctionLikeReferencesToMembers() as $member_id => $referencing_methods) {
+                $all_referencing_methods[$member_id]
+                    = ($all_referencing_methods[$member_id] ?? []) + $referencing_methods;
+            }
+        }
 
-        $file_reference_provider->setReferencesToMixedMemberNames(
-            $references_to_mixed_member_names,
-        );
+        $invalidated_methods = [];
 
-        $file_reference_provider->setMethodParamUses(
-            $method_param_uses,
-        );
+        foreach ($unchanged_signature_members as $file_unchanged_signature_members) {
+            $invalidated_methods += $file_unchanged_signature_members;
+
+            foreach ($file_unchanged_signature_members as $member_id => $_) {
+                $class = explode('::', $member_id, 2)[0];
+
+                // the member may initialize the properties of the class of a constructor calling it
+                foreach ($all_referencing_methods[$member_id] ?? [] as $referencing_method_id => $_) {
+                    if (str_ends_with($referencing_method_id, '::__construct')
+                        && self::mayInheritFrom($codebase, explode('::', $referencing_method_id, 2)[0], $class)
+                    ) {
+                        $invalidated_methods[$referencing_method_id] = true;
+                    }
+                }
+            }
+        }
+
+        $inheritors = self::getInheritors($codebase, $changed_members);
+        $changed_classlikes = [];
+
+        foreach ($changed_members as $file_changed_members) {
+            foreach ($file_changed_members as $member_id => $_) {
+                if (str_starts_with($member_id, FileStatementsDiffer::CHANGED_CLASS_PREFIX)) {
+                    /** @var lowercase-string $changed_class */
+                    $changed_class = substr($member_id, strlen(FileStatementsDiffer::CHANGED_CLASS_PREFIX));
+                    $changed_classlikes[$changed_class] = true;
+                    continue;
+                }
+
+                // a trait added to or removed from a class-like changes what it inherits, like its header
+                if (str_contains($member_id, '&')) {
+                    /** @var lowercase-string $changed_class */
+                    $changed_class = explode('&', $member_id, 2)[0];
+                    $changed_classlikes[$changed_class] = true;
+                    continue;
+                }
+
+                $invalidated_methods[$member_id] = true;
+
+                $reference_member_id = str_starts_with($member_id, FileStatementsDiffer::CHANGED_CONSTANT_PREFIX)
+                    ? substr($member_id, strlen(FileStatementsDiffer::CHANGED_CONSTANT_PREFIX))
+                    : $member_id;
+
+                $invalidated_methods += $all_referencing_methods[$reference_member_id] ?? [];
+
+                // a use of the member through a class inheriting it, like `self::C` in a subclass, references the
+                // member of that class
+                $member_parts = explode('::', $member_id, 2);
+                if (isset($member_parts[1])) {
+                    foreach ($inheritors[$member_parts[0]] ?? [] as $inheritor) {
+                        $invalidated_methods
+                            += $all_referencing_methods[$inheritor . '::' . $member_parts[1]] ?? [];
+                    }
+                }
+            }
+        }
+
+        $outdated_files = [];
+
+        // This could be optimized by storing method references to files
+        foreach ($file_reference_provider->getDeletedReferencedFiles() as $deleted_file) {
+            foreach ($file_reference_provider->getFilesReferencingFile($deleted_file) as $referencing_file) {
+                $outdated_files[$referencing_file] = true;
+            }
+
+            $code_use_graph->removeReferencesFromFile($deleted_file);
+        }
+
+        // the members a changed file changed are known only from comparing its statements with those the previous run
+        // saw, which the parser cache keeps of no file in a vendor directory (an extra file can be one), of none
+        // without the cache of the previous run, and of other contents after another run: any of its members may have
+        // changed
+        $diff_map = $statements_provider->getDiffMap();
+
+        foreach ($this->files_changed_since_previous_run as $changed_file => $has_previous_statements) {
+            if ($has_previous_statements && isset($diff_map[$changed_file])) {
+                continue;
+            }
+
+            foreach ($project_analyzer->getReferencedFilesFromDiff([$changed_file]) as $dependent_file) {
+                $outdated_files[$dependent_file] = true;
+            }
+        }
+
+        foreach ($this->analyzed_methods as $file_path => $analyzed_methods) {
+            foreach ($analyzed_methods as $trait_safe_method_id => $_) {
+                // the storage of a changed class-like has none of the methods of a trait it no longer uses
+                if (isset($outdated_files[$file_path])
+                    || isset($changed_classlikes[explode('::', $trait_safe_method_id, 2)[0]])
+                ) {
+                    $invalidated_methods[explode('&', $trait_safe_method_id)[0]] = true;
+                }
+            }
+        }
+
+        $invalidated_nodes = $this->invalidated_nodes
+            + $file_reference_provider->getNodesReferencingChangedClassLikes($codebase, $changed_classlikes);
+
+        foreach ($invalidated_nodes as $node_id => $_) {
+            $function_like_id = CodeUseGraph::getFunctionLikeId($node_id);
+
+            if ($function_like_id !== null) {
+                $invalidated_methods[$function_like_id] = true;
+            }
+        }
+
+        return $invalidated_methods;
     }
 
     /**
@@ -1107,6 +1038,21 @@ final class Analyzer
      */
     private static function getInheritors(Codebase $codebase, array $changed_members): array
     {
+        $changed_classes = [];
+        foreach ($changed_members as $file_changed_members) {
+            foreach ($file_changed_members as $member_id => $_) {
+                $member_parts = explode('::', $member_id, 2);
+
+                if (isset($member_parts[1])) {
+                    $changed_classes[$member_parts[0]] = true;
+                }
+            }
+        }
+
+        if ($changed_classes === []) {
+            return [];
+        }
+
         // a class-like's used_traits holds only the traits it uses itself, so the users of each class-like are walked
         // transitively to reach e.g. the subclasses of a class using a trait
         $direct_inheritors = [];
@@ -1124,33 +1070,45 @@ final class Analyzer
         }
 
         $inheritors = [];
-        foreach ($changed_members as $file_changed_members) {
-            foreach ($file_changed_members as $member_id => $_) {
-                $changed_class = explode('::', $member_id, 2)[0];
-
-                if (isset($inheritors[$changed_class])) {
-                    continue;
-                }
-
-                $found = [];
-                $queue = $direct_inheritors[$changed_class] ?? [];
-                while (($class = array_pop($queue)) !== null) {
-                    if (!isset($found[$class])) {
-                        $found[$class] = true;
-                        foreach ($direct_inheritors[$class] ?? [] as $inheritor) {
-                            $queue[] = $inheritor;
-                        }
+        foreach ($changed_classes as $changed_class => $_) {
+            $found = [];
+            $queue = $direct_inheritors[$changed_class] ?? [];
+            while (($class = array_pop($queue)) !== null) {
+                if (!isset($found[$class])) {
+                    $found[$class] = true;
+                    foreach ($direct_inheritors[$class] ?? [] as $inheritor) {
+                        $queue[] = $inheritor;
                     }
                 }
-
-                $inheritors[$changed_class] = array_keys($found);
             }
+
+            $inheritors[$changed_class] = array_keys($found);
         }
 
         return $inheritors;
     }
 
-    public function shiftFileOffsets(StatementsProvider $statements_provider): void
+    /**
+     * Whether the class is, extends or uses the other one, or is unknown (#3671)
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function mayInheritFrom(Codebase $codebase, string $class, string $other_class): bool
+    {
+        if ($class === $other_class) {
+            return true;
+        }
+
+        try {
+            $storage = $codebase->classlike_storage_provider->get($class);
+        } catch (InvalidArgumentException) {
+            return true;
+        }
+
+        return isset($storage->used_traits[$other_class]) || isset($storage->parent_classes[$other_class]);
+    }
+
+    private function shiftFileOffsets(StatementsProvider $statements_provider): void
     {
         $diff_map = $statements_provider->getDiffMap();
         $deletion_ranges = $statements_provider->getDeletionRanges();
@@ -1185,9 +1143,9 @@ final class Analyzer
         }
 
         // a file with no analysed method left is analysed in full, and replaces its maps, but only if it is analysed
-        foreach ($this->reference_map as $file_path => $reference_map) {
+        foreach ($this->file_maps as $file_path => [$reference_map, $type_map, $argument_map]) {
             if (!isset($this->analyzed_methods[$file_path]) && isset($this->files_to_analyze[$file_path])) {
-                unset($this->reference_map[$file_path]);
+                unset($this->file_maps[$file_path]);
                 continue;
             }
 
@@ -1198,71 +1156,44 @@ final class Analyzer
                 continue;
             }
 
-            $shifted_map = [];
-            foreach ($reference_map as $reference_from => [$reference_to, $tag]) {
-                $shift = self::getOffsetShift($reference_from, $file_deletion_ranges, $file_diff_map);
-
-                if ($shift !== null) {
-                    $shifted_map[$reference_from + $shift[0]] = [$reference_to + $shift[0], $tag];
-                }
-            }
-
-            $this->reference_map[$file_path] = $shifted_map;
-        }
-
-        foreach ($this->type_map as $file_path => $type_map) {
-            if (!isset($this->analyzed_methods[$file_path]) && isset($this->files_to_analyze[$file_path])) {
-                unset($this->type_map[$file_path]);
-                continue;
-            }
-
-            $file_diff_map = $diff_map[$file_path] ?? [];
-            $file_deletion_ranges = $deletion_ranges[$file_path] ?? [];
-
-            if (!$file_diff_map && !$file_deletion_ranges) {
-                continue;
-            }
-
-            $shifted_map = [];
-            foreach ($type_map as $type_from => [$type_to, $tag]) {
-                $shift = self::getOffsetShift($type_from, $file_deletion_ranges, $file_diff_map);
-
-                if ($shift !== null) {
-                    $shifted_map[$type_from + $shift[0]] = [$type_to + $shift[0], $tag];
-                }
-            }
-
-            $this->type_map[$file_path] = $shifted_map;
-        }
-
-        foreach ($this->argument_map as $file_path => $argument_map) {
-            if (!isset($this->analyzed_methods[$file_path]) && isset($this->files_to_analyze[$file_path])) {
-                unset($this->argument_map[$file_path]);
-                continue;
-            }
-
-            $file_diff_map = $diff_map[$file_path] ?? [];
-            $file_deletion_ranges = $deletion_ranges[$file_path] ?? [];
-
-            if (!$file_diff_map && !$file_deletion_ranges) {
-                continue;
-            }
-
-            $shifted_map = [];
+            $shifted_argument_map = [];
             foreach ($argument_map as $argument_from => [$argument_to, $method_id, $argument_number]) {
                 $shift = self::getOffsetShift($argument_from, $file_deletion_ranges, $file_diff_map);
 
                 if ($shift !== null) {
-                    $shifted_map[$argument_from + $shift[0]] = [
-                        $argument_to + $shift[0],
-                        $method_id,
-                        $argument_number,
-                    ];
+                    $shifted_argument_map[$argument_from + $shift[0]]
+                        = [$argument_to + $shift[0], $method_id, $argument_number];
                 }
             }
 
-            $this->argument_map[$file_path] = $shifted_map;
+            $this->file_maps[$file_path] = [
+                self::shiftTaggedCode($reference_map, $file_deletion_ranges, $file_diff_map),
+                self::shiftTaggedCode($type_map, $file_deletion_ranges, $file_diff_map),
+                $shifted_argument_map,
+            ];
         }
+    }
+
+    /**
+     * @param TaggedCodeType $map
+     * @param array<int, array{int, int}> $deletion_ranges
+     * @param array<int, array{int, int, int, int}> $diff_map
+     * @return TaggedCodeType
+     * @psalm-pure
+     */
+    private static function shiftTaggedCode(array $map, array $deletion_ranges, array $diff_map): array
+    {
+        $shifted_map = [];
+
+        foreach ($map as $from => [$to, $tag]) {
+            $shift = self::getOffsetShift($from, $deletion_ranges, $diff_map);
+
+            if ($shift !== null) {
+                $shifted_map[$from + $shift[0]] = [$to + $shift[0], $tag];
+            }
+        }
+
+        return $shifted_map;
     }
 
     /**
@@ -1401,13 +1332,7 @@ final class Analyzer
      */
     public function getMixedCounts(): array
     {
-        $all_deep_scanned_files = [];
-
-        foreach ($this->files_to_analyze as $file_path => $_) {
-            $all_deep_scanned_files[$file_path] = true;
-        }
-
-        return array_intersect_key($this->mixed_counts, $all_deep_scanned_files);
+        return array_intersect_key($this->mixed_counts, $this->files_to_analyze);
     }
 
     public function addNodeType(
@@ -1420,7 +1345,8 @@ final class Analyzer
             throw new UnexpectedValueException('non-empty node_type expected');
         }
 
-        $this->type_map[$file_path][(int)$node->getAttribute('startFilePos')] = [
+        $this->file_maps[$file_path] ??= [[], [], []];
+        $this->file_maps[$file_path][1][(int)$node->getAttribute('startFilePos')] = [
             ($parent_node ? (int)$parent_node->getAttribute('endFilePos') : (int)$node->getAttribute('endFilePos')) + 1,
             $node_type,
         ];
@@ -1440,7 +1366,8 @@ final class Analyzer
             throw new UnexpectedValueException('non-empty reference expected');
         }
 
-        $this->argument_map[$file_path][$start_position] = [
+        $this->file_maps[$file_path] ??= [[], [], []];
+        $this->file_maps[$file_path][2][$start_position] = [
             $end_position,
             $reference,
             $argument_number,
@@ -1457,7 +1384,8 @@ final class Analyzer
             throw new UnexpectedValueException('non-empty node_type expected');
         }
 
-        $this->reference_map[$file_path][(int)$node->getAttribute('startFilePos')] = [
+        $this->file_maps[$file_path] ??= [[], [], []];
+        $this->file_maps[$file_path][0][(int)$node->getAttribute('startFilePos')] = [
             (int)$node->getAttribute('endFilePos') + 1,
             $reference,
         ];
@@ -1472,7 +1400,8 @@ final class Analyzer
             throw new UnexpectedValueException('non-empty node_type expected');
         }
 
-        $this->reference_map[$file_path][$start] = [
+        $this->file_maps[$file_path] ??= [[], [], []];
+        $this->file_maps[$file_path][0][$start] = [
             $end,
             $reference,
         ];
@@ -1508,25 +1437,13 @@ final class Analyzer
      */
     public function getTypeInferenceSummary(Codebase $codebase): string
     {
-        $all_deep_scanned_files = [];
-
-        foreach ($this->files_to_analyze as $file_path => $_) {
-            $all_deep_scanned_files[$file_path] = true;
-
-            foreach ($this->file_storage_provider->get($file_path)->required_file_paths as $required_file_path) {
-                $all_deep_scanned_files[$required_file_path] = true;
-            }
-        }
-
         [$mixed_count, $nonmixed_count] = $this->getTotalTypeCoverage($codebase);
 
         $total = $mixed_count + $nonmixed_count;
 
-        $total_files = count($all_deep_scanned_files);
-
         $lines = [];
 
-        if (!$total_files) {
+        if (!$this->files_to_analyze) {
             $lines[] = 'No files analyzed';
         }
 
@@ -1755,26 +1672,10 @@ final class Analyzer
             }
         }
 
-        if (isset($this->type_map[$file_path])) {
-            foreach ($this->type_map[$file_path] as $map_start => $_) {
+        foreach ($this->file_maps[$file_path] ?? [] as $i => $map) {
+            foreach ($map as $map_start => $_) {
                 if ($map_start >= $start && $map_start <= $end) {
-                    unset($this->type_map[$file_path][$map_start]);
-                }
-            }
-        }
-
-        if (isset($this->reference_map[$file_path])) {
-            foreach ($this->reference_map[$file_path] as $map_start => $_) {
-                if ($map_start >= $start && $map_start <= $end) {
-                    unset($this->reference_map[$file_path][$map_start]);
-                }
-            }
-        }
-
-        if (isset($this->argument_map[$file_path])) {
-            foreach ($this->argument_map[$file_path] as $map_start => $_) {
-                if ($map_start >= $start && $map_start <= $end) {
-                    unset($this->argument_map[$file_path][$map_start]);
+                    unset($this->file_maps[$file_path][$i][$map_start]);
                 }
             }
         }
@@ -1797,7 +1698,7 @@ final class Analyzer
     public function rememberInheritedData(): void
     {
         $this->inherited_analyzed_methods = $this->analyzed_methods;
-        $this->inherited_file_maps = $this->getFileMaps();
+        $this->inherited_file_maps = $this->file_maps;
     }
 
     /**
@@ -1833,7 +1734,7 @@ final class Analyzer
     {
         $changed_maps = [];
 
-        foreach ($this->getFileMaps() as $file_path => $file_maps) {
+        foreach ($this->file_maps as $file_path => $file_maps) {
             if ($file_maps !== ($this->inherited_file_maps[$file_path] ?? null)) {
                 $changed_maps[$file_path] = $file_maps;
             }
@@ -1848,29 +1749,7 @@ final class Analyzer
      */
     public function getFileMaps(): array
     {
-        $file_maps = [];
-
-        foreach ($this->reference_map as $file_path => $reference_map) {
-            $file_maps[$file_path] = [$reference_map, [], []];
-        }
-
-        foreach ($this->type_map as $file_path => $type_map) {
-            if (isset($file_maps[$file_path])) {
-                $file_maps[$file_path][1] = $type_map;
-            } else {
-                $file_maps[$file_path] = [[], $type_map, []];
-            }
-        }
-
-        foreach ($this->argument_map as $file_path => $argument_map) {
-            if (isset($file_maps[$file_path])) {
-                $file_maps[$file_path][2] = $argument_map;
-            } else {
-                $file_maps[$file_path] = [[], [], $argument_map];
-            }
-        }
-
-        return $file_maps;
+        return $this->file_maps;
     }
 
     /**
@@ -1879,11 +1758,7 @@ final class Analyzer
      */
     public function getMapsForFile(string $file_path): array
     {
-        return [
-            $this->reference_map[$file_path] ?? [],
-            $this->type_map[$file_path] ?? [],
-            $this->argument_map[$file_path] ?? [],
-        ];
+        return $this->file_maps[$file_path] ?? [[], [], []];
     }
 
     /**

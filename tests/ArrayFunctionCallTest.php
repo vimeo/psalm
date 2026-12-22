@@ -6226,6 +6226,20 @@ final class ArrayFunctionCallTest extends TestCase
                         $removed = array_splice($arr, 0, 1);
                         /** @psalm-check-type-exact $removed = list<T> */
                         return $removed;
+                    }
+
+                    /**
+                     * @template TInt of int
+                     * @template TIntKey of TInt
+                     * @template T
+                     * @param non-empty-array<TIntKey, T> $arr
+                     * @return list<T>
+                     */
+                    function takeNestedIntTemplateKey(array $arr): array
+                    {
+                        $removed = array_splice($arr, 0, 1);
+                        /** @psalm-check-type-exact $removed = list<T> */
+                        return $removed;
                     }',
             ],
             'arraySpliceReturnIsAcceptedWhereTheElementsAreExpected' => [
