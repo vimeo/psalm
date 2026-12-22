@@ -15,12 +15,12 @@ use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\Type\TypeParser;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Storage\PropertyStorage;
-use Psalm\Type;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 
@@ -82,7 +82,7 @@ final class SymbolIndex
             $is_project = $location !== null && $this->config->isInProjectDirs($location->file_path);
 
             if ($member_query === null) {
-                $this->add($found, $storage->name, $name_query, $is_project, self::getKind($storage), $location);
+                $this->add($found, $storage->name, $name_query, $is_project, $storage->getKind(), $location);
             } elseif (!str_contains(strtolower($storage->name), $parts[0])) {
                 continue;
             }
@@ -207,16 +207,8 @@ final class SymbolIndex
      */
     public function members(string $type, ?string $name): string
     {
-        // in an id, a template is `T:App\Repository as App\Model` and an enum case is `enum(App\Suit::Hearts)`, which
-        // can't be parsed: their members are those of the bound and of the enum
-        $parseable_type = (string) preg_replace(
-            ['/[^\s,<>(){}|&:]+:[^\s,<>(){}|&]+ as /', '/\benum\(([^():]+)::[^()]+\)/'],
-            ['', '$1'],
-            self::normalize($type),
-        );
-
         try {
-            $union = Type::parseString($parseable_type);
+            $union = TypeParser::parseTypeId(self::normalize($type));
         } catch (TypeParseTreeException $e) {
             throw new ToolError('`' . $type . '` is not a type: ' . $e->getMessage(), 0, $e);
         }
@@ -384,7 +376,7 @@ final class SymbolIndex
             }
 
             $lines[] = $storage->name . ' (' . ($storage->abstract && !$storage->is_interface ? 'abstract ' : '')
-                . self::getKind($storage) . ', ' . $relation . ' it'
+                . $storage->getKind() . ', ' . $relation . ' it'
                 . $this->formatLocation($storage->stmt_location, ', ') . ')';
         }
 
@@ -457,7 +449,7 @@ final class SymbolIndex
         $method = $class->methods[$method_id->method_name] ?? null;
 
         return $class->name . '::' . ($method->cased_name ?? $method_id->method_name)
-            . ($method !== null && $method->abstract ? ' (abstract' : ' (' . self::getKind($class))
+            . ($method !== null && $method->abstract ? ' (abstract' : ' (' . $class->getKind())
             . $this->formatLocation($method?->location, ', ') . ')';
     }
 
@@ -470,7 +462,7 @@ final class SymbolIndex
         }
 
         return $class->name . ' (' . ($class->abstract && !$class->is_interface ? 'abstract ' : '')
-            . ($class->final && !$class->is_enum ? 'final ' : '') . self::getKind($class)
+            . ($class->final && !$class->is_enum ? 'final ' : '') . $class->getKind()
             . $this->formatLocation($class->stmt_location, ', ') . ')'
             . ($parent === null ? '' : ' extends ' . $parent)
             . ($class->class_implements === [] ? '' : ' implements ' . implode(', ', $class->class_implements));
@@ -611,17 +603,6 @@ final class SymbolIndex
         return $location === null || str_ends_with($location->file_path, '.phpstub')
             ? ''
             : $prefix . $this->config->shortenFileName($location->file_path) . ':' . $location->getLineNumber();
-    }
-
-    /** @psalm-capabilities read-props */
-    private static function getKind(ClassLikeStorage $class): string
-    {
-        return match (true) {
-            $class->is_interface => 'interface',
-            $class->is_trait => 'trait',
-            $class->is_enum => 'enum',
-            default => 'class',
-        };
     }
 
     /**

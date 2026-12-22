@@ -91,7 +91,7 @@ final class ConfigFileTest extends DeferredAnalyzerTestCase
                 name="bar"
             >
                 <plugins>
-                    <pluginClass xmlns="' . Config::CONFIG_NAMESPACE . '" class="a\b\c"/>
+                    <pluginClass class="a\b\c"/>
                 </plugins>
             </psalm>',
             $file_contents,
@@ -151,8 +151,31 @@ final class ConfigFileTest extends DeferredAnalyzerTestCase
 
         $this->assertSame(
             "<?xml version=\"1.0\"?>\n<psalm>\n\t<plugins>\n\t\t<pluginClass class=\"a\\b\\c\"/>\n"
-                . "\t\t<pluginClass xmlns=\"" . Config::CONFIG_NAMESPACE . "\" class=\"d\\e\\f\"/>\n\t</plugins>\n</psalm>\n",
+                . "\t\t<pluginClass class=\"d\\e\\f\"/>\n\t</plugins>\n</psalm>\n",
             file_get_contents($this->file_path),
+        );
+    }
+
+    #[Test]
+    public function addKeepsTheConfigLoadable(): void
+    {
+        file_put_contents(
+            $this->file_path,
+            '<?xml version="1.0"?>
+<psalm>
+    <plugins>
+        <pluginClass class="a\b\c"/>
+    </plugins>
+</psalm>
+',
+        );
+
+        $config_file = new ConfigFile((string)getcwd(), $this->file_path);
+        $config_file->addPlugin('d\e\f');
+
+        $this->assertSame(
+            [['class' => 'a\b\c', 'config' => null], ['class' => 'd\e\f', 'config' => null]],
+            $config_file->getConfig()->getPluginClasses(),
         );
     }
 
@@ -172,7 +195,7 @@ final class ConfigFileTest extends DeferredAnalyzerTestCase
 
         $this->assertTrue(static::compareContentWithTemplateAndTrailingLineEnding(
             '<?xml version="1.0"?>
-            <psalm><plugins><pluginClass xmlns="' . Config::CONFIG_NAMESPACE . '" class="a\b\c"/></plugins></psalm>',
+            <psalm><plugins><pluginClass class="a\b\c"/></plugins></psalm>',
             $file_contents,
         ));
     }
@@ -404,7 +427,7 @@ final class ConfigFileTest extends DeferredAnalyzerTestCase
         <directory name="app"/>
     </projectFiles>
     <plugins>
-        <pluginClass xmlns="' . Config::CONFIG_NAMESPACE . '" class="a\b\c"/>
+        <pluginClass class="a\b\c"/>
     </plugins>
 </psalm>
 ',

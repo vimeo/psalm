@@ -13,7 +13,9 @@ use function array_keys;
 use function array_sum;
 use function count;
 use function ctype_digit;
+use function explode;
 use function ltrim;
+use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
 use function strlen;
@@ -112,6 +114,12 @@ abstract class DataFlowGraph
     public const INTEGER_KEY = '#';
 
     private const INT_KEY_FROM_PREFIX = '#>=';
+
+    /**
+     * The start of the type of an edge replacing the value under a literal key of an array, followed by that key: it
+     * leaves out what was assigned under it
+     */
+    public const OVERWRITE_PREFIX = 'arrayvalue-overwrite-';
 
     /**
      * The key of an array value assigned under any integer key >= $min (see keysMayBeEqual())
@@ -362,6 +370,28 @@ abstract class DataFlowGraph
         }
 
         return str_starts_with($assigned_prefix, $fetched_prefix) || str_starts_with($fetched_prefix, $assigned_prefix);
+    }
+
+    /**
+     * Whether a fetch of the key $fetched_key may take what was assigned under $assigned_key (see keysMayBeEqual()):
+     * a fetch of a key that is one of a few literals has them quoted and separated by '|' (see
+     * ArrayFetchAnalyzer::getFetchedKeys())
+     *
+     * @psalm-pure
+     */
+    public static function fetchMayTake(string $assigned_key, string $fetched_key): bool
+    {
+        if (!str_starts_with($fetched_key, "'") || !str_contains($fetched_key, "'|'")) {
+            return self::keysMayBeEqual($assigned_key, $fetched_key);
+        }
+
+        foreach (explode("'|'", substr($fetched_key, 1, -1)) as $key) {
+            if (self::keysMayBeEqual($assigned_key, "'" . $key . "'")) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

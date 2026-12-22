@@ -838,9 +838,17 @@ final class Analyzer
         }
 
         $inheritors = $changed_members ? self::getInheritors($codebase, $changed_members) : [];
+        $changed_classlikes = [];
 
         foreach ($changed_members as $file_changed_members) {
             foreach ($file_changed_members as $member_id => $_) {
+                if (str_starts_with($member_id, FileStatementsDiffer::CHANGED_CLASS_PREFIX)) {
+                    /** @var lowercase-string $changed_class */
+                    $changed_class = substr($member_id, strlen(FileStatementsDiffer::CHANGED_CLASS_PREFIX));
+                    $changed_classlikes[$changed_class] = true;
+                    continue;
+                }
+
                 $newly_invalidated_methods[$member_id] = true;
 
                 $reference_member_id = str_starts_with($member_id, FileStatementsDiffer::CHANGED_CONSTANT_PREFIX)
@@ -913,7 +921,10 @@ final class Analyzer
             }
         }
 
-        foreach ($this->invalidated_nodes as $node_id => $_) {
+        $invalidated_nodes = $this->invalidated_nodes
+            + $file_reference_provider->getNodesReferencingChangedClassLikes($codebase, $changed_classlikes);
+
+        foreach ($invalidated_nodes as $node_id => $_) {
             $function_like_id = CodeUseGraph::getFunctionLikeId($node_id);
 
             if ($function_like_id !== null) {
@@ -1672,7 +1683,7 @@ final class Analyzer
         $existing_contents = $original_contents;
 
         foreach ($file_manipulations as $manipulation) {
-            if ($manipulation->start <= $last_start) {
+            if ($manipulation->end <= $last_start) {
                 $existing_contents = $manipulation->transform($existing_contents);
                 $last_start = $manipulation->start;
             }

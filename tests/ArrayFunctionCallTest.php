@@ -6480,6 +6480,31 @@ final class ArrayFunctionCallTest extends TestCase
                     '$d' => 'list<string>',
                 ],
             ],
+            'arraySliceRenumbersIntKeysNextToStringKeys' => [
+                'code' => '<?php
+                    /**
+                     * @param array<non-empty-string|positive-int, string> $a
+                     * @param array<non-empty-string|int<-5, 5>, string> $by_offset
+                     */
+                    function f(array $a, array $by_offset, bool $preserve): void {
+                        $b = array_slice($a, 1);
+                        /** @psalm-check-type-exact $b = array<int<0, max>|non-empty-string, string> */;
+                        $c = array_slice($a, 1, null, true);
+                        /** @psalm-check-type-exact $c = array<int<1, max>|non-empty-string, string> */;
+                        $d = array_slice($by_offset, 1, null, $preserve);
+                        /** @psalm-check-type-exact $d = array<int<-5, max>|non-empty-string, string> */;
+                    }
+
+                    /** @param array{name: string, 5: string} $row */
+                    function g(array $row): string {
+                        return array_slice($row, 0)[0];
+                    }
+
+                    $e = array_slice(["a" => 1, 5 => 2, 6 => 3], 1);',
+                'assertions' => [
+                    '$e===' => "array<'a'|int<0, max>, 1|2|3>",
+                ],
+            ],
             'arraySliceNamedPreserveKeys' => [
                 'code' => '<?php
                     $a = [1 => "a", 4 => "b", 3 => "c"];
@@ -11258,6 +11283,15 @@ final class ArrayFunctionCallTest extends TestCase
                         return key_exists("a", $a);
                     }',
                 'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:43 - Cannot check offset',
+            ],
+            'arrayKeyExistsInAnotherCaseWithStringKeyOnList' => [
+                'code' => '<?php
+                    /** @param list<int> $a */
+                    function f(array $a): bool {
+                        return Array_Key_Exists("a", $a);
+                    }',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:49 - Cannot check offset',
+                'error_levels' => ['WrongCaseFunction'],
             ],
             'arrayKeyExistsWithStringKeyOnListInAForeach' => [
                 'code' => '<?php

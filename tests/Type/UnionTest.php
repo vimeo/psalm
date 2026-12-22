@@ -349,6 +349,14 @@ final class UnionTest extends TestCase
         self::assertTrue($union->from_property);
     }
 
+    public function testConstructorIsFromDocblockWhenOneTypeIs(): void
+    {
+        self::assertTrue((new Union([new TInt(true), new TNever()]))->from_docblock);
+        self::assertTrue((new Union([new TNever(), new TInt(true)]))->from_docblock);
+        self::assertTrue((new Union([new TInt()], ['from_docblock' => true]))->from_docblock);
+        self::assertFalse((new Union([new TInt(), new TNever()]))->from_docblock);
+    }
+
     public function testBuilderAndFreezeDeriveTheFlagsOfTheTypes(): void
     {
         self::assertTrue((new Union([new TNever()]))->getBuilder()->freeze()->explicit_never);
@@ -397,7 +405,7 @@ final class UnionTest extends TestCase
     }
 
     /**
-     * @psalm-capabilities read-props
+     * @psalm-pure
      */
     private static function makeList(Union $first, Union $rest): Union
     {

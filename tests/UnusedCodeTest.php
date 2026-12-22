@@ -1514,6 +1514,15 @@ final class UnusedCodeTest extends TestCase
                     iterator_to_array(load());',
                 'ignored_issues' => [],
             ],
+            'unusedDocblockParamSuppressedOnTheFunction' => [
+                'code' => '<?php
+                    /**
+                     * @param string $param
+                     * @psalm-suppress UnusedDocblockParam
+                     */
+                    function f(): void {}
+                    f();',
+            ],
             'globalBoundBeforeACallThatWritesItIsUsedByTheReadAfterTheCall' => [
                 'code' => '<?php
                     function write(): void {
@@ -1939,6 +1948,40 @@ final class UnusedCodeTest extends TestCase
 
                         return $value;
                     }',
+            ],
+            'unusedResultOfAPureFunctionOrAnotherCallableIsNotReported' => [
+                'code' => '<?php
+                    function show(string $s): int {
+                        echo $s;
+                        return 1;
+                    }
+
+                    final class A {
+                        public static function show(string $s): void {
+                            echo $s;
+                        }
+                    }
+
+                    function f(bool $b): void {
+                        $function = $b ? "show" : "strlen";
+                        $function("a");
+                        $method = $b ? "A::show" : "strlen";
+                        $method("a");
+                        $closure = $b ? static function (string $s): int { echo $s; return 1; } : "strlen";
+                        $closure("a");
+                    }
+
+                    f(true);',
+            ],
+            'assertInAnotherCaseIsNotUnused' => [
+                'code' => '<?php
+                    function f(?string $s): void {
+                        Assert($s !== null);
+                        echo $s;
+                    }
+
+                    f("a");',
+                'ignored_issues' => ['WrongCaseFunction'],
             ],
             'pureMethodCallAsTheLeftOperandOfACoalesceThatThrows' => [
                 'code' => '<?php
@@ -4724,6 +4767,26 @@ final class UnusedCodeTest extends TestCase
                         return $a;
                     }',
                 'error_message' => 'UnusedPsalmSuppress',
+            ],
+            'unusedMethodCallAfterArraySplice' => [
+                'code' => '<?php
+                    final class A {
+                        /** @psalm-mutation-free */
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    /** @param list<int> $list */
+                    function f(array $list, A $a): array {
+                        array_splice($list, 1);
+                        $a->get();
+
+                        return $list;
+                    }
+
+                    f([1], new A());',
+                'error_message' => 'UnusedMethodCall',
             ],
             'unusedResultOfAPureStaticMethodCall' => [
                 'code' => '<?php

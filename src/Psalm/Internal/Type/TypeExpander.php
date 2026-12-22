@@ -8,11 +8,14 @@ use Psalm\Codebase;
 use Psalm\Exception\CircularReferenceException;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Exception\UnresolvableConstantException;
+use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ClassConstAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
+use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TypeAlias\ClassTypeAlias;
+use Psalm\Internal\TypeVisitor\ContainsParentNodesVisitor;
 use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
 use Psalm\Internal\TypeVisitor\FromDocblockSetter;
 use Psalm\Internal\TypeVisitor\StaticConstantCollector;
@@ -67,6 +70,7 @@ use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Atomic\TUnknownClassString;
 use Psalm\Type\Atomic\TValueOf;
 use Psalm\Type\Atomic\TVoid;
+use Psalm\Type\RecursiveUnion;
 use Psalm\Type\Union;
 use ReflectionProperty;
 use WeakMap;
@@ -76,19 +80,23 @@ use function array_any;
 use function array_fill;
 use function array_filter;
 use function array_key_first;
+use function array_key_last;
 use function array_keys;
 use function array_map;
 use function array_merge;
 use function array_pop;
 use function array_shift;
 use function array_values;
+use function assert;
 use function count;
 use function is_string;
+use function min;
 use function reset;
 use function str_contains;
 use function strtolower;
 
 use const ARRAY_FILTER_USE_BOTH;
+use const PHP_INT_MAX;
 
 /**
  * @internal
@@ -114,7 +122,62 @@ final class TypeExpander
      *
      * @var array<string, true>
      */
-    private static array $expanding_type_aliases = [];
+    private static array $expanding_aliases = [];
+
+    /**
+     * Whether a type alias refers to itself, by its id
+     *
+     * @var array<string, bool>
+     */
+    private static array $recursive_aliases = [];
+
+    /**
+     * The types of the recursive unions, by their id
+     *
+     * @var array<string, Union>
+     */
+    private static array $unfolded = [];
+
+    /**
+     * The types of the recursive unions whose id doesn't tell the data flow they hold
+     *
+     * @var WeakMap<Union, Union>|null
+     */
+    private static ?WeakMap $unfolded_by_union = null;
+
+    /**
+     * The unfolded types above, for the recursive unions that are not from a docblock
+     *
+     * @var WeakMap<Union, Union>|null
+     */
+    private static ?WeakMap $unfolded_not_from_docblock = null;
+
+    /**
+     * The recursive unions being unfolded, by their id, with how many are being unfolded around them
+     *
+     * @var array<string, int>
+     */
+    private static array $unfolding = [];
+
+    /**
+     * The first of $unfolding that was read while it was being unfolded, as the union being unfolded needs
+     */
+    private static int $read_again = PHP_INT_MAX;
+
+    /**
+     * The recursive unions whose types are computed from themselves, by their id
+     *
+     * @var array<string, true>
+     */
+    private static array $computed_from_themselves = [];
+
+    /**
+     * @psalm-capabilities read-globals
+     */
+    public static function isUnfoldingAny(): bool
+    {
+        return self::$unfolding !== [];
+    }
 
     /**
      * @psalm-capabilities write-globals
@@ -122,6 +185,197 @@ final class TypeExpander
     public static function clearCache(): void
     {
         self::$combined = null;
+        self::$recursive_aliases = [];
+        self::$unfolded = [];
+        self::$unfolded_by_union = null;
+        self::$unfolded_not_from_docblock = null;
+        self::$computed_from_themselves = [];
+    }
+
+    /**
+     * The types a recursive union stands for, one level deep (see RecursiveUnion)
+     */
+    public static function unfoldRecursive(Union $union): Union
+    {
+        $unfolded_by_union = self::$unfolded_by_union ??= new WeakMap();
+
+        $unfolded = $unfolded_by_union[$union] ?? null;
+
+        if ($unfolded === null) {
+            $parts = $union->getRecursiveParts();
+            assert($parts !== null);
+
+            $unfolded = self::unfoldParts(
+                ProjectAnalyzer::getInstance()->getCodebase(),
+                $parts,
+                $union->getId(),
+                $union,
+            );
+        }
+
+        if ($union->from_docblock) {
+            return $unfolded;
+        }
+
+        // a docblock declares the aliases, but not the values PHP gives, like those of $_GET
+        $not_from_docblock = self::$unfolded_not_from_docblock ??= new WeakMap();
+
+        return $not_from_docblock[$unfolded] ??= $unfolded->setFromDocblock(false);
+    }
+
+    /**
+     * @param non-empty-list<Atomic> $parts
+     */
+    private static function unfoldParts(Codebase $codebase, array $parts, string $id, ?Union $union = null): Union
+    {
+        // the types next to the aliases hold the data flow of their own arrays, which the id doesn't tell
+        $has_parent_nodes = $union !== null && ContainsParentNodesVisitor::anyMatches($parts);
+
+        if (!$has_parent_nodes && isset(self::$unfolded[$id])) {
+            return self::$unfolded[$id];
+        }
+
+        // computing these types needs these types: see isComputedFromItself()
+        if (isset(self::$unfolding[$id])) {
+            self::$read_again = min(self::$read_again, self::$unfolding[$id]);
+
+            return Type::getMixed();
+        }
+
+        $position = count(self::$unfolding);
+        $outer_read_again = self::$read_again;
+        $expanding_aliases = self::$expanding_aliases;
+        // what the comparison reading the union assumes isn't true of the types kept here
+        $comparisons = UnionTypeComparator::setComparisons([[], [], 0]);
+        self::$unfolding[$id] = $position;
+        self::$read_again = PHP_INT_MAX;
+        self::$expanding_aliases = [];
+        $types = [];
+
+        try {
+            foreach ($parts as $part) {
+                $types = [
+                    ...$types,
+                    ...($part instanceof TTypeAlias ? self::expandAliasOfItsClass($codebase, $part) : [$part]),
+                ];
+            }
+
+            $unfolded = TypeCombiner::combineKeepingNeverBoundVariables($types, $codebase);
+        } finally {
+            // the types of a union that read one being unfolded around it are not the same when they are read first
+            $depends_on_outer = self::$read_again < $position;
+
+            if (self::$read_again === $position) {
+                self::$computed_from_themselves[$id] = true;
+            }
+
+            self::$read_again = $depends_on_outer
+                ? min($outer_read_again, self::$read_again)
+                : $outer_read_again;
+            self::$expanding_aliases = $expanding_aliases;
+            UnionTypeComparator::setComparisons($comparisons);
+            unset(self::$unfolding[$id]);
+        }
+
+        if ($depends_on_outer) {
+            return $unfolded;
+        }
+
+        if ($union !== null && $has_parent_nodes) {
+            $unfolded_by_union = self::$unfolded_by_union ??= new WeakMap();
+            $unfolded_by_union[$union] = $unfolded;
+        } else {
+            self::$unfolded[$id] = $unfolded;
+        }
+
+        return $unfolded;
+    }
+
+    /**
+     * The types at the head of $parts, as the aliases write them
+     *
+     * @param list<Atomic> $parts
+     * @return list<Atomic>
+     * @psalm-mutation-free
+     */
+    private static function getHeadTypes(Codebase $codebase, array $parts): array
+    {
+        $heads = [];
+        $seen = [];
+
+        while (($part = array_shift($parts)) !== null) {
+            if (!$part instanceof TTypeAlias) {
+                $heads[] = $part;
+            } elseif (!isset($seen[$part->getId()])) {
+                $seen[$part->getId()] = true;
+
+                if (self::isCircularTypeAlias($codebase, $part->declaring_fq_classlike_name, $part->alias_name, true)) {
+                    return [new TMixed()];
+                }
+
+                $alias = self::getClassTypeAlias($codebase, $part, null);
+                $parts = [...$parts, ...($alias->replacement_atomic_types ?? [])];
+            }
+        }
+
+        return $heads;
+    }
+
+    /**
+     * Whether the type alias refers to itself, directly or through other aliases
+     */
+    private static function isRecursiveAlias(Codebase $codebase, TTypeAlias $alias): bool
+    {
+        return self::$recursive_aliases[$alias->getId()] ??= self::isCircularTypeAlias(
+            $codebase,
+            $codebase->classlikes->getUnAliasedName($alias->declaring_fq_classlike_name),
+            $alias->alias_name,
+        );
+    }
+
+    /**
+     * The union left to unfold when it is read, if it names a recursive alias inside the type of an alias
+     */
+    private static function keepRecursive(Codebase $codebase, Union $type): ?Union
+    {
+        if (!$type->hasTypeAlias()) {
+            return null;
+        }
+
+        $parts = [];
+        $is_recursive = false;
+
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TTypeAlias && self::isRecursiveAlias($codebase, $atomic)) {
+                $is_recursive = true;
+                // the same alias whatever the case or the class_alias() its class is named with
+                $class = $codebase->classlikes->getUnAliasedName($atomic->declaring_fq_classlike_name);
+                $parts[] = new TTypeAlias(
+                    $codebase->classlikes->getStorageFor($class)->name ?? $class,
+                    $atomic->alias_name,
+                );
+            } else {
+                $parts = [...$parts, ...self::expandAtomic($codebase, $atomic, null, null, null, true, true)];
+            }
+        }
+
+        if (!$is_recursive) {
+            return null;
+        }
+
+        $properties = ['from_docblock' => $type->from_docblock, 'possibly_undefined' => $type->possibly_undefined];
+        $is_never = true;
+
+        // so a recursive union is neither mixed nor never, which is told without unfolding it
+        foreach (self::getHeadTypes($codebase, $parts) as $head) {
+            if ($head instanceof TMixed) {
+                return new Union([$head], $properties);
+            }
+
+            $is_never = $is_never && $head instanceof TNever;
+        }
+
+        return $is_never ? new Union([new TNever()], $properties) : Union::makeRecursive($parts, $properties);
     }
 
     /**
@@ -142,6 +396,42 @@ final class TypeExpander
         bool $expand_templates = false,
         bool $throw_on_unresolvable_constant = false,
     ): Union {
+        // the aliases are expanded when it is unfolded, the types next to them here, like `static`
+        if ($return_type instanceof RecursiveUnion) {
+            $recursive_parts = $return_type->getRecursiveParts();
+            $expanded_parts = [];
+
+            foreach ($recursive_parts as $part) {
+                $expanded_parts = [...$expanded_parts, ...($part instanceof TTypeAlias ? [$part] : self::expandAtomic(
+                    $codebase,
+                    $part,
+                    $self_class,
+                    $static_class_type,
+                    $parent_class,
+                    $evaluate_class_constants,
+                    $evaluate_conditional_types,
+                    $final,
+                    $expand_generic,
+                    $expand_templates,
+                    $throw_on_unresolvable_constant,
+                ))];
+            }
+
+            return $expanded_parts === $recursive_parts ? $return_type : Union::makeRecursive($expanded_parts, [
+                'from_docblock' => $return_type->from_docblock,
+                'possibly_undefined' => $return_type->possibly_undefined,
+                'parent_nodes' => $return_type->parent_nodes,
+            ]);
+        }
+
+        $recursive_type = $evaluate_class_constants && self::$expanding_aliases !== []
+            ? self::keepRecursive($codebase, $return_type)
+            : null;
+
+        if ($recursive_type !== null) {
+            return $recursive_type;
+        }
+
         $new_return_type_parts = [];
         $int_mask_bits = $return_type->int_mask_bits;
         $changed = $int_mask_bits !== null;
@@ -258,7 +548,11 @@ final class TypeExpander
         $fleshed_out_type->from_static_property = $return_type->from_static_property;
         $fleshed_out_type->from_global_state = $return_type->from_global_state;
         $fleshed_out_type->explicit_never = $return_type->explicit_never;
-        $fleshed_out_type->had_template = $return_type->had_template;
+        // the union of the branches of a conditional is not a type argument to match exactly: the type is one of them
+        $fleshed_out_type->had_template = $return_type->had_template
+            || ($evaluate_conditional_types
+                && $return_type->hasConditional()
+                && $fleshed_out_type->hasTemplate());
         $fleshed_out_type->parent_nodes = $return_type->parent_nodes;
         $fleshed_out_type->int_mask_bits = $int_mask_bits !== null && IntMask::fits($fleshed_out_type, $int_mask_bits)
             ? $int_mask_bits
@@ -331,6 +625,34 @@ final class TypeExpander
     }
 
     /**
+     * The types of an alias, with `self` and `parent` its class and the parent of its class: unlike `static`, they
+     * are known where it is declared, so a recursive alias that names `static` is `mixed`
+     *
+     * @return non-empty-list<Atomic>
+     */
+    private static function expandAliasOfItsClass(Codebase $codebase, TTypeAlias $alias): array
+    {
+        $declaring_class = $codebase->classlikes->getUnAliasedName($alias->declaring_fq_classlike_name);
+
+        // reported where it is declared
+        if (self::isCircularTypeAlias($codebase, $declaring_class, $alias->alias_name)
+            && self::namesStatic($codebase, $declaring_class, $alias->alias_name)
+        ) {
+            return [new TMixed(false, $alias->from_docblock)];
+        }
+
+        return self::expandAtomic(
+            $codebase,
+            $alias,
+            $declaring_class,
+            null,
+            $codebase->classlikes->getStorageFor($declaring_class)?->parent_class,
+            true,
+            true,
+        );
+    }
+
+    /**
      * The storage of the class type alias a TTypeAlias names, if it is known.
      *
      * @psalm-mutation-free
@@ -357,14 +679,16 @@ final class TypeExpander
     }
 
     /**
-     * Whether a class type alias contains itself through the aliases its type imports
+     * Whether a class type alias contains itself, through other aliases or not
      *
+     * @param bool $unguarded whether it must be with no type around it, like `A = A|int`, which no type is
      * @psalm-mutation-free
      */
     public static function isCircularTypeAlias(
         Codebase $codebase,
         string $fq_classlike_name,
         string $alias_name,
+        bool $unguarded = false,
     ): bool {
         $alias_id = strtolower($fq_classlike_name) . '::' . $alias_name;
         $to_visit = [[$fq_classlike_name, $alias_name]];
@@ -380,10 +704,10 @@ final class TypeExpander
                 continue;
             }
 
-            $collector = new TypeAliasCollector();
-            $collector->traverseArray($replacement_atomic_types);
-
-            foreach ($collector->getTypeAliases() as $imported_alias) {
+            foreach ($unguarded
+                ? TypeAliasCollector::getUnguardedTypeAliases($replacement_atomic_types)
+                : TypeAliasCollector::collect($replacement_atomic_types) as $imported_alias
+            ) {
                 $imported_classlike = $codebase->classlikes->getUnAliasedName(
                     $imported_alias->declaring_fq_classlike_name,
                 );
@@ -398,6 +722,69 @@ final class TypeExpander
                     $to_visit[] = [$imported_classlike, $imported_alias->alias_name];
                 }
             }
+        }
+
+        return false;
+    }
+
+    /**
+     * Why a class type alias that contains itself can't be unfolded, if it can't
+     */
+    public static function getRecursiveAliasError(
+        Codebase $codebase,
+        string $fq_classlike_name,
+        string $alias_name,
+    ): ?string {
+        // an alias without a type around it is reported where it is declared or imported
+        if (!self::isCircularTypeAlias($codebase, $fq_classlike_name, $alias_name)
+            || self::isCircularTypeAlias($codebase, $fq_classlike_name, $alias_name, true)
+        ) {
+            return null;
+        }
+
+        if (self::namesStatic($codebase, $fq_classlike_name, $alias_name)) {
+            return 'it refers to itself, so it can\'t use static';
+        }
+
+        $alias = new TTypeAlias($fq_classlike_name, $alias_name);
+        $id = $fq_classlike_name . '::' . $alias_name;
+        self::unfoldParts($codebase, [$alias], $id);
+
+        // `A = array{x?: value-of<B>}` with `B = array<string, A>`
+        return isset(self::$computed_from_themselves[$id]) ? 'it is computed from itself' : null;
+    }
+
+    /**
+     * Whether the type of a class type alias, or of an alias it names, contains `static`
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function namesStatic(Codebase $codebase, string $fq_classlike_name, string $alias_name): bool
+    {
+        $to_visit = [new TTypeAlias($fq_classlike_name, $alias_name)];
+        $visited = [];
+
+        while (($alias = array_pop($to_visit)) !== null) {
+            $classlike = $codebase->classlikes->getUnAliasedName($alias->declaring_fq_classlike_name);
+            $id = strtolower($classlike) . '::' . $alias->alias_name;
+
+            if (isset($visited[$id])) {
+                continue;
+            }
+
+            $visited[$id] = true;
+            $storage = $codebase->classlikes->getStorageFor($classlike);
+            $types = $storage->type_aliases[$alias->alias_name]->replacement_atomic_types ?? [];
+
+            if ($types === []) {
+                continue;
+            }
+
+            if ((new ContainsStaticVisitor(true, true))->isInAny($types)) {
+                return true;
+            }
+
+            $to_visit = [...$to_visit, ...TypeAliasCollector::collect($types)];
         }
 
         return false;
@@ -774,16 +1161,33 @@ final class TypeExpander
                 return [$return_type];
             }
 
-            $type_alias_id = strtolower($declaring_fq_classlike_name) . '::' . $type_alias_name;
+            $type_alias_id = $class_storage->name . '::' . $type_alias_name;
 
             // a template default can come back to an alias that is not circular, which ends (see TemplateDefaults)
-            if (isset(self::$expanding_type_aliases[$type_alias_id])
+            if (isset(self::$expanding_aliases[$type_alias_id])
                 && self::isCircularTypeAlias($codebase, $declaring_fq_classlike_name, $type_alias_name)
+            ) {
+                // `A = A|int`, with no type around A, is reported
+                return [new TMixed(false, $return_type->from_docblock)];
+            }
+
+            // an alias names the same types wherever it is read
+            if ((self::$expanding_aliases !== [] || array_key_last(self::$unfolding) !== $type_alias_id)
+                && self::isRecursiveAlias($codebase, $return_type)
+            ) {
+                return array_values(
+                    self::unfoldParts($codebase, [$return_type], $type_alias_id)->getAtomicTypes(),
+                );
+            }
+
+            // reported where it is declared or imported
+            if (self::isRecursiveAlias($codebase, $return_type)
+                && self::isCircularTypeAlias($codebase, $declaring_fq_classlike_name, $type_alias_name, true)
             ) {
                 return [new TMixed(false, $return_type->from_docblock)];
             }
 
-            self::$expanding_type_aliases[$type_alias_id] = true;
+            self::$expanding_aliases[$type_alias_id] = true;
 
             try {
                 $recursively_fleshed_out_types = [];
@@ -807,11 +1211,11 @@ final class TypeExpander
                         ...$recursively_fleshed_out_types,
                     ];
                 }
-            } finally {
-                unset(self::$expanding_type_aliases[$type_alias_id]);
-            }
 
-            return $recursively_fleshed_out_types;
+                return $recursively_fleshed_out_types;
+            } finally {
+                unset(self::$expanding_aliases[$type_alias_id]);
+            }
         }
 
         if ($return_type instanceof TKeyOf
@@ -2386,16 +2790,16 @@ final class TypeExpander
 
         $expanding[strtolower($class_storage->name)] = true;
 
-        $all_sealed = true;
+        // only a subclass of this class could add properties
+        $all_sealed = $class_storage->final;
         $properties = [];
         foreach ([$class_storage->name, ...array_values($class_storage->parent_classes)] as $class) {
             if (!$codebase->classExists($class)) {
+                // the properties of a missing parent are unknown
+                $all_sealed = false;
                 continue;
             }
             $storage = $codebase->classlike_storage_provider->get($class);
-            if (!$storage->final) {
-                $all_sealed = false;
-            }
 
             // the properties a class declares come before those of the traits it uses
             $property_sources = [$storage];
@@ -2403,11 +2807,17 @@ final class TypeExpander
             $visited_traits = [];
             while ($traits_to_visit) {
                 $used_trait = array_shift($traits_to_visit);
-                if (isset($visited_traits[$used_trait]) || !$codebase->classlike_storage_provider->has($used_trait)) {
+                if (isset($visited_traits[$used_trait])) {
                     continue;
                 }
 
                 $visited_traits[$used_trait] = true;
+                if (!$codebase->classlike_storage_provider->has($used_trait)) {
+                    // the properties of a missing trait are unknown too
+                    $all_sealed = false;
+                    continue;
+                }
+
                 $trait_storage = $codebase->classlike_storage_provider->get($used_trait);
                 $property_sources[] = $trait_storage;
                 $traits_to_visit = [...$traits_to_visit, ...array_keys($trait_storage->used_traits)];

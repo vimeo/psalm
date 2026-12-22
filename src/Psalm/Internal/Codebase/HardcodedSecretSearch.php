@@ -34,7 +34,6 @@ use function ctype_digit;
 use function explode;
 use function implode;
 use function in_array;
-use function is_string;
 use function ksort;
 use function max;
 use function mb_strimwidth;
@@ -250,17 +249,7 @@ final class HardcodedSecretSearch
         $this->code = new WrittenCode($codebase);
         $this->project_analyzer = ProjectAnalyzer::getInstance();
 
-        foreach ($edges as $from_id => $destinations) {
-            foreach ($destinations as $to_id => $_) {
-                if (!isset($this->origins[$to_id])) {
-                    $this->origins[$to_id] = $from_id;
-                } elseif (is_string($this->origins[$to_id])) {
-                    $this->origins[$to_id] = [$this->origins[$to_id], $from_id];
-                } else {
-                    $this->origins[$to_id][] = $from_id;
-                }
-            }
-        }
+        $this->origins = TaintFlowGraph::getOrigins($edges);
     }
 
     /**
@@ -1040,8 +1029,8 @@ final class HardcodedSecretSearch
             return null;
         }
 
-        if (str_starts_with($path_type, 'arrayvalue-overwrite-')) {
-            return $top === substr($path_type, strlen('arrayvalue-overwrite-')) ? null : $keys;
+        if (str_starts_with($path_type, DataFlowGraph::OVERWRITE_PREFIX)) {
+            return $top === substr($path_type, strlen(DataFlowGraph::OVERWRITE_PREFIX)) ? null : $keys;
         }
 
         if ($path_type === DataFlowGraph::UNSERIALIZATION_PATH_TYPE
