@@ -3697,6 +3697,117 @@ final class ForeachTest extends TestCase
                         foreach ($object as $foo) {}
                     }',
             ],
+            'intersectionWithATemplateOfATraversable' => [
+                'code' => '<?php
+                    interface Named {}
+
+                    /**
+                     * @template T of Traversable<int, string>
+                     * @template TShape of object{size: int}
+                     * @param Named&T $a
+                     * @param Countable&T $b
+                     * @param TShape&Traversable<int, string> $c
+                     */
+                    function f($a, $b, $c): void {
+                        foreach ($a as $k => $v) {
+                            /** @psalm-check-type-exact $k = int */;
+                            /** @psalm-check-type-exact $v = string */;
+                        }
+                        foreach ($b as $v) {
+                            /** @psalm-check-type-exact $v = string */;
+                        }
+                        foreach ($c as $v) {
+                            /** @psalm-check-type-exact $v = string */;
+                        }
+                    }',
+            ],
+            'templateIntersectedWithATraversable' => [
+                'code' => '<?php
+                    /**
+                     * @template T of Countable
+                     * @template TAny
+                     * @param T&Traversable<int, string> $a
+                     * @param TAny&Traversable<int, string> $b
+                     */
+                    function f($a, $b): void {
+                        foreach ($a as $v) {
+                            /** @psalm-check-type-exact $v = string */;
+                        }
+                        foreach ($b as $v) {
+                            /** @psalm-check-type-exact $v = string */;
+                        }
+                    }',
+            ],
+            'intersectionWithAPureTraversableIsPure' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-pure
+                     * @param Countable&Traversable[pure]<int, int> $a
+                     * @param Traversable[pure]<int, int>&Countable $b
+                     */
+                    function sum($a, $b): int {
+                        $sum = 0;
+                        foreach ($a as $v) {
+                            $sum += $v;
+                        }
+                        foreach ($b as $v) {
+                            $sum += $v;
+                        }
+                        return $sum;
+                    }',
+            ],
+            'aggregateReturningAnInterfaceOtherThanIterator' => [
+                'code' => '<?php
+                    final class Item {}
+                    /** @psalm-suppress MissingTemplateParam */
+                    interface ItemIterator extends Iterator {
+                        public function current(): Item;
+                    }
+                    /** @psalm-suppress MissingTemplateParam */
+                    abstract class Items implements IteratorAggregate {
+                        abstract public function getIterator(): ItemIterator;
+                    }
+                    /** @psalm-suppress MissingTemplateParam */
+                    abstract class Names implements IteratorAggregate {
+                        /** @return SeekableIterator<int, string> */
+                        abstract public function getIterator(): SeekableIterator;
+                    }
+
+                    function f(Items $items, Names $names): void {
+                        foreach ($items as $item) {
+                            /** @psalm-check-type-exact $item = Item */;
+                        }
+                        foreach ($names as $name) {
+                            /** @psalm-check-type-exact $name = string */;
+                        }
+                    }',
+            ],
+            'aggregateReturningItself' => [
+                'code' => '<?php
+                    /** @psalm-suppress MissingTemplateParam */
+                    class Loop implements IteratorAggregate {
+                        public function getIterator(): Loop { return $this; }
+                    }
+                    foreach (new Loop() as $_) {}',
+            ],
+            'itemOfAnArrayIteratedByForeachIsNonEmptyInTheBody' => [
+                'code' => '<?php
+                    /** @param non-empty-list<int> $list */
+                    function first(array $list): int { return $list[0]; }
+
+                    /**
+                     * @param array{ids: list<int>} $row
+                     * @param array<string, list<int>> $rows
+                     */
+                    function f(array $row, array $rows, string $key): void {
+                        foreach ($row["ids"] as $_) {
+                            first($row["ids"]);
+                        }
+                        foreach ($rows[$key] as $_) {
+                            first($rows[$key]);
+                        }
+                    }',
+            ],
             'rawIteratorIteration' => [
                 'code' => '<?php
                     class Item {
@@ -6809,6 +6920,39 @@ final class ForeachTest extends TestCase
                         bar($a);
                     }',
                 'error_message' => 'PossibleRawObjectIteration',
+            ],
+            'possibleRawObjectIterationInAUnionWithAnIterator' => [
+                'code' => '<?php
+                    final class A {}
+
+                    /** @param Iterator<int, string>|A $a */
+                    function f($a): void {
+                        foreach ($a as $_) {}
+                    }',
+                'error_message' => 'PossibleRawObjectIteration',
+            ],
+            'possiblyInvalidIteratorInAUnionWithAnIterator' => [
+                'code' => '<?php
+                    /** @param Iterator<int, string>|int $a */
+                    function f($a): void {
+                        /** @psalm-suppress MixedAssignment */
+                        foreach ($a as $_) {}
+                    }',
+                'error_message' => 'PossiblyInvalidIterator',
+            ],
+            'itemOfAnArrayTheBodyEmptiesIsNotNonEmpty' => [
+                'code' => '<?php
+                    /** @param non-empty-list<int> $list */
+                    function first(array $list): int { return $list[0]; }
+
+                    /** @param array{ids: list<int>} $row */
+                    function f(array $row): void {
+                        foreach ($row["ids"] as $_) {
+                            $row["ids"] = [];
+                            first($row["ids"]);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument',
             ],
             'possibleRawObjectIterationFromIsset' => [
                 'code' => '<?php

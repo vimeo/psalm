@@ -23,6 +23,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\MethodCallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
@@ -83,7 +84,6 @@ use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
-use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TCapabilities;
 use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TFalse;
@@ -98,7 +98,6 @@ use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
-use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TVoid;
 use Psalm\Type\Union;
@@ -226,7 +225,14 @@ final class ForeachAnalyzer
             $var_comments = AssignmentAnalyzer::getVarComments($statements_analyzer, $doc_comment, $stmt->valueVar);
         }
 
-        $safe_var_ids = self::getAssignedVarIds($statements_analyzer, $stmt);
+        $key_var_id = self::getPlainVarId($stmt->keyVar);
+        $value_var_id = self::getPlainVarId($stmt->valueVar);
+
+        if ($value_var_id !== null) {
+            $statements_analyzer->foreach_var_positions[$value_var_id][$stmt->valueVar->getStartFilePos()] = true;
+        }
+
+        $safe_var_ids = self::getAssignedVarIds($stmt, $key_var_id, $value_var_id);
 
         self::applyVarCommentsOfOtherVars($statements_analyzer, $var_comments, $safe_var_ids, $context);
 
@@ -246,7 +252,7 @@ final class ForeachAnalyzer
         $value_type = null;
         $always_non_empty_array = true;
 
-        $var_id = ExpressionIdentifier::getVarId(
+        $var_id = ExpressionIdentifier::getExtendedVarId(
             $stmt->expr,
             $statements_analyzer->getFQCLN(),
             $statements_analyzer,
@@ -339,17 +345,19 @@ final class ForeachAnalyzer
             IssueBuffer::startRecording();
         }
 
-        if ($stmt->byRef
-            && $stmt->valueVar instanceof PhpParser\Node\Expr\Variable
-            && is_string($stmt->valueVar->name)
-        ) {
-            // When assigning as reference, it removes any previous
-            // reference, so it's no longer from a previous confusing scope
-            unset($foreach_context->references_possibly_from_confusing_scope['$' . $stmt->valueVar->name]);
+        // TODO support references with destructuring
+        $by_ref_var_id = $stmt->byRef ? $value_var_id : null;
 
-            FunctionLikeAnalyzer::unbindByRefParam($codebase, $foreach_context, '$' . $stmt->valueVar->name);
-            // the item may be a reference to any of them
-            $foreach_context->forgetReleasedReferencesOf('$' . $stmt->valueVar->name);
+        if ($by_ref_var_id !== null && $stmt->valueVar instanceof PhpParser\Node\Expr\Variable) {
+            AssignmentAnalyzer::releaseBinding(
+                $statements_analyzer,
+                $foreach_context,
+                $stmt->valueVar,
+                $by_ref_var_id,
+                $value_type,
+            );
+            // before the loop is merged into it, which writes to what its references are bound to
+            $context->detachReferencesReboundIn($foreach_context, $statements_analyzer, [$stmt]);
         }
 
         self::markDestructuredKeysChangedByLoop($statements_analyzer, $stmt, $foreach_context);
@@ -372,37 +380,27 @@ final class ForeachAnalyzer
             $statements_analyzer->node_data->unmarkEvaluated([$stmt->expr]);
         }
 
-        if ($stmt->byRef
-            && $stmt->valueVar instanceof PhpParser\Node\Expr\Variable
-            && is_string($stmt->valueVar->name)
-        ) {
-            // TODO support references with destructuring
-            $iterated_var_id = ExpressionIdentifier::getExtendedVarId(
-                $stmt->expr,
-                $statements_analyzer->getFQCLN(),
-                $statements_analyzer,
-            );
-
-            $foreach_context->references_to_external_scope['$' . $stmt->valueVar->name]
+        if ($by_ref_var_id !== null) {
+            $foreach_context->references_to_external_scope[$by_ref_var_id]
                 = AssignmentAnalyzer::isItemExternal($statements_analyzer, $stmt->expr, $context)
                 // an item of the local array is bound to an external reference
-                || ($iterated_var_id !== null && array_any(
+                || ($var_id !== null && array_any(
                     $context->references_to_external_scope,
                     static fn(bool $is_external, string $reference_id): bool => $is_external
-                        && str_starts_with($reference_id, $iterated_var_id . '['),
+                        && str_starts_with($reference_id, $var_id . '['),
                 ));
-            $foreach_context->forgetReferencesPossiblyBound('$' . $stmt->valueVar->name);
+            $foreach_context->forgetReferencesPossiblyBound($by_ref_var_id);
 
             // what is written to the value is written to an item of the property
-            $item_type = $iterated_var_id !== null
+            $item_type = $var_id !== null
                 ? AssignmentAnalyzer::getReferencedPropertyItemType($statements_analyzer, $stmt->expr, $foreach_context)
                 : null;
 
             if ($item_type !== null && !$item_type->hasMixed()) {
-                $foreach_context->byref_constraints['$' . $stmt->valueVar->name] = new ReferenceConstraint(
+                $foreach_context->byref_constraints[$by_ref_var_id] = new ReferenceConstraint(
                     $item_type,
                     false,
-                    ['an item of ' . $iterated_var_id],
+                    ['an item of ' . $var_id],
                     $item_type,
                 );
             }
@@ -452,7 +450,13 @@ final class ForeachAnalyzer
             }
         }
 
-        self::trackKeyAndValueNodes($stmt, $iterator_type, $foreach_marker, $foreach_context);
+        self::trackKeyAndValueNodes(
+            $key_var_id,
+            $stmt->byRef ? null : $value_var_id,
+            $iterator_type,
+            $foreach_marker,
+            $foreach_context,
+        );
 
         $loop_scope = new LoopScope($foreach_context, $context);
         $loop_scope->body_start = ($stmt->keyVar ?? $stmt->valueVar)->getStartFilePos();
@@ -488,14 +492,12 @@ final class ForeachAnalyzer
             throw new UnexpectedValueException('There should be an inner loop context');
         }
 
-        if ($stmt->byRef
-            && $stmt->valueVar instanceof PhpParser\Node\Expr\Variable
-            && is_string($stmt->valueVar->name)
-        ) {
+        if ($by_ref_var_id !== null && $var_id !== null && isset($context->vars_in_scope[$var_id])) {
             self::addItemsWrittenByRef(
                 $statements_analyzer,
                 $stmt,
-                '$' . $stmt->valueVar->name,
+                $var_id,
+                $by_ref_var_id,
                 $context,
                 $inner_loop_context,
                 $loop_scope,
@@ -504,7 +506,8 @@ final class ForeachAnalyzer
             self::taintItemsWrittenByRef(
                 $statements_analyzer,
                 $stmt,
-                '$' . $stmt->valueVar->name,
+                $var_id,
+                $by_ref_var_id,
                 $context,
                 $inner_loop_context,
             );
@@ -543,48 +546,48 @@ final class ForeachAnalyzer
     }
 
     /**
-     * The variables the loop assigns its key and value to
+     * The id of a variable written with its name, null for any other expression
+     *
+     * @psalm-mutation-free
+     */
+    private static function getPlainVarId(?PhpParser\Node\Expr $expr): ?string
+    {
+        return $expr instanceof PhpParser\Node\Expr\Variable && is_string($expr->name) ? '$' . $expr->name : null;
+    }
+
+    /**
+     * The variables the loop assigns its key and value to, and those the keys of a destructured value read
      *
      * @return array<string, true>
      */
     private static function getAssignedVarIds(
-        StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Stmt\Foreach_ $stmt,
+        ?string $key_var_id,
+        ?string $value_var_id,
     ): array {
-        $safe_var_ids = [];
+        $var_ids = [];
 
-        if ($stmt->keyVar instanceof PhpParser\Node\Expr\Variable && is_string($stmt->keyVar->name)) {
-            $safe_var_ids['$' . $stmt->keyVar->name] = true;
+        if ($key_var_id !== null) {
+            $var_ids[$key_var_id] = true;
         }
 
-        if ($stmt->valueVar instanceof PhpParser\Node\Expr\Variable && is_string($stmt->valueVar->name)) {
-            $safe_var_ids['$' . $stmt->valueVar->name] = true;
-            $statements_analyzer->foreach_var_locations['$' . $stmt->valueVar->name][] = new CodeLocation(
-                $statements_analyzer,
-                $stmt->valueVar,
-            );
+        if ($value_var_id !== null) {
+            $var_ids[$value_var_id] = true;
         } elseif ($stmt->valueVar instanceof PhpParser\Node\Expr\List_) {
-            $safe_var_ids += AssignmentAnalyzer::getDestructuredVarIds($stmt->valueVar);
+            $var_ids += AssignmentAnalyzer::getDestructuredVarIds($stmt->valueVar);
 
-            $list_stack = [$stmt->valueVar];
+            $items = (new NodeFinder())->findInstanceOf($stmt->valueVar, PhpParser\Node\ArrayItem::class);
 
-            while ($list = array_pop($list_stack)) {
-                foreach ($list->items as $list_item) {
-                    $list_item_key = $list_item?->key;
-                    $list_item_value = $list_item?->value;
+            foreach ($items as $item) {
+                $item_key_var_id = self::getPlainVarId($item->key);
 
-                    if ($list_item_value instanceof PhpParser\Node\Expr\List_) {
-                        $list_stack[] = $list_item_value;
-                    }
-
-                    if ($list_item_key instanceof PhpParser\Node\Expr\Variable && is_string($list_item_key->name)) {
-                        $safe_var_ids['$' . $list_item_key->name] = true;
-                    }
+                if ($item_key_var_id !== null) {
+                    $var_ids[$item_key_var_id] = true;
                 }
             }
         }
 
-        return $safe_var_ids;
+        return $var_ids;
     }
 
     /**
@@ -603,6 +606,23 @@ final class ForeachAnalyzer
             return;
         }
 
+        $finder = new NodeFinder();
+
+        // the other keys are constant
+        $computed_keys = array_filter(
+            array_map(
+                static fn(PhpParser\Node\ArrayItem $item): ?PhpParser\Node\Expr => $item->key,
+                $finder->findInstanceOf($stmt->valueVar, PhpParser\Node\ArrayItem::class),
+            ),
+            static fn(?PhpParser\Node\Expr $key): bool => $key !== null
+                && !$key instanceof PhpParser\Node\Scalar\String_
+                && !$key instanceof PhpParser\Node\Scalar\Int_,
+        );
+
+        if ($computed_keys === []) {
+            return;
+        }
+
         $assignment_mapper = new AssignmentMapVisitor($statements_analyzer->getFQCLN());
         $traverser = new PhpParser\NodeTraverser();
         $traverser->addVisitor($assignment_mapper);
@@ -611,8 +631,6 @@ final class ForeachAnalyzer
         $assigned_var_ids = $assignment_mapper->getAssignedVarIds()
             + AssignmentAnalyzer::getDestructuredVarIds($stmt->valueVar)
             + ($stmt->keyVar ? AssignmentAnalyzer::getTargetVarIds($statements_analyzer, $stmt->keyVar) : []);
-
-        $finder = new NodeFinder();
 
         $sets_variables_by_name = $finder->findFirst(
             $stmt->stmts,
@@ -631,10 +649,10 @@ final class ForeachAnalyzer
                 || $node instanceof PhpParser\Node\Expr\StaticPropertyFetch
                 || $node instanceof PhpParser\Node\Expr\CallLike;
 
-        foreach ($finder->findInstanceOf($stmt->valueVar, PhpParser\Node\ArrayItem::class) as $item) {
-            $item->key?->setAttribute(
+        foreach ($computed_keys as $key) {
+            $key->setAttribute(
                 AssignmentAnalyzer::CHANGED_BY_LOOP_ATTRIBUTE,
-                $finder->findFirst($item->key, $is_changeable) !== null,
+                $finder->findFirst($key, $is_changeable) !== null,
             );
         }
     }
@@ -671,8 +689,11 @@ final class ForeachAnalyzer
         /** @var array<string, list<int|string>> */
         $offsets_by_var_id = [];
 
-        if ($stmt->keyVar instanceof PhpParser\Node\Expr\Variable && is_string($stmt->keyVar->name)) {
-            $offsets_by_var_id['$' . $stmt->keyVar->name] = array_map(
+        $key_var_id = self::getPlainVarId($stmt->keyVar);
+        $value_var_id = self::getPlainVarId($stmt->valueVar);
+
+        if ($key_var_id !== null) {
+            $offsets_by_var_id[$key_var_id] = array_map(
                 static fn(int|string $key): int|string => is_string($key)
                     ? ExpressionIdentifier::quoteOffset($key)
                     : $key,
@@ -681,10 +702,7 @@ final class ForeachAnalyzer
         }
 
         // the key is assigned after the value, so a value variable of the same name ends with the key
-        if ($stmt->valueVar instanceof PhpParser\Node\Expr\Variable
-            && is_string($stmt->valueVar->name)
-            && !isset($offsets_by_var_id['$' . $stmt->valueVar->name])
-        ) {
+        if ($value_var_id !== null && $value_var_id !== $key_var_id) {
             $offsets = [];
 
             foreach ($array->properties as $property) {
@@ -702,7 +720,7 @@ final class ForeachAnalyzer
             }
 
             if ($offsets !== null) {
-                $offsets_by_var_id['$' . $stmt->valueVar->name] = $offsets;
+                $offsets_by_var_id[$value_var_id] = $offsets;
             }
         }
 
@@ -794,34 +812,39 @@ final class ForeachAnalyzer
 
     /**
      * What the key and the value variables of a foreach take from the iterated value, for the data flow
+     *
+     * @param ?string $copied_var_id the value variable, null when it is a reference to the item
      */
     private static function trackKeyAndValueNodes(
-        PhpParser\Node\Stmt\Foreach_ $stmt,
+        ?string $key_var_id,
+        ?string $copied_var_id,
         ?Union $iterator_type,
         ?string $foreach_marker,
         Context $foreach_context,
     ): void {
-        if (!$stmt->byRef
+        if ($key_var_id === null || !isset($foreach_context->vars_in_scope[$key_var_id])) {
+            return;
+        }
+
+        $key_node_ids = ArrayAssignmentAnalyzer::getValueNodeIds($foreach_context->vars_in_scope[$key_var_id]);
+
+        if ($key_node_ids === []) {
+            return;
+        }
+
+        if ($copied_var_id !== null
+            && isset($foreach_context->vars_in_scope[$copied_var_id])
             && $iterator_type !== null
             && $iterator_type->parent_nodes
             && ArrayAssignmentAnalyzer::hasElementsOfItsOwn($iterator_type)
-            && $stmt->keyVar instanceof PhpParser\Node\Expr\Variable
-            && is_string($stmt->keyVar->name)
-            && $stmt->valueVar instanceof PhpParser\Node\Expr\Variable
-            && is_string($stmt->valueVar->name)
-            && isset($foreach_context->vars_in_scope['$' . $stmt->keyVar->name])
-            && isset($foreach_context->vars_in_scope['$' . $stmt->valueVar->name])
         ) {
-            $key_node_ids = ArrayAssignmentAnalyzer::getValueNodeIds(
-                $foreach_context->vars_in_scope['$' . $stmt->keyVar->name],
-            );
             $value_node_ids = ArrayAssignmentAnalyzer::getValueNodeIds(
-                $foreach_context->vars_in_scope['$' . $stmt->valueVar->name],
+                $foreach_context->vars_in_scope[$copied_var_id],
             );
 
-            if ($key_node_ids !== [] && $value_node_ids !== []) {
-                $foreach_context->foreach_element_copies['$' . $stmt->valueVar->name] = [
-                    '$' . $stmt->keyVar->name,
+            if ($value_node_ids !== []) {
+                $foreach_context->foreach_element_copies[$copied_var_id] = [
+                    $key_var_id,
                     $key_node_ids,
                     $value_node_ids,
                     $iterator_type->parent_nodes,
@@ -829,18 +852,8 @@ final class ForeachAnalyzer
             }
         }
 
-        if ($foreach_marker !== null
-            && $stmt->keyVar instanceof PhpParser\Node\Expr\Variable
-            && is_string($stmt->keyVar->name)
-            && isset($foreach_context->vars_in_scope['$' . $stmt->keyVar->name])
-        ) {
-            $key_node_ids = ArrayAssignmentAnalyzer::getValueNodeIds(
-                $foreach_context->vars_in_scope['$' . $stmt->keyVar->name],
-            );
-
-            if ($key_node_ids !== []) {
-                $foreach_context->foreach_keys['$' . $stmt->keyVar->name] = [$key_node_ids, $foreach_marker];
-            }
+        if ($foreach_marker !== null) {
+            $foreach_context->foreach_keys[$key_var_id] = [$key_node_ids, $foreach_marker];
         }
     }
 
@@ -852,21 +865,12 @@ final class ForeachAnalyzer
     private static function addItemsWrittenByRef(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Stmt\Foreach_ $stmt,
+        string $array_var_id,
         string $value_var_id,
         Context $context,
         Context $inner_loop_context,
         LoopScope $loop_scope,
     ): void {
-        $array_var_id = ExpressionIdentifier::getExtendedVarId(
-            $stmt->expr,
-            $statements_analyzer->getFQCLN(),
-            $statements_analyzer,
-        );
-
-        if ($array_var_id === null || !isset($context->vars_in_scope[$array_var_id])) {
-            return;
-        }
-
         $codebase = $statements_analyzer->codebase;
 
         $written_type = null;
@@ -1218,21 +1222,12 @@ final class ForeachAnalyzer
     private static function taintItemsWrittenByRef(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Stmt\Foreach_ $stmt,
+        string $array_var_id,
         string $value_var_id,
         Context $context,
         Context $inner_loop_context,
     ): void {
         if (!($graph = $statements_analyzer->getTaintFlowGraphWithSuppressed())) {
-            return;
-        }
-
-        $array_var_id = ExpressionIdentifier::getExtendedVarId(
-            $stmt->expr,
-            $statements_analyzer->getFQCLN(),
-            $statements_analyzer,
-        );
-
-        if ($array_var_id === null || !isset($context->vars_in_scope[$array_var_id])) {
             return;
         }
 
@@ -1326,7 +1321,7 @@ final class ForeachAnalyzer
 
             // a template parameter iterates over what its bound does
             if ($atomic_type instanceof TTemplateParam) {
-                $atomic_types = [...$atomic_types, ...$atomic_type->as->getAtomicTypes()];
+                $atomic_types = [...$atomic_types, ...CastAnalyzer::getTemplateBoundAtomics($atomic_type)];
                 continue;
             }
 
@@ -1579,7 +1574,10 @@ final class ForeachAnalyzer
 
             // a template parameter iterates over every type of its bound
             if ($iterator_atomic_type instanceof TTemplateParam) {
-                array_unshift($remaining_atomic_types, ...array_values($iterator_atomic_type->as->getAtomicTypes()));
+                array_unshift(
+                    $remaining_atomic_types,
+                    ...CastAnalyzer::getTemplateBoundAtomics($iterator_atomic_type),
+                );
                 continue;
             }
 
@@ -1707,35 +1705,23 @@ final class ForeachAnalyzer
                     $expr,
                 );
             } elseif ($iterator_atomic_type instanceof TIterable) {
-                if ($iterator_atomic_type->extra_types) {
-                    $iterator_atomic_types = [
-                        $iterator_atomic_type->setIntersectionTypes([]),
-                        ...$iterator_atomic_type->extra_types,
-                    ];
-                } else {
-                    $iterator_atomic_types = [$iterator_atomic_type];
-                }
-
-                $intersection_value_type = null;
-                $intersection_key_type = null;
+                [$intersection_key_type, $intersection_value_type] = $iterator_atomic_type->type_params;
                 // each part of an intersection bounds what iterating over the value may do
                 $iteration_capabilities = Capabilities::ALL;
                 // without what the `_` of a parameter iterated here would charge to the callers
                 $inferred_iteration_capabilities = Capabilities::ALL;
                 $wildcard_path = PurityWildcardInference::getParamPath($statements_analyzer, $expr);
 
-                foreach ($iterator_atomic_types as $iat) {
-                    if (!$iat instanceof TIterable) {
+                foreach ([$iterator_atomic_type, ...array_values($iterator_atomic_type->extra_types)] as $part) {
+                    if (!$part instanceof TIterable) {
                         continue;
                     }
 
-                    [$key_type_part, $value_type_part] = $iat->type_params;
-
-                    $part_capabilities = CallPurityResolver::resolvePurity($iat->purity, $statements_analyzer);
+                    $part_capabilities = CallPurityResolver::resolvePurity($part->purity, $statements_analyzer);
                     $iteration_capabilities &= $part_capabilities;
 
                     $inferred_iteration_capabilities &= $wildcard_path !== null
-                        && PurityWildcardInference::isDefaultPurity($iat->purity)
+                        && PurityWildcardInference::isDefaultPurity($part->purity)
                         && PurityWildcardInference::record(
                             $wildcard_path[0],
                             $wildcard_path[1],
@@ -1744,29 +1730,18 @@ final class ForeachAnalyzer
                             ? Capabilities::NONE
                             : $part_capabilities;
 
-                    if (!$intersection_value_type) {
-                        $intersection_value_type = $value_type_part;
-                    } else {
-                        $intersection_value_type = Type::intersectUnionTypes(
-                            $intersection_value_type,
-                            $value_type_part,
-                            $codebase,
-                        ) ?? Type::getMixed();
-                    }
-
-                    if (!$intersection_key_type) {
-                        $intersection_key_type = $key_type_part;
-                    } else {
+                    if ($part !== $iterator_atomic_type) {
                         $intersection_key_type = Type::intersectUnionTypes(
                             $intersection_key_type,
-                            $key_type_part,
+                            $part->type_params[0],
+                            $codebase,
+                        ) ?? Type::getMixed();
+                        $intersection_value_type = Type::intersectUnionTypes(
+                            $intersection_value_type,
+                            $part->type_params[1],
                             $codebase,
                         ) ?? Type::getMixed();
                     }
-                }
-
-                if (!$intersection_value_type || !$intersection_key_type) {
-                    throw new UnexpectedValueException('Should not happen');
                 }
 
                 $value_type = Type::combineUnionTypes($value_type, $intersection_value_type);
@@ -1836,14 +1811,11 @@ final class ForeachAnalyzer
                 // foreach calls the Iterator methods (or getIterator() and then those of the
                 // iterator it returns) implicitly: what they may do is what the loop may do
                 $statements_analyzer->signalMutation(
-                    self::getIterationCapabilities(
+                    self::getObjectIterationCapabilities(
                         $statements_analyzer,
-                        $codebase,
                         $iterator_atomic_type,
                         $expr,
                         $context,
-                        // freshly created iterators are recognised by their type; `$this` is not
-                        // fresh, moving it along needs write-this-props
                         false,
                     ),
                     $context,
@@ -1851,60 +1823,41 @@ final class ForeachAnalyzer
                     ImpureMethodCall::class,
                     $expr,
                     // without what the `_` of a parameter iterated here would charge to the callers
-                    self::getIterationCapabilities(
-                        $statements_analyzer,
-                        $codebase,
-                        $iterator_atomic_type,
-                        $expr,
-                        $context,
-                        false,
-                        0,
-                        true,
-                    ),
+                    PurityWildcardInference::getParamPath($statements_analyzer, $expr) === null
+                        ? null
+                        : self::getObjectIterationCapabilities(
+                            $statements_analyzer,
+                            $iterator_atomic_type,
+                            $expr,
+                            $context,
+                            true,
+                        ),
                 );
             }
         }
 
         if ($raw_object_types) {
-            if ($has_valid_iterator) {
-                IssueBuffer::maybeAdd(
-                    new PossibleRawObjectIteration(
-                        'Possibly undesired iteration over regular object ' . reset($raw_object_types),
-                        new CodeLocation($statements_analyzer, $expr),
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            } else {
-                IssueBuffer::maybeAdd(
-                    new RawObjectIteration(
-                        'Possibly undesired iteration over regular object ' . reset($raw_object_types),
-                        new CodeLocation($statements_analyzer, $expr),
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            }
+            $message = 'Possibly undesired iteration over regular object ' . reset($raw_object_types);
+            $location = new CodeLocation($statements_analyzer, $expr);
+
+            IssueBuffer::maybeAdd(
+                $has_valid_iterator
+                    ? new PossibleRawObjectIteration($message, $location)
+                    : new RawObjectIteration($message, $location),
+                $statements_analyzer->getSuppressedIssues(),
+            );
         }
 
         if ($invalid_iterator_messages) {
             $message = $invalid_iterator_messages[0];
+            $location = new CodeLocation($statements_analyzer, $expr);
 
-            if ($has_valid_iterator) {
-                IssueBuffer::maybeAdd(
-                    new PossiblyInvalidIterator(
-                        $message,
-                        new CodeLocation($statements_analyzer, $expr),
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            } else {
-                IssueBuffer::maybeAdd(
-                    new InvalidIterator(
-                        $message,
-                        new CodeLocation($statements_analyzer, $expr),
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            }
+            IssueBuffer::maybeAdd(
+                $has_valid_iterator
+                    ? new PossiblyInvalidIterator($message, $location)
+                    : new InvalidIterator($message, $location),
+                $statements_analyzer->getSuppressedIssues(),
+            );
         }
 
         $key_type = $key_type ? TypeVariableResolver::resolveTopLevel($key_type, $codebase) : null;
@@ -1925,50 +1878,13 @@ final class ForeachAnalyzer
         bool &$has_valid_iterator,
         array &$invalid_iterator_messages = [],
         bool $forwards_send = false,
+        int $depth = 0,
     ): void {
-        if ($iterator_atomic_type->extra_types) {
-            $iterator_atomic_types = [
-                $iterator_atomic_type->setIntersectionTypes([]),
-                ...$iterator_atomic_type->extra_types,
-            ];
-        } else {
-            $iterator_atomic_types = [$iterator_atomic_type];
-        }
-
-        foreach ($iterator_atomic_types as $iterator_atomic_type) {
-            if ($iterator_atomic_type instanceof TTemplateParam
-                || $iterator_atomic_type instanceof TObjectWithProperties
-                || $iterator_atomic_type instanceof TCallableObject
-            ) {
-                throw new UnexpectedValueException('Shouldn’t get a generic param here');
-            }
-
+        foreach (self::getIntersectedObjects($iterator_atomic_type) as $iterator_atomic_type) {
             if ($iterator_atomic_type instanceof TIterable
-                || (strtolower($iterator_atomic_type->value) === 'traversable'
-                    || $codebase->classImplements(
-                        $iterator_atomic_type->value,
-                        'Traversable',
-                    ) ||
-                    (
-                        $codebase->interfaceExists($iterator_atomic_type->value, null, $context)
-                        && $codebase->interfaceExtends(
-                            $iterator_atomic_type->value,
-                            'Traversable',
-                        )
-                    ))
+                || self::classLikeIs($codebase, $context, $iterator_atomic_type->value, 'Traversable')
             ) {
-                if (strtolower($iterator_atomic_type->value) === 'iteratoraggregate'
-                    || $codebase->classImplements(
-                        $iterator_atomic_type->value,
-                        'IteratorAggregate',
-                    )
-                    || ($codebase->interfaceExists($iterator_atomic_type->value, null, $context)
-                        && $codebase->interfaceExtends(
-                            $iterator_atomic_type->value,
-                            'IteratorAggregate',
-                        )
-                    )
-                ) {
+                if (self::classLikeIs($codebase, $context, $iterator_atomic_type->value, 'IteratorAggregate')) {
                     $has_valid_iterator = true;
 
                     $iterator_class_type = self::getFakeMethodCallType(
@@ -1982,9 +1898,6 @@ final class ForeachAnalyzer
                         $star_iterable = self::getStarIterable($codebase, $iterator_atomic_type);
 
                         foreach ($iterator_class_type->getAtomicTypes() as $array_atomic_type) {
-                            $key_type_part = null;
-                            $value_type_part = null;
-
                             if ($array_atomic_type instanceof TArray
                                 || $array_atomic_type instanceof TKeyedArray
                             ) {
@@ -1994,9 +1907,13 @@ final class ForeachAnalyzer
 
                                 [$key_type_part, $value_type_part] = $array_atomic_type->type_params;
                             } else {
-                                if ($array_atomic_type instanceof TNamedObject
-                                    && $codebase->classExists($array_atomic_type->value, null, $context)
-                                    && $codebase->classImplements(
+                                // a getIterator() may return its own class
+                                if ($depth < 3
+                                    && $array_atomic_type instanceof TNamedObject
+                                    && $codebase->classOrInterfaceExists($array_atomic_type->value, null, $context)
+                                    && self::classLikeIs(
+                                        $codebase,
+                                        $context,
                                         $array_atomic_type->value,
                                         'Traversable',
                                     )
@@ -2035,36 +1952,21 @@ final class ForeachAnalyzer
                                             $has_valid_iterator,
                                             $invalid_iterator_messages,
                                             $forwards_send,
+                                            $depth + 1,
                                         );
 
                                         continue;
                                     }
                                 }
 
-                                if ($array_atomic_type instanceof TIterable
-                                    || ($array_atomic_type instanceof TNamedObject
-                                        && ($array_atomic_type->value === 'Traversable'
-                                            || ($codebase->classOrInterfaceExists(
-                                                $array_atomic_type->value,
-                                                null,
-                                                $context,
-                                            )
-                                                && $codebase->classImplements(
-                                                    $array_atomic_type->value,
-                                                    'Traversable',
-                                                ))))
-                                ) {
-                                    self::getKeyValueParamsForTraversableObject(
-                                        $array_atomic_type,
-                                        $codebase,
-                                        $key_type_part,
-                                        $value_type_part,
-                                    );
-                                }
+                                [$key_type_part, $value_type_part] = self::getKeyValueParamsForTraversableObject(
+                                    $array_atomic_type,
+                                    $codebase,
+                                );
                             }
 
                             if (!$key_type_part || !$value_type_part) {
-                                break;
+                                continue;
                             }
 
                             self::readStarIterable($codebase, $star_iterable, $key_type_part, $value_type_part);
@@ -2124,18 +2026,7 @@ final class ForeachAnalyzer
                         }
                         $key_type = Type::combineUnionTypes($key_type, $iterator_key_type);
                     }
-                } elseif ($codebase->classImplements(
-                    $iterator_atomic_type->value,
-                    'Iterator',
-                ) ||
-                    (
-                        $codebase->interfaceExists($iterator_atomic_type->value, null, $context)
-                        && $codebase->interfaceExtends(
-                            $iterator_atomic_type->value,
-                            'Iterator',
-                        )
-                    )
-                ) {
+                } elseif (self::classLikeIs($codebase, $context, $iterator_atomic_type->value, 'Iterator')) {
                     $has_valid_iterator = true;
                     $iterator_value_type = self::getFakeMethodCallType(
                         $statements_analyzer,
@@ -2151,13 +2042,9 @@ final class ForeachAnalyzer
                         'key',
                     );
 
-                    $template_key_type = null;
-                    $template_value_type = null;
-                    self::getKeyValueParamsForTraversableObject(
+                    [$template_key_type, $template_value_type] = self::getKeyValueParamsForTraversableObject(
                         $iterator_atomic_type,
                         $codebase,
-                        $template_key_type,
-                        $template_value_type,
                     );
 
                     if ($iterator_value_type && !$iterator_value_type->isMixed()) {
@@ -2190,11 +2077,9 @@ final class ForeachAnalyzer
                 }
 
                 if (!$key_type && !$value_type) {
-                    self::getKeyValueParamsForTraversableObject(
+                    [$key_type, $value_type] = self::getKeyValueParamsForTraversableObject(
                         $iterator_atomic_type,
                         $codebase,
-                        $key_type,
-                        $value_type,
                     );
                 }
 
@@ -2205,6 +2090,32 @@ final class ForeachAnalyzer
                 return;
             }
         }
+    }
+
+    /**
+     * The types an object is each of, as it is of a type that intersects them: those of the bound of a template, and
+     * not the shapes, which say nothing of what iterating over it gives
+     *
+     * @return list<TNamedObject|TIterable>
+     * @psalm-pure
+     */
+    private static function getIntersectedObjects(TNamedObject $type): array
+    {
+        $objects = [];
+        $remaining_types = [$type];
+
+        while ($remaining_types) {
+            $remaining_type = array_shift($remaining_types);
+
+            if ($remaining_type instanceof TTemplateParam) {
+                array_unshift($remaining_types, ...CastAnalyzer::getTemplateBoundAtomics($remaining_type));
+            } elseif ($remaining_type instanceof TNamedObject || $remaining_type instanceof TIterable) {
+                $objects[] = $remaining_type->setIntersectionTypes([]);
+                array_unshift($remaining_types, ...array_values($remaining_type->extra_types));
+            }
+        }
+
+        return $objects;
     }
 
     /**
@@ -2293,23 +2204,22 @@ final class ForeachAnalyzer
     }
 
     /**
+     * The keys and values an iterable or a Traversable gives by its type parameters, null for what they don't tell
+     *
+     * @return array{?Union, ?Union}
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public static function getKeyValueParamsForTraversableObject(
         Atomic $iterator_atomic_type,
         Codebase $codebase,
-        ?Union &$key_type,
-        ?Union &$value_type,
-    ): void {
+    ): array {
         if ($iterator_atomic_type instanceof TIterable
             || ($iterator_atomic_type instanceof TGenericObject
                 && strtolower($iterator_atomic_type->value) === 'traversable')
         ) {
             assert(isset($iterator_atomic_type->type_params[1]));
-            $value_type = Type::combineUnionTypes($value_type, $iterator_atomic_type->type_params[1]);
-            $key_type = Type::combineUnionTypes($key_type, $iterator_atomic_type->type_params[0]);
 
-            return;
+            return [$iterator_atomic_type->type_params[0], $iterator_atomic_type->type_params[1]];
         }
 
         if ($iterator_atomic_type instanceof TNamedObject
@@ -2330,7 +2240,7 @@ final class ForeachAnalyzer
             );
 
             if (!isset($generic_storage->template_extended_params['Traversable'])) {
-                return;
+                return [null, null];
             }
 
             if ($generic_storage->template_types
@@ -2369,11 +2279,49 @@ final class ForeachAnalyzer
                 $passed_type_params,
             );
 
-            $key_type = $key_type?->replaceClassLike('static', $iterator_atomic_type->value);
-            $value_type = $value_type?->replaceClassLike('static', $iterator_atomic_type->value);
-
-            return;
+            return [
+                $key_type?->replaceClassLike('static', $iterator_atomic_type->value),
+                $value_type?->replaceClassLike('static', $iterator_atomic_type->value),
+            ];
         }
+
+        return [null, null];
+    }
+
+    /**
+     * What iterating over an object may do: each type it is bounds it (see getIterationCapabilities())
+     *
+     * @return CapabilitySet
+     */
+    private static function getObjectIterationCapabilities(
+        StatementsAnalyzer $statements_analyzer,
+        TNamedObject $iterator_atomic_type,
+        PhpParser\Node\Expr $expr,
+        Context $context,
+        bool $without_purity_wildcards,
+    ): int {
+        $codebase = $statements_analyzer->codebase;
+        $capabilities = Capabilities::ALL;
+
+        foreach (self::getIntersectedObjects($iterator_atomic_type) as $object) {
+            if ($object instanceof TIterable) {
+                $capabilities &= CallPurityResolver::resolvePurity($object->purity, $statements_analyzer);
+            } elseif (self::classLikeIs($codebase, $context, $object->value, 'Traversable')) {
+                $capabilities &= self::getIterationCapabilities(
+                    $statements_analyzer,
+                    $codebase,
+                    $object,
+                    $expr,
+                    $context,
+                    // freshly created iterators are recognised by their type; `$this` is not
+                    // fresh, moving it along needs write-this-props
+                    false,
+                    without_purity_wildcards: $without_purity_wildcards,
+                );
+            }
+        }
+
+        return $capabilities;
     }
 
     /**
