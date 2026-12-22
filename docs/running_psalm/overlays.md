@@ -158,6 +158,11 @@ public function f(int $x = A::X)           // A::X = 2: f() still returns int
 
 // with defined('MODE') || define('MODE', 1); in a file Composer always loads, and in another such file
 const COPY = MODE;                         // define('MODE', 2): COPY stays 1
+
+// in a file Composer always loads
+if (!class_exists('App\Old')) {
+    class_alias(\App\A::class, 'App\Old');  // \App\B::class: \App\Old stays A
+}
 ```
 
 The first two keep the value that `A::X` had when Psalm scanned them. In a method body, `A::X` has its new value.

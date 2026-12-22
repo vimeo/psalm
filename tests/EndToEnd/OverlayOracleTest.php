@@ -35,9 +35,14 @@ final class OverlayOracleTest extends TestCase
     private const PROJECTS = [
         // constants the process has from the files Composer loads
         'boot' => [
-            ['vendor/acme/lib/boot.php', 'src/boot.php', 'src/a.php', 'src/functions.php'],
+            ['vendor/acme/lib/boot.php', 'src/boot.php', 'src/a.php', 'src/functions.php', 'src/z.php'],
             [
-                'vendor/acme/lib/boot.php' => "<?php define('ACME_LEVEL', 1);",
+                'vendor/acme/lib/boot.php' => <<<'PHP'
+                    <?php
+                    define('ACME_LEVEL', 1);
+                    function acmeSize(): int { return 7; }
+                    define('ACME_SIZE', acmeSize());
+                    PHP,
                 'src/boot.php' => <<<'PHP'
                     <?php
                     define('ROOT', dirname(__DIR__));
@@ -56,6 +61,8 @@ final class OverlayOracleTest extends TestCase
                     <?php
                     const NUMBER = 1;
                     function negate(int $i): int { return $i; }
+                    function twice(int $i): int { return (static fn(int $j): int => $j * 2)($i); }
+                    function fallback(): void { define('ACME_SIZE', 1); }
                     function start(): void {
                         define('BOOTED', true);
                     }
@@ -63,7 +70,10 @@ final class OverlayOracleTest extends TestCase
                     if (!class_exists('App\Glyphs')) {
                         class_alias(\App\Letters::class, 'App\Glyphs');
                     }
+                    if (getenv('PSALM_TEST_PHASE') === 'dev') { define('PHASE', 1); }
+                    final class Steps { public static function first(): int { return 1; } }
                     PHP,
+                'src/z.php' => "<?php if (getenv('PSALM_TEST_PHASE') !== 'dev') { define('PHASE', 2); }",
                 'src/Letters.php' => "<?php namespace App; final class Letters { public const ALL = 'abc'; }",
                 'src/Base.php' => '<?php namespace App; const BASE = 1;',
                 'src/Reader.php' => <<<'PHP'
@@ -87,6 +97,9 @@ final class OverlayOracleTest extends TestCase
                         public function mask(): int { return 5; }
                         /** @return 1 */
                         public function base(): int { return self::COPY_OF_BASE; }
+                        /** @return 2 */
+                        public function phase(): int { return \Steps::first() > 0 ? \PHASE : 2; }
+                        public function size(): int { return \ACME_SIZE; }
                     }
                     PHP,
             ],
@@ -98,8 +111,9 @@ final class OverlayOracleTest extends TestCase
                 'src/define.php' => <<<'PHP'
                     <?php
                     function defineLevel(int $level): void { define('LEVEL', $level); }
-                    defineLevel(level());
+                    defineLevel(level() + (require __DIR__ . '/more.php')['more']);
                     PHP,
+                'src/more.php' => "<?php return ['more' => 1];",
                 'src/Reader.php' => <<<'PHP'
                     <?php
                     namespace App;
@@ -325,7 +339,16 @@ final class OverlayOracleTest extends TestCase
             'boot', ['src/functions.php', 'return $i', 'return -$i'], 'S0', [],
         ];
         yield 'signature beside such constants, in a new process' => [
-            'boot', ['src/functions.php', '(int $i)', '(int $i, int $j = 0)'], 'S3-fresh', [],
+            'boot', ['src/functions.php', 'negate(int $i)', 'negate(int $i, int $j = 0)'], 'S3-fresh', [],
+        ];
+        yield 'body of a closure beside such constants' => [
+            'boot', ['src/functions.php', '$j * 2', '$j * 3'], 'S0', [],
+        ];
+        yield 'signature in a file whose constant a later autoload file defines too' => [
+            'boot', ['src/functions.php', 'first(): int', 'first(int $i = 0): int'], 'S2', [],
+        ];
+        yield 'constant that a library defines too, no longer in a function' => [
+            'boot', ['src/functions.php', "define('ACME_SIZE', 1);", ''], 'S3-fresh', [],
         ];
         yield 'constant of an autoload file' => [
             'boot', ['src/functions.php', 'NUMBER = 1', 'NUMBER = 2'], 'S3-fresh',
@@ -396,8 +419,8 @@ final class OverlayOracleTest extends TestCase
             'shop', ['lib/aliases.php', "class_alias(Shop\Price::class, 'Shop\Money');", ''],
             'lib/aliases.php, and a class_alias() in it cannot be undone',
         ];
-        yield 'conditional class_alias of another class' => [
-            'boot', ['src/functions.php', 'Letters::class', 'Reader::class'],
+        yield 'removed class_alias behind a condition' => [
+            'boot', ['src/functions.php', "class_alias(\App\Letters::class, 'App\Glyphs');", ''],
             'src/functions.php, and a class_alias() in it cannot be undone',
         ];
         yield 'constant another autoload file is made of' => [
@@ -412,6 +435,9 @@ final class OverlayOracleTest extends TestCase
         ];
         yield 'function that gives the value of a constant' => [
             'level', ['src/functions.php', 'return 1', 'return 2'], 'src/define.php tells the value of LEVEL',
+        ];
+        yield 'included file that gives the value of a constant' => [
+            'level', ['src/more.php', "'more' => 1", "'more' => 2"], 'src/define.php tells the value of LEVEL',
         ];
     }
 
