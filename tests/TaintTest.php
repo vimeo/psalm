@@ -10449,6 +10449,87 @@ final class TaintTest extends TestCase
                         }
                     }',
             ],
+            'taintEscapeOnTheImplementationsOfAnInterfaceAndSpecializeOnItsMethod' => [
+                'code' => '<?php
+                    interface Esc {
+                        /** @psalm-taint-specialize */
+                        public function clean(string $s): string;
+                    }
+
+                    final class Good implements Esc {
+                        /**
+                         * @psalm-taint-escape html
+                         * @psalm-taint-escape has_quotes
+                         */
+                        public function clean(string $s): string {
+                            return $s;
+                        }
+                    }
+
+                    function show(Good $g): void {
+                        echo $g->clean((string) $_GET["a"]);
+                    }',
+            ],
+            'taintEscapeOnAnInterfaceMethodWithAFlowEscapesACallThroughIt' => [
+                'code' => '<?php
+                    interface Esc {
+                        /**
+                         * @psalm-flow ($s) -> return
+                         * @psalm-taint-escape html
+                         * @psalm-taint-escape has_quotes
+                         */
+                        public function clean(string $s): string;
+                    }
+
+                    function show(Esc $e): void {
+                        echo $e->clean((string) $_GET["a"]);
+                    }',
+            ],
+            'taintEscapeOnAnInterfaceMethodWithASourceEscapesIt' => [
+                'code' => '<?php
+                    interface Input {
+                        /** @psalm-taint-source input */
+                        public function get(string $name): string;
+                    }
+
+                    interface HtmlSafeInput extends Input {
+                        /**
+                         * @psalm-taint-escape html
+                         * @psalm-taint-escape has_quotes
+                         */
+                        #[Override]
+                        public function get(string $name): string;
+                    }
+
+                    interface OwnSource {
+                        /**
+                         * @psalm-taint-source input
+                         * @psalm-taint-escape html
+                         * @psalm-taint-escape has_quotes
+                         */
+                        public function get(): string;
+                    }
+
+                    interface CondInput {
+                        /** @psalm-taint-source ($name is "a" ? "input" : null) */
+                        public function get(string $name): string;
+                    }
+
+                    interface HtmlSafeCondInput extends CondInput {
+                        /**
+                         * @psalm-taint-escape html
+                         * @psalm-taint-escape has_quotes
+                         */
+                        #[Override]
+                        public function get(string $name): string;
+                    }
+
+                    function show(HtmlSafeInput $i, OwnSource $o, HtmlSafeCondInput $c): void {
+                        echo $i->get("a");
+                        echo $o->get();
+                        echo $c->get("a");
+                    }',
+            ],
             'valueEscapedForXpathByTheCodeInAStringLiteral' => [
                 'code' => '<?php
                     /**
@@ -25878,6 +25959,77 @@ final class TaintTest extends TestCase
                         public const KEY = "";
                     }',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - @psalm-taint-source of a constant expects a taint',
+            ],
+            'taintEscapeOnAnInterfaceMethodIsAnInvalidDocblock' => [
+                'code' => '<?php
+                    interface Esc {
+                        /** @psalm-taint-escape html */
+                        public function clean(string $s): string;
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - '
+                    . '@psalm-taint-escape on an abstract or interface method has no effect without a @psalm-flow or a'
+                    . ' taint source: put it on the implementations',
+            ],
+            'taintEscapeOnAnInterfaceMethodOptingOutOfTheSourceItOverridesIsAnInvalidDocblock' => [
+                'code' => '<?php
+                    interface Input {
+                        /** @psalm-taint-source input */
+                        public function get(string $name): string;
+                    }
+
+                    interface Plain extends Input {
+                        /**
+                         * @psalm-taint-source none
+                         * @psalm-taint-escape html
+                         */
+                        #[Override]
+                        public function get(string $name): string;
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:25 - '
+                    . '@psalm-taint-escape on an abstract or interface method has no effect without a @psalm-flow or a'
+                    . ' taint source: put it on the implementations',
+            ],
+            'taintEscapeOnAnAbstractMethodIsAnInvalidDocblock' => [
+                'code' => '<?php
+                    abstract class Base {
+                        /** @psalm-taint-escape html */
+                        abstract public function clean(string $s): string;
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - '
+                    . '@psalm-taint-escape on an abstract or interface method has no effect without a @psalm-flow or a'
+                    . ' taint source: put it on the implementations',
+            ],
+            'conditionalTaintEscapeOnAnInterfaceMethodIsAnInvalidDocblock' => [
+                'code' => '<?php
+                    interface Esc {
+                        /** @psalm-taint-escape ($s is "a" ? "html" : null) */
+                        public function clean(string $s): string;
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - '
+                    . '@psalm-taint-escape on an abstract or interface method has no effect without a @psalm-flow or a'
+                    . ' taint source: put it on the implementations',
+            ],
+            'taintEscapeOnlyOnAnInterfaceMethodDoesNotEscapeACallThroughIt' => [
+                'code' => '<?php
+                    interface Esc {
+                        /**
+                         * @psalm-taint-escape html
+                         * @psalm-suppress InvalidDocblock
+                         */
+                        public function clean(string $s): string;
+                    }
+
+                    final class Impl implements Esc {
+                        #[Override]
+                        public function clean(string $s): string {
+                            return $s;
+                        }
+                    }
+
+                    function show(Esc $e): void {
+                        echo $e->clean((string) $_GET["a"]);
+                    }',
+                'error_message' => 'TaintedHtml',
             ],
             'conditionalTaintSourceOfAProperty' => [
                 'code' => '<?php
