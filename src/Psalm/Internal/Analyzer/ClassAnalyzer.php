@@ -117,6 +117,7 @@ use Psalm\Type\Union;
 use ReflectionClass;
 use UnexpectedValueException;
 
+use function array_all;
 use function array_any;
 use function array_diff_key;
 use function array_filter;
@@ -3592,6 +3593,24 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         }
 
         return new TNamedObject($original_fq_classlike_name, $is_static);
+    }
+
+    /**
+     * Whether the type arguments of an object are the templates of its class, as those of `$this`
+     *
+     * @psalm-mutation-free
+     */
+    public static function hasOwnTemplates(ClassLikeStorage $class_storage, TGenericObject $type): bool
+    {
+        $template_names = array_keys($class_storage->template_types ?? []);
+
+        return array_all(
+            $type->type_params,
+            static fn(Union $param, int $offset): bool => $param->isSingleAtomic()
+                && $param->getSingleAtomic() instanceof TTemplateParam
+                && $param->getSingleAtomic()->defining_class === $type->value
+                && $param->getSingleAtomic()->param_name === ($template_names[$offset] ?? null),
+        );
     }
 
     /**
