@@ -989,12 +989,17 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
     {
         while (($expr instanceof PhpParser\Node\Expr\PropertyFetch && $expr->name instanceof PhpParser\Node\Identifier)
             || ($expr instanceof PhpParser\Node\Expr\ArrayDimFetch
-                && ($expr->dim instanceof PhpParser\Node\Scalar || $expr->dim instanceof PhpParser\Node\Expr\Variable))
+                && ($expr->dim instanceof PhpParser\Node\Scalar\String_
+                    || $expr->dim instanceof PhpParser\Node\Scalar\Int_
+                    || ($expr->dim !== null && self::isReadOfVariable($expr->dim))))
         ) {
             $expr = $expr->var;
         }
 
-        return $expr instanceof PhpParser\Node\Expr\Variable && is_string($expr->name);
+        return ($expr instanceof PhpParser\Node\Expr\Variable && is_string($expr->name))
+            || ($expr instanceof PhpParser\Node\Expr\StaticPropertyFetch
+                && $expr->class instanceof PhpParser\Node\Name
+                && $expr->name instanceof PhpParser\Node\VarLikeIdentifier);
     }
 
     /**
