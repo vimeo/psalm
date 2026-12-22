@@ -27,6 +27,9 @@ final class ArrayPopReturnTypeProvider implements FunctionReturnTypeProviderInte
         return ['array_pop', 'array_shift'];
     }
 
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
     #[Override]
     public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): Union
     {

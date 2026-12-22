@@ -825,6 +825,10 @@ final class ClassLikeStorage implements HasAttributesInterface
      */
     public function getMixins(): array
     {
+        if ($this->namedMixins === [] && $this->templatedMixins === []) {
+            return [];
+        }
+
         $current_mixins = [...$this->namedMixins, ...$this->templatedMixins];
         $mixins = [];
 

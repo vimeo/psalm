@@ -8,6 +8,7 @@ use Exception;
 use PhpParser\Node\Arg;
 use PhpParser\Node\Expr\Closure as ClosureNode;
 use PhpParser\Node\Expr\ConstFetch;
+use Psalm\Aliases;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
@@ -378,7 +379,7 @@ final class Functions
             return true;
         }
 
-        $predefined_functions = $statements_analyzer->getCodebase()->config->getPredefinedFunctions();
+        $predefined_functions = $statements_analyzer->codebase->config->getPredefinedFunctions();
 
         if (isset($predefined_functions[$function_id])) {
             /** @psalm-suppress ArgumentTypeCoercion */
@@ -438,6 +439,25 @@ final class Functions
     }
 
     /**
+     * The aliases of the namespace that an offset of the file is in
+     *
+     * @psalm-mutation-free
+     */
+    public static function getNamespaceAliases(FileStorage $file_storage, int $offset): ?Aliases
+    {
+        $aliases = null;
+
+        // in the order of the file
+        foreach ($file_storage->namespace_aliases as $namespace_start => $namespace_aliases) {
+            if ($namespace_start < $offset) {
+                $aliases = $namespace_aliases;
+            }
+        }
+
+        return $aliases;
+    }
+
+    /**
      * @return array<lowercase-string,FunctionStorage>
      */
     public function getMatchingFunctionNames(
@@ -467,13 +487,7 @@ final class Functions
 
         $file_storage = $this->file_storage_provider->get($file_path);
 
-        $current_namespace_aliases = null;
-        foreach ($file_storage->namespace_aliases as $namespace_start => $namespace_aliases) {
-            if ($namespace_start < $offset) {
-                $current_namespace_aliases = $namespace_aliases;
-                break;
-            }
-        }
+        $current_namespace_aliases = self::getNamespaceAliases($file_storage, $offset);
 
         // We will search all functions for several patterns. This will
         // be for all used namespaces, the global namespace and matched

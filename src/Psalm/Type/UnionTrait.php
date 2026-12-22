@@ -108,7 +108,6 @@ trait UnionTrait
 
         $keyed_types = [];
 
-        $from_docblock = $this->from_docblock;
         foreach ($types as $type) {
             $key = $type->getKey();
             $keyed_types[$key] = $type;
@@ -127,10 +126,11 @@ trait UnionTrait
                 $this->explicit_never = true;
             }
 
-            $from_docblock = $from_docblock || $type->from_docblock;
+            if ($type->from_docblock) {
+                $this->from_docblock = true;
+            }
         }
 
-        $this->from_docblock = $from_docblock;
         $this->types = $keyed_types;
     }
 
@@ -368,10 +368,7 @@ trait UnionTrait
                 $this->exact_id = $id;
             }
         } else {
-            $type_variable_visitor = new ContainsTypeVariableVisitor();
-            $type_variable_visitor->traverseArray($this->types);
-
-            if (!$type_variable_visitor->matches()) {
+            if (!(new ContainsTypeVariableVisitor())->isInAny($this->types)) {
                 /** @psalm-suppress ImpurePropertyAssignment, InaccessibleProperty Cache */
                 $this->id = $id;
             }
@@ -789,19 +786,49 @@ trait UnionTrait
     }
 
     /**
+     * The types and aliases of a recursive union, null for another one
+     *
+     * @internal
+     * @return non-empty-list<Atomic>|null
+     * @psalm-mutation-free
+     */
+    public function getRecursiveParts(): ?array
+    {
+        return null;
+    }
+
+    /**
      * Whether the value holds no object: only scalars and arrays of them, not even a closure or an iterator
      *
      * @psalm-mutation-free
      */
     public function holdsNoObject(): bool
     {
+        return $this->layerHoldsNoObject(false);
+    }
+
+    /**
+     * @internal
+     * @param bool $is_layer whether the recursive unions this one holds are read apart, see holdsNoObject()
+     * @psalm-mutation-free
+     */
+    public function layerHoldsNoObject(bool $is_layer): bool
+    {
         foreach ($this->types as $type) {
             if ($type instanceof TArray) {
-                if (!$type->type_params[1]->holdsNoObject()) {
+                if (!$type->type_params[1]->layerHoldsNoObject($is_layer)) {
                     return false;
                 }
             } elseif ($type instanceof TKeyedArray) {
-                if (!$type->getGenericValueType()->holdsNoObject()) {
+                foreach ($type->properties as $property) {
+                    if (!$property->layerHoldsNoObject($is_layer)) {
+                        return false;
+                    }
+                }
+
+                if ($type->fallback_params !== null
+                    && !$type->fallback_params[1]->layerHoldsNoObject($is_layer)
+                ) {
                     return false;
                 }
             } elseif (!$type instanceof Scalar
@@ -836,11 +863,7 @@ trait UnionTrait
      */
     public function canContainObjectType(Codebase $codebase): bool
     {
-        $object_type_visitor = new CanContainObjectTypeVisitor($codebase);
-
-        $object_type_visitor->traverseArray($this->types);
-
-        return $object_type_visitor->matches();
+        return (new CanContainObjectTypeVisitor($codebase))->isInAny($this->types);
     }
 
     /**
@@ -1742,11 +1765,7 @@ trait UnionTrait
      */
     public function containsClassLike(string $fq_class_like_name): bool
     {
-        $classlike_visitor = new ContainsClassLikeVisitor($fq_class_like_name);
-
-        $classlike_visitor->traverseArray($this->types);
-
-        return $classlike_visitor->matches();
+        return (new ContainsClassLikeVisitor($fq_class_like_name))->isInAny($this->types);
     }
 
     /**
@@ -1765,11 +1784,7 @@ trait UnionTrait
     /** @psalm-mutation-free */
     public function containsAnyLiteral(): bool
     {
-        $literal_visitor = new ContainsLiteralVisitor();
-
-        $literal_visitor->traverseArray($this->types);
-
-        return $literal_visitor->matches();
+        return (new ContainsLiteralVisitor())->isInAny($this->types);
     }
 
     /**
@@ -1869,7 +1884,13 @@ trait UnionTrait
             return false;
         }
 
-        if (count($this->types) !== count($other_type->types)) {
+        $recursive = $this->getRecursiveParts() !== null || $other_type->getRecursiveParts() !== null;
+
+        if ($recursive ? $this->getId() !== $other_type->getId() : count($this->types) !== count($other_type->types)) {
+            return false;
+        }
+
+        if ($this->different || $other_type->different) {
             return false;
         }
 
@@ -1887,8 +1908,8 @@ trait UnionTrait
             }
         }
 
-        if ($this->different || $other_type->different) {
-            return false;
+        if ($recursive) {
+            return true;
         }
 
         $other_atomic_types = $other_type->types;
@@ -1927,6 +1948,19 @@ trait UnionTrait
      */
     public function hasSameTypesAs(self $other): bool
     {
+        $parts = $this->getRecursiveParts();
+        $other_parts = $other->getRecursiveParts();
+
+        if ($parts !== null || $other_parts !== null) {
+            // ids leave out the data-flow nodes of the types next to the aliases
+            return $this->getId() === $other->getId()
+                && ($parts === null || $other_parts === null || array_all(
+                    $parts,
+                    static fn(Atomic $part, int $i): bool => isset($other_parts[$i])
+                        && $part->isSameAs($other_parts[$i]),
+                ));
+        }
+
         if ($this->types === $other->types) {
             return true;
         }
@@ -2073,10 +2107,7 @@ trait UnionTrait
      */
     public function containsFromTypeVariable(): bool
     {
-        $visitor = new ContainsFromTypeVariableVisitor();
-        $visitor->traverseArray($this->types);
-
-        return $visitor->matches();
+        return (new ContainsFromTypeVariableVisitor())->isInAny($this->types);
     }
 
     /**
@@ -2086,10 +2117,19 @@ trait UnionTrait
      */
     public function getTaintsToRemove(int $input_taints): int
     {
+        return $this->getTaintsToRemoveOfLayer($input_taints, false);
+    }
+
+    /**
+     * @internal
+     * @param bool $is_layer whether the recursive unions this one holds are read apart, see getTaintsToRemove()
+     */
+    public function getTaintsToRemoveOfLayer(int $input_taints, bool $is_layer): int
+    {
         // a value has a taint only if every type it can have holds it
         $taints_to_remove = $input_taints;
         foreach ($this->types as $atomic) {
-            $taints_to_remove &= self::getAtomicTaintsToRemove($atomic, $input_taints);
+            $taints_to_remove &= self::getAtomicTaintsToRemove($atomic, $input_taints, $is_layer);
             if ($taints_to_remove === 0) {
                 break;
             }
@@ -2106,7 +2146,7 @@ trait UnionTrait
     /**
      * @psalm-pure
      */
-    private static function getAtomicTaintsToRemove(Atomic $atomic, int $input_taints): int
+    private static function getAtomicTaintsToRemove(Atomic $atomic, int $input_taints, bool $is_layer = false): int
     {
         if ($atomic->isFromTypeVariable()) {
             return 0;
@@ -2114,7 +2154,7 @@ trait UnionTrait
 
         // the value of a template is always within its bound
         if ($atomic instanceof TTemplateParam) {
-            return $atomic->as->getTaintsToRemove($input_taints);
+            return $atomic->as->getTaintsToRemoveOfLayer($input_taints, $is_layer);
         }
 
         // a value the code wrote, or null, cannot hold what the client sends
@@ -2143,13 +2183,8 @@ trait UnionTrait
             return $input_taints & ~TaintKind::BOOL_ONLY;
         }
 
-        // a plain string can't carry a NoSQL query (only arrays/objects can),
-        // so casting user input to string escapes the nosql taint
-        if ($atomic instanceof TString) {
-            return TaintKind::ARRAY_ONLY;
-        }
-
-        // neither can any other scalar, such as scalar or array-key
+        // a string or any other scalar (such as scalar or array-key) can't carry a NoSQL query (only arrays/objects
+        // can), so casting user input to string escapes the nosql taint
         if ($atomic instanceof Scalar) {
             return TaintKind::ARRAY_ONLY;
         }
@@ -2176,12 +2211,16 @@ trait UnionTrait
         if ($atomic instanceof TKeyedArray) {
             $taints_to_remove = $input_taints;
             foreach ($atomic->properties as $property) {
-                $taints_to_remove &= $property->getTaintsToRemove($input_taints);
+                $taints_to_remove &= $property->getTaintsToRemoveOfLayer($input_taints, $is_layer);
+
+                if ($taints_to_remove === 0) {
+                    return 0;
+                }
             }
 
             if ($atomic->fallback_params !== null) {
                 $taints_to_remove &= self::getArrayKeyTaintsToRemove($atomic->fallback_params[0], $input_taints)
-                    & $atomic->fallback_params[1]->getTaintsToRemove($input_taints);
+                    & $atomic->fallback_params[1]->getTaintsToRemoveOfLayer($input_taints, $is_layer);
             }
 
             return $taints_to_remove;
@@ -2189,7 +2228,7 @@ trait UnionTrait
 
         if ($atomic instanceof TArray) {
             return self::getArrayKeyTaintsToRemove($atomic->type_params[0], $input_taints)
-                & $atomic->type_params[1]->getTaintsToRemove($input_taints);
+                & $atomic->type_params[1]->getTaintsToRemoveOfLayer($input_taints, $is_layer);
         }
 
         return 0;

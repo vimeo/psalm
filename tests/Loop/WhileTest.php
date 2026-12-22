@@ -1139,6 +1139,29 @@ final class WhileTest extends TestCase
                     }
                     PHP,
             ],
+            'whileVariableOnlyACatchWritesIsReadByTheNextIteration' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function run(): void {
+                        if (rand(0, 1)) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function f(): void {
+                        $last = null;
+                        while (rand(0, 1)) {
+                            if ($last !== null) {
+                                echo "failed before";
+                            }
+                            try {
+                                run();
+                            } catch (Exception $last) {
+                            }
+                        }
+                    }
+                    PHP,
+            ],
             'whileChainThroughACoalescingAssignmentIsAnalysedUntilItReachesTheFirst' => [
                 'code' => <<<'PHP'
                     <?php
@@ -1302,6 +1325,16 @@ final class WhileTest extends TestCase
                             return $l[8];
                         }
                         return 0;
+                    }',
+            ],
+            'whileScalarNestedOnEveryIterationIsWidened' => [
+                'code' => '<?php
+                    function f(int $n): bool {
+                        $f = 1;
+                        while ($n-- > 0) {
+                            $f = [$f];
+                        }
+                        return is_array($f) && is_array($f[0]) && is_array($f[0][0]) && is_array($f[0][0][0]);
                     }',
             ],
             'whileTrueIntRangeShiftedInAnArrayOffsetIsWidened' => [
@@ -1601,7 +1634,7 @@ final class WhileTest extends TestCase
                             for ($j = 0; $j < 3; $j++) {
                                 $previous = [$previous ?? 0];
                             }
-                            /** @psalm-check-type-exact $previous = list{0|list{0}} */;
+                            /** @psalm-check-type-exact $previous = list{0|list{0|list{0|list{0|array<array-key, mixed>}}}} */;
                             unset($previous);
                         }
                     }',

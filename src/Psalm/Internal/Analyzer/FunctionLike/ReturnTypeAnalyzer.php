@@ -104,10 +104,70 @@ final class ReturnTypeAnalyzer
     }
 
     /**
+     * Whether $type, written on the method, contains the return type each of its overrides declares
+     */
+    private static function containsOverrideReturnTypes(
+        Codebase $codebase,
+        ?FunctionLikeStorage $storage,
+        Union $type,
+    ): bool {
+        if (!$storage instanceof MethodStorage
+            || !$storage->overridden_somewhere
+            || $storage->defining_fqcln === null
+            || $storage->cased_name === null
+        ) {
+            return true;
+        }
+
+        $method_name = strtolower($storage->cased_name);
+        $method_id = strtolower($storage->defining_fqcln) . '::' . $method_name;
+        $expanded_type = TypeExpander::expandUnion(
+            $codebase,
+            $type,
+            $storage->defining_fqcln,
+            $storage->defining_fqcln,
+            null,
+        );
+
+        foreach ($codebase->classlike_storage_provider->getAll() as $class_storage) {
+            // the override may come from a trait the class uses
+            $declaring_method_id = $class_storage->declaring_method_ids[$method_name] ?? null;
+            $override = $declaring_method_id !== null && strtolower((string) $declaring_method_id) !== $method_id
+                ? $codebase->methods->getStorage($declaring_method_id)
+                : null;
+
+            if ($override?->return_type === null) {
+                continue;
+            }
+
+            foreach ($class_storage->overridden_method_ids[$method_name] ?? [] as $overridden_method_id) {
+                if (strtolower((string) $overridden_method_id) === $method_id
+                    && !UnionTypeComparator::isContainedBy(
+                        $codebase,
+                        TypeExpander::expandUnion(
+                            $codebase,
+                            $override->return_type,
+                            $class_storage->name,
+                            $class_storage->name,
+                            $class_storage->parent_class,
+                        ),
+                        $expanded_type,
+                    )
+                ) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * Adds the null returned when the end of the body is reachable and a value is returned elsewhere.
      *
      * @param list<Union> $return_type_parts
      * @param array<PhpParser\Node\Stmt> $function_stmts
+     * @param ?bool $end_is_reached whether the end of the body is reachable, computed if null
      * @return list<Union>
      */
     public static function addImplicitNullReturn(
@@ -116,15 +176,16 @@ final class ReturnTypeAnalyzer
         array $function_stmts,
         NodeDataProvider $type_provider,
         bool $did_explicitly_return,
+        ?bool $end_is_reached = null,
     ): array {
         if (!$return_type_parts
             || $has_yield
             || $did_explicitly_return
-            || !in_array(
+            || !($end_is_reached ?? in_array(
                 ScopeAnalyzer::ACTION_NONE,
                 ScopeAnalyzer::getControlActions($function_stmts, $type_provider, [], true, true),
                 true,
-            )
+            ))
         ) {
             return $return_type_parts;
         }
@@ -216,16 +277,17 @@ final class ReturnTypeAnalyzer
 
         $cased_method_id = $function_like_analyzer->getCorrectlyCasedMethodId();
 
-        // a docblock type the signature rules out is reported by checkReturnType(): the body is checked against what
-        // PHP enforces
+        // a return type written in a trait applies to every class using it, the inferred one only to this class
+        $is_in_trait = CallAnalyzer::isInTrait($source);
+
+        // a docblock type the signature rules out, or an error in it, is reported by checkReturnType(): the body is
+        // checked against what PHP enforces
         if ($return_type
             && $function_like_storage
             && $function_like_storage->signature_return_type
-            && self::isDocblockReturnTypeRejected(
-                $codebase,
+            && $function_like_analyzer->isDocblockReturnTypeRejected(
                 $function_like_storage,
                 $fq_class_name ?? $source->getFQCLN(),
-                $function instanceof Closure || $function instanceof ArrowFunction,
             )
         ) {
             $return_type = $function_like_storage->signature_return_type;
@@ -283,6 +345,17 @@ final class ReturnTypeAnalyzer
             return null;
         }
 
+        $control_actions = ScopeAnalyzer::getControlActions(
+            $function_stmts,
+            $type_provider,
+            [],
+            false,
+            true,
+        );
+
+        // return_is_exit only tells a return from an exit, not whether the end is reached
+        $end_is_reached = in_array(ScopeAnalyzer::ACTION_NONE, $control_actions, true);
+
         $inferred_yield_types = [];
 
         $inferred_return_type_parts = ReturnTypeCollector::getReturnTypes(
@@ -292,6 +365,7 @@ final class ReturnTypeAnalyzer
             $inferred_yield_types,
             true,
             !$function_like_storage || $function_like_storage->has_yield,
+            $end_is_reached,
         );
 
         if (!$inferred_return_type_parts) {
@@ -305,16 +379,9 @@ final class ReturnTypeAnalyzer
                 $function_stmts,
                 $type_provider,
                 $did_explicitly_return,
+                $end_is_reached,
             );
         }
-
-        $control_actions = ScopeAnalyzer::getControlActions(
-            $function_stmts,
-            $type_provider,
-            [],
-            false,
-            true,
-        );
 
         $function_always_exits = $control_actions === [ScopeAnalyzer::ACTION_END];
 
@@ -506,7 +573,7 @@ final class ReturnTypeAnalyzer
         if (!$return_type) {
             if ($function instanceof Closure || $function instanceof ArrowFunction) {
                 if (!$closure_inside_call || $inferred_return_type->isMixed()) {
-                    if ($codebase->shouldFixIssueType(
+                    if (!$is_in_trait && $codebase->shouldFixIssueType(
                         'MissingClosureReturnType',
                         $source->getFilePath(),
                         $suppressed_issues,
@@ -521,9 +588,7 @@ final class ReturnTypeAnalyzer
                             $project_analyzer,
                             $inferred_return_type,
                             $source,
-                            ($project_analyzer->only_replace_php_types_with_non_docblock_types
-                                    || $unsafe_return_type)
-                                && $inferred_return_type->from_docblock,
+                            self::isDocblockOnlyFix($project_analyzer, $unsafe_return_type, $inferred_return_type),
                             $function_like_storage,
                         );
 
@@ -543,7 +608,9 @@ final class ReturnTypeAnalyzer
                 return null;
             }
 
-            if ($codebase->shouldFixIssueType('MissingReturnType', $source->getFilePath(), $suppressed_issues)
+            if (!$is_in_trait
+                && $codebase->shouldFixIssueType('MissingReturnType', $source->getFilePath(), $suppressed_issues)
+                && self::containsOverrideReturnTypes($codebase, $function_like_storage, $inferred_return_type)
             ) {
                 if ($inferred_return_type->hasMixed() || $inferred_return_type->isNull()) {
                     return null;
@@ -556,9 +623,7 @@ final class ReturnTypeAnalyzer
                     $source,
                     $compatible_method_ids
                         || !$did_explicitly_return
-                        || (($project_analyzer->only_replace_php_types_with_non_docblock_types
-                                || $unsafe_return_type)
-                            && $inferred_return_type->from_docblock),
+                        || self::isDocblockOnlyFix($project_analyzer, $unsafe_return_type, $inferred_return_type),
                     $function_like_storage,
                 );
 
@@ -592,10 +657,9 @@ final class ReturnTypeAnalyzer
         $final = ($function_like_storage instanceof MethodStorage && $function_like_storage->final)
             || ($classlike_storage && $classlike_storage->final);
 
-        // passing it through fleshOutTypes eradicates errant $ vars
-        $declared_return_type = TypeExpander::expandUnion(
+        $expand_declared = static fn(Union $type): Union => TypeExpander::expandUnion(
             $codebase,
-            $return_type,
+            $type,
             $self_fq_class_name,
             $static_fq_class_name,
             $parent_class,
@@ -604,38 +668,18 @@ final class ReturnTypeAnalyzer
             $final,
         );
 
+        // passing it through fleshOutTypes eradicates errant $ vars
+        $declared_return_type = $expand_declared($return_type);
+
         // a conditional return type with a mixed branch
         if ($declared_return_type->hasUnconstrainedMixed()
             && $function_like_storage
             && $function_like_storage->signature_return_type
             && !$function_like_storage->signature_return_type->hasUnconstrainedMixed()
         ) {
-            $declared_return_type = TypeExpander::expandUnion(
-                $codebase,
-                $function_like_storage->signature_return_type,
-                $self_fq_class_name,
-                $static_fq_class_name,
-                $parent_class,
-                true,
-                true,
-                $final,
-            );
+            $declared_return_type = $expand_declared($function_like_storage->signature_return_type);
             $localized_return_type = null;
         }
-
-        // a mixed template of the trait in the declared type would turn the nullable check off
-        $nullable_declared_return_type = $localized_return_type === null
-            ? $declared_return_type
-            : TypeExpander::expandUnion(
-                $codebase,
-                $localized_return_type,
-                $self_fq_class_name,
-                $static_fq_class_name,
-                $parent_class,
-                true,
-                true,
-                $final,
-            );
 
         if ((!$inferred_return_type_parts
                 || ($inferred_return_type->isVoid()
@@ -659,6 +703,7 @@ final class ReturnTypeAnalyzer
             }
 
             if ($codebase->shouldFixIssueType('InvalidReturnType', $source->getFilePath(), $suppressed_issues)
+                && self::containsOverrideReturnTypes($codebase, $function_like_storage, Type::getVoid())
             ) {
                 self::addOrUpdateReturnType(
                     $function,
@@ -666,9 +711,7 @@ final class ReturnTypeAnalyzer
                     Type::getVoid(),
                     $source,
                     $compatible_method_ids
-                        || (($project_analyzer->only_replace_php_types_with_non_docblock_types
-                                || $unsafe_return_type)
-                            && $inferred_return_type->from_docblock),
+                        || self::isDocblockOnlyFix($project_analyzer, $unsafe_return_type, $inferred_return_type),
                 );
 
                 return null;
@@ -756,9 +799,7 @@ final class ReturnTypeAnalyzer
                         $project_analyzer,
                         Type::getNever(),
                         $source,
-                        ($project_analyzer->only_replace_php_types_with_non_docblock_types
-                         || $unsafe_return_type)
-                        && $inferred_return_type->from_docblock,
+                        self::isDocblockOnlyFix($project_analyzer, $unsafe_return_type, $inferred_return_type),
                         $function_like_storage,
                     );
 
@@ -848,16 +889,20 @@ final class ReturnTypeAnalyzer
                         || ($parent_class === null && $self_fq_class_name === $source->getFQCLN())
                     )
                 ) {
-                    if ($codebase->shouldFixIssueType('InvalidReturnType', $source->getFilePath(), $suppressed_issues)
+                    if (!$is_in_trait
+                        && $codebase->shouldFixIssueType(
+                            'InvalidReturnType',
+                            $source->getFilePath(),
+                            $suppressed_issues,
+                        )
+                        && self::containsOverrideReturnTypes($codebase, $function_like_storage, $inferred_return_type)
                     ) {
                         self::addOrUpdateReturnType(
                             $function,
                             $project_analyzer,
                             $inferred_return_type,
                             $source,
-                            ($project_analyzer->only_replace_php_types_with_non_docblock_types
-                                    || $unsafe_return_type)
-                                && $inferred_return_type->from_docblock,
+                            self::isDocblockOnlyFix($project_analyzer, $unsafe_return_type, $inferred_return_type),
                             $function_like_storage,
                         );
 
@@ -888,86 +933,50 @@ final class ReturnTypeAnalyzer
                         return false;
                     }
                 }
-            } elseif (!UnionTypeComparator::isContainedBy(
-                $codebase,
-                $declared_return_type,
-                // a docblock can't name a generated template, only its bound
-                TemplateInferredTypeReplacer::replaceGeneratedTemplates($inferred_return_type, $codebase),
-                false,
-                false,
-            )) {
-                // a return type written in a trait applies to every class using it, the inferred one only to this class
-                $can_be_narrowed = !CallAnalyzer::isInTrait($source)
-                    && !($function_like_storage instanceof MethodStorage
-                        && ($function_like_storage->inheritdoc
-                            // an override may return any value of the declared type
-                            || $function_like_storage->overridden_somewhere));
-
-                if ($codebase->alter_code) {
-                    if ($can_be_narrowed && $codebase->shouldFixIssueType(
+            } elseif ($codebase->alter_code) {
+                if (self::canBeNarrowed($source, $function_like_storage)
+                    && $codebase->shouldFixIssueType(
                         'LessSpecificReturnType',
                         $source->getFilePath(),
                         $suppressed_issues,
-                    )) {
-                        self::addOrUpdateReturnType(
-                            $function,
-                            $project_analyzer,
-                            $inferred_return_type,
-                            $source,
-                            $compatible_method_ids
-                                || (($project_analyzer->only_replace_php_types_with_non_docblock_types
-                                        || $unsafe_return_type)
-                                    && $inferred_return_type->from_docblock),
-                            $function_like_storage,
-                        );
-                    }
-                } else {
-                    if ($function instanceof Closure
-                        && $function->getAttribute(ClassAnalyzer::PROPERTY_HOOK_ATTRIBUTE) !== null
-                    ) {
-                        // a property hook returns the type of its property, which other hooks and writes share
-                        $check_for_less_specific_type = false;
-                    } elseif ($function instanceof Function_
-                        || $function instanceof Closure
-                        || $function instanceof ArrowFunction
-                        || $function->isPrivate()
-                    ) {
-                        $check_for_less_specific_type = true;
-                    } elseif ($function_like_storage instanceof MethodStorage
-                        && $compatible_method_ids === []
-                        && self::cannotBeOverridden($codebase, $function, $function_like_storage)
-                    ) {
-                        $check_for_less_specific_type = true;
-                    } elseif ($source instanceof StatementsAnalyzer) {
-                        if ($function_like_storage instanceof MethodStorage) {
-                            $check_for_less_specific_type = !$function_like_storage->overridden_somewhere;
-                        } else {
-                            $check_for_less_specific_type = false;
-                        }
-                    } else {
-                        $check_for_less_specific_type = false;
-                    }
-
-                    if ($check_for_less_specific_type
-                        && (Config::getInstance()->restrict_return_types
-                            || (!$inferred_return_type->isNullable() && $declared_return_type->isNullable())
-                            || (!$inferred_return_type->isFalsable() && $declared_return_type->isFalsable()))
-                    ) {
-                        if (IssueBuffer::accepts(
-                            new LessSpecificReturnType(
-                                'The inferred return type \''
-                                    . $inferred_return_type->getId()
-                                    . '\' for ' . $cased_method_id
-                                    . ' is more specific than the declared return type \''
-                                    . $declared_return_type->getId() . '\'',
-                                $return_type_location,
-                            ),
-                            $suppressed_issues,
-                            $can_be_narrowed,
-                        )) {
-                            return false;
-                        }
-                    }
+                    )
+                    && self::isMoreSpecificThanDeclared($codebase, $inferred_return_type, $declared_return_type)
+                ) {
+                    self::addOrUpdateReturnType(
+                        $function,
+                        $project_analyzer,
+                        $inferred_return_type,
+                        $source,
+                        $compatible_method_ids
+                            || self::isDocblockOnlyFix($project_analyzer, $unsafe_return_type, $inferred_return_type),
+                        $function_like_storage,
+                    );
+                }
+            } elseif (self::checksForLessSpecificType(
+                $codebase,
+                $function,
+                $source,
+                $function_like_storage,
+                $compatible_method_ids,
+            )
+                && (Config::getInstance()->restrict_return_types
+                    || (!$inferred_return_type->isNullable() && $declared_return_type->isNullable())
+                    || (!$inferred_return_type->isFalsable() && $declared_return_type->isFalsable()))
+                && self::isMoreSpecificThanDeclared($codebase, $inferred_return_type, $declared_return_type)
+            ) {
+                if (IssueBuffer::accepts(
+                    new LessSpecificReturnType(
+                        'The inferred return type \''
+                            . $inferred_return_type->getId()
+                            . '\' for ' . $cased_method_id
+                            . ' is more specific than the declared return type \''
+                            . $declared_return_type->getId() . '\'',
+                        $return_type_location,
+                    ),
+                    $suppressed_issues,
+                    self::canBeNarrowed($source, $function_like_storage),
+                )) {
+                    return false;
                 }
             }
 
@@ -985,15 +994,21 @@ final class ReturnTypeAnalyzer
 
             if (!$inferred_return_type->ignore_nullable_issues
                 && $inferred_return_type->isNullable()
+                // a mixed template of the trait in the declared type would turn the nullable check off
+                && ($nullable_declared_return_type = $localized_return_type === null
+                    ? $declared_return_type
+                    : $expand_declared($localized_return_type))
                 && !$nullable_declared_return_type->isNullable()
                 && !$nullable_declared_return_type->hasUnconstrainedMixedTemplate()
                 && !$nullable_declared_return_type->isVoid()
             ) {
-                if ($codebase->shouldFixIssueType(
-                    'InvalidNullableReturnType',
-                    $source->getFilePath(),
-                    $suppressed_issues,
-                )
+                if (!$is_in_trait
+                    && $codebase->shouldFixIssueType(
+                        'InvalidNullableReturnType',
+                        $source->getFilePath(),
+                        $suppressed_issues,
+                    )
+                    && self::containsOverrideReturnTypes($codebase, $function_like_storage, $inferred_return_type)
                     && !$inferred_return_type->isNull()
                 ) {
                     self::addOrUpdateReturnType(
@@ -1001,9 +1016,7 @@ final class ReturnTypeAnalyzer
                         $project_analyzer,
                         $inferred_return_type,
                         $source,
-                        ($project_analyzer->only_replace_php_types_with_non_docblock_types
-                                || $unsafe_return_type)
-                            && $inferred_return_type->from_docblock,
+                        self::isDocblockOnlyFix($project_analyzer, $unsafe_return_type, $inferred_return_type),
                         $function_like_storage,
                     );
 
@@ -1032,20 +1045,20 @@ final class ReturnTypeAnalyzer
                 && !isset($declared_return_type->getAtomicTypes()['bool'])
                 && !$declared_return_type->hasScalar()
             ) {
-                if ($codebase->shouldFixIssueType(
-                    'InvalidFalsableReturnType',
-                    $source->getFilePath(),
-                    $suppressed_issues,
-                )
+                if (!$is_in_trait
+                    && $codebase->shouldFixIssueType(
+                        'InvalidFalsableReturnType',
+                        $source->getFilePath(),
+                        $suppressed_issues,
+                    )
+                    && self::containsOverrideReturnTypes($codebase, $function_like_storage, $inferred_return_type)
                 ) {
                     self::addOrUpdateReturnType(
                         $function,
                         $project_analyzer,
                         $inferred_return_type,
                         $source,
-                        ($project_analyzer->only_replace_php_types_with_non_docblock_types
-                                || $unsafe_return_type)
-                            && $inferred_return_type->from_docblock,
+                        self::isDocblockOnlyFix($project_analyzer, $unsafe_return_type, $inferred_return_type),
                         $function_like_storage,
                     );
 
@@ -1074,7 +1087,6 @@ final class ReturnTypeAnalyzer
     /**
      * @param Closure|Function_|ClassMethod|ArrowFunction $function
      * @param FunctionLikeAnalyzer<*> $function_like_analyzer
-     * @return false|null
      */
     public static function checkReturnType(
         FunctionLike $function,
@@ -1082,11 +1094,11 @@ final class ReturnTypeAnalyzer
         FunctionLikeAnalyzer $function_like_analyzer,
         FunctionLikeStorage $storage,
         Context $context,
-    ): ?bool {
+    ): void {
         $codebase = $project_analyzer->getCodebase();
 
         if (!$storage->return_type || !$storage->return_type_location) {
-            return null;
+            return;
         }
 
         TypeChecker::checkDeferredIntersections(
@@ -1112,16 +1124,15 @@ final class ReturnTypeAnalyzer
                     && 'parent' === $type->value
                     && null === $parent_class
                 ) {
-                    if (IssueBuffer::accepts(
+                    IssueBuffer::maybeAdd(
                         new InvalidParent(
                             'Cannot use parent as a return type when class has no parent',
                             $storage->return_type_location,
                         ),
                         $storage->suppressed_issues,
-                    )) {
-                        return false;
-                    }
-                    return null;
+                    );
+
+                    return;
                 }
             }
 
@@ -1154,7 +1165,7 @@ final class ReturnTypeAnalyzer
                 $context,
             );
 
-            return null;
+            return;
         }
 
         $fleshed_out_signature_type = TypeExpander::expandUnion(
@@ -1175,11 +1186,11 @@ final class ReturnTypeAnalyzer
             [],
             false,
         ) === false) {
-            return false;
+            return;
         }
 
         if ($function instanceof Closure || $function instanceof ArrowFunction) {
-            return null;
+            return;
         }
 
         try {
@@ -1224,36 +1235,16 @@ final class ReturnTypeAnalyzer
             $storage instanceof MethodStorage && $storage->inherited_return_type,
             null,
         ) || !$conditions_valid) {
-            return false;
+            return;
         }
 
-        if ($classlike_storage && $context->self) {
-            $class_template_params = ClassTemplateParamCollector::collect(
+        if ($classlike_storage) {
+            $fleshed_out_return_type = self::replaceClassTemplates(
                 $codebase,
                 $classlike_storage,
-                $codebase->classlike_storage_provider->get($context->self),
                 strtolower($function->name->name),
-                new TNamedObject($context->self),
-                true,
+                $fleshed_out_return_type,
             );
-
-            $class_template_params = $class_template_params ?: [];
-
-            if ($class_template_params) {
-                $template_result = new TemplateResult(
-                    $class_template_params,
-                    [],
-                );
-
-                $fleshed_out_return_type = TemplateStandinTypeReplacer::replace(
-                    $fleshed_out_return_type,
-                    $template_result,
-                    $codebase,
-                    null,
-                    null,
-                    null,
-                );
-            }
         }
 
         if (!self::isContainedBySignatureType($codebase, $fleshed_out_return_type, $fleshed_out_signature_type)) {
@@ -1271,7 +1262,7 @@ final class ReturnTypeAnalyzer
                     signature_return_type: $storage->signature_return_type,
                 );
 
-                return null;
+                return;
             }
 
             IssueBuffer::maybeAdd(
@@ -1284,13 +1275,12 @@ final class ReturnTypeAnalyzer
                 true,
             );
         }
-
-        return null;
     }
 
     /**
      * Whether the docblock return type of a function-like is ruled out by its signature type, which is reported as a
-     * MismatchingDocblockReturnType: the docblock type is then rejected and the signature type is the declared one.
+     * MismatchingDocblockReturnType, unless an error in the docblock type is reported instead (a missing class): the
+     * docblock type is then rejected and the signature type is the declared one.
      * That is only where checkReturnType() reports it: not for a closure or an arrow function.
      */
     public static function isDocblockReturnTypeRejected(
@@ -1340,29 +1330,50 @@ final class ReturnTypeAnalyzer
             return false;
         }
 
-        if ($classlike_storage && $self_class !== null && $storage->cased_name !== null) {
-            $class_template_params = ClassTemplateParamCollector::collect(
+        if ($classlike_storage && $storage->cased_name !== null) {
+            $return_type = self::replaceClassTemplates(
                 $codebase,
                 $classlike_storage,
-                $classlike_storage,
                 strtolower($storage->cased_name),
-                new TNamedObject($self_class),
-                true,
+                $return_type,
             );
-
-            if ($class_template_params !== null && $class_template_params !== []) {
-                $return_type = TemplateStandinTypeReplacer::replace(
-                    $return_type,
-                    new TemplateResult($class_template_params, []),
-                    $codebase,
-                    null,
-                    null,
-                    null,
-                );
-            }
         }
 
         return !self::isContainedBySignatureType($codebase, $return_type, $signature_type);
+    }
+
+    /**
+     * Replaces the templates of the classes $class_storage extends with the types it gives them
+     *
+     * @param lowercase-string $method_name_lc
+     */
+    private static function replaceClassTemplates(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        string $method_name_lc,
+        Union $type,
+    ): Union {
+        $class_template_params = ClassTemplateParamCollector::collect(
+            $codebase,
+            $class_storage,
+            $class_storage,
+            $method_name_lc,
+            new TNamedObject($class_storage->name),
+            true,
+        );
+
+        if ($class_template_params === null || $class_template_params === []) {
+            return $type;
+        }
+
+        return TemplateStandinTypeReplacer::replace(
+            $type,
+            new TemplateResult($class_template_params, []),
+            $codebase,
+            null,
+            null,
+            null,
+        );
     }
 
     private static function isContainedBySignatureType(
@@ -1383,6 +1394,85 @@ final class ReturnTypeAnalyzer
             // a function that may not return a value can't return a mixed one
             && !$signature_type->isVoid()
             && !$signature_type->isNever());
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function isDocblockOnlyFix(
+        ProjectAnalyzer $project_analyzer,
+        bool $unsafe_return_type,
+        Union $inferred_return_type,
+    ): bool {
+        return ($project_analyzer->only_replace_php_types_with_non_docblock_types || $unsafe_return_type)
+            && $inferred_return_type->from_docblock;
+    }
+
+    /**
+     * Whether the inferred return type is narrower than the declared one, which it is contained by
+     */
+    private static function isMoreSpecificThanDeclared(
+        Codebase $codebase,
+        Union $inferred_return_type,
+        Union $declared_return_type,
+    ): bool {
+        return !UnionTypeComparator::isContainedBy(
+            $codebase,
+            $declared_return_type,
+            // a docblock can't name a generated template, only its bound
+            TemplateInferredTypeReplacer::replaceGeneratedTemplates($inferred_return_type, $codebase),
+            false,
+            false,
+        );
+    }
+
+    /**
+     * A return type written in a trait applies to every class using it, the inferred one only to this class
+     */
+    private static function canBeNarrowed(SourceAnalyzer $source, ?FunctionLikeStorage $function_like_storage): bool
+    {
+        return !CallAnalyzer::isInTrait($source)
+            && !($function_like_storage instanceof MethodStorage
+                && ($function_like_storage->inheritdoc
+                    // an override may return any value of the declared type
+                    || $function_like_storage->overridden_somewhere));
+    }
+
+    /**
+     * Whether a declared return type wider than the inferred one is reported as LessSpecificReturnType
+     *
+     * @param Closure|Function_|ClassMethod|ArrowFunction $function
+     * @param string[] $compatible_method_ids
+     */
+    private static function checksForLessSpecificType(
+        Codebase $codebase,
+        FunctionLike $function,
+        SourceAnalyzer $source,
+        ?FunctionLikeStorage $function_like_storage,
+        array $compatible_method_ids,
+    ): bool {
+        if ($function instanceof Closure
+            && $function->getAttribute(ClassAnalyzer::PROPERTY_HOOK_ATTRIBUTE) !== null
+        ) {
+            // a property hook returns the type of its property, which other hooks and writes share
+            return false;
+        }
+
+        if ($function instanceof Function_
+            || $function instanceof Closure
+            || $function instanceof ArrowFunction
+            || $function->isPrivate()
+        ) {
+            return true;
+        }
+
+        if (!$function_like_storage instanceof MethodStorage) {
+            return false;
+        }
+
+        return ($compatible_method_ids === []
+                && self::cannotBeOverridden($codebase, $function, $function_like_storage))
+            || ($source instanceof StatementsAnalyzer && !$function_like_storage->overridden_somewhere);
     }
 
     /**
@@ -1422,11 +1512,7 @@ final class ReturnTypeAnalyzer
 
         $allow_native_type = !$docblock_only
             && $codebase->analysis_php_version_id >= 7_00_00
-            && (
-                $codebase->allow_backwards_incompatible_changes
-                || $is_final
-                || !$function instanceof PhpParser\Node\Stmt\ClassMethod
-            );
+            && ($codebase->allow_backwards_incompatible_changes || $is_final);
 
         $php_type = null;
 
@@ -1456,13 +1542,13 @@ final class ReturnTypeAnalyzer
             $inferred_return_type->toNamespacedString(
                 $source->getNamespace(),
                 $source->getAliasedClassesFlipped(),
-                $source->getFQCLN(),
+                $fqcln,
                 false,
             ),
             $inferred_return_type->toNamespacedString(
                 $source->getNamespace(),
                 $source->getAliasedClassesFlipped(),
-                $source->getFQCLN(),
+                $fqcln,
                 true,
             ),
             $inferred_return_type->canBeFullyExpressedInPhp($codebase->analysis_php_version_id),
@@ -1470,7 +1556,7 @@ final class ReturnTypeAnalyzer
             $signature_return_type?->toPhpString(
                 $source->getNamespace(),
                 $source->getAliasedClassesFlipped(),
-                $source->getFQCLN(),
+                $fqcln,
                 $codebase->analysis_php_version_id,
             ),
         );

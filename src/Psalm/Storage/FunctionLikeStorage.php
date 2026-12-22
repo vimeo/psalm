@@ -7,7 +7,6 @@ namespace Psalm\Storage;
 use Override;
 use Psalm\CodeLocation;
 use Psalm\CodeLocation\DocblockTypeLocation;
-use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Issue\CodeIssue;
 use Psalm\Type\Union;
 use Stringable;
@@ -275,7 +274,7 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
     /**
      * The properties of the objects its parameters (and, of a closure, its captured variables) hold that the body
      * writes, by variable name: true when it assigns the property itself, false when it only writes items or
-     * properties of what it holds
+     * properties of what it holds. Of a method, `this` has those that the closures it passes to a call write.
      *
      * @var array<string, array<string, bool>>
      */
@@ -649,6 +648,7 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
             }
             $overload_param->assert_untainted = $overload_param->assert_untainted || $real_param->assert_untainted;
             $overload_param->by_ref = $real_param->by_ref;
+            $overload_param->may_keep_reference = $real_param->may_keep_reference;
             $overload_param->out_type ??= $real_param->by_ref ? $real_param->out_type : null;
             $overload_param->closure_this_type ??= $real_param->closure_this_type;
 
@@ -741,19 +741,8 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
             ),
         ) . "\n" : '';
         $return_type = $this->return_type ?: 'mixed';
-        $symbol_text = "function {$this->cased_name}({$params}): {$return_type}";
 
-        if (!$this instanceof MethodStorage) {
-            return $symbol_text;
-        }
-
-        $visibility_text = match ($this->visibility) {
-            ClassLikeAnalyzer::VISIBILITY_PRIVATE => 'private',
-            ClassLikeAnalyzer::VISIBILITY_PROTECTED => 'protected',
-            default => 'public',
-        };
-
-        return $visibility_text . ' ' . $symbol_text;
+        return $this->withVisibility("function {$this->cased_name}({$params}): {$return_type}");
     }
 
     /**
@@ -769,17 +758,32 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
             ),
         ) .  ') : ' . ($this->return_type ?: 'mixed');
 
-        if (!$this instanceof MethodStorage) {
-            return $symbol_text;
+        return $this->withVisibility($symbol_text);
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private function withVisibility(string $symbol_text): string
+    {
+        return $this instanceof MethodStorage
+            ? PropertyStorage::getVisibilityText($this->visibility) . ' ' . $symbol_text
+            : $symbol_text;
+    }
+
+    /**
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function getParamOffset(string $param_name): ?int
+    {
+        foreach ($this->params as $offset => $param) {
+            if ($param->name === $param_name) {
+                return $offset;
+            }
         }
 
-        $visibility_text = match ($this->visibility) {
-            ClassLikeAnalyzer::VISIBILITY_PRIVATE => 'private',
-            ClassLikeAnalyzer::VISIBILITY_PROTECTED => 'protected',
-            default => 'public',
-        };
-
-        return $visibility_text . ' ' . $symbol_text;
+        return null;
     }
 
     /**

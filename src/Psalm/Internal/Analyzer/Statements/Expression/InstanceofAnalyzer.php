@@ -46,7 +46,7 @@ final class InstanceofAnalyzer
             }
         } elseif (!in_array(strtolower($stmt->class->toString()), ['self', 'static', 'parent'], true)) {
             if ($context->check_classes) {
-                $codebase = $statements_analyzer->getCodebase();
+                $codebase = $statements_analyzer->codebase;
 
                 $fq_class_name = ClassLikeAnalyzer::getFQCLNFromNameObject(
                     $stmt->class,
@@ -74,7 +74,7 @@ final class InstanceofAnalyzer
                     IssueBuffer::maybeAdd(
                         new ReservedWord(
                             'iterable is a reserved word, no object is an instance of it (use is_iterable())',
-                            new CodeLocation($statements_analyzer->getSource(), $stmt->class),
+                            new CodeLocation($statements_analyzer, $stmt->class),
                             'iterable',
                         ),
                         $statements_analyzer->getSuppressedIssues(),
@@ -83,7 +83,7 @@ final class InstanceofAnalyzer
                     ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
                         $statements_analyzer,
                         $fq_class_name,
-                        new CodeLocation($statements_analyzer->getSource(), $stmt->class),
+                        new CodeLocation($statements_analyzer, $stmt->class),
                         $context,
                         $statements_analyzer->getSuppressedIssues(),
                         new ClassLikeNameOptions(context: $context),

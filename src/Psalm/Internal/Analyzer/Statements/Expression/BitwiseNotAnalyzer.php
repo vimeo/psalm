@@ -91,7 +91,7 @@ final class BitwiseNotAnalyzer
                     } elseif (!$type_part instanceof TSingleLetter) {
                         // every byte is flipped, only the length is kept
                         $non_empty = AtomicTypeComparator::isContainedBy(
-                            $statements_analyzer->getCodebase(),
+                            $statements_analyzer->codebase,
                             $type_part,
                             new TNonEmptyString(),
                         );
@@ -158,7 +158,7 @@ final class BitwiseNotAnalyzer
                 // a TString and a TNonEmptyString share a key, so they are combined rather than put in a Union
                 $statements_analyzer->node_data->setType(
                     $stmt,
-                    TypeCombiner::combine($acceptable_types, $statements_analyzer->getCodebase()),
+                    TypeCombiner::combine($acceptable_types, $statements_analyzer->codebase),
                 );
             }
         }
@@ -193,7 +193,7 @@ final class BitwiseNotAnalyzer
             $statements_analyzer->node_data->setType($stmt, $result_type);
 
             if ($stmt_value_type && $stmt_value_type->parent_nodes) {
-                $input_taints = $statements_analyzer->getCodebase()->getInputTaints();
+                $input_taints = $statements_analyzer->codebase->getInputTaints();
                 // who chooses a string chooses the characters its ~ gives. The ~ of anything else is a number
                 // (see BinaryOpAnalyzer::addDataFlow())
                 $removed_taints = $result_type->getTaintsToRemove($input_taints);
