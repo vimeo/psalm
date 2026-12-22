@@ -1209,6 +1209,8 @@ final class LoopAnalyzer
                 }
             }
 
+            $written_item_types = [];
+
             // a loop is left once its deciding condition is false, and then both operands of an `||` ran
             if (!$is_do && !$does_sometimes_break) {
                 $written_when_false_var_ids = $loop_scope->condition_always_written_var_ids;
@@ -1232,9 +1234,16 @@ final class LoopAnalyzer
                     // what only the right operand of the `||` assigns is not in scope once the condition is evaluated
                     $type = $loop_parent_context->vars_in_scope[$var_id]
                         ?? $condition_written_var_ids[$var_id]
-                        ?? (self::isLoopVar($var_id) ? $assigned_types[$var_id] ?? null : null);
+                        ?? $assigned_types[$var_id]
+                        ?? null;
 
-                    if ($type !== null) {
+                    if ($type === null) {
+                        continue;
+                    }
+
+                    if (str_contains($var_id, '[')) {
+                        $written_item_types[$var_id] = $type->setPossiblyUndefined(false);
+                    } else {
                         $loop_parent_context->vars_in_scope[$var_id] = $type->setPossiblyUndefined(false);
                         unset($loop_parent_context->vars_possibly_in_scope[$var_id]);
                     }
@@ -1254,6 +1263,13 @@ final class LoopAnalyzer
                 $exit_context,
                 $does_sometimes_break ? null : new CodeLocation($statements_analyzer, $pre_conditions[0]),
             );
+
+            // only now: what the condition says of an item also narrows its array, which has the type it had before
+            foreach ($written_item_types as $var_id => $type) {
+                $loop_parent_context->vars_in_scope[$var_id]
+                    = ($loop_parent_context->vars_in_scope[$var_id] ?? $type)->setPossiblyUndefined(false);
+                unset($loop_parent_context->vars_possibly_in_scope[$var_id]);
+            }
 
             if ($does_sometimes_break) {
                 foreach ($left_by_breaks_or_an_iteration as $var_id => $_) {
@@ -1983,7 +1999,8 @@ final class LoopAnalyzer
      * or in the branches of a ternary
      *
      * @param array<string, true> $var_ids
-     * @param array<string, Union> $assigned_types gets the types the assignments give the variables
+     * @param array<string, Union> $assigned_types gets the types the assignments give the variables, but for the
+     *                                             properties that what is evaluated next may change
      */
     private static function addAlwaysWrittenVarIds(
         PhpParser\Node $node,
@@ -1997,6 +2014,10 @@ final class LoopAnalyzer
             || $node instanceof PhpParser\Node\Expr\AssignOp\Coalesce
             || $node instanceof PhpParser\Node\Expr\Isset_
         ) {
+            if ($node instanceof PhpParser\Node\Expr\AssignOp\Coalesce) {
+                $assigned_types = self::withoutProperties($assigned_types);
+            }
+
             return;
         }
 
@@ -2021,6 +2042,9 @@ final class LoopAnalyzer
                 $var_ids,
                 $assigned_types,
             );
+
+            // what may be skipped may also change them
+            $assigned_types = self::withoutProperties($assigned_types);
 
             return;
         }
@@ -2060,6 +2084,16 @@ final class LoopAnalyzer
             $targets = [$node->value];
         }
 
+        if ($targets
+            || $node instanceof PhpParser\Node\Expr\CallLike
+            || $node instanceof PhpParser\Node\Expr\Include_
+            || $node instanceof PhpParser\Node\Expr\Eval_
+            || $node instanceof PhpParser\Node\Expr\Yield_
+            || $node instanceof PhpParser\Node\Expr\YieldFrom
+        ) {
+            $assigned_types = self::withoutProperties($assigned_types);
+        }
+
         while ($targets) {
             $target = array_pop($targets);
 
@@ -2087,6 +2121,16 @@ final class LoopAnalyzer
                 }
             }
         }
+    }
+
+    /**
+     * @param array<string, Union> $types
+     * @return array<string, Union>
+     * @psalm-pure
+     */
+    private static function withoutProperties(array $types): array
+    {
+        return array_filter($types, self::isLoopVar(...), ARRAY_FILTER_USE_KEY);
     }
 
     /**

@@ -29,7 +29,7 @@ use function count;
 use function in_array;
 use function max;
 use function min;
-use function strlen;
+use function str_contains;
 
 use const PHP_INT_MAX;
 
@@ -106,11 +106,11 @@ final class LoopTypeWidener
     }
 
     /**
-     * @param bool $only_longer whether a literal must be longer than all those of the start to be a growing one, rather
-     *                          than one of a finite set (`$token["state"] = "end"`)
+     * @param bool $only_extended whether a literal must contain one of the start to be a growing one, rather than one
+     *                            of a finite set (`$token["state"] = "end"`)
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    private static function widenGrowingStrings(Union $start_type, Union $end_type, bool $only_longer): Union
+    private static function widenGrowingStrings(Union $start_type, Union $end_type, bool $only_extended): Union
     {
         // what is below a recursive alias is written in it: no pass makes it grow
         if ($start_type->getRecursiveParts() !== null || $end_type->getRecursiveParts() !== null) {
@@ -137,7 +137,7 @@ final class LoopTypeWidener
         }
 
         $grows = false;
-        $longest_start_length = max(array_map(strlen(...), $start_values));
+        $non_empty_start_values = array_filter($start_values, static fn(string $value): bool => $value !== '');
         $non_empty = !in_array('', $start_values, true);
         $types = [];
 
@@ -150,9 +150,13 @@ final class LoopTypeWidener
 
             $non_empty = $non_empty && $atomic->value !== '';
 
-            $grows = $grows || ($only_longer
-                ? strlen($atomic->value) > $longest_start_length
-                : !in_array($atomic->value, $start_values, true));
+            $grows = $grows || (!in_array($atomic->value, $start_values, true)
+                && (!$only_extended
+                    || $non_empty_start_values === []
+                    || array_any(
+                        $non_empty_start_values,
+                        static fn(string $value): bool => str_contains($atomic->value, $value),
+                    )));
         }
 
         if (!$grows) {
