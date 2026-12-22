@@ -320,15 +320,18 @@ final class StubsGenerator
     }
 
     /**
-     * The type of a constant expression, mixed when the constants it reads refer to each other
+     * The type of a constant expression, mixed when the constants it reads refer to each other or when it may have
+     * several values: the stub would give one of them as the only one
      */
     public static function resolveConstant(Codebase $codebase, UnresolvedConstantComponent $component): Union
     {
         try {
-            return ConstantTypeResolver::resolveUnion($codebase->classlikes, $component);
+            $type = ConstantTypeResolver::resolveUnion($codebase->classlikes, $component);
         } catch (CircularReferenceException) {
             return Type::getMixed();
         }
+
+        return $type->isSingleAtomic() ? $type : Type::getMixed();
     }
 
     /**
