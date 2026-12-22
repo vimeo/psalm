@@ -705,13 +705,7 @@ final class ArgumentAnalyzer
             } elseif ($arg_atomic_type instanceof TArray) {
                 $element_type = $arg_atomic_type->type_params[1];
             } elseif ($arg_atomic_type instanceof TIterable || $arg_atomic_type instanceof TNamedObject) {
-                $element_type = null;
-                ForeachAnalyzer::getKeyValueParamsForTraversableObject(
-                    $arg_atomic_type,
-                    $codebase,
-                    $key_type,
-                    $element_type,
-                );
+                $element_type = ForeachAnalyzer::getKeyValueParamsForTraversableObject($arg_atomic_type, $codebase)[1];
             } else {
                 continue;
             }
