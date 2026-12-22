@@ -642,7 +642,18 @@ final class TKeyedArray extends Atomic
      */
     public function getGenericArrayType(?string $list_var_id = null): TArray
     {
-        $array_type = $this->getUnmarkedGenericArrayType($list_var_id);
+        return $this->getGenericArrayTypeHolding($this->getGenericValueType(), $list_var_id);
+    }
+
+    /**
+     * The generic array with the keys of this one and values of the given type
+     *
+     * @internal
+     * @return TArray|TNonEmptyArray
+     */
+    public function getGenericArrayTypeHolding(Union $value_type, ?string $list_var_id = null): TArray
+    {
+        $array_type = $this->getUnmarkedGenericArrayType($value_type, $list_var_id);
 
         if (!$this->from_type_variable) {
             return $array_type;
@@ -654,7 +665,7 @@ final class TKeyedArray extends Atomic
         ]);
     }
 
-    private function getUnmarkedGenericArrayType(?string $list_var_id): TArray
+    private function getUnmarkedGenericArrayType(Union $value_type, ?string $list_var_id): TArray
     {
         if ($this->is_list) {
             $max_key = $this->fallback_params === null ? count($this->properties) - 1 : null;
@@ -663,7 +674,7 @@ final class TKeyedArray extends Atomic
             $key_type = $this->getUnmarkedGenericKeyType(false);
         }
 
-        $type_params = [$key_type, $this->getGenericValueType()];
+        $type_params = [$key_type, $value_type];
 
         return $this->isNonEmpty() ? new TNonEmptyArray($type_params) : new TArray($type_params);
     }
