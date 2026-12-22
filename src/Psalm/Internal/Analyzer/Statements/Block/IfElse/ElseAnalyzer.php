@@ -155,16 +155,6 @@ final class ElseAnalyzer
         $new_possibly_assigned_var_ids = $else_context->possibly_assigned_var_ids;
         $else_context->possibly_assigned_var_ids += $pre_possibly_assigned_var_ids;
 
-        if ($else) {
-            IfElseAnalyzer::mergeByRefConstraints(
-                $statements_analyzer,
-                $outer_context,
-                $else_context,
-                $if_scope,
-                $else,
-            );
-        }
-
         $final_actions = match (true) {
             $else === null => [ScopeAnalyzer::ACTION_NONE],
             $else_context->isUnreachableForThis() => [ScopeAnalyzer::ACTION_END],
@@ -177,6 +167,18 @@ final class ElseAnalyzer
         // has a return/throw at end
         $has_ending_statements = $final_actions === [ScopeAnalyzer::ACTION_END];
         $has_leaving_statements = ScopeAnalyzer::leavesScope($final_actions);
+
+        if ($else) {
+            IfElseAnalyzer::mergeByRefConstraints(
+                $statements_analyzer,
+                $outer_context,
+                $old_else_context,
+                $else_context,
+                $if_scope,
+                $else,
+                $has_ending_statements,
+            );
+        }
 
         $has_break_statement = $final_actions === [ScopeAnalyzer::ACTION_BREAK];
         $has_continue_statement = $final_actions === [ScopeAnalyzer::ACTION_CONTINUE];

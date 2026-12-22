@@ -175,11 +175,6 @@ final class IfScope
     /**
      * @var string[]
      */
-    public array $if_actions = [];
-
-    /**
-     * @var string[]
-     */
     public array $final_actions = [];
 
     /**

@@ -272,14 +272,6 @@ final class ElseIfAnalyzer
         $elseif_context->possibly_assigned_var_ids =
             $pre_stmts_possibly_assigned_var_ids + $new_stmts_possibly_assigned_var_ids;
 
-        IfElseAnalyzer::mergeByRefConstraints(
-            $statements_analyzer,
-            $outer_context,
-            $elseif_context,
-            $if_scope,
-            $elseif,
-        );
-
         $final_actions = $elseif_context->isUnreachableForThis()
             ? [ScopeAnalyzer::ACTION_END]
             : ScopeAnalyzer::getControlActions(
@@ -290,6 +282,16 @@ final class ElseIfAnalyzer
         // has a return/throw at end
         $has_ending_statements = $final_actions === [ScopeAnalyzer::ACTION_END];
         $has_leaving_statements = ScopeAnalyzer::leavesScope($final_actions);
+
+        IfElseAnalyzer::mergeByRefConstraints(
+            $statements_analyzer,
+            $outer_context,
+            $old_elseif_context,
+            $elseif_context,
+            $if_scope,
+            $elseif,
+            $has_ending_statements,
+        );
 
         $has_break_statement = $final_actions === [ScopeAnalyzer::ACTION_BREAK];
         $has_continue_statement = $final_actions === [ScopeAnalyzer::ACTION_CONTINUE];
