@@ -589,11 +589,13 @@ final class DatabaseTaints
                 $call_location,
             );
         } elseif (isset($spec['values'])) {
-            // the values of the placeholders in their order (mysqli_stmt::bind_param())
+            // the values of the placeholders in their order (mysqli_stmt::bind_param()), and what is unpacked before
             $value_args = [];
             foreach ($args as $offset => $param_args) {
-                if ($offset >= $spec['values']) {
-                    $value_args = [...$value_args, ...$param_args];
+                foreach ($param_args as $index => $arg) {
+                    if ($offset >= $spec['values'] || $arg->unpack) {
+                        $value_args[$offset - $spec['values'] + $index] = $arg;
+                    }
                 }
             }
 
@@ -675,10 +677,20 @@ final class DatabaseTaints
                 continue;
             }
 
+            $data_type = $statements_analyzer->node_data->getType($data_arg->value);
+            if ($data_arg->unpack) {
+                $atomic = $data_type !== null && $data_type->isSingleAtomic() ? $data_type->getSingleAtomic() : null;
+                $data_type = match (true) {
+                    $atomic instanceof TKeyedArray => $atomic->getGenericValueType(),
+                    $atomic instanceof TArray => $atomic->type_params[1],
+                    default => null,
+                };
+            }
+
             self::addDataWrites(
                 $graph,
                 $table,
-                $data_arg->unpack ? null : $statements_analyzer->node_data->getType($data_arg->value),
+                $data_type,
                 $data_node,
                 $call_location,
                 false,
@@ -1068,7 +1080,7 @@ final class DatabaseTaints
     /**
      * Connects the values of placeholders to $node, which holds them under the name or the position of each
      *
-     * @param list<Arg> $args arrays of values, or with $are_values the values in the order of the placeholders
+     * @param array<int, Arg> $args arrays of values, or with $are_values the values by the position of the placeholder
      * @return bool whether anything flows from the arguments
      */
     private static function addPlaceholderValues(
@@ -1083,8 +1095,8 @@ final class DatabaseTaints
 
         foreach ($args as $position => $arg) {
             [$arg_path, $value_path] = match (true) {
-                // values unpacked after other ones are at positions not known, else at their keys in the array
-                $arg->unpack && $position > 0 => ['arrayvalue-fetch', 'arrayvalue-assignment'],
+                // values unpacked with or after other arguments are at positions not known, else at their keys
+                $arg->unpack && $position !== 0 => ['arrayvalue-fetch', 'arrayvalue-assignment'],
                 $are_values && !$arg->unpack => ['=', 'arrayvalue-assignment-\'' . $position . '\''],
                 default => ['=', null],
             };
@@ -1405,8 +1417,9 @@ final class DatabaseTaints
     }
 
     /**
-     * The arguments given to each parameter, by offset, or null when that can't be told: a named argument when the
-     * parameters aren't known, or an unpacked one that isn't given to a variadic parameter
+     * The arguments given to each parameter, by offset, or null for a named argument when the parameters aren't known.
+     * What an argument unpacked before the variadic parameter gives to each parameter isn't known: the arguments end
+     * there, with it only if it goes on into the values of placeholders.
      *
      * @param list<Spec> $specs
      * @param array<array-key, Arg> $args
@@ -1433,7 +1446,11 @@ final class DatabaseTaints
                 && !(isset($params[$offset]) && $params[$offset]->is_variadic)
                 && ($values_offset === null || $offset < $values_offset)
             ) {
-                return null;
+                if ($values_offset !== null) {
+                    $by_param[$offset][] = $arg;
+                }
+
+                return $by_param;
             }
 
             $by_param[$offset][] = $arg;
