@@ -142,7 +142,7 @@ final class FilterInputTaints
 
         return $this->addDefault('filter_var', $options->parent_nodes ?? [])
             + $this->addCallback('filter_var', $options, $value_nodes)
-            + (self::mayBeArray($options) ? $this->addKeysOf('filter_var', $value_nodes, self::MAX_KEY_DEPTH) : []);
+            + (self::mayBeArray($options) ? $this->addKeysOf('filter_var', $value_nodes) : []);
     }
 
     /**
@@ -255,12 +255,10 @@ final class FilterInputTaints
                     '=',
                     $removed_taints,
                     $this->getRemovedTaints($definition, null),
-                    self::MAX_KEY_DEPTH,
+                    true,
                 )
                 : []);
         }
-
-        $key_depth = self::getKeyDepth($variables);
 
         foreach ($variables as $name => $filter) {
             $this->addDefaults('filter_var_array', $definition, '-\'' . $name . '\'', $result);
@@ -272,7 +270,7 @@ final class FilterInputTaints
                 'arrayvalue-fetch-\'' . $name . '\'',
                 $removed_taints,
                 $this->getTaintsRemovedBy($filter),
-                self::mayGiveArray($filter) ? $key_depth : 0,
+                self::mayGiveArray($filter),
             );
 
             $this->addVariable($result, $name, $value_nodes + $this->addCallback($id, $filter, $value_nodes));
@@ -282,8 +280,7 @@ final class FilterInputTaints
     }
 
     /**
-     * What $path_type gets from $given_nodes, without $filtered_taints but for the keys of the arrays in it, followed
-     * in $key_depth arrays in one another
+     * What $path_type gets from $given_nodes, without $filtered_taints but for the keys of the arrays in it
      *
      * @param array<string, DataFlowNode> $given_nodes
      * @return array<string, DataFlowNode>
@@ -294,7 +291,7 @@ final class FilterInputTaints
         string $path_type,
         int $removed_taints,
         int $filtered_taints,
-        int $key_depth,
+        bool $may_be_array,
     ): array {
         if ($given_nodes === []) {
             return [];
@@ -314,7 +311,7 @@ final class FilterInputTaints
         $this->graph->addPath($value, $filtered, '=', 0, $filtered_taints);
 
         return [$filtered->id => $filtered]
-            + ($key_depth === 0 ? [] : $this->addKeysOf($id, [$value->id => $value], $key_depth));
+            + ($may_be_array ? $this->addKeysOf($id, [$value->id => $value]) : []);
     }
 
     /**
@@ -415,12 +412,12 @@ final class FilterInputTaints
     }
 
     /**
-     * The keys of the array in $value_nodes, and of the arrays in it, up to $max_depth arrays in one another
+     * The keys of the array in $value_nodes, and of the arrays in it, up to MAX_KEY_DEPTH arrays in one another
      *
      * @param array<string, DataFlowNode> $value_nodes
      * @return array<string, DataFlowNode>
      */
-    private function addKeysOf(string $id, array $value_nodes, int $max_depth): array
+    private function addKeysOf(string $id, array $value_nodes): array
     {
         if ($value_nodes === []) {
             return [];
@@ -434,7 +431,7 @@ final class FilterInputTaints
         }
 
         $outer_nodes = $value_nodes;
-        for ($depth = 2; $depth <= $max_depth; $depth++) {
+        for ($depth = 2; $depth <= self::MAX_KEY_DEPTH; $depth++) {
             $inner = $this->addNode($id . ' value at depth ' . $depth);
 
             foreach ($outer_nodes as $outer_node) {
@@ -445,7 +442,7 @@ final class FilterInputTaints
             $outer_nodes = [$inner];
         }
 
-        $this->addKey($key, $id, $result, $max_depth);
+        $this->addKey($key, $id, $result, self::MAX_KEY_DEPTH);
 
         return [$result->id => $result];
     }
@@ -592,20 +589,22 @@ final class FilterInputTaints
      */
     private function getTaintsRemovedBy(Union $filter): int
     {
-        $options = $filter->isSingleAtomic() ? $filter->getSingleAtomic() : null;
+        // only what each of the types removes is
+        $removed_taints = ~0;
 
-        if (!$options instanceof TKeyedArray) {
-            // a variable the definition may lack isn't in the array
-            return $this->getRemovedTaints($filter->setPossiblyUndefined(false), null);
+        foreach ($filter->getAtomicTypes() as $atomic) {
+            $flags = $atomic instanceof TKeyedArray ? $atomic->properties['flags'] ?? null : null;
+
+            $removed_taints &= $atomic instanceof TKeyedArray
+                ? $this->getRemovedTaints(
+                    $atomic->properties['filter'] ?? null,
+                    $flags,
+                    $flags !== null ? !$flags->possibly_undefined : $atomic->fallback_params === null,
+                )
+                : $this->getRemovedTaints(new Union([$atomic]), null);
         }
 
-        $flags = $options->properties['flags'] ?? null;
-
-        return $this->getRemovedTaints(
-            $options->properties['filter'] ?? null,
-            $flags,
-            $flags !== null ? !$flags->possibly_undefined : $options->fallback_params === null,
-        );
+        return $removed_taints;
     }
 
     /**
@@ -613,7 +612,7 @@ final class FilterInputTaints
      */
     private function getRemovedTaints(?Union $filter, ?Union $flags, bool $is_flags_known = true): int
     {
-        if ($filter === null || $filter->possibly_undefined) {
+        if ($filter === null || $filter->possibly_undefined || !$filter->isInt()) {
             return 0;
         }
 

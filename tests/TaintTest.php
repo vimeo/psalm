@@ -8820,6 +8820,39 @@ final class TaintTest extends TestCase
                         shell_exec((string) $value);
                     }
                 }',
+            // the keys are followed however many the variables are, though the taint resolution then takes the values
+            // for them
+            'filterVarArrayKeysOfManyNames' => '<?php
+                $values = (array) filter_var_array($_POST, [
+                    "a" => FILTER_VALIDATE_INT,
+                    "b" => FILTER_VALIDATE_INT,
+                    "c" => FILTER_VALIDATE_INT,
+                    "d" => FILTER_VALIDATE_INT,
+                    "e" => FILTER_VALIDATE_INT,
+                    "f" => FILTER_VALIDATE_INT,
+                    "g" => FILTER_VALIDATE_INT,
+                    "quantities" => ["filter" => FILTER_VALIDATE_INT, "flags" => FILTER_REQUIRE_ARRAY],
+                    "prices" => ["filter" => FILTER_VALIDATE_INT, "flags" => FILTER_REQUIRE_ARRAY],
+                ]);
+                shell_exec((string) $values["a"]);
+                foreach ((array) $values["quantities"] as $row) {
+                    foreach ((array) $row as $size => $quantity) {
+                        shell_exec((string) $size); // TaintedShell
+                        shell_exec((string) $quantity); // TaintedShell
+                    }
+                }',
+            // only what each of the filters removes is
+            'oneOfTwoFilters' => '<?php
+                function either(bool $raw): void {
+                    $filter = $raw ? ["filter" => FILTER_DEFAULT, "flags" => FILTER_NULL_ON_FAILURE] : FILTER_SANITIZE_SPECIAL_CHARS;
+                    echo (string) ((array) filter_var_array($_POST, ["a" => $filter]))["a"]; // TaintedHtml, TaintedTextWithQuotes
+                    echo (string) ((array) filter_input_array(INPUT_POST, ["a" => $filter]))["a"]; // TaintedHtml, TaintedTextWithQuotes
+                    $definition = $raw ? ["a" => FILTER_DEFAULT] : FILTER_SANITIZE_SPECIAL_CHARS;
+                    echo (string) ((array) filter_input_array(INPUT_POST, $definition))["a"]; // TaintedHtml, TaintedTextWithQuotes
+                    $safe = $raw ? ["filter" => FILTER_SANITIZE_ENCODED] : FILTER_SANITIZE_SPECIAL_CHARS;
+                    echo (string) ((array) filter_var_array($_POST, ["a" => $safe]))["a"];
+                    echo (string) ((array) filter_input_array(INPUT_POST, ["a" => $safe]))["a"];
+                }',
             // which are no flags
             'filterEmptyOptions' => '<?php
                 foreach ((array) filter_var($_GET["a"], FILTER_VALIDATE_INT, []) as $key => $_) {
