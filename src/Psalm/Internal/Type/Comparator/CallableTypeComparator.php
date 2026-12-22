@@ -542,6 +542,8 @@ final class CallableTypeComparator
 
     /**
      * The method declaring a method, `@method` ones included, which are called through __call() or __callStatic()
+     *
+     * @psalm-capabilities read-props
      */
     private static function getDeclaringMethodId(Codebase $codebase, MethodIdentifier $method_id): ?MethodIdentifier
     {
@@ -551,9 +553,16 @@ final class CallableTypeComparator
             return null;
         }
 
+        $class_storage = $codebase->classlike_storage_provider->get($class_name);
+        $method_name = $method_id->method_name;
+
         return $codebase->methods->getDeclaringMethodId($method_id, true)
-            ?? $codebase->classlike_storage_provider->get($class_name)
-                ->declaring_pseudo_static_method_ids[$method_id->method_name] ?? null;
+            ?? $class_storage->declaring_pseudo_static_method_ids[$method_name]
+            // a plugin can add a `@method` without its declaring id
+            ?? (isset($class_storage->pseudo_methods[$method_name])
+                || isset($class_storage->pseudo_static_methods[$method_name])
+                    ? $method_id
+                    : null);
     }
 
     /**
