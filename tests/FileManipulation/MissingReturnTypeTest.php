@@ -1347,6 +1347,37 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingReturnType'],
                 'safe_types' => true,
             ],
+            'addMissingReturnTypeShortensTheLiteralsOfATypeVariable' => [
+                'input' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public $value) {}
+                    }
+
+                    /** @param "a"|"b"|"c"|"d" $mode */
+                    function foo(string $mode) {
+                        return new Box($mode);
+                    }',
+                'output' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public $value) {}
+                    }
+
+                    /**
+                     * @param "a"|"b"|"c"|"d" $mode
+                     *
+                     * @psalm-return Box<string>
+                     */
+                    function foo(string $mode): Box {
+                        return new Box($mode);
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
             'addMissingNullableStringReturnType56' => [
                 'input' => '<?php
                     function foo() {

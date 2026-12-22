@@ -28,6 +28,8 @@ final class LiteralUnionShortener extends MutableTypeVisitor
 
     public static function shorten(Union $type): Union
     {
+        // a type variable is written as the type it stands for
+        (new TypeVariableResolver(null, construction_site_only: false))->traverse($type);
         (new self())->traverse($type);
 
         return $type;
