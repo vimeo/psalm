@@ -4109,6 +4109,99 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'staticPropertyWhoseItemsACalledMethodWritesAndAMethodFurtherAssignsIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class B {
+                        /** @var list<int>|null */
+                        private static ?array $q = null;
+
+                        private static function outer(): void {
+                            self::add();
+                        }
+
+                        private static function add(): void {
+                            self::$q[] = 1;
+                            self::nested();
+                        }
+
+                        private static function nested(): void {
+                            self::clear();
+                        }
+
+                        private static function clear(): void {
+                            self::$q = null;
+                        }
+
+                        public static function run(): void {
+                            self::$q = [1];
+                            self::outer();
+
+                            if (self::$q === null) {
+                                echo "cleared";
+                            }
+                        }
+                    }',
+            ],
+            'propertyWhoseItemsACalledMethodWritesAndAMethodFurtherAssignsIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class B {
+                        /** @var list<int>|null */
+                        private ?array $q = null;
+
+                        private function outer(): void {
+                            $this->add();
+                        }
+
+                        private function add(): void {
+                            $this->q[] = 1;
+                            $this->nested();
+                        }
+
+                        private function nested(): void {
+                            $this->clear();
+                        }
+
+                        private function clear(): void {
+                            $this->q = null;
+                        }
+
+                        public function run(): void {
+                            $this->q = [1];
+                            $this->outer();
+
+                            if ($this->q === null) {
+                                echo "cleared";
+                            }
+                        }
+                    }',
+            ],
+            'staticPropertyAssignedThroughStaticTwoCallsAwayIsForgottenInTheCallingClass' => [
+                'code' => '<?php
+                    class Base {
+                        public static ?int $x = null;
+
+                        protected static function outer(): void {
+                            static::set();
+                        }
+
+                        protected static function set(): void {
+                            static::$x = 1;
+                        }
+                    }
+
+                    final class Child extends Base {
+                        public static ?int $x = null;
+
+                        public static function run(): void {
+                            self::$x = null;
+                            parent::outer();
+
+                            if (self::$x !== null) {
+                                echo "set";
+                            }
+                        }
+                    }',
+            ],
             'staticPropertyAssignedByAMethodOfAnotherClassTheCalledMethodCallsIsForgottenAfterTheCall' => [
                 'code' => '<?php
                     final class Registry {
