@@ -2020,6 +2020,8 @@ final class Analyzer
         $perf_start = Perf\Collector::$enabled ? Perf\Collector::fileStart($file_path, $file_name) : null;
 
         $codebase = ProjectAnalyzer::getInstance()->getCodebase();
+        $codebase->statements_provider->pack_parsed = !$codebase->diff_methods && !$codebase->language_server
+            && !$codebase->server_mode;
         // packed after the scan: the analysis of the file reads them again and again
         $codebase->statements_provider->unpackStatements($file_path);
 
@@ -2053,6 +2055,8 @@ final class Analyzer
         // version of the file with them, and an editor analyses the file again on each change.
         if (!$codebase->diff_methods && !$codebase->language_server && !$codebase->server_mode) {
             $codebase->statements_provider->evictStatements($file_path);
+            // those of other files that a method was followed into
+            $codebase->statements_provider->evictAllStatements();
             $codebase->file_provider->forgetContents($file_path);
         }
         \Psalm\Internal\UnitLog::end();

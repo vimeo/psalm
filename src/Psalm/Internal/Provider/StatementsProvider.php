@@ -91,6 +91,12 @@ final class StatementsProvider
      */
     private const MAX_KEPT_NESTING = 128;
 
+    /**
+     * Whether statements are packed as soon as they are parsed: during the analysis, which leaves attributes on those
+     * it analyses, that the analysis of another file must not see
+     */
+    public bool $pack_parsed = false;
+
     /** @var array<int, Parser> */
     private static array $parsers = [];
 
@@ -331,6 +337,10 @@ final class StatementsProvider
         }
 
         $this->parser_cache_provider->saveStatementsToCache($file_path, $file_contents, $stmts, $parse_errors);
+
+        if ($this->pack_parsed) {
+            $this->parser_cache_provider->packStatements($file_path);
+        }
 
         return $stmts;
     }
