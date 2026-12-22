@@ -33,7 +33,6 @@ use Throwable;
 use function abs;
 use function array_fill_keys;
 use function array_intersect_key;
-use function array_map;
 use function array_merge;
 use function array_values;
 use function count;
@@ -43,7 +42,6 @@ use function max;
 use function serialize;
 use function str_contains;
 use function str_replace;
-use function str_starts_with;
 use function strlen;
 use function unserialize;
 
@@ -301,19 +299,6 @@ final class StatementsProvider
                 );
 
             $unchanged_signature_members = array_fill_keys($unchanged_signature_members, true);
-
-            $file_path_hash = hash('xxh3', $file_path);
-
-            $changed_members = array_map(
-                static function (string $key) use ($file_path_hash): string {
-                    if (str_starts_with($key, 'use:')) {
-                        return $key . ':' . $file_path_hash;
-                    }
-
-                    return $key;
-                },
-                $changed_members,
-            );
 
             $changed_members = array_fill_keys($changed_members, true);
 
