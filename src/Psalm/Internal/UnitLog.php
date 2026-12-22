@@ -88,6 +88,9 @@ final class UnitLog
     /** @var array<string, array<string, string>> the same, as of the end of populate */
     private static array $populated_hashes = [];
 
+    /** @var list<string> the storages the last unit wrote to */
+    private static array $written = [];
+
     /** @var array<string, mixed> */
     private static array $statics = [];
 
@@ -216,6 +219,14 @@ final class UnitLog
         }
 
         self::prepare();
+        // what the previous unit wrote may have been undone since
+        foreach (self::$written as $key) {
+            $storage = self::getStorage($key);
+            if ($storage !== null) {
+                self::$storage_hashes[$key] = self::hashStorage($storage);
+            }
+        }
+        self::$written = [];
         self::$entries = [];
         self::$statics = self::snapshot();
         self::$unit = $unit;
@@ -261,6 +272,17 @@ final class UnitLog
                     }
                 }
                 self::$storage_hashes[$key] = $hashes;
+                self::$written[] = $key;
+            }
+        }
+
+        // what the unit adds to the counts: loops and calls set them back to what they were, whatever that is
+        /** @var array<string, array{int, int}> $counts_before */
+        $counts_before = self::$statics['Analyzer->mixed_counts'] ?? [];
+        foreach (ProjectAnalyzer::getInstance()->getCodebase()->analyzer->getMixedCounts() as $path => $counts) {
+            $before = $counts_before[$path] ?? [0, 0];
+            if ($counts !== $before) {
+                self::$entries['coverage'][$path . ' ' . ($counts[0] - $before[0]) . ' ' . ($counts[1] - $before[1])] = 1;
             }
         }
 
