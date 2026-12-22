@@ -2028,18 +2028,15 @@ final class IncludeTest extends TestCase
 
     /**
      * The constructor of the parent reads the constants its file declares: they are known when a subclass follows
-     * it, whichever file is analysed first. Each order uses its own namespace, as the constants a namespace's
-     * statements declare stay known to the process.
+     * it, whichever file is analysed first.
      *
      * @param list<string> $file_names
      */
     #[DataProvider('providerParentAndChildOrders')]
-    public function testConstantsOfAFollowedFileAreKnownWhicheverFileIsAnalysedFirst(
-        array $file_names,
-        string $namespace,
-    ): void {
+    public function testConstantsOfAFollowedFileAreKnownWhicheverFileIsAnalysedFirst(array $file_names): void
+    {
         $this->addFile((string) getcwd() . DIRECTORY_SEPARATOR . 'Base.php', '<?php
-            namespace ' . $namespace . ';
+            namespace Shop;
 
             const MAX_ITEMS = 5;
             define("DEFAULT_CURRENCY", "EUR");
@@ -2055,7 +2052,7 @@ final class IncludeTest extends TestCase
             }
         ');
         $this->addFile((string) getcwd() . DIRECTORY_SEPARATOR . 'Child.php', '<?php
-            namespace ' . $namespace . ';
+            namespace Shop;
 
             final class Child extends Base {
                 public function __construct() {
@@ -2068,13 +2065,52 @@ final class IncludeTest extends TestCase
     }
 
     /**
-     * @return iterable<string, array{list<string>, string}>
+     * @return iterable<string, array{list<string>}>
      * @psalm-pure
      */
     public static function providerParentAndChildOrders(): iterable
     {
-        yield 'parent first' => [['Base.php', 'Child.php'], 'ParentFirst'];
-        yield 'child first' => [['Child.php', 'Base.php'], 'ChildFirst'];
+        yield 'parent first' => [['Base.php', 'Child.php']];
+        yield 'child first' => [['Child.php', 'Base.php']];
+    }
+
+    /**
+     * A file that doesn't include the one declaring a constant only knows what the scan found: either value here, not
+     * the one the analysis of the declaring file set last
+     *
+     * @param list<string> $file_names
+     */
+    #[DataProvider('providerConstantFileOrders')]
+    public function testNamespaceConstantOfAnotherFileHasOneTypeWhicheverFileIsAnalysedFirst(array $file_names): void
+    {
+        $this->addFile((string) getcwd() . DIRECTORY_SEPARATOR . 'constants.php', '<?php
+            namespace Settings;
+
+            if (rand(0, 1) === 1) {
+                define("Settings\\LIMIT", 10);
+            } else {
+                define("Settings\\LIMIT", "none");
+            }
+        ');
+        $this->addFile((string) getcwd() . DIRECTORY_SEPARATOR . 'reader.php', '<?php
+            namespace App;
+
+            function getLength(): int {
+                return strlen(\Settings\LIMIT);
+            }
+        ');
+
+        $this->assertSame(['reader.php: InvalidScalarArgument@5'], $this->analyzeFilesInOrder($file_names));
+    }
+
+    /**
+     * @return iterable<string, array{list<string>}>
+     * @psalm-pure
+     */
+    public static function providerConstantFileOrders(): iterable
+    {
+        yield 'declaring file first' => [['constants.php', 'reader.php']];
+        yield 'reading file first' => [['reader.php', 'constants.php']];
     }
 
     /**
