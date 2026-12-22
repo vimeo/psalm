@@ -292,6 +292,76 @@ final class OverlayEndToEndTest extends TestCase
         $this->assertStringContainsString('stub.phpstub changed', $message);
     }
 
+    /**
+     * The changed file is one that only the run itself finds
+     *
+     * @param array<string, string> $files
+     * @param array{string, ?string} $change a file and its contents once the references are recorded
+     */
+    #[DataProvider('provideInputsOfTheRun')]
+    public function testAChangedInputThatTheConfigDoesNotNameMakesTheIndexStale(
+        string $config,
+        array $files,
+        array $change,
+    ): void {
+        file_put_contents($this->project . '/psalm.xml', $config);
+        $this->writeProject([], [...$files, 'src/A.php' => self::A]);
+        $this->recordReferences();
+        $this->assertSame([], $this->overlay(['src/A.php' => self::A])[1]['new_issues']);
+
+        file_put_contents($this->project . '/' . $change[0], $change[1]);
+
+        [$kind, $message] = $this->failure(['--overlay=src/A.php=src/A.php']);
+        $this->assertSame('references_stale', $kind);
+        $this->assertStringContainsString($change[0] . ' changed', $message);
+    }
+
+    /**
+     * @return iterable<string, array{string, array<string, string>, array{string, string}}>
+     * @psalm-pure
+     */
+    public static function provideInputsOfTheRun(): iterable
+    {
+        $with_plugin = str_replace(
+            '</psalm>',
+            '<plugins><pluginClass class="App\\Plugin\\Plugin" /></plugins></psalm>',
+            str_replace('name="src" />', 'name="src" /><ignoreFiles><directory name="src/Plugin" /></ignoreFiles>', self::CONFIG),
+        );
+        $plugin = '<?php namespace App\\Plugin;
+            final class Plugin implements \\Psalm\\Plugin\\PluginEntryPointInterface {
+                public function __invoke(
+                    \\Psalm\\Plugin\\RegistrationInterface $registration,
+                    ?\\SimpleXMLElement $config = null,
+                ): void {
+                    array_map($registration->addStubFile(...), glob(dirname(__DIR__, 2) . "/stubs/*.phpstub"));
+                }
+            }';
+        $stubs = ['src/Plugin/Plugin.php' => $plugin, 'stubs/one.phpstub' => '<?php class One {}'];
+
+        yield 'stub a plugin registers' => [
+            $with_plugin,
+            $stubs,
+            ['stubs/one.phpstub', '<?php class One { public int $x = 1; }'],
+        ];
+        yield 'stub a plugin registers since the references were recorded' => [
+            $with_plugin,
+            $stubs,
+            ['stubs/two.phpstub', '<?php class Two {}'],
+        ];
+
+        $meta = '<?php namespace PHPSTORM_META { override(\\App\\make(0), map(["a" => \\App\\A::class])); }';
+        yield '.phpstorm.meta.php' => [
+            self::CONFIG,
+            ['.phpstorm.meta.php' => $meta],
+            ['.phpstorm.meta.php', str_replace('"a"', '"b"', $meta)],
+        ];
+        yield 'new file in the directory .phpstorm.meta.php' => [
+            self::CONFIG,
+            ['.phpstorm.meta.php/one.meta.php' => $meta],
+            ['.phpstorm.meta.php/two.meta.php', $meta],
+        ];
+    }
+
     public function testConfigInASubdirectory(): void
     {
         mkdir($this->project . '/cfg');

@@ -132,6 +132,20 @@ final class ReferenceIndex
     }
 
     /**
+     * Like getStaleReason(), once the plugins are initialised: they can register other stubs than in the recorded run
+     */
+    public function getStaleInputReason(Config $config): ?string
+    {
+        foreach (self::getInputFiles($config) as $file_path) {
+            if (!self::isUnchanged($file_path, $this->stamps[$file_path] ?? null)) {
+                return $file_path . ' changed';
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * Whether the file is as the stamp says. Not by the modification time: a same-size edit within its resolution
      * keeps it.
      */
@@ -251,6 +265,7 @@ final class ReferenceIndex
             Composer::getJsonFilePath($config->base_dir),
             ...array_values($config->getStubFiles()),
             ...array_values($config->getPreloadedStubFiles()),
+            ...$config->getPhpStormMetaFiles(),
             ...array_values($config->plugin_paths),
         ];
 

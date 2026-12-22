@@ -46,4 +46,14 @@ final class OverlayFailure extends RuntimeException
     {
         parent::__construct($message);
     }
+    /**
+     * @psalm-pure
+     */
+    public static function staleReferences(string $reason): self
+    {
+        return new self(
+            self::REFERENCES_STALE,
+            'The reference index is out of date (' . $reason . '): run `psalm --record-references` again',
+        );
+    }
 }

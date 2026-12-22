@@ -79,6 +79,10 @@ final class Engine
             RuntimeDeclarations::takeConstantsFromScan($codebase, $overlays, $index->constants);
         };
         $project_files = $project_analyzer->scanWithoutPopulating();
+        $stale = $index->getStaleInputReason($project_analyzer->getConfig());
+        if ($stale !== null) {
+            throw OverlayFailure::staleReferences($stale);
+        }
         RuntimeDeclarations::requireKnownConstants($codebase, $overlays);
         RuntimeDeclarations::forget($project_analyzer->getConfig(), $removed);
 

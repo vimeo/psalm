@@ -253,10 +253,7 @@ final class OverlayCommand
 
         $stale = $index->getStaleReason($project_analyzer->initProjectFiles());
         if ($stale !== null) {
-            throw new OverlayFailure(
-                OverlayFailure::REFERENCES_STALE,
-                'The reference index is out of date (' . $stale . '): run `psalm --record-references` again',
-            );
+            throw OverlayFailure::staleReferences($stale);
         }
 
         $fresh = getenv(self::FRESH_ENV) === '1' && $fresh_request !== null;

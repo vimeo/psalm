@@ -3681,24 +3681,7 @@ final class Config
             }
         }
 
-        $stub_files = array_merge($this->internal_stubs, $this->stub_files);
-
-        if ($this->use_phpstorm_meta_path) {
-            $phpstorm_meta_path = $this->base_dir . DIRECTORY_SEPARATOR . '.phpstorm.meta.php';
-
-            if (is_file($phpstorm_meta_path)) {
-                $stub_files[] = $phpstorm_meta_path;
-            } elseif (is_dir($phpstorm_meta_path)) {
-                $phpstorm_meta_path = (string) realpath($phpstorm_meta_path);
-                $phpstorm_meta_files = glob($phpstorm_meta_path . '/*.meta.php', GLOB_NOSORT);
-
-                foreach ($phpstorm_meta_files ?: [] as $glob) {
-                    if (is_file($glob) && realpath(dirname($glob)) === $phpstorm_meta_path) {
-                        $stub_files[] = $glob;
-                    }
-                }
-            }
-        }
+        $stub_files = array_merge($this->internal_stubs, $this->stub_files, $this->getPhpStormMetaFiles());
 
         $user_stub_paths = [];
         $this->extension_stub_paths = [];
@@ -4750,6 +4733,29 @@ final class Config
     public function getStubFiles(): array
     {
         return $this->stub_files;
+    }
+
+    /**
+     * The .phpstorm.meta.php of the project, or the files in its directory of that name
+     *
+     * @internal
+     * @return list<string>
+     */
+    public function getPhpStormMetaFiles(): array
+    {
+        $path = $this->base_dir . DIRECTORY_SEPARATOR . '.phpstorm.meta.php';
+
+        if (!$this->use_phpstorm_meta_path || !is_dir($path)) {
+            return $this->use_phpstorm_meta_path && is_file($path) ? [$path] : [];
+        }
+
+        $directory = (string) realpath($path);
+        $files = glob($directory . '/*.meta.php', GLOB_NOSORT);
+
+        return array_values(array_filter(
+            $files === false ? [] : $files,
+            static fn(string $file): bool => is_file($file) && realpath(dirname($file)) === $directory,
+        ));
     }
 
     /**
