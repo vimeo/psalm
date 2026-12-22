@@ -1146,14 +1146,13 @@ final class Codebase
         } else {
             $diff_files = [];
 
-            $parser_cache_provider = $this->statements_provider->parser_cache_provider;
-
             foreach ($candidate_files as $candidate_file_path) {
                 // a new file has nothing to compare its contents with
                 if (!$this->file_storage_provider->has($candidate_file_path)
-                    || $parser_cache_provider->hasChanged(
+                    || $this->statements_provider->hasChanged(
                         $candidate_file_path,
                         $this->file_provider->getContents($candidate_file_path),
+                        $this->scanner->isStubFile($candidate_file_path),
                     )
                 ) {
                     $diff_files[] = $candidate_file_path;

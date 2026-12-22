@@ -10,7 +10,6 @@ use ReflectionClass;
 use SimpleXMLElement;
 
 use function array_diff_key;
-use function array_intersect_key;
 use function array_keys;
 use function array_merge;
 use function array_values;
@@ -121,7 +120,7 @@ final class CacheIdentity
     public static function ofConfig(Config $config): array
     {
         $components = [
-            'php' => $config->analysis_php_version ?? self::getRuntimeVersion(),
+            'php' => self::getAnalysisVersion($config),
             'psalm.xml' => $config->hash,
         ];
 
@@ -151,13 +150,7 @@ final class CacheIdentity
             'statements provider' => self::hashFiles([
                 __DIR__ . DIRECTORY_SEPARATOR . 'Provider' . DIRECTORY_SEPARATOR . 'StatementsProvider.php',
             ]),
-            // which files are stubs: these are parsed for the newest PHP version
-            ...array_intersect_key(self::ofConfig($config), [
-                'php' => true,
-                'config.stub_files' => true,
-                'config.preloaded_stub_files' => true,
-                'config.use_phpstorm_meta_path' => true,
-            ]),
+            'php' => self::getAnalysisVersion($config),
         ];
     }
 
@@ -250,6 +243,14 @@ final class CacheIdentity
     public static function digest(array $components): string
     {
         return hash('xxh128', serialize($components));
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private static function getAnalysisVersion(Config $config): string
+    {
+        return $config->analysis_php_version ?? self::getRuntimeVersion();
     }
 
     /**

@@ -109,6 +109,7 @@ final class StatementsProvider
     public function evictStatements(string $file_path): void
     {
         $this->parser_cache_provider?->evictStatements($file_path);
+        $this->parser_cache_provider?->evictStatements(self::getCacheKey($file_path, true));
     }
 
     /**
@@ -127,6 +128,24 @@ final class StatementsProvider
     public function unpackStatements(string $file_path): void
     {
         $this->parser_cache_provider?->unpackStatements($file_path);
+    }
+
+    /** @see ParserCacheProvider::hasChanged() */
+    public function hasChanged(string $file_path, string $file_contents, bool $is_stub_file): bool
+    {
+        return $this->parser_cache_provider !== null
+            && $this->parser_cache_provider->hasChanged(self::getCacheKey($file_path, $is_stub_file), $file_contents);
+    }
+
+    /**
+     * A file has an entry for what it is parsed into as a stub, for the newest PHP version, and one as other code: a
+     * plugin or the config can make a stub of a file, and stop to
+     *
+     * @psalm-pure
+     */
+    public static function getCacheKey(string $file_path, bool $is_stub_file): string
+    {
+        return $is_stub_file ? "stub\0" . $file_path : $file_path;
     }
 
     /**
@@ -214,7 +233,8 @@ final class StatementsProvider
             return $stmts;
         }
 
-        $cached = $this->loadCachedStatements($file_path, $file_contents, $analysis_php_version_id);
+        $cache_key = self::getCacheKey($file_path, $is_stub_file);
+        $cached = $this->loadCachedStatements($cache_key, $file_contents, $analysis_php_version_id);
 
         if ($cached !== null) {
             return $this->useCachedStatements($file_path, $file_contents, ...$cached);
@@ -227,10 +247,10 @@ final class StatementsProvider
         $existing_statements_copy = null;
         $file_changes = null;
         if ($do_diff) {
-            $existing_file_contents = $this->parser_cache_provider->getHash($file_path);
+            $existing_file_contents = $this->parser_cache_provider->getHash($cache_key);
 
             $existing = $this->loadCachedStatements(
-                $file_path,
+                $cache_key,
                 $existing_file_contents,
                 $analysis_php_version_id,
             );
@@ -330,7 +350,7 @@ final class StatementsProvider
             $this->errors[$file_path] = true;
         }
 
-        $this->parser_cache_provider->saveStatementsToCache($file_path, $file_contents, $stmts, $parse_errors);
+        $this->parser_cache_provider->saveStatementsToCache($cache_key, $file_contents, $stmts, $parse_errors);
 
         return $stmts;
     }
@@ -516,11 +536,11 @@ final class StatementsProvider
      * @return array{list<Stmt>, list<PhpParser\Error>}|null
      */
     private function loadCachedStatements(
-        string $file_path,
+        string $cache_key,
         ?string $file_contents,
         int $analysis_php_version_id,
     ): ?array {
-        $cached = $this->parser_cache_provider?->loadStatementsFromCache($file_path, $file_contents);
+        $cached = $this->parser_cache_provider?->loadStatementsFromCache($cache_key, $file_contents);
 
         if ($cached === null) {
             return null;

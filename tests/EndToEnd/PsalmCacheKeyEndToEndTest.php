@@ -25,6 +25,7 @@ use function get_extension_funcs;
 use function get_loaded_extensions;
 use function glob;
 use function hash;
+use function implode;
 use function json_decode;
 use function ksort;
 use function mkdir;
@@ -196,6 +197,43 @@ final class PsalmCacheKeyEndToEndTest extends TestCase
             array_values(array_diff(array_keys($server_keys), ['library-stubs'])),
         );
         $this->assertSame(array_intersect_key($keys, $server_keys), $server_keys);
+    }
+
+    public function testAStubOfAPluginThatBecomesAProjectFileIsParsedAgain(): void
+    {
+        $this->writeConfig('<plugins><plugin filename="tools/StubPlugin.php"/></plugins>', 'phpVersion="7.4"');
+        file_put_contents($this->project . '/src/A.php', "<?php\n\nfinal class A {}\n");
+        mkdir($this->project . '/lib');
+        file_put_contents(
+            $this->project . '/lib/stub.php',
+            "<?php\n\nfunction stubbed(int \$a): int\n{\n    return match (\$a) {\n        default => 1,\n    };\n}\n",
+        );
+        mkdir($this->project . '/tools');
+        file_put_contents(
+            $this->project . '/tools/StubPlugin.php',
+            <<<'PHP'
+                <?php
+
+                use Psalm\Config;
+
+                Config::getInstance()->addStubFile(dirname(__DIR__) . '/lib/stub.php');
+
+                final class StubPlugin {}
+                PHP,
+        );
+
+        $this->psalm([]);
+        $config = str_replace(
+            ['<directory name="src"/>', '<plugins><plugin filename="tools/StubPlugin.php"/></plugins>'],
+            ['<directory name="src"/><directory name="lib"/>', ''],
+            (string) file_get_contents($this->project . '/psalm.xml'),
+        );
+        file_put_contents($this->project . '/psalm.xml', $config);
+
+        // PHP 7.4 has no match, which is parsed in a stub
+        $issues = $this->psalm(['--no-cache']);
+        $this->assertStringContainsString('ParseError lib/stub.php', implode("\n", $issues));
+        $this->assertWarmIsCold([]);
     }
 
     public function testDebugOutputNamesTheSettingsAPluginChanges(): void
