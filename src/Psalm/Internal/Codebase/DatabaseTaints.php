@@ -29,6 +29,7 @@ use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
 
+use function array_filter;
 use function array_keys;
 use function array_values;
 use function count;
@@ -283,6 +284,11 @@ final class DatabaseTaints
         foreach ($specs as $spec) {
             // pg_query($query) and pg_query($connection, $query)
             if (isset($spec['optional_first']) && count($args) < $spec['optional_first']) {
+                // how many arguments an unpacked one gives isn't known, nor then whether the first one is left out
+                if (array_filter($args, static fn(Arg $arg): bool => $arg->unpack) !== []) {
+                    continue;
+                }
+
                 $spec = self::shiftOffsets($spec);
             }
 

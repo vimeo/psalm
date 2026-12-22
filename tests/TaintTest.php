@@ -11980,6 +11980,19 @@ final class TaintTest extends TestCase
                         }
                     }',
             ],
+            'connectionBeforeUnpackedArgumentsIsNotTheQuery' => [
+                'code' => '<?php
+                    /** @param list<mixed> $arguments */
+                    function query(PgSql\Connection $connection, array $arguments): void {
+                        pg_query_params($connection, ...$arguments);
+                    }
+
+                    function run(PDO $pdo): void {
+                        $pdo->prepare("INSERT INTO users (bio) VALUES (?)")->execute([$_GET["bio"]]);
+                        echo (string) $pdo->query("SELECT name FROM tags")->fetch()["name"];
+                    }',
+                'php_version' => '8.1',
+            ],
             'readOfALocalFileIsNoSource' => [
                 'code' => '<?php
                     echo (string) file_get_contents("/etc/hosts");
