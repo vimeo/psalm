@@ -35867,6 +35867,23 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'privateCliHelperNamedByACallableStringWithARuntimeClassNameInFourParts' => [
+                'code' => '<?php
+                    final class Command {
+                        /** @psalm-cli-only */
+                        public static function run(): void { self::compare(1, 2); }
+
+                        public function handler(string $class): string {
+                            return $class . ":" . ":com" . "pare";
+                        }
+
+                        private static function compare(int $a, int $b): int {
+                            echo (string) $_GET["file"];
+                            return $a <=> $b;
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'privateCliHelperReturnedAsACallableArray' => [
                 'code' => '<?php
                     final class Command {
@@ -36931,6 +36948,11 @@ final class TaintTest extends TestCase
                 'code' => '<?php
                     $values = [$_GET["a"]];
                     echo "<b>" . implode(",", $values);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedStartOfALongConcatenation' => [
+                'code' => '<?php
+                    echo (string) $_GET["a"]' . str_repeat(' . rand()', 110) . ';',
                 'error_message' => 'TaintedHtml',
             ],
             'concatenationOfAnElementFetchedFromAnArray' => [

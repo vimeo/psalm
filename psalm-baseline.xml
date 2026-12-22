@@ -516,14 +516,6 @@
       <code><![CDATA[$var_id]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
-  <file src="src/Psalm/Internal/Analyzer/Statements/Expression/BinaryOpAnalyzer.php">
-    <ImplicitToStringCast>
-      <code><![CDATA[$atomic_right_type]]></code>
-      <code><![CDATA[$atomic_right_type]]></code>
-      <code><![CDATA[$atomic_right_type]]></code>
-      <code><![CDATA[$atomic_right_type]]></code>
-    </ImplicitToStringCast>
-  </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/Expression/BitwiseNotAnalyzer.php">
     <ImplicitToStringCast>
       <code><![CDATA[$unacceptable_type]]></code>
