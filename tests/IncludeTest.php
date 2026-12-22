@@ -231,6 +231,62 @@ final class IncludeTest extends TestCase
                     (string) getcwd() . DIRECTORY_SEPARATOR . 'a' . DIRECTORY_SEPARATOR . 'script.php',
                 ],
             ],
+            'requireInTheElseOfAnElseifCheckedByIsFile' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php' => '<?php
+                        /** @return mixed */
+                        function load(?int $n, string $file) {
+                            if ($n !== null) {
+                                return $n;
+                            } elseif (!is_file($file)) {
+                                return null;
+                            } else {
+                                return include $file;
+                            }
+                        }',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php',
+                ],
+            ],
+            'requireAfterAnIfWithAnElseifCheckedByIsFile' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php' => '<?php
+                        /** @return mixed */
+                        function load(?int $n, string $file) {
+                            if ($n !== null) {
+                                return $n;
+                            } elseif (!is_file($file)) {
+                                return null;
+                            }
+
+                            return include $file;
+                        }',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php',
+                ],
+            ],
+            'requireAfterAnIfWithAnElseifCheckedByIsFileAndAnElse' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php' => '<?php
+                        /** @return mixed */
+                        function load(?int $n, string $file) {
+                            if ($n !== null) {
+                                return $n;
+                            } elseif (!is_file($file)) {
+                                return null;
+                            } else {
+                                echo $file;
+                            }
+
+                            return include $file;
+                        }',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php',
+                ],
+            ],
             'basicRequire' => [
                 'files' => [
                     (string) getcwd() . DIRECTORY_SEPARATOR . 'file2.php' => '<?php
@@ -1019,6 +1075,27 @@ final class IncludeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'variableWrittenByAnIncludeInALoopIsCheckedAgain' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php' => '<?php
+                        $x = 1;',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file2.php' => '<?php
+                        function f(): void {
+                            $x = null;
+
+                            for (;;) {
+                                if ($x !== null) {
+                                    echo "again";
+                                }
+
+                                include "file1.php";
+                            }
+                        }',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file2.php',
+                ],
+            ],
             'appendingToAnEmptyArrayAfterAnUnresolvableIncludeInAWhileBuildsAList' => [
                 'files' => [
                     (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php' => '<?php
@@ -1684,6 +1761,61 @@ final class IncludeTest extends TestCase
         );
     }
 
+    public function testVariablesTheIncludedCodeMayReadAreUsed(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->reportUnusedVariables();
+        $codebase->config->throw_exception = false;
+
+        $main = (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php';
+        $template = (string) getcwd() . DIRECTORY_SEPARATOR . 'template.php';
+        $namespaced_template = (string) getcwd() . DIRECTORY_SEPARATOR . 'namespaced_template.php';
+
+        $this->addFile($main, '<?php
+            function render(string $title, array $items): void {
+                $unused = 1;
+                require __DIR__ . "/template.php";
+            }
+
+            function renderNamespaced(string $label): void {
+                require __DIR__ . "/namespaced_template.php";
+            }
+
+            function renderAnything(string $path, int $page): void {
+                /** @psalm-suppress UnresolvableInclude */
+                require $path;
+            }
+
+            function renderMissing(int $page): void {
+                /** @psalm-suppress MissingFile */
+                require __DIR__ . "/missing.php";
+            }');
+        $this->addFile($template, '<?php
+            echo $title;');
+        $this->addFile($namespaced_template, '<?php
+            namespace Templates;
+
+            echo $label;');
+
+        $codebase->scanner->addFilesToShallowScan([$template => $template, $namespaced_template => $namespaced_template]);
+        $codebase->addFilesToAnalyze([$main => $main]);
+        $codebase->scanFiles();
+
+        $file_analyzer = new FileAnalyzer($this->project_analyzer, $main, $codebase->config->shortenFileName($main));
+        $file_analyzer->analyze();
+
+        $this->assertSame(
+            [
+                'UnusedVariable: $unused is never referenced or the value is not used',
+                'UnusedParam: Param items is never referenced in this method',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($main),
+            ),
+        );
+    }
+
     /**
      * Regression test: InterfaceAnalyzer must not crash when storage was
      * overwritten by a class with the same FQCN (e.g. loaded via reflection
@@ -1946,13 +2078,17 @@ final class IncludeTest extends TestCase
     }
 
     /**
-     * A method whose signature type names an unknown class is not analyzed, and it must not be the first analysis
-     * of it only: a class analyzed again (when another file includes it) has to be skipped the same way, or the
-     * issues depend on which files a process analyzed before.
+     * A method with a parameter whose type names an unknown class is not analyzed, and it must not be the first
+     * analysis of it only: a class analyzed again (when another file includes it) has to be skipped the same way, or
+     * the issues depend on which files a process analyzed before. An unknown class in the return type skips nothing,
+     * in both analyses too.
      */
     #[DataProvider('providerMethodWithUnknownClassInType')]
-    public function testMethodWithUnknownClassInTypeIsSkippedWhenAnalyzedAgain(string $method_header, string $return): void
-    {
+    public function testMethodWithUnknownClassInTypeIsAnalyzedTheSameWayAgain(
+        string $method_header,
+        string $return,
+        string $body_issue,
+    ): void {
         $class_file = (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php';
         $includer_file = (string) getcwd() . DIRECTORY_SEPARATOR . 'file2.php';
 
@@ -1969,20 +2105,28 @@ final class IncludeTest extends TestCase
         ');
 
         $this->assertSame(
-            ['file1.php: UndefinedDocblockClass@3'],
+            ['file1.php: UndefinedDocblockClass@3', $body_issue],
             $this->analyzeFilesInOrder(['file1.php', 'file2.php']),
         );
     }
 
     /**
-     * @return array<string, array{string, string}>
+     * @return array<string, array{string, string, string}>
      * @psalm-pure
      */
     public static function providerMethodWithUnknownClassInType(): array
     {
         return [
-            'paramType' => ['/** @param Unknown $a */ public function bar($a): void', ''],
-            'returnType' => ['/** @return list<Unknown> */ public function bar(): array', 'return [];'],
+            'paramType' => [
+                '/** @param Unknown $a */ public function bar($a): void',
+                '',
+                'file1.php: UnanalyzedCode@4',
+            ],
+            'returnType' => [
+                '/** @return list<Unknown> */ public function bar(): array',
+                'return [];',
+                'file1.php: UndefinedFunction@4',
+            ],
         ];
     }
 
@@ -2056,6 +2200,117 @@ final class IncludeTest extends TestCase
             ['second_caller.php: UndefinedDocblockClass@3'],
             $this->analyzeFilesInOrder($file_names),
         );
+    }
+
+    /**
+     * The body of a polyfill is checked against its own signature, whether or not another file used the native
+     * function before. The file that includes it calls the native function if the analysed version has it.
+     *
+     * @param list<string> $file_names
+     */
+    #[DataProvider('providerPolyfillsInFileOrders')]
+    public function testPolyfillOfANativeFunctionInAnIncludedFile(
+        string $polyfill,
+        string $first_caller,
+        string $second_caller,
+        string $php_version,
+        array $file_names,
+    ): void {
+        $this->project_analyzer->setPhpVersion($php_version, 'tests');
+        $this->project_analyzer->getCodebase()->config->setCustomErrorLevel(
+            'DuplicateFunction',
+            Config::REPORT_SUPPRESS,
+        );
+        $directory = (string) getcwd() . DIRECTORY_SEPARATOR;
+        $this->addFile($directory . 'polyfill.php', '<?php ' . $polyfill);
+        $this->addFile($directory . 'first_caller.php', '<?php
+            require_once __DIR__ . "/polyfill.php";
+            ' . $first_caller);
+        $this->addFile($directory . 'second_caller.php', '<?php ' . $second_caller);
+
+        $this->analyzeFilesInOrder($file_names);
+
+        foreach (['polyfill.php', 'first_caller.php'] as $file_name) {
+            $this->assertSame([], array_map(
+                static fn(IssueData $issue): string => $issue->type . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($directory . $file_name),
+            ));
+        }
+    }
+
+    /**
+     * @return iterable<string, array{string, string, string, string, list<string>}>
+     * @psalm-pure
+     */
+    public static function providerPolyfillsInFileOrders(): iterable
+    {
+        $polyfills = [
+            'function of the analysed version' => [
+                'if (!is_callable("ctype_alpha")) {
+                    /**
+                     * @param string $s
+                     * @return string|bool
+                     */
+                    function ctype_alpha($s) { return $s; }
+                }',
+                'function isAlpha(string $s): bool { return (ctype_alpha(...))($s); }',
+                '$b = ctype_alpha("a");',
+                '8.1',
+            ],
+            'function of a later version' => [
+                'if (!function_exists("array_last")) {
+                    /**
+                     * @template T
+                     * @param non-empty-list<T> $items
+                     * @return T
+                     */
+                    function array_last(array $items) { return $items[count($items) - 1]; }
+                }',
+                'function lastItem(): int { return array_last([1, 2]); }',
+                '$b = array_last([1]);',
+                '8.1',
+            ],
+            'conditional type in the body' => [
+                'if (!is_callable("ctype_alpha")) {
+                    /**
+                     * @param string|int $mine
+                     * @return ($mine is string ? string : int)
+                     */
+                    function ctype_alpha($mine) {
+                        /** @var ($mine is string ? string : int) $result */
+                        $result = $mine;
+                        return $result;
+                    }
+                }',
+                'function isAlpha(string $s): bool { return ctype_alpha($s); }',
+                '$b = ctype_alpha("a");',
+                '8.1',
+            ],
+            'function the including file declares too' => [
+                'if (!is_callable("ctype_alpha")) {
+                    /**
+                     * @param string $s
+                     * @return string
+                     */
+                    function ctype_alpha($s) { return $s; }
+                }',
+                'if (!is_callable("ctype_alpha")) {
+                    /**
+                     * @param string $s
+                     * @return int
+                     */
+                    function ctype_alpha($s) { return strlen($s); }
+                }',
+                '$b = ctype_alpha("a");',
+                '8.1',
+            ],
+        ];
+
+        foreach ($polyfills as $name => $polyfill) {
+            foreach (self::providerFileOrders() as $order => [$file_names]) {
+                yield $name . ', ' . $order => [...$polyfill, $file_names];
+            }
+        }
     }
 
     /**
@@ -2223,6 +2478,383 @@ final class IncludeTest extends TestCase
                 echo 1;',
             'expected_issues' => ['main.php: InvalidArgument@6'],
         ];
+    }
+
+    /**
+     * @param list<string> $expected_issues
+     */
+    #[DataProvider('providerIncludedFileInTheScopeOfItsIncluder')]
+    public function testIncludedFileRunsInTheScopeOfItsIncluder(
+        string $includer,
+        string $included,
+        array $expected_issues,
+    ): void {
+        $this->addFile((string) getcwd() . DIRECTORY_SEPARATOR . 'main.php', $includer);
+        $this->addFile((string) getcwd() . DIRECTORY_SEPARATOR . 'inc.php', $included);
+
+        $this->assertSame($expected_issues, $this->analyzeIncluder());
+    }
+
+    /**
+     * @return iterable<string, array{includer: string, included: string, expected_issues: list<string>}>
+     * @psalm-pure
+     */
+    public static function providerIncludedFileInTheScopeOfItsIncluder(): iterable
+    {
+        yield 'type returned from a namespace' => [
+            'includer' => '<?php
+                $x = require __DIR__ . "/inc.php";
+                strlen($x);',
+            'included' => '<?php
+                namespace A;
+
+                return 1;',
+            'expected_issues' => ['main.php: InvalidScalarArgument@3'],
+        ];
+
+        yield 'type returned from a namespace with braces' => [
+            'includer' => '<?php
+                $x = require __DIR__ . "/inc.php";
+                strlen($x);',
+            'included' => '<?php
+                namespace A {
+                    return 1;
+                }',
+            'expected_issues' => ['main.php: InvalidScalarArgument@3'],
+        ];
+
+        yield 'types returned from the branches of a file' => [
+            'includer' => '<?php
+                $x = require __DIR__ . "/inc.php";
+                if ($x === false) {
+                    exit;
+                }
+                echo count($x);',
+            'included' => '<?php
+                if (rand(0, 1)) {
+                    return false;
+                }
+
+                return [1];',
+            'expected_issues' => [],
+        ];
+
+        yield 'every branch of the file returns' => [
+            'includer' => '<?php
+                echo (require __DIR__ . "/inc.php") . "!";',
+            'included' => '<?php
+                if (rand(0, 1)) {
+                    return "a";
+                } else {
+                    return "b";
+                }',
+            'expected_issues' => [],
+        ];
+
+        yield 'file whose end is reached after a return' => [
+            'includer' => '<?php
+                $x = require __DIR__ . "/inc.php";',
+            'included' => '<?php
+                if (rand(0, 1)) {
+                    return "a";
+                }',
+            'expected_issues' => ['main.php: MixedAssignment@2'],
+        ];
+
+        yield 'return after an exit is not reached' => [
+            'includer' => '<?php
+                $x = require __DIR__ . "/inc.php";',
+            'included' => '<?php
+                exit;
+                return 1;',
+            'expected_issues' => ['main.php: MixedAssignment@2'],
+        ];
+
+        yield 'a return that is not analysed gives mixed' => [
+            'includer' => '<?php
+                $x = require __DIR__ . "/inc.php";
+                echo is_object($x) ? 1 : 2;',
+            'included' => '<?php
+                if (rand(0, 1)) {
+                    return Missing::create();
+                }
+
+                return "a";',
+            'expected_issues' => ['main.php: MixedAssignment@2', 'inc.php: UndefinedClass@3'],
+        ];
+
+        yield 'return discarded by a finally that throws' => [
+            'includer' => '<?php
+                echo strlen(require __DIR__ . "/inc.php");',
+            'included' => '<?php
+                try {
+                    try {
+                        return [];
+                    } finally {
+                        throw new RuntimeException();
+                    }
+                } catch (RuntimeException $e) {
+                }
+
+                return "ok";',
+            'expected_issues' => [],
+        ];
+
+        yield 'return replaced by the one of a finally' => [
+            'includer' => '<?php
+                echo strlen(require __DIR__ . "/inc.php");',
+            'included' => '<?php
+                try {
+                    return [];
+                } finally {
+                    return "ok";
+                }',
+            'expected_issues' => ['inc.php: DeprecatedSyntax@5'],
+        ];
+
+        yield 'return kept by a finally that does not leave' => [
+            'includer' => '<?php
+                echo strlen(require __DIR__ . "/inc.php");',
+            'included' => '<?php
+                try {
+                    return [];
+                } finally {
+                    echo 1;
+                }',
+            'expected_issues' => ['main.php: InvalidArgument@2'],
+        ];
+
+        yield 'types returned from two namespaces' => [
+            'includer' => '<?php
+                echo strlen(require __DIR__ . "/inc.php");',
+            'included' => '<?php
+                namespace A {
+                    if (rand(0, 1)) {
+                        return "a";
+                    }
+                }
+
+                namespace B {
+                    return "b";
+                }',
+            'expected_issues' => [],
+        ];
+
+        yield 'type of the @var of a return' => [
+            'includer' => '<?php
+                echo implode("", require __DIR__ . "/inc.php");',
+            'included' => '<?php
+                /** @var list<string> */
+                return json_decode("[]", true);',
+            'expected_issues' => [],
+        ];
+
+        yield 'return without a value gives null' => [
+            'includer' => '<?php
+                $x = require __DIR__ . "/inc.php";
+                echo $x ?? "a";',
+            'included' => '<?php
+                return;',
+            'expected_issues' => ['main.php: TypeDoesNotContainType@3'],
+        ];
+
+        yield 'variables are unknown after an included namespace is not analysed' => [
+            'includer' => '<?php
+                require __DIR__ . "/inc.php";
+                print_r($a);',
+            'included' => '<?php
+                namespace A;
+
+                $b = Missing::create();
+                $a = 1;',
+            'expected_issues' => ['inc.php: UndefinedClass@4', 'inc.php: UnanalyzedCode@5'],
+        ];
+
+        yield 'global in a namespace included from a function' => [
+            'includer' => '<?php
+                $g = 1;
+                function f(): void {
+                    require __DIR__ . "/inc.php";
+                }',
+            'included' => '<?php
+                namespace A;
+
+                global $g;
+                print_r($g);',
+            'expected_issues' => [],
+        ];
+
+        yield 'parameter named like a global' => [
+            'includer' => '<?php
+                function f(string $argv): int {
+                    require __DIR__ . "/inc.php";
+                    return strlen($argv);
+                }',
+            'included' => '<?php
+                echo 1;',
+            'expected_issues' => [],
+        ];
+
+        yield 'variable named like a global' => [
+            'includer' => '<?php
+                $argv = "a";
+                require __DIR__ . "/inc.php";
+                echo strlen($argv);',
+            'included' => '<?php
+                echo 1;',
+            'expected_issues' => [],
+        ];
+
+        yield 'globals are not in the scope of a function' => [
+            'includer' => '<?php
+                function f(): void {
+                    require __DIR__ . "/inc.php";
+                }',
+            'included' => '<?php
+                print_r($argv);',
+            'expected_issues' => ['inc.php: UndefinedVariable@2'],
+        ];
+    }
+
+    public function testTaintReturnedByAnIncludedNamespaceReachesTheIncluder(): void
+    {
+        $this->project_analyzer->trackTaintedInputs();
+        $this->addFile(
+            (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php',
+            '<?php echo require __DIR__ . "/inc.php";',
+        );
+        $this->addFile((string) getcwd() . DIRECTORY_SEPARATOR . 'inc.php', '<?php
+            namespace A;
+
+            if (rand(0, 1)) {
+                return (string) $_GET["a"];
+            }
+
+            return "b";');
+
+        $this->analyzeIncluder();
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $this->assertNotNull($codebase->taint_flow_graph);
+        $codebase->taint_flow_graph->connectSinksAndSources($codebase->progress);
+
+        $this->assertContains(
+            'TaintedHtml',
+            array_map(
+                static fn(IssueData $issue): string => $issue->type,
+                IssueBuffer::getIssuesDataForFile((string) getcwd() . DIRECTORY_SEPARATOR . 'main.php'),
+            ),
+        );
+    }
+
+    /**
+     * @param list<string> $expected_issues
+     */
+    #[DataProvider('providerThrowsAroundAnInclude')]
+    public function testThrowsAroundAnInclude(
+        string $includer,
+        string $included,
+        bool $check_global_scope,
+        array $expected_issues,
+    ): void {
+        $config = $this->project_analyzer->getCodebase()->config;
+        $config->check_for_throws_docblock = true;
+        $config->check_for_throws_in_global_scope = $check_global_scope;
+
+        $this->addFile((string) getcwd() . DIRECTORY_SEPARATOR . 'main.php', '<?php
+            /** @throws RuntimeException */
+            function mayThrow(): void {
+                throw new RuntimeException();
+            }
+            ' . $includer);
+        $this->addFile((string) getcwd() . DIRECTORY_SEPARATOR . 'inc.php', $included);
+
+        $this->assertSame($expected_issues, $this->analyzeIncluder());
+    }
+
+    /**
+     * @return iterable<string, array{
+     *     includer: string,
+     *     included: string,
+     *     check_global_scope: bool,
+     *     expected_issues: list<string>
+     * }>
+     * @psalm-pure
+     */
+    public static function providerThrowsAroundAnInclude(): iterable
+    {
+        yield 'thrown by the function after the include' => [
+            'includer' => 'function f(): void { require __DIR__ . "/inc.php"; mayThrow(); }',
+            'included' => '<?php echo 1;',
+            'check_global_scope' => false,
+            'expected_issues' => ['main.php: MissingThrowsDocblock@6'],
+        ];
+
+        yield 'thrown by a file included from a function' => [
+            'includer' => 'function f(): void { require __DIR__ . "/inc.php"; }',
+            'included' => '<?php mayThrow();',
+            'check_global_scope' => false,
+            'expected_issues' => ['inc.php: MissingThrowsDocblock@1'],
+        ];
+
+        yield 'thrown by a function that documents it, which includes a file' => [
+            'includer' => '/** @throws RuntimeException */ function f(): void { mayThrow(); require __DIR__ . "/inc.php"; }',
+            'included' => '<?php echo 1;',
+            'check_global_scope' => true,
+            'expected_issues' => [],
+        ];
+
+        yield 'caught by the includer, thrown before the include' => [
+            'includer' => 'try { mayThrow(); require __DIR__ . "/inc.php"; } catch (RuntimeException $e) {}',
+            'included' => '<?php echo 1;',
+            'check_global_scope' => true,
+            'expected_issues' => [],
+        ];
+
+        yield 'caught by the includer, thrown by the included file' => [
+            'includer' => 'try { require __DIR__ . "/inc.php"; } catch (RuntimeException $e) {}',
+            'included' => '<?php mayThrow();',
+            'check_global_scope' => true,
+            'expected_issues' => [],
+        ];
+
+        yield 'not caught, thrown by the included file' => [
+            'includer' => 'require __DIR__ . "/inc.php";',
+            'included' => '<?php mayThrow();',
+            'check_global_scope' => true,
+            'expected_issues' => ['inc.php: UncaughtThrowInGlobalScope@1'],
+        ];
+    }
+
+    /**
+     * Analyses main.php only, with the files it includes
+     *
+     * @return list<string> the issues of the analysis, as "file: type@line"
+     */
+    private function analyzeIncluder(): array
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->throw_exception = false;
+
+        foreach (['main.php', 'inc.php'] as $file_name) {
+            $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . $file_name;
+            $codebase->addFilesToAnalyze([$file_path => $file_path]);
+        }
+
+        $codebase->scanFiles();
+
+        $main = (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php';
+        (new FileAnalyzer($this->project_analyzer, $main, $codebase->config->shortenFileName($main)))->analyze();
+
+        $issues = [];
+
+        foreach (['main.php', 'inc.php'] as $file_name) {
+            foreach (IssueBuffer::getIssuesDataForFile((string) getcwd() . DIRECTORY_SEPARATOR . $file_name) as $issue) {
+                $issues[] = $file_name . ': ' . $issue->type . '@' . $issue->line_from;
+            }
+        }
+
+        return $issues;
     }
 
     /**

@@ -133,7 +133,7 @@ final class TaintFlowAnnotation
 
         $path_type = 'arg';
         $has_path_type = false;
-        if (preg_match(self::PATH_TYPE_REGEX, $flow, $matches) === 1 && isset($matches[1])) {
+        if (preg_match(self::PATH_TYPE_REGEX, $flow, $matches) === 1) {
             $path_type = $matches[1];
             $has_path_type = true;
             $flow = (string) preg_replace(self::PATH_TYPE_REGEX, '->', $flow);
@@ -149,8 +149,6 @@ final class TaintFlowAnnotation
             if (count($sides) > 2
                 || (isset($sides[1]) && $sides[1] !== 'return')
                 || preg_match('/^proxy\s+([^\s(]+)\s*(\(.*\))$/', $sides[0], $matches) !== 1
-                || !isset($matches[1], $matches[2])
-                || $matches[1] === ''
             ) {
                 return self::getMalformedMessage($annotation);
             }
@@ -185,7 +183,7 @@ final class TaintFlowAnnotation
                 return new self(self::RETURN, $path_type, $sources);
             }
 
-            if (preg_match('/^\$(\w+)\(\)$/', $target, $matches) === 1 && isset($matches[1]) && $matches[1] !== '') {
+            if (preg_match('/^\$(\w+)\(\)$/', $target, $matches) === 1) {
                 // what the callables are called with comes from the arguments, what callables return, or the object
                 return new self(self::CALLABLE_ARGUMENTS, $path_type, $sources, callable_param: $matches[1]);
             }
@@ -228,7 +226,7 @@ final class TaintFlowAnnotation
         }
 
         // what the callables given to a parameter are called with comes from the store
-        if (preg_match('/^\$(\w+)\(\)$/', $target, $matches) === 1 && isset($matches[1]) && $matches[1] !== '') {
+        if (preg_match('/^\$(\w+)\(\)$/', $target, $matches) === 1) {
             return self::parseStore($source, self::STORE_READ, $path_type, [], $matches[1])
                 ?? self::getMalformedMessage($annotation);
         }
@@ -310,11 +308,7 @@ final class TaintFlowAnnotation
         array $sources,
         ?string $callable_param = null,
     ): ?self {
-        if (preg_match(self::STORE_REGEX, $store, $matches) !== 1
-            || !isset($matches[1], $matches[2], $matches[3])
-            || $matches[1] === ''
-            || $matches[2] === ''
-        ) {
+        if (preg_match(self::STORE_REGEX, $store, $matches) !== 1) {
             return null;
         }
 
@@ -323,7 +317,7 @@ final class TaintFlowAnnotation
             $key = null;
         }
 
-        preg_match_all('/\$(\w+)/', $matches[5] ?? '', $other_key_matches);
+        preg_match_all('/\$(\w+)/', $matches[5], $other_key_matches);
 
         return new self(
             $kind,
@@ -332,7 +326,7 @@ final class TaintFlowAnnotation
             $matches[1],
             $matches[2],
             $key,
-            $key !== null && ($matches[4] ?? '') !== '',
+            $key !== null && $matches[4] !== '',
             $other_key_matches[1] ?? [],
             callable_param: $callable_param,
         );

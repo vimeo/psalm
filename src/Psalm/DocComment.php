@@ -40,6 +40,7 @@ final class DocComment
         'database-query', 'database-prepare', 'database-execute', 'database-bind', 'database-insert',
         'database-update', 'database-select', 'database-fetch',
         'taint-unescape', 'self-out', 'consistent-constructor', 'stub-override',
+        'extends', 'implements', 'use',
         'require-extends', 'require-implements', 'param-out', 'param-closure-this', 'ignore-var',
         'consistent-templates', 'if-this-is', 'this-out', 'check-type', 'check-type-exact',
         'api', 'inheritors', 'mutable', 'impure', 'cli-only', 'cli-only-instances', 'taint-property-bag',
@@ -79,7 +80,6 @@ final class DocComment
         }
 
         foreach ($parsed_docblock->tags as $special_key => $_) {
-            /** @psalm-suppress RedundantCast */
             if (str_starts_with((string) $special_key, 'psalm-')) {
                 $special_key = substr($special_key, 6);
 
@@ -125,8 +125,7 @@ final class DocComment
         $ret = [];
 
         foreach (explode(',', $matches['issues']) as $suppressed_issue) {
-            $issue_offset += strspn($suppressed_issue, "\t\n\f\r ");
-            $ret[$issue_offset] = trim($suppressed_issue);
+            $ret[$issue_offset + strspn($suppressed_issue, "\t\n\f\r ")] = trim($suppressed_issue);
             $issue_offset += strlen($suppressed_issue) + 1;
         }
 

@@ -6,6 +6,7 @@ namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Provider\LiteralCallEvaluator;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
@@ -39,6 +40,12 @@ final class VersionCompareReturnTypeProvider implements FunctionReturnTypeProvid
         $call_args = $event->getCallArgs();
         if (!$statements_source instanceof StatementsAnalyzer) {
             return Type::getMixed();
+        }
+
+        $literal_type = LiteralCallEvaluator::evaluate($event);
+
+        if ($literal_type !== null) {
+            return $literal_type;
         }
 
         if (count($call_args) > 2) {

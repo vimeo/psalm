@@ -11,6 +11,7 @@ use Psalm\Internal\Type\PurityArguments;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\TemplateVariance;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -21,7 +22,6 @@ use function count;
 use function implode;
 use function in_array;
 use function sort;
-use function substr;
 
 /**
  * Denotes an object type that has generic parameters e.g. `ArrayObject<string, Foo\Bar>`
@@ -67,10 +67,6 @@ final class TGenericObject extends TNamedObject
         array $extra_types = [],
         bool $from_docblock = false,
     ) {
-        if ($value[0] === '\\') {
-            $value = substr($value, 1);
-        }
-
         $this->type_params = $type_params;
         parent::__construct(
             $value,
@@ -235,8 +231,12 @@ final class TGenericObject extends TNamedObject
      *
      * @psalm-pure
      */
-    private static function getTypeParamKey(Union $type_param): string
+    public static function getTypeParamKey(Union $type_param): string
     {
+        if ($type_param->getRecursiveParts() !== null) {
+            return $type_param->getId();
+        }
+
         $keys = [];
 
         foreach ($type_param->getAtomicTypes() as $atomic_type) {
@@ -287,8 +287,8 @@ final class TGenericObject extends TNamedObject
 
             // a left out argument is the type it holds; the type of a `*` is a function of the class and the other
             // arguments (a bound mixin's `*` may hold a refinement of it, see StarProjection, which this ignores)
-            if (($projection !== $other_projection
-                    && ($projection?->isUnknown() || $other_projection?->isUnknown()))
+            if (($projection ?? TypeArgumentProjection::Omitted)
+                    !== ($other_projection ?? TypeArgumentProjection::Omitted)
                 || ($projection !== TypeArgumentProjection::Star
                     && !$type_param->equals($other_type->type_params[$i], $ensure_source_equality, false))
             ) {
@@ -389,11 +389,12 @@ final class TGenericObject extends TNamedObject
             $template_result,
             $codebase,
         );
-        if (!$type_params && !$intersection) {
+        $star_bound_projections = $this->getStarBoundProjections($template_result, $codebase);
+
+        if (!$type_params && $intersection === null && $star_bound_projections === []) {
             return $this;
         }
 
-        $star_bound_projections = $this->getStarBoundProjections($template_result, $codebase);
         // an argument that mentions a template bound to an unknown type takes the marker of what is read from it
         $projections = $star_bound_projections + $this->projections;
         $type_params ??= $this->type_params;
@@ -418,6 +419,48 @@ final class TGenericObject extends TNamedObject
     }
 
     /**
+     * Contravariant argument flips side, like callable params: `EventSource<covariant OrderEvent>` method's
+     * `Listener<contravariant T>` must listen to every `OrderEvent`
+     *
+     * @internal
+     */
+    public function getTypeParamTemplateResult(
+        int $offset,
+        TemplateResult $template_result,
+        ?Codebase $codebase,
+    ): TemplateResult {
+        if ($template_result->star_bindings === [] || $codebase === null) {
+            return $template_result;
+        }
+
+        $variance = $this->getArgumentVariance($offset, $this->getClassStorage($codebase));
+
+        return $variance === TemplateVariance::Contravariant
+            ? $template_result->flipStarPosition()
+            : $template_result;
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private function getClassStorage(Codebase $codebase): ?ClassLikeStorage
+    {
+        return $codebase->classlike_storage_provider->has($this->value)
+            ? $codebase->classlike_storage_provider->get($this->value)
+            : null;
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private function getArgumentVariance(int $offset, ?ClassLikeStorage $class_storage): ?TemplateVariance
+    {
+        return $this->getProjection($offset) === TypeArgumentProjection::Contravariant
+            ? TemplateVariance::Contravariant
+            : $class_storage?->getTemplateVariance($offset);
+    }
+
+    /**
      * The arguments that mention a template the receiver bound to a `*`, `covariant` or `contravariant` argument
      * (`Box<T>`, `Box<Box<T>>` read from a `Box<*>`): what is read from the receiver is as unknown as the receiver, at
      * the outermost such argument. A covariant argument reads the bound and needs no marker, unless the types are
@@ -436,19 +479,16 @@ final class TGenericObject extends TNamedObject
         }
 
         // `static<T>` names no class here, so it is read as an invariant argument list
-        $class_storage = $codebase->classlike_storage_provider->has($this->value)
-            ? $codebase->classlike_storage_provider->get($this->value)
-            : null;
+        $class_storage = $this->getClassStorage($codebase);
         $projections = [];
 
         foreach ($this->type_params as $offset => $type_param) {
-            $variance = $this->getProjection($offset) === TypeArgumentProjection::Contravariant
-                ? TemplateVariance::Contravariant
-                : $class_storage?->getTemplateVariance($offset);
+            $variance = $this->getArgumentVariance($offset, $class_storage);
 
-            // a covariant argument reads what the template is read as
+            // a covariant argument reads what the template is read as, and so does a contravariant argument of an input
             if (($variance === TemplateVariance::Covariant && !$template_result->star_receiver)
                 || $this->getProjection($offset) === TypeArgumentProjection::Covariant
+                || ($variance === TemplateVariance::Contravariant && $template_result->star_input)
             ) {
                 continue;
             }

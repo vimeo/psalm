@@ -26,6 +26,8 @@ use Override;
  */
 final class SignalDiagnosticContext implements Context
 {
+    private bool $closed = false;
+
     /**
      * @param Context<TResult, TReceive, TSend> $context
      * @psalm-mutation-free
@@ -67,17 +69,22 @@ final class SignalDiagnosticContext implements Context
     #[Override]
     public function close(): void
     {
+        $this->closed = true;
+
         try {
             $this->context->close();
-        } catch (ContextException $e) {
-            throw self::translate($e);
+        } catch (ContextException) {
+            // ForkContext::close() throws when the worker already died from a signal.
+            // close() is cleanup (e.g. from ContextWorkerPool::killWorkers()), so
+            // letting it throw would abort killing the remaining workers and replace
+            // TaskCrashedException in Pool::run().
         }
     }
 
     #[Override]
     public function isClosed(): bool
     {
-        return $this->context->isClosed();
+        return $this->closed || $this->context->isClosed();
     }
 
     #[Override]

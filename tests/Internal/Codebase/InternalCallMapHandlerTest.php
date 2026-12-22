@@ -175,10 +175,7 @@ final class InternalCallMapHandlerTest extends TestCase
      *
      * @var array<int|string, string|list<string>>
      */
-    private static array $ignoredReturnTypeOnlyFunctions = [
-        // false|static: the false is not in the tentative return type DateTime of PHP 8.4
-        'datetime::modify' => ['8.4', '8.5', '8.6'],
-    ];
+    private static array $ignoredReturnTypeOnlyFunctions = [];
 
     /**
      * List of function names to ignore because they cannot be reflected.
@@ -411,6 +408,23 @@ final class InternalCallMapHandlerTest extends TestCase
         $this->assertSame('false|string', $php74_entries[0]->return_type?->getId());
     }
 
+    public function testCallmapIsKeptForAnotherPatchOfTheAnalysedPhpVersion(): void
+    {
+        $project_analyzer = new ProjectAnalyzer(
+            new TestConfig(),
+            new Providers(new FakeFileProvider(), new FakeParserCacheProvider()),
+        );
+        $codebase = $project_analyzer->getCodebase();
+
+        $codebase->analysis_php_version_id = 8_00_00;
+        $entries = InternalCallMapHandler::getCallablesFromCallMap('date_format');
+        $this->assertNotNull($entries);
+
+        $codebase->analysis_php_version_id = 8_00_30;
+        // the same TCallable instances: the callables were not cleared
+        $this->assertSame($entries, InternalCallMapHandler::getCallablesFromCallMap('date_format'));
+    }
+
     public function testPhpredisAuthParamsAcceptAclCredentials(): void
     {
         $project_analyzer = new ProjectAnalyzer(
@@ -512,13 +526,13 @@ final class InternalCallMapHandlerTest extends TestCase
      */
     private function isIgnored(string $functionName): bool
     {
-        if (in_array($functionName, self::$ignoredFunctions)) {
+        if (in_array($functionName, self::$ignoredFunctions, true)) {
             return true;
         }
 
         if (isset(self::$ignoredFunctions[$functionName])
             && is_array(self::$ignoredFunctions[$functionName])
-            && in_array(PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION, self::$ignoredFunctions[$functionName])) {
+            && in_array(PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION, self::$ignoredFunctions[$functionName], true)) {
             return true;
         }
 
@@ -536,7 +550,7 @@ final class InternalCallMapHandlerTest extends TestCase
 
         if (isset(self::$ignoredReturnTypeOnlyFunctions[$functionName])
             && is_array(self::$ignoredReturnTypeOnlyFunctions[$functionName])
-            && in_array(PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION, self::$ignoredReturnTypeOnlyFunctions[$functionName])) {
+            && in_array(PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION, self::$ignoredReturnTypeOnlyFunctions[$functionName], true)) {
             return true;
         }
 
@@ -554,7 +568,7 @@ final class InternalCallMapHandlerTest extends TestCase
 
         if (isset(self::$ignoredUnreflectableFunctions[$functionName])
             && is_array(self::$ignoredUnreflectableFunctions[$functionName])
-            && in_array(PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION, self::$ignoredUnreflectableFunctions[$functionName])) {
+            && in_array(PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION, self::$ignoredUnreflectableFunctions[$functionName], true)) {
             return true;
         }
 

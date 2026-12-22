@@ -24,11 +24,9 @@ use function array_column;
 use function array_fill_keys;
 use function array_key_first;
 use function count;
-use function explode;
 use function preg_match;
 use function reset;
 use function strlen;
-use function substr_count;
 use function trim;
 
 /**
@@ -88,9 +86,7 @@ final class ClassLikeDocblockParser
 
         if (isset($parsed_docblock->combined_tags['extends'])) {
             foreach ($parsed_docblock->combined_tags['extends'] as $template_line) {
-                $doc_line_parts = CommentAnalyzer::splitDocLine($template_line);
-                $doc_line_parts[0] = CommentAnalyzer::sanitizeDocblockType($doc_line_parts[0]);
-                $info->template_extends[] = $doc_line_parts[0];
+                $info->template_extends[] = self::getTagType($template_line);
             }
         }
 
@@ -99,7 +95,7 @@ final class ClassLikeDocblockParser
             ?? [];
 
         if (count($extension_requirements) > 0) {
-            $info->extension_requirement = CommentAnalyzer::sanitizeDocblockType(
+            $info->extension_requirement = self::getTagType(
                 $extension_requirements[array_key_first($extension_requirements)],
             );
         }
@@ -109,40 +105,21 @@ final class ClassLikeDocblockParser
             ?? [];
 
         foreach ($implementation_requirements as $implementation_requirement) {
-            $info->implementation_requirements[] = CommentAnalyzer::sanitizeDocblockType(
-                $implementation_requirement,
-            );
+            $info->implementation_requirements[] = self::getTagType($implementation_requirement);
         }
 
         if (isset($parsed_docblock->combined_tags['implements'])) {
             foreach ($parsed_docblock->combined_tags['implements'] as $template_line) {
-                $doc_line_parts = CommentAnalyzer::splitDocLine($template_line);
-                $doc_line_parts[0] = CommentAnalyzer::sanitizeDocblockType($doc_line_parts[0]);
-                $info->template_implements[] = $doc_line_parts[0];
+                $info->template_implements[] = self::getTagType($template_line);
             }
         }
 
         if (isset($parsed_docblock->tags['psalm-yield'])) {
-            $yield = (string) reset($parsed_docblock->tags['psalm-yield']);
-
-            $info->yield = CommentAnalyzer::sanitizeDocblockType($yield);
+            $info->yield = self::getTagType((string) reset($parsed_docblock->tags['psalm-yield']));
         }
 
         if (isset($parsed_docblock->tags['deprecated'])) {
             $info->deprecated = true;
-        }
-
-        if (isset($parsed_docblock->tags['since'])) {
-            $since = trim((string) reset($parsed_docblock->tags['since']));
-            // Only a PHP-version `@since` (major in 4/5/7/8, e.g. `8.5`) is meaningful here; the
-            // caller additionally restricts this to stub files, since `@since` is commonly used
-            // with a project version rather than the PHP version.
-            if (preg_match('/^([4578])\.(\d)(\.\d+)?(\s+PHP)?$/i', $since, $since_match)
-                && isset($since_match[1], $since_match[2])
-            ) {
-                $info->since_php_major_version = (int) $since_match[1];
-                $info->since_php_minor_version = (int) $since_match[2];
-            }
         }
 
         if (isset($parsed_docblock->tags['internal'])) {
@@ -169,9 +146,7 @@ final class ClassLikeDocblockParser
 
         if (isset($parsed_docblock->tags['mixin'])) {
             foreach ($parsed_docblock->tags['mixin'] as $rawMixin) {
-                $mixin = trim($rawMixin);
-                $doc_line_parts = CommentAnalyzer::splitDocLine($mixin);
-                $mixin = CommentAnalyzer::sanitizeDocblockType($doc_line_parts[0]);
+                $mixin = self::getTagType(trim($rawMixin));
 
                 if ($mixin) {
                     $info->mixins[] = $mixin;
@@ -199,9 +174,7 @@ final class ClassLikeDocblockParser
 
         if (isset($parsed_docblock->combined_tags['psalm-inheritors'])) {
             foreach ($parsed_docblock->combined_tags['psalm-inheritors'] as $template_line) {
-                $doc_line_parts = CommentAnalyzer::splitDocLine($template_line);
-                $doc_line_parts[0] = CommentAnalyzer::sanitizeDocblockType($doc_line_parts[0]);
-                $info->inheritors = $doc_line_parts[0];
+                $info->inheritors = self::getTagType($template_line);
             }
         }
 
@@ -267,25 +240,14 @@ final class ClassLikeDocblockParser
             $info->override_method_visibility = true;
         }
 
-        if (isset($parsed_docblock->tags['psalm-suppress'])) {
-            foreach ($parsed_docblock->tags['psalm-suppress'] as $offset => $suppress_entry) {
-                foreach (DocComment::parseSuppressList($suppress_entry) as $issue_offset => $suppressed_issue) {
-                    $info->suppressed_issues[$issue_offset + $offset] = $suppressed_issue;
-                }
-            }
-        }
+        $info->suppressed_issues = DocblockParser::getSuppressedIssues($parsed_docblock->tags['psalm-suppress'] ?? []);
 
         $imported_types = ($parsed_docblock->tags['phpstan-import-type'] ?? []) +
             ($parsed_docblock->tags['psalm-import-type'] ?? []);
 
         foreach ($imported_types as $offset => $imported_type_entry) {
             $info->imported_types[] = [
-                'line_number' => $comment->getStartLine() + substr_count(
-                    $comment->getText(),
-                    "\n",
-                    0,
-                    $offset - $comment->getStartFilePos(),
-                ),
+                'line_number' => DocblockParser::getTagLineNumber($comment, $offset),
                 'start_offset' => $offset,
                 'end_offset' => $offset + strlen($imported_type_entry),
                 'parts' => CommentAnalyzer::splitDocLine($imported_type_entry),
@@ -307,7 +269,25 @@ final class ClassLikeDocblockParser
             // the class's other templates, for its parameter types
             $param_template_map = $purity_template_map + array_fill_keys(array_column($info->templates, 0), true);
 
-            $comment_lines = explode("\n", $comment->getText());
+            // the names of the class's type aliases, declared (`Row = …`) or imported (`Row from A [as Alias]`)
+            $type_alias_names = [];
+
+            foreach ([
+                ...$parsed_docblock->tags['psalm-type'] ?? [],
+                ...$parsed_docblock->tags['phpstan-type'] ?? [],
+            ] as $type_alias_entry) {
+                if (preg_match('/^\s*([a-zA-Z_]\w*)/', $type_alias_entry, $type_alias_matches)) {
+                    $type_alias_names[$type_alias_matches[1]] = true;
+                }
+            }
+
+            foreach ($info->imported_types as ['parts' => $parts]) {
+                $type_alias_name = ($parts[3] ?? null) === 'as' ? $parts[4] ?? null : $parts[0] ?? null;
+
+                if ($type_alias_name !== null && $type_alias_name !== '') {
+                    $type_alias_names[$type_alias_name] = true;
+                }
+            }
 
             foreach ($parsed_docblock->combined_tags['method'] as $offset => $method_entry) {
                 /** @var Doc $node_doc_comment */
@@ -319,11 +299,11 @@ final class ClassLikeDocblockParser
                     $node,
                     $node_doc_comment,
                     $comment,
-                    $comment_lines,
                     $method_entry,
                     $offset,
                     $purity_template_map,
                     $param_template_map,
+                    $type_alias_names,
                 );
 
                 $method_node->setAttribute(
@@ -363,6 +343,17 @@ final class ClassLikeDocblockParser
     }
 
     /**
+     * The type a tag gives, without the description after it
+     *
+     * @throws DocblockParseException
+     * @psalm-pure
+     */
+    public static function getTagType(string $tag_text): string
+    {
+        return CommentAnalyzer::sanitizeDocblockType(CommentAnalyzer::splitDocLine($tag_text)[0]);
+    }
+
+    /**
      * @param array<string, array<int, string>> $specials
      * @param 'property'|'psalm-property'|'property-read'|
      *     'psalm-property-read'|'property-write'|'psalm-property-write' $property_tag
@@ -394,12 +385,7 @@ final class ClassLikeDocblockParser
             $info->properties[] = [
                 'name' => $parsed['name'],
                 'type' => $parsed['type'],
-                'line_number' => $comment->getStartLine() + substr_count(
-                    $comment->getText(),
-                    "\n",
-                    0,
-                    $offset - $comment->getStartFilePos(),
-                ),
+                'line_number' => DocblockParser::getTagLineNumber($comment, $offset),
                 'tag' => $property_tag,
                 'start' => $offset,
                 'end' => $offset + $parsed['type_length'],

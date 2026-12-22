@@ -14,6 +14,7 @@ use Psalm\Type\Atomic;
 
 use function array_key_last;
 use function implode;
+use function str_starts_with;
 use function strtolower;
 use function substr;
 
@@ -37,6 +38,30 @@ class TNamedObject extends Atomic
     public bool $is_static_resolved = false;
 
     /**
+     * The constant a name written in a docblock is if no class has it, when the file imports it with `use const`
+     */
+    public ?string $imported_constant = null;
+
+    /**
+     * Whether the object comes from narrowing a value of any type (`isset($mixed['a']['b'])`, `$mixed instanceof I`):
+     * it may be of any class, unlike an object whose type is declared
+     */
+    public bool $from_mixed = false;
+
+    /**
+     * @return static
+     */
+    public function setFromMixed(bool $from_mixed): self
+    {
+        if ($this->from_mixed === $from_mixed) {
+            return $this;
+        }
+        $cloned = clone $this;
+        $cloned->from_mixed = $from_mixed;
+        return $cloned;
+    }
+
+    /**
      * @param string $value the name of the object
      * @param bool $is_static a late static type of the analysed code, bound from the start: build the one of a
      *                        signature with setIsStatic(true, false)
@@ -52,7 +77,7 @@ class TNamedObject extends Atomic
         array $extra_types = [],
         bool $from_docblock = false,
     ) {
-        if ($value[0] === '\\') {
+        if (str_starts_with($value, '\\')) {
             $value = substr($value, 1);
         }
 
@@ -82,7 +107,7 @@ class TNamedObject extends Atomic
      */
     public function setValue(string $value): self
     {
-        if ($value[0] === '\\') {
+        if (str_starts_with($value, '\\')) {
             $value = substr($value, 1);
         }
         if ($value === $this->value) {
@@ -98,7 +123,7 @@ class TNamedObject extends Atomic
     public function setValueIsStatic(string $value, bool $is_static, ?bool $is_static_resolved = null): self
     {
         $is_static_resolved ??= $this->is_static_resolved;
-        if ($value[0] === '\\') {
+        if (str_starts_with($value, '\\')) {
             $value = substr($value, 1);
         }
         if ($value === $this->value
@@ -283,7 +308,7 @@ class TNamedObject extends Atomic
         ?Codebase $codebase,
     ): self {
         $intersection = $this->replaceIntersectionTemplateTypesWithArgTypes($template_result, $codebase);
-        if (!$intersection) {
+        if ($intersection === null) {
             return $this;
         }
         $cloned = clone $this;

@@ -22,6 +22,8 @@ use Psalm\Type\Atomic\TNonEmptyLowercaseString;
 use Psalm\Type\Atomic\TNonEmptyMixed;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNonFalsyString;
+use Psalm\Type\Atomic\TNonspecificLiteralInt;
+use Psalm\Type\Atomic\TNonspecificLiteralString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumeric;
 use Psalm\Type\Atomic\TNumericString;
@@ -31,6 +33,7 @@ use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Atomic\TVoid;
+use Psalm\Type\MutableUnion;
 use Psalm\Type\Union;
 
 /**
@@ -40,10 +43,10 @@ use Psalm\Type\Union;
 final class LeafTypes
 {
     /**
-     * Exact classes, so subclasses (`TGenericObject`, `TTemplateParamClass`, `TEnumCase`, plugin types) are
-     * never leaves
+     * The atomics with no child type node that no expansion changes. Exact classes, so subclasses
+     * (`TGenericObject`, `TTemplateParamClass`, `TEnumCase`, plugin types) are never leaves
      */
-    private const LEAF_CLASSES = [
+    public const LEAF_CLASSES = [
         TArrayKey::class => true,
         TBool::class => true,
         TClosedResource::class => true,
@@ -61,6 +64,8 @@ final class LeafTypes
         TNonEmptyMixed::class => true,
         TNonEmptyString::class => true,
         TNonFalsyString::class => true,
+        TNonspecificLiteralInt::class => true,
+        TNonspecificLiteralString::class => true,
         TNull::class => true,
         TNumeric::class => true,
         TNumericString::class => true,
@@ -78,7 +83,7 @@ final class LeafTypes
      *
      * @psalm-pure
      */
-    public static function isLeafUnion(Union $type): bool
+    public static function isLeafUnion(Union|MutableUnion $type): bool
     {
         foreach ($type->getAtomicTypes() as $atomic_type) {
             if (!isset(self::LEAF_CLASSES[$atomic_type::class])

@@ -21,7 +21,7 @@ final class FunctionCallInfo
 {
     public ?string $function_id = null;
 
-    public ?bool $function_exists = null;
+    public bool $function_exists = false;
 
     public bool $is_stubbed = false;
 
@@ -37,6 +37,24 @@ final class FunctionCallInfo
      */
     public ?array $function_params = null;
 
+    /**
+     * Whether a closure or a callable of the callee gave $function_params, null when it declares none
+     */
+    public bool $has_callable = false;
+
+    /**
+     * The params of the callees of a union other than the one that gave $function_params, null for a closure or a
+     * callable that declares none
+     *
+     * @var list<array<int, FunctionLikeParameter>|null>
+     */
+    public array $other_callees_params = [];
+
+    /**
+     * Whether the callee may be a callable whose params are unknown (a callable string, a mixed value)
+     */
+    public bool $has_unknown_callee = false;
+
     public bool $function_params_from_provider = false;
 
     /**
@@ -47,6 +65,13 @@ final class FunctionCallInfo
     public ?FunctionLikeStorage $function_storage = null;
 
     public ?PhpParser\Node\Name $new_function_name = null;
+
+    /**
+     * The functions the callee may name, $new_function_name being the last
+     *
+     * @var list<PhpParser\Node\Name>
+     */
+    public array $function_names = [];
 
     /**
      * When the call target is a callable value (closure / first-class callable) whose

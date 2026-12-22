@@ -6,26 +6,27 @@ namespace Psalm\Internal\Type;
 
 use Psalm\Aliases;
 use Psalm\Exception\TypeParseTreeException;
+use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Type\TypeAlias\InlineTypeAlias;
+use Psalm\Storage\Capabilities;
 use Psalm\Type;
 
 use function array_pop;
-use function array_slice;
 use function array_splice;
-use function array_unshift;
 use function count;
 use function end;
-use function implode;
 use function in_array;
 use function is_numeric;
+use function min;
 use function preg_match;
 use function preg_replace;
 use function str_contains;
-use function str_split;
+use function str_ends_with;
 use function str_starts_with;
 use function strcspn;
 use function strlen;
 use function strpos;
+use function strspn;
 use function strtolower;
 use function substr;
 
@@ -46,7 +47,7 @@ final class TypeTokenizer
     ];
 
     /**
-     * @var array<string, bool>
+     * @var array<string, bool|int>
      */
     public const PSALM_RESERVED_WORDS = [
         'int' => true,
@@ -87,16 +88,7 @@ final class TypeTokenizer
         'pure-Closure' => true,
         'impure-callable' => true,
         'impure-Closure' => true,
-        'pure' => true,
-        'impure' => true,
-        'read-props' => true,
-        'write-this-props' => true,
-        'write-props' => true,
-        'read-globals' => true,
-        'write-globals' => true,
-        'write-refs' => true,
-        'io' => true,
-        'time' => true,
+        ...Capabilities::NAMES,
         'literal-string' => true,
         'non-empty-literal-string' => true,
         'lowercase-string' => true,
@@ -158,208 +150,167 @@ final class TypeTokenizer
      */
     public static function tokenize(string $string_type, bool $ignore_space = true): array
     {
-        $type_tokens = [['', 0]];
-        $was_char = false;
-        $quote_char = null;
-        $escaped = false;
-
-        if (isset(self::$memoized_tokens[$string_type])) {
+        if ($ignore_space && isset(self::$memoized_tokens[$string_type])) {
             return self::$memoized_tokens[$string_type];
         }
 
-        // index of last type token
-        $rtc = 0;
-
-        $chars = str_split($string_type);
+        $tokens = [];
+        // the index of the last token, if it is a name or a number that the next characters continue
+        $open_name = null;
         $was_space = false;
+        $length = strlen($string_type);
 
-        for ($i = 0, $c = count($chars); $i < $c; ++$i) {
-            $char = $chars[$i];
+        for ($i = 0; $i < $length; ++$i) {
+            $char = $string_type[$i];
 
-            if (!$quote_char && $char === ' ' && $ignore_space) {
+            if ($char === ' ' && $ignore_space) {
                 $was_space = true;
                 continue;
             }
 
-            if ($was_space
-                && ($char === '$'
-                    || ($char === '.'
-                        && ($chars[$i + 1] ?? null) === '.'
-                        && ($chars[$i + 2] ?? null) === '.'
-                        && ($chars[$i + 3] ?? null) === '$'))
-            ) {
-                // "$this" in a type context is a type token (equivalent to "static"), not a parameter name
-                if ($char === '$'
-                    && substr($string_type, $i, 5) === '$this'
-                    && !preg_match('/[a-zA-Z0-9_\x7f-\xff]/', $chars[$i + 5] ?? '')
-                ) {
-                    if ($type_tokens[$rtc][0] !== '') {
-                        $type_tokens[++$rtc] = ['', $i];
+            if ($was_space) {
+                $was_space = false;
+                $last = count($tokens) - 1;
+
+                if ($char === '$' || substr($string_type, $i, 4) === '...$') {
+                    if ($char === '.' || self::isParameterName($string_type, $i)) {
+                        $tokens[] = [' ', $i - 1];
                     }
-                } else {
-                    $type_tokens[++$rtc] = [' ', $i - 1];
-                    $type_tokens[++$rtc] = ['', $i];
-                }
-            } elseif ($was_space
-                && (in_array(implode('', array_slice($chars, $i, 3)), ['as ', 'is ', 'of '])
-                    || ($char === 's' && substr($string_type, $i, 6) === 'super '))
-            ) {
-                [$keyword, $keyword_end] = self::readKeyword($string_type, $i);
-                $type_tokens[++$rtc] = [$keyword, $i - 1];
-                $type_tokens[++$rtc] = ['', $i = $keyword_end];
-                $was_char = false;
-                continue;
-            } elseif ($was_space
-                && (in_array($type_tokens[$rtc][0], ['covariant', 'contravariant'], true)
-                    || self::isInvariantKeyword($type_tokens, $rtc))
-            ) {
-                $type_tokens[++$rtc] = ['', $i];
-            } elseif ($was_char) {
-                $type_tokens[++$rtc] = ['', $i];
-            }
 
-            if ($quote_char) {
-                if ($char === $quote_char && $i > 0 && !$escaped) {
-                    $quote_char = null;
+                    $open_name = null;
+                } elseif ($last >= 0 && ($keyword = self::readKeyword($string_type, $i)) !== null) {
+                    $tokens[] = [$keyword[0], $i];
+                    // a keyword follows a type: right after a keyword the word is a name, `T is super ? A : B`
+                    $i = $keyword[1] + strspn($string_type, ' ', $keyword[1] + 1);
+                    $open_name = null;
 
-                    $type_tokens[$rtc][0] .= $char;
-                    $was_char = true;
+                    if ($i + 1 === $length || self::isParameterName($string_type, $i + 1)) {
+                        throw new TypeParseTreeException('Missing type after ' . $keyword[0]);
+                    }
 
                     continue;
+                } elseif ($last >= 0
+                    && (in_array($tokens[$last][0], ['covariant', 'contravariant'], true)
+                        || self::isInvariantKeyword($tokens, $last))
+                ) {
+                    $open_name = null;
+                } elseif ($open_name !== null) {
+                    self::assertNoSpaceInName($tokens, $char);
                 }
-
-                $was_char = false;
-
-                // an escape sequence stays as written, it is read when the literal is parsed
-                $escaped = $char === '\\'
-                    && !$escaped
-                    && $i < $c - 1
-                    && ($chars[$i + 1] === $quote_char || $chars[$i + 1] === '\\');
-
-                $type_tokens[$rtc][0] .= $char;
-
-                continue;
             }
 
             if ($char === '"' || $char === '\'') {
-                if ($type_tokens[$rtc][0] === '') {
-                    $type_tokens[$rtc] = [$char, $i];
-                } else {
-                    $type_tokens[++$rtc] = [$char, $i];
-                }
-
-                $quote_char = $char;
-
-                $was_char = false;
-                $was_space = false;
-
+                // an escape sequence stays as written, it is read when the literal is parsed
+                $literal = substr($string_type, $i, self::findClosingQuote($string_type, $i) - $i + 1);
+                $tokens[] = [$literal, $i];
+                $i += strlen($literal) - 1;
+                $open_name = null;
                 continue;
             }
 
-            if (str_contains(self::SINGLE_BYTE_DELIMITERS, $char)) {
-                if ($char === '('
-                    && $type_tokens[$rtc][0] === 'func_num_args'
-                    && isset($chars[$i + 1])
-                    && $chars[$i + 1] === ')'
-                ) {
-                    $type_tokens[$rtc][0] = 'func_num_args()';
-                    ++$i;
-
-                    continue;
-                }
-
-                if ($type_tokens[$rtc][0] === '') {
-                    $type_tokens[$rtc] = [$char, $i];
-                } else {
-                    $type_tokens[++$rtc] = [$char, $i];
-                }
-
-                $was_char = true;
-                $was_space = false;
-
+            if ($char === '('
+                && $open_name !== null
+                && $tokens[$open_name][0] === 'func_num_args'
+                && ($string_type[$i + 1] ?? null) === ')'
+            ) {
+                $tokens[$open_name][0] = 'func_num_args()';
+                ++$i;
                 continue;
             }
 
-            if ($char === ':') {
-                if ($i + 1 < $c && $chars[$i + 1] === ':') {
-                    if ($type_tokens[$rtc][0] === '') {
-                        $type_tokens[$rtc] = ['::', $i];
-                    } else {
-                        $type_tokens[++$rtc] = ['::', $i];
-                    }
-
-                    $was_char = true;
-                    $was_space = false;
-
-                    ++$i;
-
-                    continue;
-                }
-
-                if ($type_tokens[$rtc][0] === '') {
-                    $type_tokens[$rtc] = [':', $i];
-                } else {
-                    $type_tokens[++$rtc] = [':', $i];
-                }
-
-                $was_char = true;
-                $was_space = false;
-
+            if ($char === ':' || str_contains(self::SINGLE_BYTE_DELIMITERS, $char)) {
+                $token = $char === ':' && ($string_type[$i + 1] ?? null) === ':' ? '::' : $char;
+                $tokens[] = [$token, $i];
+                $i += strlen($token) - 1;
+                $open_name = null;
                 continue;
             }
 
-            if ($char === '.') {
-                // the point of `1.5`, or of a name like `v1.2`, or of the float literals `1.` and `.5`
-                $next_char = $chars[$i + 1] ?? '';
-                $is_next_digit = is_numeric($next_char);
-                $token = $type_tokens[$rtc][0];
-
-                if ((is_numeric($chars[$i - 1] ?? '')
-                        && ($is_next_digit
-                            || ($next_char !== '.' && preg_match('/^[+-]?[0-9][0-9_]*$/D', $token) === 1)))
-                    || ($is_next_digit && preg_match('/^[+-]?$/D', $token) === 1)
-                ) {
-                    $type_tokens[$rtc][0] .= $char;
-                    $was_char = false;
-                    $was_space = false;
-
-                    continue;
-                }
-
-                if ($i + 2 >= $c || $chars[$i + 1] !== '.' || $chars[$i + 2] !== '.') {
+            if ($char === '.'
+                && !self::isDecimalPoint($string_type, $i, $open_name !== null ? $tokens[$open_name][0] : '')
+            ) {
+                if (substr($string_type, $i, 3) !== '...') {
                     throw new TypeParseTreeException('Unexpected token ' . $char);
                 }
 
-                if ($type_tokens[$rtc][0] === '') {
-                    $type_tokens[$rtc] = ['...', $i];
-                } else {
-                    $type_tokens[++$rtc] = ['...', $i];
-                }
-
-                $was_char = true;
-                $was_space = false;
-
+                $tokens[] = ['...', $i];
                 $i += 2;
-
+                $open_name = null;
                 continue;
             }
 
-            if ($was_space) {
-                self::assertNoSpaceInName($type_tokens, $char);
+            $name = $char . substr($string_type, $i + 1, strcspn($string_type, self::NAME_DELIMITERS, $i + 1));
+
+            if ($open_name !== null) {
+                $tokens[$open_name][0] .= $name;
+            } else {
+                $open_name = count($tokens);
+                $tokens[] = [$name, $i];
             }
 
-            // Stop at the next byte that needs its own token or changes lexer state.
-            $name_length = 1 + strcspn($string_type, self::NAME_DELIMITERS, $i + 1);
-            $type_tokens[$rtc][0] .= substr($string_type, $i, $name_length);
-            $i += $name_length - 1;
-            $was_char = false;
-            $was_space = false;
+            $i += strlen($name) - 1;
         }
 
-        /** @var list<array{0: string, 1: int}> $type_tokens */
-        self::$memoized_tokens[$string_type] = $type_tokens;
+        if ($tokens === []) {
+            $tokens = [['', 0]];
+        }
 
-        return $type_tokens;
+        if ($ignore_space) {
+            self::$memoized_tokens[$string_type] = $tokens;
+        }
+
+        return $tokens;
+    }
+
+    /**
+     * Whether a parameter name starts at $i. `$this` is a type (equivalent to `static`), not a parameter name.
+     *
+     * @psalm-pure
+     */
+    private static function isParameterName(string $string_type, int $i): bool
+    {
+        return preg_match('/\G\$(?!this(?![a-zA-Z0-9_\x7f-\xff]))/', $string_type, $matches, 0, $i) === 1;
+    }
+
+    /**
+     * Whether the `.` at $i is the point of `1.5`, of a name like `v1.2`, or of the float literals `1.` and `.5`,
+     * after the characters $name of the same token
+     *
+     * @psalm-pure
+     */
+    private static function isDecimalPoint(string $string_type, int $i, string $name): bool
+    {
+        $next_char = $string_type[$i + 1] ?? '';
+
+        if (is_numeric($next_char) && preg_match('/^[+-]?$/D', $name) === 1) {
+            return true;
+        }
+
+        return $i > 0
+            && is_numeric($string_type[$i - 1])
+            && (is_numeric($next_char)
+                || ($next_char !== '.' && preg_match('/^[+-]?[0-9][0-9_]*$/D', $name) === 1));
+    }
+
+    /**
+     * The offset of the quote that closes the literal opened at $i, or of the last character if none does
+     *
+     * @psalm-pure
+     */
+    public static function findClosingQuote(string $string_type, int $i): int
+    {
+        $last = strlen($string_type) - 1;
+        $end_characters = $string_type[$i] . '\\';
+
+        for (++$i; $i < $last; $i += 2) {
+            $i += strcspn($string_type, $end_characters, $i);
+
+            if ($i >= $last || $string_type[$i] !== '\\') {
+                break;
+            }
+        }
+
+        return min($i, $last);
     }
 
     /**
@@ -400,29 +351,22 @@ final class TypeTokenizer
     }
 
     /**
-     * Reads the `as`, `is`, `is not`, `of` or `super` keyword starting at $i.
+     * Reads the `as`, `is`, `is not`, `of` or `super` keyword starting at $i, if there is one followed by a space
      *
-     * @return array{string, int} the keyword, and the offset of its last character
+     * @return array{string, int}|null the keyword, and the offset of its last character
      * @psalm-pure
      */
-    private static function readKeyword(string $string_type, int $i): array
+    private static function readKeyword(string $string_type, int $i): ?array
     {
         // `super` bounds a template of a callable type: `callable<T super int>(T): T`
-        $keyword = substr($string_type, $i, 5) === 'super' ? 'super' : substr($string_type, $i, 2);
-
-        if ($keyword === 'is') {
-            $j = $i + 2;
-
-            while (($string_type[$j] ?? null) === ' ') {
-                ++$j;
-            }
-
-            if (substr($string_type, $j, 4) === 'not ') {
-                return ['is not', $j + 2];
-            }
+        if (preg_match('/\G(?:is +not|is|as|of|super)(?= )/', $string_type, $matches, 0, $i) !== 1) {
+            return null;
         }
 
-        return [$keyword, $i + strlen($keyword) - 1];
+        return [
+            str_ends_with($matches[0], 'not') ? 'is not' : $matches[0],
+            $i + strlen($matches[0]) - 1,
+        ];
     }
 
     /**
@@ -434,13 +378,18 @@ final class TypeTokenizer
     ): string {
         $type_string_lc = strtolower($type_string);
         return match ($type_string_lc) {
-            'int', 'void', 'float', 'string', 'bool',
-            'callable', 'iterable', 'array', 'object',
-            'true', 'false', 'null', 'mixed' => $type_string_lc,
-            default => match ($type_string) {
-                'boolean' => $analysis_php_version_id !== null ? $type_string : 'bool',
-                'integer' => $analysis_php_version_id !== null ? $type_string : 'int',
-                'double', 'real' => $analysis_php_version_id !== null ? $type_string : 'float',
+            'int', 'float', 'string', 'bool',
+            'callable', 'array',
+            'true', 'false', 'null' => $type_string_lc,
+            // a class name in the PHP versions before the type
+            'void', 'iterable', 'object', 'mixed' => $analysis_php_version_id !== null
+                && $analysis_php_version_id < ClassLikeAnalyzer::RESERVED_CLASS_NAMES[$type_string_lc]
+                ? $type_string
+                : $type_string_lc,
+            default => $analysis_php_version_id !== null ? $type_string : match ($type_string) {
+                'boolean' => 'bool',
+                'integer' => 'int',
+                'double', 'real' => 'float',
                 default => $type_string,
             },
         };
@@ -449,8 +398,8 @@ final class TypeTokenizer
     /**
      * Replaces each `empty` or `falsy` of an assertion with the values `empty()` is true for, instead of `never`
      *
-     * @param list<array{0: string, 1: int, 2?: string}> $type_tokens
-     * @return list<array{0: string, 1: int, 2?: string}>
+     * @param list<array{0: string, 1: int, 2?: string, 3?: string}> $type_tokens
+     * @return list<array{0: string, 1: int, 2?: string, 3?: string}>
      * @psalm-pure
      */
     private static function replaceFalsyKeywords(array $type_tokens): array
@@ -477,7 +426,7 @@ final class TypeTokenizer
      * Whether the token at `$i` is the `invariant` keyword before a type argument (`Foo<invariant Bar>`), not a
      * class named `invariant` (`Foo<invariant>`, `Foo<invariant|Bar>`)
      *
-     * @param array<int, array{0: string, 1: int, 2?: string}> $type_tokens
+     * @param array<int, array{0: string, 1: int, 2?: string, 3?: string}> $type_tokens
      * @psalm-pure
      */
     public static function isInvariantKeyword(array $type_tokens, int $i): bool
@@ -492,26 +441,25 @@ final class TypeTokenizer
     }
 
     /**
-     * Whether the token at `$i` is a key of a shape, optional or not
+     * Whether the token at `$i` is a key of a shape, optional or not, as the `a` of `array{a?: int}`
      *
-     * @param array<int, array{0: string, 1: int, 2?: string}> $type_tokens
+     * @param array<int, array{0: string, 1: int, 2?: string, 3?: string}> $type_tokens
      * @psalm-pure
      */
     public static function isShapeKey(array $type_tokens, int $i): bool
     {
-        return isset($type_tokens[$i + 1])
-            && $i > 0
-            && ($type_tokens[$i - 1][0] === '{' || $type_tokens[$i - 1][0] === ',')
-            && ($type_tokens[$i + 1][0] === ':'
-                || ($type_tokens[$i + 1][0] === '?'
-                    && isset($type_tokens[$i + 2])
-                    && $type_tokens[$i + 2][0] === ':'));
+        // a space comes before a key like `$a`
+        $before = ($type_tokens[$i - 1][0] ?? null) === ' ' ? $i - 2 : $i - 1;
+        $after = ($type_tokens[$i + 1][0] ?? null) === '?' ? $i + 2 : $i + 1;
+
+        return in_array($type_tokens[$before][0] ?? null, ['{', ','], true)
+            && ($type_tokens[$after][0] ?? null) === ':';
     }
 
     /**
      * @param array<string, mixed>|null       $template_type_map
      * @param array<string, TypeAlias>|null   $type_aliases
-     * @return list<array{0: string, 1: int, 2?: string}>
+     * @return list<array{0: string, 1: int, 2?: string, 3?: string}>
      * @psalm-external-mutation-free
      */
     public static function getFullyQualifiedTokens(
@@ -531,18 +479,23 @@ final class TypeTokenizer
 
         // for each open `<`, whether it starts the arguments of an `int-mask` or `int-mask-of`
         $opens_int_mask = [];
+        // `parent` is not a class name. Leave it unqualified when the parent
+        // is unknown so TypeExpander can resolve it; qualifying it yields `App\parent`.
+        $parent_token = $parent_fqcln ?: 'parent';
 
         for ($i = 0, $l = count($type_tokens); $i < $l; ++$i) {
-            $string_type_token = $type_tokens[$i];
+            $token = $type_tokens[$i][0];
+            $previous_token = $type_tokens[$i - 1][0] ?? null;
+            $next_token = $type_tokens[$i + 1][0] ?? null;
 
-            if ($string_type_token[0] === '<') {
-                $opens_int_mask[] = $i > 0 && self::isIntMaskKeyword($type_tokens[$i - 1][0]);
-            } elseif ($string_type_token[0] === '>') {
+            if ($token === '<') {
+                $opens_int_mask[] = $previous_token === 'int-mask' || $previous_token === 'int-mask-of';
+            } elseif ($token === '>') {
                 array_pop($opens_int_mask);
             }
 
             if (in_array(
-                $string_type_token[0],
+                $token,
                 [
                     '<', '>', '|', '?', ',', '{', '}', ':', '::', '[', ']', '(', ')', '&', '=', '...', 'as', 'is',
                     'is not', 'covariant', 'contravariant',
@@ -554,17 +507,15 @@ final class TypeTokenizer
                 continue;
             }
 
-            if ($string_type_token[0] === '') {
+            if ($token === '') {
                 throw new TypeParseTreeException('Type is empty.');
             }
 
-            if ($string_type_token[0][0] === '\\'
-                && strlen($string_type_token[0]) === 1
-            ) {
+            if ($token === '\\') {
                 throw new TypeParseTreeException("Backslash \"\\\" has to be part of class name.");
             }
 
-            $first_byte = $string_type_token[0][0];
+            $first_byte = $token[0];
             if ($first_byte === '"' || $first_byte === '\''
                 || ($first_byte >= '0' && $first_byte <= '9')
             ) {
@@ -572,117 +523,86 @@ final class TypeTokenizer
             }
 
             if (($first_byte === '-' || $first_byte === '+' || $first_byte === '.')
-                && preg_match('/^[+-]?\.?[0-9]/', $string_type_token[0]) === 1
+                && preg_match('/^[+-]?\.?[0-9]/', $token) === 1
             ) {
                 continue;
             }
 
-            if (self::isShapeKey($type_tokens, $i)) {
+            if ($previous_token === '::' || self::isShapeKey($type_tokens, $i)) {
                 continue;
             }
 
-            if ($i > 0 && $type_tokens[$i - 1][0] === '::') {
-                continue;
+            if (strpos($token, '$') > 0) {
+                $token = (string) preg_replace('/(.+)\$.*/', '$1', $token);
             }
 
-            if (strpos($string_type_token[0], '$')) {
-                $string_type_token[0] = (string) preg_replace('/(.+)\$.*/', '$1', $string_type_token[0]);
+            if ($next_token !== '(') {
+                $token = self::fixScalarTerms($token);
             }
-
-            $fixed_token = !isset($type_tokens[$i + 1]) || $type_tokens[$i + 1][0] !== '('
-                ? self::fixScalarTerms($string_type_token[0])
-                : $string_type_token[0];
 
             // A write copies the memoized token and the list holding it.
-            if ($fixed_token !== $type_tokens[$i][0]) {
-                $type_tokens[$i][0] = $fixed_token;
+            if ($token !== $type_tokens[$i][0]) {
+                $type_tokens[$i][0] = $token;
             }
 
-            if ($fixed_token !== $string_type_token[0]) {
-                $string_type_token[0] = $fixed_token;
-            }
-
-            if ($string_type_token[0] === 'self' && $self_fqcln) {
+            if ($token === 'self' && $self_fqcln) {
                 $type_tokens[$i][0] = $self_fqcln;
                 continue;
             }
 
-            if ($string_type_token[0] === 'parent' && $parent_fqcln) {
-                $type_tokens[$i][0] = $parent_fqcln;
+            if ($token === 'parent') {
+                $type_tokens[$i][0] = $parent_token;
                 continue;
             }
 
-            if (isset(self::PSALM_RESERVED_WORDS[$string_type_token[0]])) {
+            if (isset(self::PSALM_RESERVED_WORDS[$token]) || isset($template_type_map[$token])) {
                 continue;
             }
 
-            if (isset($template_type_map[$string_type_token[0]])) {
+            if ($previous_token === '<' && ($type_tokens[$i - 2][0] ?? null) === 'class-string-map') {
+                $template_type_map[$token] = true;
                 continue;
             }
 
-            // the `_` purity of a closure type (`Closure[_](): int`) is not a class name
-            if ($string_type_token[0] === PurityWildcard::NAME
-                && $i > 0
-                && $type_tokens[$i - 1][0] === '['
+            // these are not class names either
+            if ($next_token === '('
+                || str_starts_with($token, '$')
+                || $token === ' '
+                // the purity of a closure type (`Closure[_](): int`)
+                || ($token === PurityWildcard::NAME && $previous_token === '[')
+                // the type argument of `Pair<int, *>`
+                || $token === StarProjection::NAME
+                // `Closure[purity]` and `Closure<T>(...)`, like `Closure(...)`, are the built-in type
+                || self::isBuiltinClosure($type_tokens, $i)
+                || in_array($token, ['func_num_args()', 'PHP_MAJOR_VERSION', 'PHP_VERSION_ID'], true)
             ) {
                 continue;
             }
 
-            // the `*` type argument (`Pair<int, *>`) is not a class name
-            if ($string_type_token[0] === StarProjection::NAME) {
+            // the constant imported with `use const`, unless the name is the class of `Foo::BAR`
+            $imported_constant = $next_token !== '::' ? $aliases->constants[$token] ?? null : null;
+
+            // in an `int-mask`, it is as if written fully qualified (no fallback to a global constant)
+            if ($imported_constant !== null && end($opens_int_mask) === true) {
+                $type_tokens[$i][0] = $imported_constant;
+                $type_tokens[$i][2] = '\\' . $imported_constant;
                 continue;
             }
 
-            if ($i > 1
-                && ($type_tokens[$i - 2][0] === 'class-string-map')
-                && ($type_tokens[$i - 1][0] === '<')
-            ) {
-                $template_type_map[$string_type_token[0]] = true;
-                continue;
+            $type_tokens[$i][2] = $token;
+
+            // elsewhere the name is the imported constant only if no class has it, known once every file is scanned
+            if ($imported_constant !== null && !isset($aliases->uses[strtolower($token)])) {
+                $type_tokens[$i][3] = $imported_constant;
             }
 
-            if ($string_type_token[0][0] === '$' || $string_type_token[0][0] === ' ') {
-                continue;
-            }
-
-            if (isset($type_tokens[$i + 1]) && $type_tokens[$i + 1][0] === '(') {
-                continue;
-            }
-
-            // `Closure[purity]` and `Closure<T>(...)`, like `Closure(...)`, are the built-in type
-            if (self::isBuiltinClosure($type_tokens, $i)) {
-                continue;
-            }
-
-            if ($string_type_token[0] === 'func_num_args()'
-                || $string_type_token[0] === 'PHP_MAJOR_VERSION'
-                || $string_type_token[0] === 'PHP_VERSION_ID'
-            ) {
-                continue;
-            }
-
-            // a constant of an `int-mask` imported with `use const` is the imported one, as if written fully
-            // qualified (no fallback to a global constant); `Foo::BAR` class constants are left alone
-            if (end($opens_int_mask) === true
-                && isset($aliases->constants[$string_type_token[0]])
-                && self::isBareConstantName($type_tokens, $i)
-            ) {
-                $type_tokens[$i][0] = $aliases->constants[$string_type_token[0]];
-                $type_tokens[$i][2] = '\\' . $aliases->constants[$string_type_token[0]];
-                continue;
-            }
-
-            $type_tokens[$i][2] = $string_type_token[0];
-
-            if (isset($type_aliases[$string_type_token[0]])) {
-                $type_alias = $type_aliases[$string_type_token[0]];
+            if (isset($type_aliases[$token])) {
+                $type_alias = $type_aliases[$token];
 
                 if ($type_alias instanceof InlineTypeAlias) {
-                    $replacement_tokens = $type_alias->replacement_tokens;
-
+                    $offset = $type_tokens[$i][1];
                     // the brackets give the name of the alias, whose type is written where the alias is defined
-                    array_unshift($replacement_tokens, ['(', $i, $string_type_token[0]]);
-                    $replacement_tokens[] = [')', $i];
+                    $replacement_tokens = [['(', $offset, $token], ...$type_alias->replacement_tokens, [')', $offset]];
 
                     $diff = count($replacement_tokens) - 1;
 
@@ -693,18 +613,18 @@ final class TypeTokenizer
                 }
             } else {
                 $type_tokens[$i][0] = Type::getFQCLNFromString(
-                    $string_type_token[0],
+                    $token,
                     $aliases,
                 );
             }
         }
 
-        /** @var list<array{0: string, 1: int, 2?: string}> */
+        /** @var list<array{0: string, 1: int, 2?: string, 3?: string}> */
         return $type_tokens;
     }
 
     /**
-     * @param array<int, array{0: string, 1: int, 2?: string}> $type_tokens
+     * @param array<int, array{0: string, 1: int, 2?: string, 3?: string}> $type_tokens
      * @psalm-pure
      */
     private static function isBuiltinClosure(array $type_tokens, int $i): bool
@@ -712,18 +632,18 @@ final class TypeTokenizer
         return ($type_tokens[$i][0] === 'Closure' || $type_tokens[$i][0] === '\\Closure')
             && isset($type_tokens[$i + 2])
             && ($type_tokens[$i + 1][0] === '<'
-                ? self::isFollowedByParameters($type_tokens, $i + 1)
+                ? self::findTemplateHeaderEnd($type_tokens, $i + 1) !== null
                 : $type_tokens[$i + 1][0] === '[' && $type_tokens[$i + 2][0] !== ']');
     }
 
     /**
-     * Whether the brackets opening at `$i` are followed by `(`: `Closure<T>(T): T` is the built-in type, while
-     * `Closure<int>` may be a class of the namespace
+     * The `>` that ends the templates of a callable type starting at the `<` at `$i`, if followed by `(`:
+     * `Closure<T>(T): T` is the built-in type, while `Closure<int>` may be a class of the namespace
      *
-     * @param array<int, array{0: string, 1: int, 2?: string}> $type_tokens
+     * @param array<int, array{0: string, 1: int, 2?: string, 3?: string}> $type_tokens
      * @psalm-pure
      */
-    private static function isFollowedByParameters(array $type_tokens, int $i): bool
+    public static function findTemplateHeaderEnd(array $type_tokens, int $i): ?int
     {
         $depth = 0;
 
@@ -733,27 +653,25 @@ final class TypeTokenizer
             if ($token === '<' || $token === '(' || $token === '{' || $token === '[') {
                 ++$depth;
             } elseif (($token === '>' || $token === ')' || $token === '}' || $token === ']') && --$depth === 0) {
-                return ($type_tokens[$i + 1][0] ?? null) === '(';
+                return $token === '>' && ($type_tokens[$i + 1][0] ?? null) === '(' ? $i : null;
             }
         }
 
-        return false;
+        return null;
     }
 
     /**
      * Whether the token at `$i` is the `of` of a template bound (`<T of Foo`, `, T of Foo`), or the `super` of the
-     * bound of a template of a callable type (`callable<T super Foo>`, which follows a name or a closing bracket,
-     * where no type can start), where ParseTreeCreator reads it as a keyword; elsewhere it is a class name
+     * bound of a template of a callable type (`callable<T super Foo>`, which follows a type, where no type can
+     * start), where ParseTreeCreator reads it as a keyword; elsewhere it is a class name
      *
-     * @param array<int, array{0: string, 1: int, 2?: string}> $type_tokens
+     * @param array<int, array{0: string, 1: int, 2?: string, 3?: string}> $type_tokens
      * @psalm-pure
      */
     private static function isTemplateBoundOf(array $type_tokens, int $i): bool
     {
         if ($type_tokens[$i][0] === 'super') {
-            return $i > 0
-                && isset($type_tokens[$i + 1])
-                && preg_match('/^[a-zA-Z0-9_\\\\>)}\]]/', $type_tokens[$i - 1][0]) === 1;
+            return isset($type_tokens[$i + 1]) && self::followsType($type_tokens, $i);
         }
 
         return $type_tokens[$i][0] === 'of'
@@ -763,23 +681,20 @@ final class TypeTokenizer
     }
 
     /**
-     * @psalm-pure
-     */
-    private static function isIntMaskKeyword(string $token): bool
-    {
-        return $token === 'int-mask' || $token === 'int-mask-of';
-    }
-
-    /**
-     * Whether the token at `$i` stands on its own, rather than being the class or the constant name of `Foo::BAR`
+     * Whether the token at `$i` follows a type, a name or a closing bracket, where a keyword like `super` can stand.
+     * A keyword is no type, while a class named like one has the name as written: `T of super` bounds `T` by the
+     * class `super`.
      *
-     * @param array<int, array{0: string, 1: int, 2?: string}> $type_tokens
+     * @param array<int, array{0: string, 1: int, 2?: string, 3?: string}> $type_tokens
      * @psalm-pure
      */
-    private static function isBareConstantName(array $type_tokens, int $i): bool
+    public static function followsType(array $type_tokens, int $i): bool
     {
-        return ($type_tokens[$i + 1][0] ?? null) !== '::'
-            && ($i === 0 || $type_tokens[$i - 1][0] !== '::');
+        $previous = $type_tokens[$i - 1] ?? null;
+
+        return $previous !== null
+            && preg_match('/^[a-zA-Z0-9_\\\\>)}\]]/', $previous[0]) === 1
+            && (isset($previous[2]) || !in_array($previous[0], ['as', 'is', 'is not', 'of', 'super'], true));
     }
 
     /**
@@ -793,12 +708,12 @@ final class TypeTokenizer
     }
 
     /**
-     * Whether one of `$operators` appears in `$type_string` outside brackets and quoted strings, such as the `|` of
+     * The offset of the first of `$operators` in `$type_string` outside brackets and quoted strings, such as the `|` of
      * `A|B` but not of `array<A|B>` or `array{'a|b': int}`
      *
      * @psalm-pure
      */
-    public static function hasTopLevelOperator(string $type_string, string $operators): bool
+    public static function findTopLevelOperator(string $type_string, string $operators): ?int
     {
         $depth = 0;
 
@@ -808,11 +723,7 @@ final class TypeTokenizer
             switch ($char) {
                 case '\'':
                 case '"':
-                    for ($i++; $i < $length && $type_string[$i] !== $char; $i++) {
-                        if ($type_string[$i] === '\\') {
-                            $i++;
-                        }
-                    }
+                    $i = self::findClosingQuote($type_string, $i);
                     break;
                 case '(':
                 case '<':
@@ -828,12 +739,20 @@ final class TypeTokenizer
                     break;
                 default:
                     if ($depth === 0 && str_contains($operators, $char)) {
-                        return true;
+                        return $i;
                     }
             }
         }
 
-        return false;
+        return null;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    public static function hasTopLevelOperator(string $type_string, string $operators): bool
+    {
+        return self::findTopLevelOperator($type_string, $operators) !== null;
     }
 
     /**
