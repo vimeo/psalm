@@ -413,7 +413,7 @@ final class MethodCallReturnTypeFetcher
      *
      * @param ?non-empty-list<Union> $type_params
      */
-    private static function getReturnTypeOfProvider(
+    public static function getReturnTypeOfProvider(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\MethodCall $stmt,
         Context $context,

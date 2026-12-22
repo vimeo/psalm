@@ -312,6 +312,23 @@ final class AnalysisStopTest extends TestCase
                     }',
                 ['InvalidArgument 7', 'InvalidArgument 13', 'InvalidArgument 19'],
             ],
+            'assertionOfAMethodOfOneOfTheTypesOfAReceiverIsNotThatOfAClassThatClassExistsFound' => [
+                '<?php
+                    final class A {
+                        /** @psalm-assert !null $v */
+                        public function check(?string $v): void {
+                            if ($v === null) { throw new Exception(); }
+                        }
+                    }
+                    function f(object $o, ?string $v): void {
+                        if (class_exists(Missing::class) && ($o instanceof A || $o instanceof Missing)) {
+                            $o->check($v);
+                            if ($v === null) { echo 1; }
+                            echo strlen([]);
+                        }
+                    }',
+                ['InvalidArgument 12'],
+            ],
             'valueTheConditionStopsForReplacedInALoop' => [
                 '<?php
                     final class A {

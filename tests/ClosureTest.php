@@ -5053,6 +5053,71 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'FirstClassCallable:InvokeOfACallable' => [
+                'code' => '<?php
+                    /**
+                     * @param callable-object(int):string $object
+                     * @param callable-object $unknown
+                     * @param Closure(int):string $closure
+                     * @return array{Closure, Closure, Closure}
+                     */
+                    function f(object $object, object $unknown, Closure $closure): array {
+                        $of_object = $object->__invoke(...);
+                        /** @psalm-check-type-exact $of_object = Closure(int):string */;
+                        $of_unknown = $unknown->__invoke(...);
+                        /** @psalm-check-type-exact $of_unknown = Closure */;
+                        $of_closure = $closure->__invoke(...);
+                        /** @psalm-check-type-exact $of_closure = Closure(int):string */;
+
+                        return [$of_object, $of_unknown, $of_closure];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'FirstClassCallable:MethodOfALaterMemberOfAnIntersection' => [
+                'code' => '<?php
+                    interface I {}
+
+                    interface A {
+                        public function run(int $i): string;
+                    }
+
+                    /** @param I&A $a */
+                    function f(object $a): Closure {
+                        $run = $a->run(...);
+                        /** @psalm-check-type-exact $run = Closure(int):string */;
+
+                        return $run;
+                    }
+
+                    /** @param I&callable-object(int):string $a */
+                    function g(object $a): Closure {
+                        $invoke = $a->__invoke(...);
+                        /** @psalm-check-type-exact $invoke = Closure(int):string */;
+
+                        return $invoke;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'FirstClassCallable:MethodOfAClassThatClassExistsFound' => [
+                'code' => '<?php
+                    function f(object $o): ?Closure {
+                        if (class_exists(Missing::class) && $o instanceof Missing) {
+                            $run = $o->run(...);
+                            /** @psalm-check-type-exact $run = Closure */;
+
+                            return $run;
+                        }
+
+                        return null;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'FirstClassCallable:MagicInstanceMethod' => [
                 'code' => '<?php
                     /**

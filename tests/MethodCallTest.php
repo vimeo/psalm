@@ -4875,6 +4875,76 @@ final class MethodCallTest extends TestCase
                         return 0;
                     }',
             ],
+            'methodOfAnInterfaceAnUnboundedTemplateIsIntersectedWith' => [
+                'code' => '<?php
+                    interface Sheet {
+                        public function total(): int;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T&Sheet $sheet
+                     */
+                    function total($sheet): int {
+                        return $sheet->total();
+                    }
+
+                    /**
+                     * @template T
+                     * @template U of T
+                     * @param U&Sheet $sheet
+                     */
+                    function nestedTotal($sheet): int {
+                        return $sheet->total();
+                    }
+
+                    /**
+                     * @template T of object
+                     * @template U of Sheet
+                     * @param T&U $sheet
+                     */
+                    function totalOfBoth($sheet): int {
+                        return $sheet->total();
+                    }',
+            ],
+            'methodOfAnInterfaceATemplateWithoutMethodsIsIntersectedWith' => [
+                'code' => '<?php
+                    interface Sheet {
+                        public function total(): int;
+                    }
+
+                    /**
+                     * @template T of iterable<int>
+                     * @param T&Sheet $sheet
+                     */
+                    function totalOfIterable($sheet): int {
+                        return $sheet->total();
+                    }
+
+                    /**
+                     * @template T of callable(int):string
+                     * @param T $sheet
+                     */
+                    function totalOfCallable($sheet): int {
+                        return $sheet instanceof Sheet ? $sheet->total() + strlen($sheet->__invoke(1)) : 0;
+                    }
+
+                    /**
+                     * @template T of callable-object(int):string
+                     * @param T&Sheet $sheet
+                     */
+                    function totalOfCallableObject(object $sheet): int {
+                        return $sheet->total() + strlen($sheet->__invoke(1));
+                    }
+
+                    /**
+                     * @template T of object{count: int}
+                     * @param T&Sheet $sheet
+                     */
+                    function totalOfShape(object $sheet): int {
+                        return $sheet->total() + $sheet->count;
+                    }',
+            ],
             'nullsafeCallOnAnAssignmentIsEvaluatedOnceAndNarrowed' => [
                 'code' => <<<'PHP'
                     <?php
@@ -6562,6 +6632,41 @@ final class MethodCallTest extends TestCase
                     }
 
                     (rand(0, 1) ? new A : new B)->fooFoo(5, "dfd");',
+            ],
+            'argumentsAMethodOfAnotherMemberOfAnIntersectionTakes' => [
+                'code' => '<?php
+                    interface I {
+                        public function fooFoo(): void;
+                    }
+
+                    interface J {
+                        public function fooFoo(int $a = 0): void;
+                    }
+
+                    /**
+                     * @param I&J $a
+                     * @param J&I $b
+                     */
+                    function f(object $a, object $b): void {
+                        $a->fooFoo(5);
+                        $b->fooFoo(5);
+                    }',
+            ],
+            'protectedMethodOfANativeClassCalledByAChild' => [
+                'code' => '<?php
+                    /** @extends SplMinHeap<int> */
+                    final class Heap extends SplMinHeap {
+                        public function order(int $a, int $b): int {
+                            return $this->compare($a, $b);
+                        }
+                    }
+
+                    /** @param SplPriorityQueue<int, int> $queue */
+                    function f(SplPriorityQueue $queue): int {
+                        return $queue->compare(1, 2);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ImmutableDependency'],
             ],
             'interfaceMethodCallCheck' => [
                 'code' => '<?php
@@ -9564,6 +9669,21 @@ final class MethodCallTest extends TestCase
                     }',
                 'error_message' => 'PossiblyUndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:40 - Method Document::nope does not exist',
             ],
+            'undefinedMethodOnAnUnboundedTemplateIntersectedWithAnInterface' => [
+                'code' => '<?php
+                    interface Sheet {
+                        public function total(): int;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T&Sheet $sheet
+                     */
+                    function total($sheet): void {
+                        $sheet->missing();
+                    }',
+                'error_message' => 'PossiblyUndefinedMethod',
+            ],
             'undefinedStaticPropertyGivenToAMethodOfAnUnknownClass' => [
                 'code' => '<?php
                     class Holder {}
@@ -10186,6 +10306,28 @@ final class MethodCallTest extends TestCase
 
                     (new A)->fooFoo(5, "dfd");',
                 'error_message' => 'TooManyArguments',
+            ],
+            'tooManyArgumentsToAMethodOfALaterMemberOfAnIntersection' => [
+                'code' => '<?php
+                    interface I {}
+
+                    final class A {
+                        public function fooFoo(int $a): void {}
+                    }
+
+                    /** @param I&A $a */
+                    function f(object $a): void {
+                        $a->fooFoo(5, "dfd");
+                    }',
+                'error_message' => 'TooManyArguments',
+            ],
+            'protectedMethodOfANativeClass' => [
+                'code' => '<?php
+                    /** @param SplMinHeap<int> $heap */
+                    function f(SplMinHeap $heap): int {
+                        return $heap->compare(1, 2);
+                    }',
+                'error_message' => 'InaccessibleMethod',
             ],
             'tooFewArgumentsToInstance' => [
                 'code' => '<?php
