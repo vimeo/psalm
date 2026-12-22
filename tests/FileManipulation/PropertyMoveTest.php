@@ -472,6 +472,35 @@ public static int $fooBar = 1;
                     'Ns\A::$foo' => 'Ns\A::$fooBar',
                 ],
             ],
+            'renameStaticPropertyReadByALiteralName' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        /** @var ?int */
+                        public static $foo;
+                    }
+
+                    function foo(A $a): void {
+                        $name = "foo";
+                        echo A::${"foo"}, A::$$name, A::${$name}, $a::$foo;
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        /** @var ?int */
+                        public static $fooBar;
+                    }
+
+                    function foo(A $a): void {
+                        $name = "foo";
+                        echo A::${\'fooBar\'}, A::$fooBar, A::${\'fooBar\'}, $a::$fooBar;
+                    }',
+                'migrations' => [
+                    'Ns\A::$foo' => 'Ns\A::$fooBar',
+                ],
+            ],
             'renameStaticPropertyInsideDeclaringAndChildClass' => [
                 'input' => '<?php
                     namespace Ns;
