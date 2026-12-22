@@ -123,6 +123,103 @@ final class FileFilterGlobTest extends TestCase
             ['src/OldTool.php', 'src/OldTool.php/NewTool.php'],
             ['src/OldTool.php/NewTool.php'],
         ];
+
+        yield 'a directory entry searches a directory named like a glob' => [
+            ['pages/[id]/cache/A.php', 'pages/a/[...x]/cache/B.php', 'pages/i/C.php'],
+            'directory',
+            'pages/**/cache',
+            ['pages/[id]/cache/', 'pages/a/[...x]/cache/'],
+            ['pages/[id]/cache/A.php', 'pages/a/[...x]/cache/B.php'],
+        ];
+
+        yield 'a file entry searches a directory named like a glob' => [
+            ['pages/[id]/View.tpl.php', 'pages/[id]/Page.php', 'pages/i/Other.php'],
+            'file',
+            'pages/**/*.tpl.php',
+            ['pages/[id]/View.tpl.php'],
+            ['pages/[id]/View.tpl.php'],
+        ];
+
+        yield 'a wildcard before ** matches several directories' => [
+            ['packages/[one]/src/cache/A.php', 'packages/two/src/x/cache/B.php', 'packages/two/cache/C.php'],
+            'directory',
+            'packages/*/src/**/cache',
+            ['packages/[one]/src/cache/', 'packages/two/src/x/cache/'],
+            ['packages/[one]/src/cache/A.php', 'packages/two/src/x/cache/B.php'],
+        ];
+
+        yield 'a character class of the config still is one' => [
+            ['src/a/A.php', 'src/b/B.php', 'src/c/C.php'],
+            'file',
+            'src/[ab]/*.php',
+            ['src/a/A.php', 'src/b/B.php'],
+            ['src/a/A.php', 'src/b/B.php'],
+        ];
+
+        yield 'backslashes around **' => [
+            ['src/a/b/cache/A.php', 'src/a/B.php'],
+            'directory',
+            'src\**\cache',
+            ['src/a/b/cache/'],
+            ['src/a/b/cache/A.php'],
+        ];
+
+        yield 'a trailing ** after a backslash' => [
+            ['src/A.php', 'src/a/B.php', 'lib/C.php'],
+            'directory',
+            'src\**',
+            ['src/'],
+            ['src/A.php', 'src/a/B.php'],
+        ];
+    }
+
+    /**
+     * @param 'directory'|'file' $kind
+     */
+    #[DataProvider('providerEntriesOfAProjectNamedLikeAGlob')]
+    public function testEntryOfAProjectNamedLikeAGlob(string $kind, string $entry): void
+    {
+        try {
+            $this->createFiles(['[app]/src/a/A.php', 'a/src/a/A.php']);
+
+            $filter = FileFilter::loadFromArray([$kind => [['name' => $entry]]], $this->path('[app]'), true);
+
+            self::assertTrue($filter->allows($this->path('[app]/src/a/A.php')));
+            self::assertFalse($filter->allows($this->path('a/src/a/A.php')));
+        } finally {
+            self::removeTree($this->root);
+        }
+    }
+
+    /**
+     * @psalm-pure
+     * @return iterable<string, array{'directory'|'file', string}>
+     */
+    public static function providerEntriesOfAProjectNamedLikeAGlob(): iterable
+    {
+        yield 'directory' => ['directory', 'src'];
+        yield 'directory with *' => ['directory', 'src/*'];
+        yield 'directory with **' => ['directory', '**/a'];
+        yield 'file with *' => ['file', 'src/a/*.php'];
+        yield 'file with **' => ['file', 'src/**/*.php'];
+    }
+
+    #[RequiresOperatingSystem('^(?!WIN)')]
+    public function testASymlinkCycleInADirectoryNamedLikeAGlobIsSearchedOnce(): void
+    {
+        try {
+            $this->createFiles(['pages/[id]/cache/A.php']);
+
+            if (!@symlink($this->root . '/pages/[id]', $this->root . '/pages/[id]/loop')) {
+                self::markTestSkipped('symlinks cannot be created');
+            }
+
+            $directories = FileFilter::loadFromArray(['directory' => [['name' => 'pages/**/cache']]], $this->root, true)
+                ->getDirectories();
+            self::assertSame([$this->root . '/pages/[id]/cache/'], $directories);
+        } finally {
+            self::removeTree($this->root);
+        }
     }
 
     #[RequiresOperatingSystem('^(?!WIN)')]
