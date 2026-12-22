@@ -1711,6 +1711,77 @@ final class FunctionClassStringTemplateTest extends TestCase
                     return $source;
                 }',
             ],
+            'compareClassStringOfUnionBoundedTemplateWithSecondBoundLiteral' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function literal(string $c): int {
+                        if ($c === B::class) {
+                            return 1;
+                        }
+                        return 0;
+                    }',
+            ],
+            'compareClassStringOfUnionBoundedTemplateWithSecondBoundVariable' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     * @param class-string<B> $d
+                     */
+                    function variable(string $c, string $d): int {
+                        if ($c === $d) {
+                            return 2;
+                        }
+                        if ($d === $c) {
+                            return 3;
+                        }
+                        return 0;
+                    }',
+            ],
+            'compareClassStringOfUnionBoundedTemplateWithOverlappingTemplate' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+                    final class C {}
+
+                    /**
+                     * @template T of A|B
+                     * @template U of B|C
+                     * @param class-string<T> $c
+                     * @param class-string<U> $d
+                     */
+                    function overlapping(string $c, string $d): int {
+                        if ($c === $d) {
+                            return 1;
+                        }
+                        return 0;
+                    }',
+            ],
+            'passClassStringOfUnionBoundedTemplateToUnionClassString' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    /** @param class-string<A|B> $x */
+                    function takesAB(string $x): void {}
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function forward(string $c): void {
+                        takesAB($c);
+                    }',
+            ],
         ];
     }
 
@@ -2409,6 +2480,60 @@ final class FunctionClassStringTemplateTest extends TestCase
                 'error_message' => 'Argument 1 of PetShelter::adopt expects class-string<Cat>|class-string<Dog>, but Fish::class',
                 'error_levels' => [],
                 'php_version' => '8.3',
+            ],
+            'compareClassStringOfUnionBoundedTemplateWithUnrelatedLiteral' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+                    final class C {}
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function literalUnrelated(string $c): int {
+                        if ($c === C::class) {
+                            return 1;
+                        }
+                        return 0;
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'compareClassStringOfUnionBoundedTemplateWithUnrelatedVariable' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+                    final class C {}
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     * @param class-string<C> $d
+                     */
+                    function variableUnrelated(string $c, string $d): int {
+                        if ($c === $d) {
+                            return 1;
+                        }
+                        return 0;
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'passClassStringOfUnionBoundedTemplateToSingleMemberClassString' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    /** @param class-string<A> $x */
+                    function takesA(string $x): void {}
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function forwardToA(string $c): void {
+                        takesA($c);
+                    }',
+                'error_message' => 'InvalidArgument',
             ],
         ];
     }

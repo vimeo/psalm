@@ -1585,6 +1585,20 @@ final class AtomicTypeComparator
         if ($template instanceof TTemplateParamClass && $other instanceof TTemplateParamClass) {
             $template = $template->getTemplateParam();
             $other = $other->getTemplateParam();
+        } elseif ($template instanceof TTemplateParamClass
+            && $template->union_bound !== null
+            && ($other instanceof TClassString || $other instanceof TLiteralClassString)
+        ) {
+            $bound_class_strings = ClassLikeStringComparator::expandUnionBound($template);
+
+            if ($bound_class_strings !== []) {
+                return UnionTypeComparator::canExpressionTypesBeIdentical(
+                    $codebase,
+                    new Union($bound_class_strings),
+                    new Union([$other]),
+                    $allow_interface_equality,
+                );
+            }
         }
 
         if (!$template instanceof TTemplateParam) {
