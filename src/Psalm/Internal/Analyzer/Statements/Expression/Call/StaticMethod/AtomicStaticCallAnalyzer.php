@@ -230,6 +230,23 @@ final class AtomicStaticCallAnalyzer
 
             $fq_class_name = $bound_object->value;
             $intersection_types = [...$bound_object->extra_types, ...$intersection_types];
+
+            if (!$statements_analyzer->codebase->classlikes->traitExists($fq_class_name)) {
+                $class_exists = ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
+                    $statements_analyzer,
+                    $fq_class_name,
+                    new CodeLocation($statements_analyzer, $stmt->class),
+                    $context,
+                    $statements_analyzer->getSuppressedIssues(),
+                    new ClassLikeNameOptions(context: $context),
+                );
+
+                if ($class_exists !== true) {
+                    $class_is_missing = $class_exists === false;
+
+                    return;
+                }
+            }
         } else {
             self::handleNonObjectCall(
                 $statements_analyzer,
