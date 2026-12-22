@@ -1240,7 +1240,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
 
             if (!$context->hasVariable($use_var_id)) {
                 // `extract()` may have defined it
-                if (!$context->check_variables) {
+                if (!$context->check_variables && !VariableFetchAnalyzer::isSuperGlobal($use_var_id)) {
                     $use_context->vars_in_scope[$use_var_id] = Type::getMixed();
                 }
 
@@ -1254,10 +1254,12 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             $property_prefix = $use_var_id . '->';
             $offset_prefix = $use_var_id . '[';
 
-            // what is known of a readonly property holds in the closure; a deeper path goes through a
-            // value that may change. The offsets of an array hold too, the closure has its own copy.
+            // what is known of a readonly property holds in the closure, unless it is not initialized yet; a deeper
+            // path goes through a value that may change. The offsets of an array hold too, the closure has its own
+            // copy.
             foreach ($context->vars_in_scope as $var_id => $type) {
                 if ((str_starts_with($var_id, $property_prefix)
+                        && !$type->isNever()
                         && self::isReadonlyPropertyOf(
                             $statements_analyzer->codebase,
                             $use_type,
