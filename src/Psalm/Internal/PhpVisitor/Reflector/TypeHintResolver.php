@@ -262,4 +262,36 @@ final class TypeHintResolver
 
         return $type;
     }
+
+    /**
+     * The type of a property whose docblock refines its native type: the parts they share are declared natively, and
+     * a nullable property stays nullable
+     *
+     * @param Union $docblock_type just parsed, so not shared yet
+     */
+    public static function applyToDocblockType(Union $signature_type, Union $docblock_type): Union
+    {
+        $signature_atomic_types = $signature_type->getAtomicTypes();
+        $all_typehint_types_match = true;
+
+        foreach ($docblock_type->getAtomicTypes() as $key => $type) {
+            if (isset($signature_atomic_types[$key])) {
+                /** @psalm-suppress InaccessibleProperty We just created this type */
+                $type->from_docblock = false;
+            } else {
+                $all_typehint_types_match = false;
+            }
+        }
+
+        if ($all_typehint_types_match) {
+            /** @psalm-suppress InaccessibleProperty We just created this type */
+            $docblock_type->from_docblock = false;
+        }
+
+        if ($signature_type->isNullable() && !$docblock_type->isNullable()) {
+            return $docblock_type->getBuilder()->addType(new TNull())->freeze();
+        }
+
+        return $docblock_type;
+    }
 }
