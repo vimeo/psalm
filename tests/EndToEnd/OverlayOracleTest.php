@@ -93,7 +93,7 @@ final class OverlayOracleTest extends TestCase
                         public function copy(): int { return \COPY; }
                         /** @return 1 */
                         public function number(): int { return \NUMBER; }
-                        /** @return int-mask<NUMBER, 4> */
+                        /** @return int-mask<\NUMBER, 4> */
                         public function mask(): int { return 5; }
                         /** @return 1 */
                         public function base(): int { return self::COPY_OF_BASE; }
