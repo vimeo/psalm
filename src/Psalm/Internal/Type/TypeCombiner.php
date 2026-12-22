@@ -221,6 +221,14 @@ final class TypeCombiner
         );
 
         foreach ($types as $type) {
+            // unset() removed the last items of one of the arrays
+            if (($type instanceof TKeyedArray || $type instanceof TArray) && $type->next_key !== null) {
+                $combined = self::setNextKey($combined, $types);
+                break;
+            }
+        }
+
+        foreach ($types as $type) {
             if ($type->isFromTypeVariable()) {
                 return $combined->setFromTypeVariable(true);
             }
@@ -715,6 +723,33 @@ final class TypeCombiner
 
         // combineRelated() leaves the literals as they are, and marks their union
         return $literals && $from_docblock ? $union->setProperties(['from_docblock' => true]) : $union;
+    }
+
+    /**
+     * Gives the combined array the key the next append to any of $types takes, false when it isn't the same for all of
+     * them
+     *
+     * @param non-empty-list<Atomic> $types
+     * @psalm-capabilities read-props
+     */
+    private static function setNextKey(Union $combined, array $types): Union
+    {
+        $array = $combined->getAtomicTypes()['array'] ?? null;
+
+        if (!$array instanceof TKeyedArray && !$array instanceof TArray) {
+            return $combined;
+        }
+
+        $next_key = null;
+
+        foreach ($types as $type) {
+            if ($type instanceof TKeyedArray || $type instanceof TArray) {
+                $type_next_key = $type->getNextKey();
+                $next_key = $next_key === null || $next_key === $type_next_key ? $type_next_key : false;
+            }
+        }
+
+        return $combined->getBuilder()->addType($array->setNextKey($next_key))->freeze();
     }
 
     /**

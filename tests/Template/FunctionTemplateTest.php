@@ -568,6 +568,63 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'templateOfATruthyMixedKeepsTheOtherTypesOfItsUnion' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return T|null
+                     */
+                    function orNull(mixed $value): mixed {
+                        return rand(0, 1) ? $value : null;
+                    }
+
+                    /**
+                     * @template T
+                     * @param array{v: T} $values
+                     * @return T|false
+                     */
+                    function orFalse(array $values): mixed {
+                        return rand(0, 1) ? $values["v"] : false;
+                    }
+
+                    /**
+                     * @template T of array
+                     * @param T $values
+                     * @return T["v"]|null
+                     */
+                    function offsetOrNull(array $values): mixed {
+                        return rand(0, 1) ? $values["v"] : null;
+                    }
+
+                    /** @param array{v: non-empty-mixed} $values */
+                    function f(mixed $mixed, array $values): void {
+                        if (!$mixed) {
+                            return;
+                        }
+
+                        $_null = orNull($mixed);
+                        /** @psalm-check-type-exact $_null = non-empty-mixed|null */
+
+                        $_false = orFalse(["v" => $mixed]);
+                        /** @psalm-check-type-exact $_false = false|non-empty-mixed */
+
+                        $_offset = offsetOrNull($values);
+                        /** @psalm-check-type-exact $_offset = non-empty-mixed|null */
+
+                        if ($_null === null) {
+                            echo "null";
+                        }
+                    }
+
+                    function g(mixed $mixed): void {
+                        $_mixed = orNull($mixed);
+                        /** @psalm-check-type-exact $_mixed = mixed */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment', 'MixedReturnStatement'],
+                'php_version' => '8.0',
+            ],
             'closureGivenToAConstructorAfterTheArgumentBindingItsClassTemplate' => [
                 'code' => '<?php
                     /** @template T */
@@ -3999,6 +4056,27 @@ final class FunctionTemplateTest extends TestCase
                     '$countable' => 'ArrayObject[pure]<never, never>&Countable',
                 ],
                 'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'callableObjectIntersectedThroughATemplateIsStillCallable' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param T $value
+                     * @return T&Countable
+                     */
+                    function countable(object $value): object {
+                        throw new Exception();
+                    }
+
+                    /** @param callable-object $callable */
+                    function f(object $callable): void {
+                        $countable = countable($callable);
+                        echo count($countable);
+                        $countable();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
             'matchMostSpecificTemplate' => [
@@ -9357,6 +9435,88 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'unrelatedGenericInterfacesOfDifferentTypeArgumentsCanBeIdentical' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Producer {}
+
+                    /** @template T */
+                    interface Consumer {}
+
+                    /**
+                     * @param Producer<int> $first
+                     * @param Consumer<string> $second
+                     */
+                    function isSame(Producer $first, Consumer $second): bool {
+                        return $first === $second;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'genericInterfaceAndUnrelatedGenericClassCanBeIdentical' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Producer {}
+
+                    /** @template T */
+                    class Box {}
+
+                    /**
+                     * @param Producer<int> $first
+                     * @param Box<string> $second
+                     */
+                    function isSame(Producer $first, Box $second): bool {
+                        return $first === $second;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'genericClassAndUnrelatedGenericInterfaceCanBeIdentical' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Producer {}
+
+                    /** @template T */
+                    class Box {}
+
+                    /**
+                     * @param Box<int> $first
+                     * @param Producer<string> $second
+                     */
+                    function isSame(Box $first, Producer $second): bool {
+                        return $first === $second;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'genericInterfacesOfOverlappingArgumentsForTheirSharedParentCanBeIdentical' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @extends IteratorAggregate<int, T>
+                     */
+                    interface Producer extends IteratorAggregate {}
+
+                    /**
+                     * @template T
+                     * @extends IteratorAggregate<int, T>
+                     */
+                    interface Consumer extends IteratorAggregate {}
+
+                    /**
+                     * @param Producer<int|string> $first
+                     * @param Consumer<string|bool> $second
+                     */
+                    function isSame(Producer $first, Consumer $second): bool {
+                        return $first === $second;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'covariantGenericObjectsWithATemplateRepeatedWhereTheOtherHasTemplatesOfDisjointBoundsCanBeIdentical' => [
                 'code' => '<?php
                     /**
@@ -11053,6 +11213,167 @@ final class FunctionTemplateTest extends TestCase
                      * @param Box<string> $second
                      */
                     function isSameBox(Box $first, Box $second): bool {
+                        return $first === $second;
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'genericInterfaceAndUnrelatedFinalClassCannotBeIdentical' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Producer {}
+
+                    /** @template T */
+                    final class Box {}
+
+                    /**
+                     * @param Producer<int> $first
+                     * @param Box<string> $second
+                     */
+                    function isSame(Producer $first, Box $second): bool {
+                        return $first === $second;
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'finalClassAndUnrelatedGenericInterfaceCannotBeIdentical' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Producer {}
+
+                    /** @template T */
+                    final class Box {}
+
+                    /**
+                     * @param Box<string> $first
+                     * @param Producer<int> $second
+                     */
+                    function isSame(Box $first, Producer $second): bool {
+                        return $first === $second;
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'unrelatedGenericClassesCannotBeIdentical' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Bag {}
+
+                    /** @template T */
+                    class Box {}
+
+                    /**
+                     * @param Bag<int> $first
+                     * @param Box<string> $second
+                     */
+                    function isSame(Bag $first, Box $second): bool {
+                        return $first === $second;
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'sameGenericInterfaceOfDifferentTypeArgumentsCannotBeIdentical' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Producer {}
+
+                    /**
+                     * @param Producer<int> $first
+                     * @param Producer<string> $second
+                     */
+                    function isSame(Producer $first, Producer $second): bool {
+                        return $first === $second;
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'genericInterfacesOfDifferentArgumentsForTheirSharedParentCannotBeIdentical' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @extends IteratorAggregate<int, T>
+                     */
+                    interface Producer extends IteratorAggregate {}
+
+                    /**
+                     * @template T
+                     * @extends IteratorAggregate<int, T>
+                     */
+                    interface Consumer extends IteratorAggregate {}
+
+                    /**
+                     * @param Producer<int> $first
+                     * @param Consumer<string> $second
+                     */
+                    function isSame(Producer $first, Consumer $second): bool {
+                        return $first === $second;
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'genericInterfaceAndItsChildOfDifferentTypeArgumentsCannotBeIdentical' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Producer {}
+
+                    /**
+                     * @template T
+                     * @extends Producer<T>
+                     */
+                    interface NamedProducer extends Producer {}
+
+                    /**
+                     * @param Producer<int> $first
+                     * @param NamedProducer<string> $second
+                     */
+                    function isSame(Producer $first, NamedProducer $second): bool {
+                        return $first === $second;
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'childAndItsGenericInterfaceOfDifferentTypeArgumentsCannotBeIdentical' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Producer {}
+
+                    /**
+                     * @template T
+                     * @extends Producer<T>
+                     */
+                    interface NamedProducer extends Producer {}
+
+                    /**
+                     * @param NamedProducer<string> $first
+                     * @param Producer<int> $second
+                     */
+                    function isSame(NamedProducer $first, Producer $second): bool {
+                        return $first === $second;
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'intersectionWithAGenericInterfaceOfDifferentTypeArgumentsCannotBeIdentical' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Producer {}
+
+                    /** @template T */
+                    interface Consumer {}
+
+                    /**
+                     * @param Producer<int>&Consumer<int> $first
+                     * @param Consumer<string> $second
+                     */
+                    function isSame(Producer $first, Consumer $second): bool {
                         return $first === $second;
                     }',
                 'error_message' => 'DocblockTypeContradiction',

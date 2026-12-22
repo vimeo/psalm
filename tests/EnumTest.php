@@ -1233,6 +1233,195 @@ final class EnumTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'backedEnumFromAndTryFromConvertTheArgumentWithoutStrictTypes' => [
+                'code' => '<?php
+                    enum Level: int {
+                        case Low = 1;
+                        case High = 2;
+                    }
+
+                    enum Bit: int {
+                        case Zero = 0;
+                        case One = 1;
+                    }
+
+                    enum Code: string {
+                        case One = "1";
+                        case Two = "2";
+                        case Other = "other";
+                    }
+
+                    final class Name {
+                        public function __toString(): string {
+                            return "other";
+                        }
+                    }
+
+                    /** @var string $string */
+                    $string = "1";
+                    /** @var numeric-string $numeric */
+                    $numeric = "1";
+                    /** @var int $int */
+                    $int = 1;
+
+                    $level = Level::from($string);
+                    $level_of_numeric = Level::tryFrom($numeric);
+                    $level_of_literal = Level::from("2");
+                    $level_of_float_string = Level::from("1.0");
+                    $level_of_other_literals = Level::tryFrom(rand(0, 1) ? "3" : "x");
+                    $level_of_bool = Level::from((bool) rand(0, 1));
+                    $bit_of_null = Bit::from(null);
+                    $code = Code::tryFrom($int);
+                    $code_of_literal = Code::from(1);
+                    $code_of_float = Code::tryFrom(1.0);
+                    $code_of_object = Code::from(new Name());
+                ',
+                'assertions' => [
+                    '$level===' => 'Level',
+                    '$level_of_numeric===' => 'Level|null',
+                    '$level_of_literal===' => 'enum(Level::High)',
+                    '$level_of_float_string===' => 'Level',
+                    '$level_of_other_literals===' => 'null',
+                    '$level_of_bool===' => 'Level',
+                    '$bit_of_null===' => 'enum(Bit::Zero)',
+                    '$code===' => 'enum(Code::One)|enum(Code::Two)|null',
+                    '$code_of_literal===' => 'enum(Code::One)',
+                    '$code_of_float===' => 'Code|null',
+                    '$code_of_object===' => 'Code',
+                ],
+                'ignored_issues' => ['InvalidScalarArgument', 'ImplicitToStringCast', 'NullArgument'],
+                'php_version' => '8.1',
+            ],
+            'backedEnumFromAndTryFromDoNotConvertTheArgumentUnderStrictTypes' => [
+                'code' => '<?php
+                    declare(strict_types=1);
+
+                    enum Level: int {
+                        case Low = 1;
+                        case High = 2;
+                    }
+
+                    enum Code: string {
+                        case One = "1";
+                        case Other = "other";
+                    }
+
+                    /** @var string $string */
+                    $string = "1";
+
+                    $level = Level::tryFrom($string);
+                    $code = Code::tryFrom(1);
+                ',
+                'assertions' => [
+                    '$level===' => 'null',
+                    '$code===' => 'null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'backedEnumTryFromOfATemplateReadsItsBound' => [
+                'code' => '<?php
+                    declare(strict_types=1);
+
+                    enum Status: string {
+                        case Open = "open";
+                        case Closed = "closed";
+                    }
+
+                    /**
+                     * @template TBound of "open"|"other"
+                     * @template T of TBound
+                     * @param T $value
+                     */
+                    function f(string $value): Status {
+                        $status = Status::tryFrom($value);
+
+                        if ($status !== null) {
+                            return $status;
+                        }
+
+                        return Status::Open;
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'backedEnumTryFromOfAKeyOfATemplateReadsItsBound' => [
+                'code' => '<?php
+                    declare(strict_types=1);
+
+                    enum Status: string {
+                        case Open = "open";
+                        case Closed = "closed";
+                    }
+
+                    /**
+                     * @template T of array{open: int, other: int}
+                     * @param key-of<T> $key
+                     */
+                    function f(string $key): Status {
+                        $status = Status::tryFrom($key);
+
+                        if ($status !== null) {
+                            return $status;
+                        }
+
+                        return Status::Open;
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'backedEnumTryFromOfAnOffsetOfATemplateReadsItsBound' => [
+                'code' => '<?php
+                    declare(strict_types=1);
+
+                    enum Status: string {
+                        case Open = "open";
+                        case Closed = "closed";
+                    }
+
+                    /**
+                     * @template T of array{a: "open", b: "other"}
+                     * @template K of key-of<T>
+                     * @param T[K] $value
+                     */
+                    function f(string $value): Status {
+                        $status = Status::tryFrom($value);
+
+                        if ($status !== null) {
+                            return $status;
+                        }
+
+                        return Status::Open;
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'backedEnumFromAndTryFromOfAnUnpackedArgument' => [
+                'code' => '<?php
+                    enum Status: string {
+                        case Open = "open";
+                        case Closed = "closed";
+                    }
+
+                    /** @var array{string} $args */
+                    $args = ["open"];
+
+                    $from = Status::from(...$args);
+                    $tryFrom = Status::tryFrom(...$args);
+                ',
+                'assertions' => [
+                    '$from===' => 'Status',
+                    '$tryFrom===' => 'Status|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'backedEnumFromOfAValueOfEveryCaseKeepsMatchAndComparisonPrecision' => [
                 'code' => '<?php
                     enum Status: int {

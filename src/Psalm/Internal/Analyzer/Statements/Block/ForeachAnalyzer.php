@@ -1048,7 +1048,7 @@ final class ForeachAnalyzer
                     ],
                     $atomic_type->is_list,
                     $atomic_type->from_docblock,
-                );
+                )->setNextKey($atomic_type->next_key);
             } elseif ($atomic_type instanceof TArray && !$atomic_type->isEmptyArray()) {
                 $atomic_type = $atomic_type->setTypeParams([
                     $atomic_type->type_params[0],

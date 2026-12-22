@@ -342,6 +342,19 @@ final class UnusedVariableTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
             ],
+            'argumentsOfAMagicStaticMethodAreNotThoseOfThePrivateMethodItHides' => [
+                'code' => '<?php
+                    /** @method static int load(string $id) */
+                    final class Repository {
+                        private static function load(int $a, int $b): int { return $a + $b; }
+
+                        public static function __callStatic(string $name, array $args): int {
+                            return self::load(1, 2);
+                        }
+                    }
+
+                    echo Repository::load("a");',
+            ],
             'methodNameOfAStaticCallOnAStringIsUsed' => [
                 'code' => '<?php
                     function f(string $class): void {
@@ -4124,6 +4137,17 @@ final class UnusedVariableTest extends TestCase
                     echo get(new A(), "FOO");',
                 'assertions' => [],
                 'ignored_issues' => ['MixedReturnStatement'],
+                'php_version' => '8.3',
+            ],
+            'variableUsedAsDynamicConstantNameOfAMissingClass' => [
+                'code' => '<?php
+                    /** @psalm-suppress UndefinedClass, MixedArgument */
+                    function f(): void {
+                        $name = "NAME";
+                        echo Missing::{$name};
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
             'pipeUsesItsLeftHandSide' => [

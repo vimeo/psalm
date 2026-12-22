@@ -349,6 +349,6 @@ final class BuiltinStringConversionAnalyzer
         Union $type,
         PhpParser\Node\Expr $expr,
     ): void {
-        CastAnalyzer::castStringAttempt($statements_analyzer, $context, $type, $expr, false, false);
+        CastAnalyzer::castStringAttempt($statements_analyzer, $context, $type, $expr, false);
     }
 }
