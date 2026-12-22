@@ -238,12 +238,18 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                     }
                 }
             } else {
-                $mapping_return_type = Type::getMixed()->addParentNodes(
-                    self::getCallableReturnNodes($statements_source, $event, $function_call_type),
-                );
+                $return_nodes = self::getCallableReturnNodes($statements_source, $event, $function_call_type);
+
+                if ($return_nodes !== []) {
+                    $mapping_return_type = Type::getMixed()->addParentNodes($return_nodes);
+                }
             }
         }
 
+        // no taint is followed through an unknown callback, not even those of the keys
+        $key_nodes = $mapping_return_type === null
+            ? []
+            : self::getKeyNodes($statements_source, $event, $array_arg_type->key ?? null);
         $mapping_return_type ??= Type::getMixed();
 
         if ($mapping_return_type->isVoid()) {
@@ -259,7 +265,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                 $statements_source->codebase,
             ))
             ->addParentNodes(self::getElementNodes($statements_source, $event, $mapping_return_type))
-            ->addParentNodes(self::getKeyNodes($statements_source, $event, $array_arg_type->key ?? null));
+            ->addParentNodes($key_nodes);
     }
 
     /**
