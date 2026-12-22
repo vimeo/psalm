@@ -532,7 +532,6 @@ final class CacheTest extends TestCase
             $reader->getCachedClassLikeFiles(),
             $reader->getCachedClassLikeAliases(),
             $reader->getCachedMethodDependencies(),
-            $reader->getCachedMixedMemberNameReferences(),
             $reader->getCachedMethodParamUses(),
             $reader->getCachedIssues(),
             $reader->getCachedCodeUseGraph(),
@@ -545,7 +544,6 @@ final class CacheTest extends TestCase
             ['a' => 'a.php'],
             ['a.php' => ['b' => 'a']],
             ['a::foo' => ['b::bar' => true]],
-            ['foo' => ['a.php' => true]],
             ['a::foo' => [0 => ['b::bar' => '$x']]],
             ['a.php' => []],
             ['edges' => [], 'node_files' => ['a::foo' => 'a.php'], 'mutation_info' => []],
@@ -558,7 +556,7 @@ final class CacheTest extends TestCase
         $cache = (new ReflectionProperty(FileReferenceCacheProvider::class, 'cache'))->getValue($reader);
         self::assertInstanceOf(Cache::class, $cache);
         self::assertSame([], (new ReflectionProperty(Cache::class, 'cache'))->getValue($cache));
-        self::assertCount($packed ? 11 : 0, (array) (new ReflectionProperty(Cache::class, 'packed'))->getValue($cache));
+        self::assertCount($packed ? 10 : 0, (array) (new ReflectionProperty(Cache::class, 'packed'))->getValue($cache));
 
         self::assertSame($expected, $read());
     }
@@ -587,7 +585,6 @@ final class CacheTest extends TestCase
         for ($i = 0; $i < 2; $i++) {
             self::assertTrue($provider->loadReferenceCache());
             self::assertSame(['a::foo' => ['b::bar' => true]], $provider->getAllMethodDependencies());
-            self::assertSame(['foo' => ['a.php' => true]], $provider->getAllReferencesToMixedMemberNames());
             self::assertSame(['a::foo' => [0 => ['b::bar' => '$x']]], $provider->getAllMethodParamUses());
             self::assertSame(['a.php' => [1, 2]], $provider->getTypeCoverage());
         }
@@ -625,7 +622,6 @@ final class CacheTest extends TestCase
         $cache->setCachedClassLikeFiles(['a' => 'a.php']);
         $cache->setCachedClassLikeAliases(['a.php' => ['b' => 'a']]);
         $cache->setCachedMethodDependencies(['a::foo' => ['b::bar' => true]]);
-        $cache->setCachedMixedMemberNameReferences(['foo' => ['a.php' => true]]);
         $cache->setCachedMethodParamUses(['a::foo' => [0 => ['b::bar' => '$x']]]);
         $cache->setCachedIssues(['a.php' => []]);
         $cache->setCachedCodeUseGraph(['edges' => [], 'node_files' => ['a::foo' => 'a.php'], 'mutation_info' => []]);

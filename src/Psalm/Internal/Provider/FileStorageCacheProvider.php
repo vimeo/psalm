@@ -60,6 +60,14 @@ final class FileStorageCacheProvider
     {
         return $this->cache->isCold();
     }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function writesToDisk(): bool
+    {
+        return $this->cache->writesToDisk();
+    }
     
     public function writeToCache(FileStorage $storage, string $file_contents): void
     {

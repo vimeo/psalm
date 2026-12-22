@@ -80,6 +80,7 @@ final class CacheIdentity
         'filetype_analyzers' => 'the classes of the custom checkers, whose files are a component',
         'internal_stubs' => 'follows from the PHP version, the extensions and the scanned code',
         'extension_stub_paths' => 'follows from the extensions and the scanned code',
+        'user_stub_paths' => 'the stubs the run visited, which the config and the plugins declare',
         'project_packages' => 'read from composer.json when the functions of the process are collected',
         'unrequired_package_paths' => 'follows from the packages of the project',
         'in_unrequired_package' => 'follows from the packages of the project',
