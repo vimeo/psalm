@@ -73,6 +73,41 @@ final class RuntimeDeclarations
     }
 
     /**
+     * The class_alias() calls the scan of a file finds
+     *
+     * @param list<string> $paths
+     * @return array<string, array<string, string>> path => alias => class-like
+     */
+    public static function getClassAliases(Codebase $codebase, array $paths): array
+    {
+        $aliases = [];
+        foreach ($paths as $path) {
+            $aliases[$path] = $codebase->file_storage_provider->has($path)
+                ? $codebase->file_storage_provider->get($path)->classlike_aliases
+                : [];
+        }
+
+        return $aliases;
+    }
+
+    /**
+     * @param array<string, array<string, string>> $before see getClassAliases()
+     * @param array<string, array<string, string>> $after
+     * @throws OverlayFailure if this process ran a class_alias() that changes: PHP finds the class under that name
+     */
+    public static function requireSameClassAliases(array $before, array $after): void
+    {
+        foreach (array_intersect_key($before, array_flip(get_included_files())) as $path => $aliases) {
+            if ($aliases !== $after[$path]) {
+                throw new OverlayFailure(
+                    OverlayFailure::UNSUPPORTED,
+                    'The process loaded ' . $path . ', and a class_alias() in it cannot be undone',
+                );
+            }
+        }
+    }
+
+    /**
      * @param Declarations $before
      * @param Declarations $after
      * @return Removed

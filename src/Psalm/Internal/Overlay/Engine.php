@@ -125,7 +125,12 @@ final class Engine
         $paths = array_keys($request->overlays);
         $codebase = $this->project_analyzer->getCodebase();
         $declarations = RuntimeDeclarations::getDeclarations($codebase, $paths);
+        $class_aliases = RuntimeDeclarations::getClassAliases($codebase, $paths);
         $signatures = Pass::applyOverlays($this->project_analyzer, $request->overlays);
+        RuntimeDeclarations::requireSameClassAliases(
+            $class_aliases,
+            RuntimeDeclarations::getClassAliases($codebase, $paths),
+        );
         RuntimeDeclarations::requireKnownConstants($codebase, $request->overlays);
         $removed = RuntimeDeclarations::getRemoved(
             $declarations,

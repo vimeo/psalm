@@ -1039,6 +1039,58 @@ final class OverlayEndToEndTest extends TestCase
             ['src/base.php' => str_replace('k(): int { return 1;', 'k(): string { return "1";', $either)],
             $invalid_return,
         ];
+
+        $aliased = [
+            'src/Original.php' => '<?php namespace App;
+                abstract class Original { public function one(): int { return 1; } }',
+            'src/aliases.php' => '<?php class_alias(\App\Original::class, "App\Alias"); function noop(): void {}',
+            'src/U.php' => '<?php namespace App;
+                final class U { public function f(Alias $alias): int { return $alias->one(); } }',
+        ];
+        $without_alias = ['src/aliases.php' => '<?php function noop(): void {}'];
+
+        yield 'removed class_alias of a class of another file' => [
+            [],
+            $aliased,
+            $without_alias,
+            ['UnanalyzedCode', 'UndefinedClass'],
+        ];
+
+        yield 'removed class_alias of a parent class' => [
+            [],
+            [
+                ...$aliased,
+                'src/z.php' => '<?php namespace App;
+                    final class Z extends Alias { public function g(): int { return $this->one(); } }',
+            ],
+            $without_alias,
+            ['UnanalyzedCode', 'UnanalyzedCode', 'UndefinedClass', 'UndefinedClass'],
+        ];
+
+        yield 'class_alias of another class' => [
+            [],
+            [
+                ...$aliased,
+                'src/Other.php' => '<?php namespace App;
+                    abstract class Other { public function one(): string { return ""; } }',
+            ],
+            ['src/aliases.php' => '<?php class_alias(\App\Other::class, "App\Alias"); function noop(): void {}'],
+            $invalid_return,
+        ];
+
+        yield 'removed class_alias of an autoloaded file' => [
+            ['src/aliases.php'],
+            $aliased,
+            $without_alias,
+            'src/aliases.php, and a class_alias() in it cannot be undone',
+        ];
+
+        yield 'function body beside the class_alias of an autoloaded file' => [
+            ['src/aliases.php'],
+            $aliased,
+            ['src/aliases.php' => '<?php class_alias(\App\Original::class, "App\Alias"); function noop(): void { echo 1; }'],
+            [],
+        ];
     }
 
     /**

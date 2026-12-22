@@ -140,6 +140,12 @@ final class Pass
             return Strategy::FRESH;
         }
 
+        // the class-likes extending an alias have the name it stands for since they were scanned, and the index doesn't
+        // know what uses a name that another file declares the class-like of
+        if (str_starts_with($leaf, '/file/classlike_aliases/')) {
+            return Strategy::FRESH;
+        }
+
         // other files resolve parameter defaults naming a class constant when they are scanned
         if (preg_match('#^/classlikes/[^/]+/(constants|enum_cases)/[^/]+/#', $leaf)) {
             return Strategy::FRESH;
