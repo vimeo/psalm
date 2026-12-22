@@ -6307,7 +6307,7 @@ final class FunctionCallTest extends TestCase
             ],
             'minSingleArg' => [
                 'code' => '<?php
-                    /** @psalm-suppress TooFewArguments */
+                    /** @psalm-suppress InvalidArgument */
                     min(0);',
             ],
             'allowIsCountableToInformType' => [
@@ -8054,6 +8054,117 @@ final class FunctionCallTest extends TestCase
                     '$d===' => 'string',
                     '$e===' => 'string',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'argumentSplitBetweenTheSignaturesOfABuiltinReturnsWhatAnyOfThemDoes' => [
+                'code' => '<?php
+                    /** @param 0|3 $mode */
+                    function literals(int $mode): void {
+                        $chars = count_chars("foo", $mode);
+                        /** @psalm-check-type-exact $chars = array<int, int>|string */
+                    }
+
+                    /** @psalm-suppress ArgumentTypeCoercion */
+                    function anyInt(int $mode): void {
+                        $chars = count_chars("foo", $mode);
+                        /** @psalm-check-type-exact $chars = array<int, int>|string */
+                        if (is_array($chars)) {
+                            echo count($chars);
+                        }
+                    }
+
+                    /** @psalm-suppress PossiblyInvalidArgument */
+                    function twoArguments(bool $b): void {
+                        $chars = count_chars($b ? "foo" : [], $b ? 1 : 3);
+                        /** @psalm-check-type-exact $chars = array<int, int>|string */
+                    }
+
+                    /** @param 3|4 $mode */
+                    function oneSignature(int $mode): void {
+                        $chars = count_chars("foo", $mode);
+                        /** @psalm-check-type-exact $chars = string */
+                    }
+
+                    /** @param list{0: string, 1?: 0|3} $args */
+                    function unpacked(array $args): void {
+                        $chars = count_chars(...$args);
+                        /** @psalm-check-type-exact $chars = array<int, int>|string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'argumentSplitBetweenTheSignaturesOfABuiltinIsAccepted' => [
+                'code' => '<?php
+                    function time_(bool $as_number): void {
+                        hrtime($as_number);
+                    }
+
+                    function cookie(bool $session): void {
+                        setcookie("name", "value", $session ? 0 : ["expires" => 3, "secure" => true]);
+                        setcookie("name", "value", expires_or_options: $session ? 0 : 3);
+                    }
+
+                    /** @param "C"|list<string> $locales */
+                    function locale(string|array $locales): void {
+                        setlocale(LC_ALL, $locales);
+                    }
+
+                    /**
+                     * @param array<int>|ArrayObject<int, int> $values
+                     * @psalm-suppress DeprecatedFunction, RawObjectIteration
+                     */
+                    function walk(array|ArrayObject $values): void {
+                        array_walk($values, function (int $_value): void {});
+                    }
+
+                    /** @param mysqli_result<array<string, string>> $result */
+                    function rows(mysqli_result $result, bool $assoc): void {
+                        $result->fetch_all($assoc ? MYSQLI_ASSOC : MYSQLI_NUM);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InsecureCookie'],
+                'php_version' => '8.1',
+            ],
+            'firstClassCallableOfABuiltinWithSeveralSignatures' => [
+                'code' => '<?php
+                    $max = max(...);
+                    $max(1, 2);
+
+                    $min = Closure::fromCallable("min");
+                    $min(1, 2);
+
+                    array_map(max(...), [1], [2]);
+
+                    /** @param resource $file */
+                    function scan($file): void {
+                        $scan = fscanf(...);
+                        $scan($file, "%d", $number);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument', 'UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'unpackedArgumentOfABuiltinWithSeveralSignatures' => [
+                'code' => '<?php
+                    /** @param class-string-map<T, T> $map */
+                    function classStringMap(array $map): void {
+                        /** @psalm-suppress MixedArgument */
+                        count_chars("foo", ...$map);
+                    }
+
+                    /** @param Traversable<int, 1|2> $modes */
+                    function traversable(Traversable $modes): void {
+                        $chars = count_chars("foo", ...$modes);
+                        /** @psalm-check-type-exact $chars = array<int, int> */
+                    }
+
+                    /** @param non-empty-list<int> $ints */
+                    function ints(array $ints): int {
+                        return max(...$ints);
+                    }',
+                'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
@@ -12157,6 +12268,19 @@ final class FunctionCallTest extends TestCase
                         $a = count_chars("foo", $mode);
                     }',
                 'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'argumentOfNoSignatureOfABuiltin' => [
+                'code' => '<?php
+                    /** @param 0|3|7 $mode */
+                    function scope(int $mode): void {
+                        count_chars("foo", $mode);
+                    }',
+                'error_message' => 'Argument 2 of count_chars expects 0|1|2|3|4, but possibly different type 0|3|7',
+            ],
+            'maxOfASingleValue' => [
+                'code' => '<?php
+                    echo max("a");',
+                'error_message' => 'InvalidArgument',
             ],
             'getObjectVarsOfAStdClassIsAMixedCoercion' => [
                 'code' => '<?php
