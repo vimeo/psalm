@@ -2518,7 +2518,7 @@ final class Codebase
         $const_name = array_pop($const_name_parts);
         $type = NamespaceAnalyzer::getConstantsForNamespace(implode('\\', $const_name_parts))[$const_name]
             ?? $this->file_storage_provider->get($reference->file_path)->constants[$reference->symbol]
-            ?? ConstFetchAnalyzer::getGlobalConstType($this, $reference->symbol, $reference->symbol);
+            ?? ConstFetchAnalyzer::getGlobalConstType($this, $reference->symbol);
 
         if ($type !== null) {
             return new PHPMarkdownContent('const ' . $reference->symbol . ' ' . $type, $reference->symbol);

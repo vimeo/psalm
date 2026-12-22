@@ -390,7 +390,7 @@ final class NamedFunctionCallHandler
             $fq_const_name = self::getNamedConstant($statements_analyzer, $first_arg);
             $const_type = $fq_const_name === null
                 ? null
-                : ConstFetchAnalyzer::getConstType($statements_analyzer, $fq_const_name, true, $context);
+                : ConstFetchAnalyzer::getConstType($statements_analyzer, $fq_const_name, $context);
 
             if ($const_type) {
                 $statements_analyzer->node_data->setType($real_stmt, $const_type);
@@ -602,7 +602,7 @@ final class NamedFunctionCallHandler
             return;
         }
 
-        $const_type = ConstFetchAnalyzer::getConstType($statements_analyzer, $fq_const_name, true, $context);
+        $const_type = ConstFetchAnalyzer::getConstType($statements_analyzer, $fq_const_name, $context);
 
         if (!$const_type) {
             ConstFetchAnalyzer::setConstType(
@@ -619,9 +619,8 @@ final class NamedFunctionCallHandler
             }
         } elseif (isset($codebase->file_storage_provider->get($statements_analyzer->getFilePath())
                 ->declared_constants[CodeUseGraph::constantMemberId($fq_const_name)])
-            && !$context->hasVariable(ltrim($fq_const_name, '\\'))
+            && !$context->hasVariable($fq_const_name)
         ) {
-            $fq_const_name = ltrim($fq_const_name, '\\');
             // a constant the file declares further down is known with its type once it is checked,
             // in this context only: setConstType() would count it as declared for the whole file
             $context->vars_in_scope[$fq_const_name] = $const_type;
@@ -687,7 +686,12 @@ final class NamedFunctionCallHandler
             return;
         }
 
-        $fq_const_name = self::getNamedConstant($statements_analyzer, $args[0]);
+        $fq_const_name = ConstFetchAnalyzer::getConstName(
+            $args[0]->value,
+            $statements_analyzer->node_data,
+            $statements_analyzer->codebase,
+            $statements_analyzer->getAliases(),
+        );
 
         if ($fq_const_name === null) {
             return;
@@ -742,20 +746,25 @@ final class NamedFunctionCallHandler
     }
 
     /**
-     * The constant a call of defined(), define() or constant() names, null when it isn't known
+     * The constant a call of defined() or constant() names, null when it isn't known: unlike define(), they accept a
+     * leading backslash
      */
     private static function getNamedConstant(
         StatementsAnalyzer $statements_analyzer,
         ?PhpParser\Node\Arg $name_arg,
     ): ?string {
-        return $name_arg === null
-            ? null
-            : ConstFetchAnalyzer::getConstName(
-                $name_arg->value,
-                $statements_analyzer->node_data,
-                $statements_analyzer->codebase,
-                $statements_analyzer->getAliases(),
-            );
+        if ($name_arg === null) {
+            return null;
+        }
+
+        $const_name = ConstFetchAnalyzer::getConstName(
+            $name_arg->value,
+            $statements_analyzer->node_data,
+            $statements_analyzer->codebase,
+            $statements_analyzer->getAliases(),
+        );
+
+        return $const_name === null ? null : ltrim($const_name, '\\');
     }
 
     /**
