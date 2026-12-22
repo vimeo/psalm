@@ -8,7 +8,6 @@ use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TEmptyMixed;
 use Psalm\Type\Atomic\TNonEmptyArray;
-use Psalm\Type\Atomic\TSingleLetter;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
@@ -182,21 +181,26 @@ final class TypeIntersectionTest extends TestCase
         }
     }
 
-    public function testSingleLetterStaysOneAmongLowercaseAndLiteralStrings(): void
+    public function testSingleLetterIntersectsIntoTheRefinedStringThatIsNotEmpty(): void
     {
         $codebase = $this->project_analyzer->getCodebase();
         $letter = Type::getSingleLetter();
 
-        foreach (['lowercase-string', 'literal-string'] as $string) {
+        foreach ([
+            'lowercase-string' => 'non-empty-lowercase-string',
+            'literal-string' => 'non-empty-literal-string',
+            'non-falsy-string' => 'non-falsy-string',
+            'numeric-string' => 'numeric-string',
+            "'abc'" => null,
+            'class-string' => null,
+        ] as $string => $expected) {
             $type = Type::parseString($string);
 
             foreach ([[$letter, $type], [$type, $letter]] as [$left, $right]) {
                 $intersection = Type::intersectUnionTypes($left, $right, $codebase);
-                $this->assertInstanceOf(TSingleLetter::class, $intersection?->getSingleAtomic(), $string);
+                $this->assertSame($expected, $intersection?->getId(), $string);
             }
         }
-
-        $this->assertNull(Type::intersectUnionTypes($letter, Type::parseString("'abc'"), $codebase));
     }
 
     public function testOverlappingArraysIntersectIntoTheKeysAndValuesOfBoth(): void
@@ -215,6 +219,11 @@ final class TypeIntersectionTest extends TestCase
             ['list<int|string>', 'array<string, bool|string>', null],
             ['list<int>', 'array<int, string>', null],
             ['list<int|string>', 'iterable<int<min, -1>, bool|string>', null],
+            ['list<int|string>', 'array<0, bool|string>', null],
+            ['list<int|string>', 'non-empty-array<int<1, max>, bool|string>', null],
+            ['list<mixed>', 'iterable<int, string>&Countable', null],
+            ['array<int, mixed>', 'iterable<array-key, string>&Countable', null],
+            ['array<int, mixed>', 'iterable<array-key, string>', 'array<int, string>'],
         ] as [$type_1, $type_2, $expected]) {
             foreach ([[$type_1, $type_2], [$type_2, $type_1]] as [$left, $right]) {
                 $intersection = Type::intersectUnionTypes(Type::parseString($left), Type::parseString($right), $codebase);

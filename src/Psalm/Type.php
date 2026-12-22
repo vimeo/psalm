@@ -69,6 +69,7 @@ use Psalm\Type\RecursiveUnion;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function array_any;
 use function array_key_exists;
 use function array_key_first;
 use function array_merge;
@@ -767,7 +768,9 @@ abstract class Type
             return $possibly_undefined === null ? $type : $type->setPossiblyUndefined($possibly_undefined);
         }
 
-        if ($type_1->isVanillaMixed() && $type_2->isVanillaMixed()) {
+        $both_mixed = $type_1->isVanillaMixed() && $type_2->isVanillaMixed();
+
+        if ($both_mixed) {
             $combined_type = $type_1->isMixedNumber() && $type_2->isMixedNumber()
                 ? new Union([TMixed::number()])
                 : self::getMixed();
@@ -811,7 +814,8 @@ abstract class Type
             $combined_type->initialized = false;
         }
 
-        if ($type_1->from_docblock || $type_2->from_docblock) {
+        // mixed says nothing that could contradict its docblock
+        if (!$both_mixed && ($type_1->from_docblock || $type_2->from_docblock)) {
             $combined_type->from_docblock = true;
         }
 
@@ -1457,7 +1461,7 @@ abstract class Type
     }
 
     /**
-     * A list contained by an array or a list, with the intersection of their values, e.g. non-empty-list and
+     * A list whose keys another type has too, with the intersection of their values, e.g. non-empty-list and
      * list<T> are non-empty-list<T>
      */
     private static function intersectListValues(
@@ -1471,7 +1475,7 @@ abstract class Type
             return $list;
         }
 
-        if ($wider_type instanceof TArray) {
+        if ($wider_type instanceof TArray || $wider_type instanceof TIterable) {
             $wider_value_type = $wider_type->type_params[1];
         } elseif ($wider_type instanceof TKeyedArray && $wider_type->isGenericList()) {
             $wider_value_type = $wider_type->fallback_params[1];
@@ -1487,11 +1491,13 @@ abstract class Type
             $allow_float_int_equality,
         );
 
-        if ($value_intersection === null || ($list->isNonEmpty() && $value_intersection->isNever())) {
+        $is_non_empty = $list->isNonEmpty() || $wider_type instanceof TNonEmptyArray;
+
+        if ($value_intersection === null || ($is_non_empty && $value_intersection->isNever())) {
             return null;
         }
 
-        return $list->isNonEmpty()
+        return $is_non_empty
             ? self::getNonEmptyListAtomic($value_intersection, $list->from_docblock)
             : self::getListAtomic($value_intersection, $list->from_docblock);
     }
@@ -1524,19 +1530,28 @@ abstract class Type
             );
         }
 
-        foreach ([[$type_1_atomic, $type_2_atomic], [$type_2_atomic, $type_1_atomic]] as [$list, $other]) {
-            if ($list instanceof TKeyedArray
-                && $list->isGenericList()
-                && ($other instanceof TArray || $other instanceof TIterable)
-            ) {
-                return self::intersectOverlappingList(
-                    $list,
-                    $other,
-                    $codebase,
-                    $allow_interface_equality,
-                    $allow_float_int_equality,
-                );
-            }
+        [$array, $other] = $type_1_atomic instanceof TKeyedArray || $type_2_atomic instanceof TIterable
+            ? [$type_1_atomic, $type_2_atomic]
+            : [$type_2_atomic, $type_1_atomic];
+
+        // no array is e.g. Countable
+        if ($other instanceof TIterable && array_any($other->extra_types, self::isObject(...))) {
+            return null;
+        }
+
+        if ($array instanceof TKeyedArray && ($other instanceof TArray || $other instanceof TIterable)) {
+            // e.g. list<int|string> and iterable<int, string|bool> are list<string>; a list with fewer keys, e.g. of
+            // array<0, string>, is no generic list
+            return $array->isGenericList()
+                && UnionTypeComparator::isContainedBy($codebase, self::getListKey(), $other->type_params[0])
+                    ? self::intersectListValues(
+                        $array,
+                        $other,
+                        $codebase,
+                        $allow_interface_equality,
+                        $allow_float_int_equality,
+                    )
+                    : null;
         }
 
         return self::intersectArrayWithIterable(
@@ -1549,31 +1564,13 @@ abstract class Type
     }
 
     /**
-     * e.g. list<int|string> and iterable<int, string|bool> are list<string>
+     * @psalm-pure
      */
-    private static function intersectOverlappingList(
-        TKeyedArray $list,
-        TArray|TIterable $other,
-        Codebase $codebase,
-        bool $allow_interface_equality,
-        bool $allow_float_int_equality,
-    ): TKeyedArray|TArray|null {
-        $type_params = self::intersectKeyAndValue(
-            new TArray([self::getListKey(), $list->fallback_params[1]]),
-            $other,
-            false,
-            $codebase,
-            $allow_interface_equality,
-            $allow_float_int_equality,
-        );
-
-        if ($type_params === null) {
-            return null;
-        }
-
-        return $list->isNonEmpty() || $other instanceof TNonEmptyArray
-            ? self::getNonEmptyListAtomic($type_params[1], $list->from_docblock)
-            : self::getListAtomic($type_params[1], $list->from_docblock);
+    private static function isObject(Atomic $type): bool
+    {
+        return $type instanceof TNamedObject
+            || $type instanceof TObjectWithProperties
+            || $type instanceof TCallableObject;
     }
 
     /**
@@ -1588,19 +1585,24 @@ abstract class Type
                 ? StringRefinement::intersectAsserted($type_2, $type_1)
                 : StringRefinement::intersectAsserted($type_1, $type_2))
             ?? StringRefinement::intersectDecimalIntString($type_1, $type_2)
-            ?? match (true) {
-                $type_1 instanceof TSingleLetter && self::isLowercaseOrLiteralString($type_2) => $type_1,
-                $type_2 instanceof TSingleLetter && self::isLowercaseOrLiteralString($type_1) => $type_2,
-                default => null,
-            };
+            ?? self::intersectSingleLetter($type_1, $type_2)
+            ?? self::intersectSingleLetter($type_2, $type_1);
     }
 
     /**
+     * e.g. a single letter and lowercase-string are non-empty-lowercase-string, as Psalm has no type for both
+     *
      * @psalm-pure
      */
-    private static function isLowercaseOrLiteralString(TString $type): bool
+    private static function intersectSingleLetter(TString $letter, TString $type): ?TString
     {
-        return $type instanceof TLowercaseString || $type instanceof TNonspecificLiteralString;
+        if (!$letter instanceof TSingleLetter || $type instanceof TLiteralString) {
+            return null;
+        }
+
+        $refinements = StringRefinement::get($type);
+
+        return $refinements === null ? null : StringRefinement::getType($refinements | StringRefinement::NON_EMPTY);
     }
 
     private static function intersectAtomicTypes(
