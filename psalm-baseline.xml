@@ -806,7 +806,6 @@
   </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/UnsetAnalyzer.php">
     <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$root_var_id]]></code>
       <code><![CDATA[$var_id]]></code>
     </RiskyTruthyFalsyComparison>
   </file>

@@ -15409,6 +15409,25 @@ final class TaintTest extends TestCase
                     $data["address"]["city"] = "msk";
                     echo $data["address"]["city"];',
             ],
+            'dontTaintTheValueADeclaredNestedArrayHeldUnderAKeyUnsetSinceThen' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param array<string, array<string, string>> $data */
+                    function f(array $data): void {
+                        unset($data["address"]["zip"]);
+                        echo $data["address"]["zip"] ?? "";
+                        echo implode(",", $data["address"]);
+                    }
+                    f(["address" => ["zip" => (string) $_GET["zip"]]]);',
+            ],
+            'dontTaintTheValueAnArrayNestedTwiceHeldUnderAKeyUnsetSinceThen' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param array<string, array<string, array<string, string>>> $data */
+                    function f(array $data): void {
+                        unset($data["user"]["address"]["zip"]);
+                        echo implode(",", $data["user"]["address"]);
+                    }
+                    f(["user" => ["address" => ["zip" => (string) $_GET["zip"]]]]);',
+            ],
             'dontTaintTheKeyAssignedInAnItemOfADeclaredArray' => [
                 'code' => '<?php
                     /** @param array<string, array<string, string>> $data */
@@ -40483,6 +40502,87 @@ final class TaintTest extends TestCase
                     $data = ["address" => ["city" => "msk", "zip" => (string) $_GET["zip"]]];
                     $data["address"]["city"] = "spb";
                     echo $data["address"]["zip"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheOtherValuesOfANestedArrayAfterAKeyIsUnset' => [
+                'code' => '<?php
+                    /** @param array<string, array<string, string>> $data */
+                    function f(array $data): void {
+                        unset($data["address"]["city"]);
+                        echo $data["address"]["zip"];
+                    }
+                    f(["address" => ["zip" => (string) $_GET["zip"]]]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheSameKeyOfAnotherItemAfterAKeyOfANestedArrayIsUnset' => [
+                'code' => '<?php
+                    /** @param array<string, array<string, string>> $data */
+                    function f(array $data): void {
+                        unset($data["address"]["zip"]);
+                        echo $data["other"]["zip"];
+                    }
+                    f(["other" => ["zip" => (string) $_GET["zip"]]]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheItemsOfANestedArrayAfterAnUnknownKeyIsUnset' => [
+                'code' => '<?php
+                    /** @param array<string, array<string, string>> $data */
+                    function f(array $data, string $key): void {
+                        unset($data["address"][$key]);
+                        echo $data["address"]["zip"];
+                    }
+                    f(["address" => ["zip" => (string) $_GET["zip"]]], "city");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheItemsOfAnArrayUnderAnUnknownKeyAfterAKeyIsUnset' => [
+                'code' => '<?php
+                    /** @param array<string, array<string, string>> $data */
+                    function f(array $data, string $key): void {
+                        unset($data[$key]["zip"]);
+                        echo $data["address"]["zip"];
+                    }
+                    f(["address" => ["zip" => (string) $_GET["zip"]]], "other");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheOtherValuesOfAnArrayBoundByReferenceAfterAKeyIsUnset' => [
+                'code' => '<?php
+                    /** @param array<string, array<string, string>> $data */
+                    function f(array $data): void {
+                        $address = &$data["address"];
+                        unset($address["city"]);
+                        echo $data["address"]["zip"];
+                    }
+                    f(["address" => ["zip" => (string) $_GET["zip"]]]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheOtherValuesOfAnItemOfAnArrayPassedByReferenceAfterAKeyIsUnset' => [
+                'code' => '<?php
+                    /** @param array<string, array<string, string>> $data */
+                    function clean(array &$data): void {
+                        if (!isset($data["address"])) {
+                            return;
+                        }
+                        unset($data["address"]["city"]);
+                    }
+                    /** @param array<string, array<string, string>> $data */
+                    function f(array $data): void {
+                        clean($data);
+                        echo implode(",", $data["address"]);
+                    }
+                    f(["address" => ["zip" => (string) $_GET["zip"]]]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheOtherValuesOfACheckedItemOfAnArrayPassedByReferenceAfterAKeyIsUnset' => [
+                'code' => '<?php
+                    /** @param array<string, array<string, string>> $data */
+                    function f(array &$data): void {
+                        if (isset($data["address"]["city"])) {
+                            unset($data["address"]["city"]);
+                        }
+                        echo implode(",", $data["address"]);
+                    }
+                    $data = ["address" => ["zip" => (string) $_GET["zip"]]];
+                    f($data);',
                 'error_message' => 'TaintedHtml',
             ],
             'taintTheOtherValuesOfAnItemOfADeclaredArrayAfterAKeyIsAssigned' => [

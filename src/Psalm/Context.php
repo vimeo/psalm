@@ -1204,9 +1204,12 @@ final class Context
     }
 
     /**
+     * Forgets what is known of the items and properties of the variable, except the ones bound by reference
+     *
+     * @internal
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    private function forgetDescendantsOf(string $var_id): void
+    public function forgetDescendantsOf(string $var_id): void
     {
         foreach ($this->vars_in_scope as $descendant_id => $_type) {
             if (BranchWrites::isItemOf($descendant_id, $var_id)
