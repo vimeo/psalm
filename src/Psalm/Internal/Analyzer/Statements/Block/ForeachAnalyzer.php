@@ -12,6 +12,7 @@ use Psalm\Context;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
+use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\PurityWildcardInference;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
@@ -224,7 +225,7 @@ final class ForeachAnalyzer
 
         if ($doc_comment) {
             // reported where the assignment of the value reports it, so that it is reported once
-            $var_comments = AssignmentAnalyzer::getVarComments($statements_analyzer, $doc_comment, $stmt->valueVar);
+            $var_comments = CommentAnalyzer::getVarComments($doc_comment, $statements_analyzer, $stmt->valueVar);
         }
 
         $safe_var_ids = self::getAssignedVarIds($statements_analyzer, $stmt);
@@ -680,12 +681,10 @@ final class ForeachAnalyzer
             return;
         }
 
-        $assignment_mapper = new AssignmentMapVisitor($statements_analyzer->getFQCLN());
-        $traverser = new PhpParser\NodeTraverser();
-        $traverser->addVisitor($assignment_mapper);
-        $traverser->traverse([$stmt->valueVar, ...$stmt->stmts]);
-
-        $assigned_var_ids = $assignment_mapper->getAssignedVarIds()
+        $assigned_var_ids = AssignmentMapVisitor::collect(
+            [$stmt->valueVar, ...$stmt->stmts],
+            $statements_analyzer->getFQCLN(),
+        )->getAssignedVarIds()
             + AssignmentAnalyzer::getDestructuredVarIds($stmt->valueVar)
             + ($stmt->keyVar ? AssignmentAnalyzer::getTargetVarIds($statements_analyzer, $stmt->keyVar) : []);
 

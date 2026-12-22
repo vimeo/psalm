@@ -410,6 +410,43 @@ final class MethodMoveTest extends DeferredAnalyzerTestCase
                     'Ns\A::Foo' => 'Ns\B::Fe',
                 ],
             ],
+            'moveStaticMethodReadingAStaticPropertyOfAnObject' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class C {
+                        public static int $p = 1;
+                    }
+
+                    class A {
+                        public static function foo(C $c): int {
+                            return $c::$p;
+                        }
+                    }
+
+                    class B {
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class C {
+                        public static int $p = 1;
+                    }
+
+                    class A {
+
+                    }
+
+                    class B {
+
+                        public static function foo(C $c): int {
+                            return $c::$p;
+                        }
+                    }',
+                'migrations' => [
+                    'Ns\A::foo' => 'Ns\B::foo',
+                ],
+            ],
             'moveStaticMethodIntoNamespaceWithExistingUse' => [
                 'input' => '<?php
                     namespace {
@@ -1153,6 +1190,70 @@ public static function bar() : int { return 1; }
                     echo A::renamed() . B::renamed();',
                 'migrations' => [
                     'Ns\A::foo' => 'Ns\A::renamed',
+                ],
+            ],
+            'renameStaticMethodCalledOnAnObjectOrAsACallable' => [
+                'input' => '<?php
+                    class A {
+                        public static function foo(): string { return "a"; }
+
+                        public static function own(): Closure { return self::foo(...); }
+                    }
+
+                    final class B extends A {
+                    }
+
+                    /** @param class-string<A> $class */
+                    function f(A $a, string $class): void {
+                        echo $a::foo() . $class::foo() . (A::foo(...))() . (B::foo(...))() . ($a::foo(...))();
+                    }',
+                'output' => '<?php
+                    class A {
+                        public static function renamed(): string { return "a"; }
+
+                        public static function own(): Closure { return self::renamed(...); }
+                    }
+
+                    final class B extends A {
+                    }
+
+                    /** @param class-string<A> $class */
+                    function f(A $a, string $class): void {
+                        echo $a::renamed() . $class::renamed() . (A::renamed(...))() . (B::renamed(...))() . ($a::renamed(...))();
+                    }',
+                'migrations' => [
+                    'A::foo' => 'A::renamed',
+                ],
+            ],
+            'renameInstanceMethodUsedAsACallable' => [
+                'input' => '<?php
+                    class A {
+                        public function foo(): string { return "a"; }
+
+                        public function own(): Closure { return $this->foo(...); }
+                    }
+
+                    final class B extends A {
+                    }
+
+                    function f(A $a, B $b): void {
+                        echo $a->foo() . ($a->foo(...))() . ($b->foo(...))();
+                    }',
+                'output' => '<?php
+                    class A {
+                        public function renamed(): string { return "a"; }
+
+                        public function own(): Closure { return $this->renamed(...); }
+                    }
+
+                    final class B extends A {
+                    }
+
+                    function f(A $a, B $b): void {
+                        echo $a->renamed() . ($a->renamed(...))() . ($b->renamed(...))();
+                    }',
+                'migrations' => [
+                    'A::foo' => 'A::renamed',
                 ],
             ],
             'renameMethodThatAnInheritedMethodImplements' => [

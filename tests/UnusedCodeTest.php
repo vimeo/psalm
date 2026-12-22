@@ -3001,6 +3001,77 @@ final class UnusedCodeTest extends TestCase
                     echo secondWord("a b");
                     write(new XMLWriter());',
             ],
+            'callbackAfterSeveralArraysAndInheritedCountMethodWithSideEffectsAreNotUnused' => [
+                'code' => '<?php
+                    class Items implements Countable {
+                        #[Override]
+                        public function count(): int {
+                            echo "counted";
+
+                            return 1;
+                        }
+                    }
+
+                    final class Names extends Items {}
+
+                    count(new Names());
+
+                    array_udiff(["a"], ["b"], function (string $a, string $b): int {
+                        echo "compared";
+
+                        return $a <=> $b;
+                    });',
+            ],
+            'callForWhatItsClosureWritesByReferenceIsNotUnused' => [
+                'code' => '<?php
+                    /** @param list<int> $a */
+                    function sum(array $a): int {
+                        $sum = 0;
+                        array_filter($a, function (int $x) use (&$sum): bool {
+                            $sum += $x;
+
+                            return true;
+                        });
+
+                        return $sum;
+                    }
+
+                    echo sum([1, 2]);',
+            ],
+            'callOfAFunctionWithAPurityTemplateForWhatItsClosureWritesByReferenceIsNotUnused' => [
+                'code' => '<?php
+                    /**
+                     * @param Closure[P](int): bool $callback
+                     * @psalm-pure
+                     * @psalm-purity-template P
+                     * @psalm-purity-from-template P
+                     */
+                    function check(Closure $callback): bool {
+                        return $callback(1);
+                    }
+
+                    function sum(string $s): int {
+                        $sum = 0;
+                        preg_replace_callback("/a/", function (array $m) use (&$sum): string {
+                            $sum += count($m);
+
+                            return "";
+                        }, $s);
+                        check(function (int $x) use (&$sum): bool {
+                            $sum += $x;
+
+                            return true;
+                        });
+
+                        return $sum;
+                    }
+
+                    echo sum("a");',
+            ],
+            'autoloadingAnInterfaceIsNotUnused' => [
+                'code' => '<?php
+                    interface_exists(Countable::class);',
+            ],
             'classOnlyInstantiatedInAClosureOfAnotherClass' => [
                 'code' => '<?php
                     final class Item {
@@ -3839,6 +3910,35 @@ final class UnusedCodeTest extends TestCase
                     __halt_compiler();
                     foobar
                 ',
+            ],
+            'privatePropertyReadByALiteralNameInMethod' => [
+                'code' => '<?php
+                    final class A {
+                        private int $foo = 1;
+                        private int $bar = 2;
+
+                        public function sum(): int {
+                            $name = "bar";
+
+                            return $this->{"foo"} + $this->$name;
+                        }
+                    }
+
+                    echo (new A())->sum();',
+            ],
+            'privateStaticPropertyReadAfterExtract' => [
+                'code' => '<?php
+                    final class A {
+                        private static int $foo = 1;
+
+                        /** @param array<string, mixed> $values */
+                        public static function show(array $values): void {
+                            extract($values);
+                            print_r(self::$foo);
+                        }
+                    }
+
+                    A::show([]);',
             ],
             'usedPropertyAsAssignmentKey' => [
                 'code' => '<?php
@@ -5019,6 +5119,24 @@ final class UnusedCodeTest extends TestCase
                     echo "unreachable";',
                 'error_message' => 'UnevaluatedCode',
             ],
+            'codeAfterATryThatReturnsWhoseCatchCallsANeverFunctionIsNotEvaluated' => [
+                'code' => '<?php
+                    /** @return never */
+                    function fail(): void {
+                        exit(1);
+                    }
+
+                    function f(): int {
+                        try {
+                            return random_int(0, 1);
+                        } catch (Exception $e) {
+                            fail();
+                        }
+
+                        echo "never reached";
+                    }',
+                'error_message' => 'UnevaluatedCode - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:25',
+            ],
             'unusedClass' => [
                 'code' => '<?php
                     final class A { }',
@@ -5462,6 +5580,14 @@ final class UnusedCodeTest extends TestCase
             'unusedFunctionCall' => [
                 'code' => '<?php
                     strlen("goodbye");',
+                'error_message' => 'UnusedFunctionCall',
+            ],
+            'unusedFunctionCallWithAClosureCapturingByValue' => [
+                'code' => '<?php
+                    $min = rand(0, 5);
+                    array_filter([1, 2], function (int $x) use ($min): bool {
+                        return $x > $min;
+                    });',
                 'error_message' => 'UnusedFunctionCall',
             ],
             'unusedMethodCallSimple' => [

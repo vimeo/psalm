@@ -3605,6 +3605,25 @@ final class FunctionCallTest extends TestCase
                     '$b' => 'false|string',
                 ],
             ],
+            'backtickOperatorIsACallToTheNativeShellExec' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    function shell_exec(int $i): int {
+                        return $i;
+                    }
+
+                    $file = "a";
+                    $a = `ls $file`;
+                    $b = \shell_exec("ls $file");
+                    $c = shell_exec(1);',
+                'assertions' => [
+                    '$a===' => 'false|null|string',
+                    '$b===' => 'false|null|string',
+                    '$c===' => 'int',
+                ],
+                'ignored_issues' => ['DeprecatedSyntax', 'ForbiddenCode'],
+            ],
             'ignoreFalsableFileGetContents' => [
                 'code' => '<?php
                     function foo(string $s): string {
@@ -10149,6 +10168,17 @@ final class FunctionCallTest extends TestCase
                     }',
                 'error_message' => 'WrongCaseFunction - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:30 - Function FOOBAR is declared as fooBar and has wrong casing',
             ],
+            'tooManyArgumentsForANativeFunctionWithAVariadicPolyfill' => [
+                'code' => '<?php
+                    if (!function_exists("ctype_alnum")) {
+                        function ctype_alnum(): bool {
+                            return func_get_args() !== [];
+                        }
+                    }
+
+                    echo ctype_alnum("a", "b") ? 1 : 2;',
+                'error_message' => 'TooManyArguments - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:26',
+            ],
             'wrongCaseOfAFunctionCall' => [
                 'code' => '<?php
                     function fooBar(): void {}
@@ -12188,7 +12218,7 @@ final class FunctionCallTest extends TestCase
                     function bag(string $s) : string {
                         $parsed = parse_url($s);
 
-                        if (is_string($parsed["host"] ?? false)) {
+                        if (is_string($parsed["scheme"] ?? false)) {
                             return $parsed["host"];
                         }
 
@@ -13021,6 +13051,27 @@ final class FunctionCallTest extends TestCase
                 'code' => '<?php
                     \eval("return 1;");',
                 'error_message' => 'UndefinedFunction - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:21',
+            ],
+            'undefinedFunctionInTheNameOfAVariableAfterExtract' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $vars */
+                    function f(array $vars): mixed {
+                        extract($vars);
+                        return ${undefinedFunction()};
+                    }',
+                'error_message' => 'UndefinedFunction',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'possiblyUndefinedNameOfAnUnsetVariable' => [
+                'code' => '<?php
+                    function f(bool $b): void {
+                        if ($b) {
+                            $name = "x";
+                        }
+                        unset($$name);
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
             ],
             'languageConstructsCalledWithoutALeadingBackslashAreNotUndefinedFunctions' => [
                 'code' => '<?php

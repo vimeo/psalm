@@ -273,8 +273,8 @@ echo Cache::get('title_1');   // no issue
   its subclasses and their parents and interfaces, but not through unrelated classes.
 + `[*]` is any key: `($values) -> Store::$data[*]` for a method storing an array of keys and values, and
   `Store::$data[*] -> return` for one returning what is stored under any key. `[$keys[*]]` is each key of a list, as
-  for `mGet(array $keys)`. In nested stores, like `Store::$data[$namespace][$key]`, only the first key tells the values
-  apart.
+  for `mGet(array $keys)`, or each argument of a variadic parameter, as for `mGet(string ...$keys)`. In nested stores,
+  like `Store::$data[$namespace][$key]`, only the first key tells the values apart.
 + Keys are told apart by what the analysis knows of them. Literal strings, integers and class names give exact keys.
   An integer and its decimal string, like `7` and `'7'`, give the same key. Otherwise the analysis uses what it knows
   of the key's start: the start of a concatenation, of an interpolated string, of a `sprintf()` format up to its first

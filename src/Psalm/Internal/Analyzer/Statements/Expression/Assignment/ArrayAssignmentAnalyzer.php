@@ -354,7 +354,6 @@ final class ArrayAssignmentAnalyzer
             }
         } elseif ($assigns_root_property
             && $root_array_expr instanceof PhpParser\Node\Expr\StaticPropertyFetch
-            && $root_array_expr->name instanceof PhpParser\Node\Identifier
         ) {
             if (StaticPropertyAssignmentAnalyzer::analyze(
                 $statements_analyzer,
@@ -374,6 +373,19 @@ final class ArrayAssignmentAnalyzer
                 $root_type,
                 $child_stmts,
             );
+        }
+
+        // the clauses of an item that is assigned are dropped by AssignmentAnalyzer
+        if ($by_reference) {
+            $item_var_id = ExpressionIdentifier::getExtendedVarId(
+                $stmt,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+
+            if ($item_var_id !== null) {
+                $context->removeVarFromConflictingClauses($item_var_id, $assignment_type, $statements_analyzer);
+            }
         }
 
         if ($root_array_expr instanceof PhpParser\Node\Expr\MethodCall
@@ -1715,22 +1727,13 @@ final class ArrayAssignmentAnalyzer
                 ));
                 $has_matching_objectlike_property = true;
             } elseif ($type instanceof TKeyedArray && $type->disjoint_shapes !== null) {
-                // each shape, sealed, gets the item under the key, whether it has the key or not
-                $written_shapes = [];
-                foreach ($type->disjoint_shapes as $shape) {
-                    $properties = $shape->properties;
-                    foreach ($key_values as $key_value) {
-                        $properties[$key_value->value] = self::writeItemUnderOneOfTheKeys(
-                            $codebase,
-                            $properties[$key_value->value] ?? new Union([new TNever()]),
-                            $current_type,
-                            $has_several_keys,
-                            null,
-                        );
-                    }
-                    $written_shapes[] = $shape->setProperties($properties);
-                }
-                foreach (TypeCombiner::combine($written_shapes, $codebase)->getAtomicTypes() as $written_type) {
+                foreach (self::writeToDisjointShapes(
+                    $codebase,
+                    $type,
+                    $current_type,
+                    $key_values,
+                    $has_several_keys,
+                ) as $written_type) {
                     $types[$written_type->getKey()] = $written_type;
                 }
                 $has_matching_objectlike_property = true;
@@ -1878,6 +1881,50 @@ final class ArrayAssignmentAnalyzer
         }
 
         return $child_stmt_type;
+    }
+
+    /**
+     * Each shape, sealed, gets the item under the key, whether it has the key or not
+     *
+     * @param non-empty-list<TLiteralInt|TLiteralString> $key_values
+     * @return non-empty-array<Atomic>
+     */
+    private static function writeToDisjointShapes(
+        Codebase $codebase,
+        TKeyedArray $type,
+        Union $current_type,
+        array $key_values,
+        bool $has_several_keys,
+    ): array {
+        if (!$has_several_keys) {
+            $written_type = TypeCombiner::writeItemOfEachShape(
+                $type,
+                $key_values[0]->value,
+                $current_type,
+                $codebase,
+            );
+
+            if ($written_type !== null) {
+                return [$written_type];
+            }
+        }
+
+        $written_shapes = [];
+        foreach ($type->getDisjointShapes() as $shape) {
+            $properties = $shape->properties;
+            foreach ($key_values as $key_value) {
+                $properties[$key_value->value] = self::writeItemUnderOneOfTheKeys(
+                    $codebase,
+                    $properties[$key_value->value] ?? new Union([new TNever()]),
+                    $current_type,
+                    $has_several_keys,
+                    null,
+                );
+            }
+            $written_shapes[] = $shape->setProperties($properties);
+        }
+
+        return TypeCombiner::combine($written_shapes, $codebase)->getAtomicTypes();
     }
 
     /**
@@ -3236,6 +3283,8 @@ final class ArrayAssignmentAnalyzer
                     );
                 }
             }
+
+            $context->removeVarFromConflictingClauses($alias_id . $item);
         }
     }
 
@@ -3730,7 +3779,14 @@ final class ArrayAssignmentAnalyzer
         $written_literal_keys = [];
         $literal_keys = [];
 
-        foreach ($vars_in_scope + $context->list_key_bound_lists as $var_id => $_) {
+        $known_ids = $vars_in_scope + $context->list_key_bound_lists;
+
+        // a clause may be all that is known of an offset
+        foreach ($context->clauses as $clause) {
+            $known_ids += $clause->possibilities;
+        }
+
+        foreach ($known_ids as $var_id => $_) {
             if (!str_starts_with($var_id, $offset_prefix)) {
                 $offset_position = strpos($var_id, $nested_offset_prefix);
 

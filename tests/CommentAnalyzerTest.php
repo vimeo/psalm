@@ -18,7 +18,11 @@ use Psalm\Internal\Provider\FakeFileProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\RuntimeCaches;
 use Psalm\Internal\Scanner\FileScanner;
+use Psalm\Internal\Scanner\VarDocblockComment;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
+
+use function array_map;
+use function array_values;
 
 final class CommentAnalyzerTest extends BaseTestCase
 {
@@ -70,6 +74,16 @@ final class CommentAnalyzerTest extends BaseTestCase
 ';
         $php_parser_doc = new Doc($doc);
         $comment_docblock = CommentAnalyzer::getTypeFromComment($this->codebase, $php_parser_doc, new FileScanner('somefile.php', 'somefile.php', false), new Aliases);
+        $this->assertSame('Some Description with a long description.', $comment_docblock[0]->description);
+    }
+
+    public function testDocblockVarDescriptionMultilineInAClass(): void
+    {
+        $doc = '/**
+     * @var string Some Description
+     *             with a long description.
+     */';
+        $comment_docblock = CommentAnalyzer::getTypeFromComment($this->codebase, new Doc($doc), new FileScanner('somefile.php', 'somefile.php', false), new Aliases);
         $this->assertSame('Some Description with a long description.', $comment_docblock[0]->description);
     }
 
@@ -137,6 +151,82 @@ final class CommentAnalyzerTest extends BaseTestCase
     {
         yield 'tokenizer' => ['int|\\'];
         yield 'parser' => ['array<string'];
+    }
+
+    /**
+     * @param list<string> $expected_types
+     */
+    #[DataProvider('providerMalformedTag')]
+    public function testMalformedTagKeepsTheOthers(string $malformed_tag, array $expected_types): void
+    {
+        $errors = [];
+        $var_comments = CommentAnalyzer::getTypeFromComment(
+            $this->codebase,
+            new Doc("/**
+ * $malformed_tag
+ * @deprecated
+ * @readonly
+ * @psalm-allow-private-mutation
+ * @psalm-suppress InvalidReturnType
+ * @var int \$a
+ */"),
+            new FileScanner('somefile.php', 'somefile.php', false),
+            new Aliases,
+            on_error: static function (DocblockParseException $e) use (&$errors): void {
+                $errors[] = $e->getMessage();
+            },
+        );
+
+        $this->assertCount(1, $errors);
+        $this->assertSame(
+            $expected_types,
+            array_map(static fn(VarDocblockComment $c): ?string => $c->type?->getId(), $var_comments),
+        );
+        $this->assertTrue($var_comments[0]->deprecated);
+        $this->assertTrue($var_comments[0]->readonly);
+        $this->assertTrue($var_comments[0]->allow_private_mutation);
+        $this->assertSame(['InvalidReturnType'], array_values($var_comments[0]->suppressed_issues));
+    }
+
+    /**
+     * @psalm-pure
+     * @return iterable<string, array{string, list<string>}>
+     */
+    public static function providerMalformedTag(): iterable
+    {
+        yield 'unclosedBracket' => ['@var array<int]> $b', ['int']];
+        yield 'invalidType' => ['@var array<string $b', ['int']];
+        yield 'missingType' => ['@var $b', ['int']];
+        yield 'unknownTag' => ['@psalm-foo', ['int']];
+        yield 'emptyTaintEscape' => ['@psalm-taint-escape', ['int']];
+        yield 'emptyInternal' => ['@psalm-internal', ['int']];
+    }
+
+    #[DataProvider('providerVarName')]
+    public function testVarName(string $tag, string $expected_type, ?string $expected_name): void
+    {
+        $var_comments = CommentAnalyzer::getTypeFromComment(
+            $this->codebase,
+            new Doc('/** ' . $tag . ' */'),
+            new FileScanner('somefile.php', 'somefile.php', false),
+            new Aliases,
+        );
+
+        $this->assertSame($expected_type, $var_comments[0]->type?->getId());
+        $this->assertSame($expected_name, $var_comments[0]->var_id);
+    }
+
+    /**
+     * @psalm-pure
+     * @return iterable<string, array{string, string, ?string}>
+     */
+    public static function providerVarName(): iterable
+    {
+        yield 'semicolon' => ['@var int $a;', 'int', '$a'];
+        yield 'comma' => ['@var int $a, the count', 'int', '$a'];
+        yield 'property' => ['@var int $this->a', 'int', '$this->a'];
+        yield 'none' => ['@var int', 'int', null];
+        yield 'zero' => ['@var 0 $a', '0', '$a'];
     }
 
     /**
@@ -251,6 +341,22 @@ final class CommentAnalyzerTest extends BaseTestCase
                     * }
                     EOT,
                 ],
+            ],
+            'escapedCharactersInQuotes' => [
+                'doc_line' => 'array{\'\\\\\': int, "\\"}": \'\\n\'} $x',
+                'expected' => ['array{\'\\\\\': int, "\\"}": \'\\n\'}', '$x'],
+            ],
+            'unclosedQuote' => [
+                'doc_line' => '\'a b\\\' c',
+                'expected' => ['\'a b\\\' c'],
+            ],
+            'unclosedQuoteEndingWithABackslash' => [
+                'doc_line' => 'int|"a b\\',
+                'expected' => ['int|"a b\\'],
+            ],
+            'quoteAloneAtTheEnd' => [
+                'doc_line' => 'int|"',
+                'expected' => ['int|"'],
             ],
             'wordPressHashNotation' => [
                 'doc_line' =>

@@ -1335,6 +1335,17 @@ final class ArgTest extends TestCase
                     '$a' => 'list{string, string, string}',
                 ],
             ],
+            'classConstantForTheLiteralNameOfTheClass' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class Invoice {}
+
+                    /** @param "App\Invoice"|"App\Quote" $class */
+                    function load(string $class): void { echo $class; }
+
+                    load(Invoice::class);',
+            ],
             'arrayMergeArgumentUnpacking' => [
                 'code' => '<?php
                     $a = [[1, 2]];
