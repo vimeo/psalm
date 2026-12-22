@@ -752,6 +752,7 @@ final class Populator
      * @param array<TKey, bool> $added
      * @param-out bool $changed set to true when $added adds something, left as it is otherwise
      * @return array<TKey, bool>
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function mergeMutations(array $mutations, array $added, bool &$changed): array
     {
@@ -2408,7 +2409,7 @@ final class Populator
     /**
      * The file declaring a class-like, or null for an anonymous class and for a file that is not scanned
      *
-     * @psalm-mutation-free
+     * @psalm-capabilities read-props|write-props
      */
     private function getFileStorageOf(ClassLikeStorage $storage): ?FileStorage
     {

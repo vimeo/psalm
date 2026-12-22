@@ -1996,6 +1996,38 @@ final class ThrowsAnnotationTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testThrowsOfAnInterfaceAreNotThoseOfAMethodInheritingThemFromItsParentClass(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('MissingThrowsDocblock - somefile.php:17:');
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                interface Runner
+                {
+                    /** @throws DomainException */
+                    public function count(): int;
+                }
+
+                class Base
+                {
+                    /** @throws RangeException */
+                    public function count(): int { return 1; }
+                }
+
+                class Child extends Base implements Runner
+                {
+                    public function count(): int {
+                        throw new DomainException();
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testDocumentedThrowInSubclassWithExtendedInheritDocblock(): void
     {
         Config::getInstance()->check_for_throws_docblock = true;
