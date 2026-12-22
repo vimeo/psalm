@@ -66,7 +66,6 @@ use Psalm\Type\Union;
 
 use function array_all;
 use function array_any;
-use function array_keys;
 use function array_map;
 use function array_values;
 use function explode;
@@ -603,18 +602,11 @@ final class ReturnAnalyzer
         }
 
         $class_storage = $statements_analyzer->codebase->classlike_storage_provider->get($self_out_object->value);
-        $template_names = array_keys($class_storage->template_types ?? []);
 
         return $type->setTypes(array_map(
             static fn(Atomic $atomic): Atomic => $atomic instanceof TGenericObject
                 && $atomic->value === $self_out_object->value
-                && array_all(
-                    $atomic->type_params,
-                    static fn(Union $param, int $offset): bool => $param->isSingleAtomic()
-                        && $param->getSingleAtomic() instanceof TTemplateParam
-                        && $param->getSingleAtomic()->defining_class === $atomic->value
-                        && $param->getSingleAtomic()->param_name === ($template_names[$offset] ?? null),
-                )
+                && ClassAnalyzer::hasOwnTemplates($class_storage, $atomic)
                 ? $atomic->setTypeParams($self_out_object->type_params)
                 : $atomic,
             $type->getAtomicTypes(),
