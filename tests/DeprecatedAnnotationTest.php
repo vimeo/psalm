@@ -465,6 +465,22 @@ final class DeprecatedAnnotationTest extends TestCase
                      */
                     class TheChildClass extends TheParentClass {}
                 '],
+            'deprecatedPrivatePropertyHiddenByAMagicPropertyReadTwice' => [
+                'code' => '<?php
+                    /** @property int $foo */
+                    final class Doc {
+                        /** @deprecated */
+                        private int $foo = 1;
+
+                        public function __get(string $name): int {
+                            return $name === "bar" ? 1 : 0;
+                        }
+                    }
+
+                    function f(Doc $d): int {
+                        return $d->foo + $d->foo + $d->{"foo"};
+                    }',
+            ],
             'deprecatedPropertyUsedByItsOwnHooks' => [
                 'code' => '<?php
                     final class ShortSet {
