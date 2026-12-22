@@ -9392,6 +9392,15 @@ final class FunctionCallTest extends TestCase
                     }',
                 'error_message' => 'DocblockTypeContradiction',
             ],
+            'filterVarGivesABooleanWhateverTheDocblockSays' => [
+                'code' => '<?php
+                    /** @param string $string */
+                    function f($string): void {
+                        $filtered = filter_var($string, FILTER_VALIDATE_BOOLEAN);
+                        if ($filtered === null) {}
+                    }',
+                'error_message' => 'TypeDoesNotContainNull',
+            ],
             'filterVarKeepsTheDocblockOriginOfABoolean' => [
                 'code' => '<?php
                     /** @param bool $bool */
