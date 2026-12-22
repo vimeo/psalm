@@ -129,6 +129,9 @@ final class TryAnalyzer
             return false;
         }
 
+        // a catch may write items too, whose records the end of the body takes part in merging
+        $try_end_context = $context->arrays_before_item_writes || $stmt->catches ? clone $context : null;
+
         $context->finally_scope = $outer_finally_scope;
         $context->inside_try = $was_inside_try;
         $context->try_scope = $outer_try_scope;
@@ -291,6 +294,7 @@ final class TryAnalyzer
         // the code after the try is reached only where the checks of the body were made when every catch leaves
         $definitely_newly_assigned_var_ids = $newly_assigned_var_ids + ($all_catches_leave ? $checks_of_try : []);
         $has_continuing_catch = false;
+        $continuing_catch_contexts = [];
         $earlier_catch_classes = [];
 
         // what the catches throw runs the finally and leaves the try
@@ -574,6 +578,16 @@ final class TryAnalyzer
                 }
             }
 
+            if ($try_end_context) {
+                self::rememberArraysBeforeItemWritesInCatch(
+                    $catch_context,
+                    $try_end_context,
+                    $old_context,
+                    $try_scope,
+                    $codebase,
+                );
+            }
+
             if ($catches_all && $try_context->finally_scope) {
                 self::addVarsOfCatchToFinally(
                     $try_context->finally_scope,
@@ -652,6 +666,7 @@ final class TryAnalyzer
                 }
 
                 $has_continuing_catch = true;
+                $continuing_catch_contexts[] = $catch_context;
 
                 foreach ($catch_context->vars_in_scope as $var_id => $type) {
                     if ($is_first_continuing_catch) {
@@ -695,6 +710,17 @@ final class TryAnalyzer
             }
 
             $try_context->finally_scope?->addVarsAtExit($catch_context->vars_in_scope, $statements_analyzer->codebase);
+        }
+
+        if ($continuing_catch_contexts) {
+            self::mergeArraysBeforeItemWritesAfterTry(
+                $context,
+                $try_end_context,
+                $try_block_never_completes,
+                $continuing_catch_contexts,
+                $old_context,
+                $codebase,
+            );
         }
 
         if ($context->loop_scope
@@ -905,6 +931,101 @@ final class TryAnalyzer
 
                 self::addTypeToFinally($context, $var_id, $type, $statements_analyzer->codebase);
             }
+        }
+    }
+
+    /**
+     * After the try, the records of the body hold only merged with those of the catches that go on
+     *
+     * @param non-empty-list<Context> $continuing_catch_contexts
+     */
+    private static function mergeArraysBeforeItemWritesAfterTry(
+        Context $context,
+        ?Context $try_end_context,
+        bool $try_block_never_completes,
+        array $continuing_catch_contexts,
+        Context $old_context,
+        Codebase $codebase,
+    ): void {
+        if ($try_block_never_completes) {
+            $end_contexts = $continuing_catch_contexts;
+        } elseif ($try_end_context) {
+            $end_contexts = [$try_end_context, ...$continuing_catch_contexts];
+        } else {
+            return;
+        }
+
+        IfElseAnalyzer::mergeArraysBeforeItemWrites(
+            $context,
+            $end_contexts,
+            $old_context->vars_in_scope,
+            $codebase,
+        );
+    }
+
+    /**
+     * A catch gets the array the end of the body left, combined with the one before the try and those where the body
+     * may throw. Its items but one the end of the body wrote to are those it had before the writes, so that another
+     * write to the item replaces what the body wrote there
+     */
+    private static function rememberArraysBeforeItemWritesInCatch(
+        Context $catch_context,
+        Context $try_end_context,
+        Context $old_context,
+        TryScope $try_scope,
+        Codebase $codebase,
+    ): void {
+        $holding_array_var_ids = array_map(
+            static fn(array $item_write): string => $item_write[2],
+            $try_end_context->arrays_before_item_writes,
+        );
+
+        $thrown_vars = [$try_scope->thrown_types];
+
+        foreach ($try_scope->throws as $throw) {
+            $thrown_vars[] = TryScope::getVarsAfterFinallyBlocks($throw['vars_in_scope'], $throw['left_try_scopes'])
+                ?? [];
+        }
+
+        foreach ($try_end_context->arrays_before_item_writes as $item_var_id => $item_write) {
+            [$array_before, $array_type_id, $array_var_id] = $item_write;
+
+            $array_before_try = IfElseAnalyzer::getArrayHeldAsItem(
+                $old_context->vars_in_scope,
+                $array_var_id,
+                $holding_array_var_ids,
+                $codebase,
+            );
+
+            if ($array_before_try === null
+                || !isset($try_end_context->vars_in_scope[$array_var_id], $catch_context->vars_in_scope[$array_var_id])
+                || $try_end_context->vars_in_scope[$array_var_id]->getId() !== $array_type_id
+                || !$try_end_context->isItemOfItsLastWrite($item_var_id)
+            ) {
+                continue;
+            }
+
+            $arrays_before = [$array_before_try, $array_before];
+
+            foreach ($thrown_vars as $vars_in_scope) {
+                $thrown_array = IfElseAnalyzer::getArrayHeldAsItem(
+                    $vars_in_scope,
+                    $array_var_id,
+                    $holding_array_var_ids,
+                    $codebase,
+                );
+
+                if ($thrown_array !== null) {
+                    $arrays_before[] = $thrown_array;
+                }
+            }
+
+            $catch_context->arrays_before_item_writes[$item_var_id] = [
+                Type::combineUnionTypeArray($arrays_before, $codebase),
+                $catch_context->vars_in_scope[$array_var_id]->getId(),
+                $array_var_id,
+                $catch_context->parent_remove_vars,
+            ];
         }
     }
 
