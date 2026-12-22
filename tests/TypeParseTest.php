@@ -307,7 +307,6 @@ final class TypeParseTest extends TestCase
     public static function trailingCommaProvider(): iterable
     {
         yield 'generic' => ['array<int, string,>', 'array<int, string>'];
-        yield 'keyed array' => ['array{a: int,}', 'array{a: int}'];
         yield 'callable' => ['callable(int,): string', 'callable[impure](int):string'];
         yield 'nullable callable' => ['?callable(int,): string', 'callable[impure](int):string|null'];
         yield 'callable without a return type in a generic' => [
@@ -324,6 +323,7 @@ final class TypeParseTest extends TestCase
             'callable(int,): callable(string,): int',
             'callable[impure](int):callable[impure](string):int',
         ];
+        yield 'keyed array' => ['array{a: int,}', 'array{a: int}'];
     }
 
     /**
