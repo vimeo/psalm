@@ -1128,9 +1128,15 @@ final class Codebase
 
     /**
      * @param array<string> $candidate_files
+     * @param list<string> $files_to_scan_again files to scan again even if they didn't change, as for the files
+     *                                          inheriting from a changed one
      */
-    public function reloadFiles(ProjectAnalyzer $project_analyzer, array $candidate_files, bool $force = false): void
-    {
+    public function reloadFiles(
+        ProjectAnalyzer $project_analyzer,
+        array $candidate_files,
+        bool $force = false,
+        array $files_to_scan_again = [],
+    ): void {
         $this->loadAnalyzer();
 
         if ($force) {
@@ -1195,7 +1201,11 @@ final class Codebase
             [...$diff_files, ...$deleted_files],
         );
 
-        $referenced_files = $project_analyzer->getReferencedFilesFromDiff([...$diff_files, ...$deleted_files], false);
+        // the files inheriting from those scanned again are populated again with them
+        $referenced_files = $project_analyzer->getReferencedFilesFromDiff(
+            [...$diff_files, ...$deleted_files, ...$files_to_scan_again],
+            false,
+        );
 
         $this->forgetUseLocationsOfFiles($diff_files);
 
