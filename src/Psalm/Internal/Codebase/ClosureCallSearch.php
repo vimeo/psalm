@@ -12,6 +12,7 @@ use function array_any;
 use function array_key_last;
 use function array_pop;
 use function array_slice;
+use function array_values;
 use function count;
 use function implode;
 use function ksort;
@@ -24,12 +25,9 @@ use function substr;
  * Finds the calls whose callee may hold a closure, when the analysis of the call doesn't know which one it is: the
  * closure was kept in a property or in an array, or given to or returned by another function-like.
  *
- * The search follows the closure through the paths of its value, with the keys of the arrays and objects it is in. The
- * body of a specialized call is searched once for the keys the closure has there, whichever call it enters it through,
- * and left through the calls it was entered through: each such body is an entry. What is reached out of any call, or
- * through what any call may read, is one too, so that the closures getting there share it.
- *
- * Only the nodes between a closure and a callee are searched. They are numbered, as the lists of keys are.
+ * The search follows the closure through the paths of its value. A state of the search is a node and a context: the
+ * keys of the arrays and objects the closure is in there, and the specialized calls it entered and didn't leave. Only
+ * the nodes between a closure and a callee are searched. They are numbered, as the contexts are, to make states cheap.
  *
  * @psalm-capabilities read-props|write-this-props|write-refs
  * @internal
@@ -39,18 +37,21 @@ final class ClosureCallSearch
     /** How many of the innermost keys a closure is under are matched: past them, any key matches */
     private const MAX_KEYS = 3;
 
+    /** How many of the innermost specialized calls a closure is in are matched: past them, any call matches */
+    private const MAX_CALLS = 4;
+
     /**
-     * How many lists of keys closures have at a node at most: recursive code would otherwise multiply them. Past them,
-     * any key matches, which may find calls that don't call the closure but misses none.
+     * How many states a closure is searched in at most, the nearest first: a closure put in what most of a code base
+     * passes on, as what a service container holds, would be searched for in the whole graph. Its calls further than
+     * that aren't found.
      */
-    private const MAX_KEY_LISTS = 32;
+    private const MAX_STATES = 2_000;
 
-    /** Keys not known, at the start of the list: any key matches */
+    /** The context of a closure in nothing and in no call */
+    private const NO_CONTEXT = 0;
+
+    /** Keys not known, at the start of the keys: any key matches */
     private const ANY_KEYS = '*';
-
-    /** The numbers of the list of ANY_KEYS alone and of the empty one */
-    private const ANY_KEYS_LIST = 0;
-    private const NO_KEYS_LIST = 1;
 
     /** What calling the closure gives, in the keys */
     private const RETURNED = '()';
@@ -58,12 +59,9 @@ final class ClosureCallSearch
     /** A property of an object with taints of its own, followed by its name, in the keys */
     private const PROPERTY = '->';
 
-    /** What a step does, unless it is a path type that changes the keys. A specialized call follows the first two. */
+    /** What a step does to the context, unless it is a path type that changes the keys. A call follows the first two */
     private const ENTER = 'enter ';
     private const LEAVE = 'leave ';
-
-    /** Into the body of a call that isn't told apart from the others, or out of it */
-    private const ANY_CALL = 'any call';
     private const CALL_RESULT = 'call result';
     private const NOTHING = '';
 
@@ -79,44 +77,23 @@ final class ClosureCallSearch
     /** @var array<int, list<int>> the number of a node => the steps from it: `$to_number << 32 | $effect` */
     private array $steps = [];
 
-    /** @var list<string> what the steps do */
+    /** @var list<string> what the steps do to the context */
     private array $effects = [self::NOTHING];
 
-    /** @var list<list<string>> the lists of keys, the innermost last */
-    private array $key_lists = [[self::ANY_KEYS], []];
+    /** @var list<array{list<string>, list<string>}> the keys and the calls of the contexts, the innermost last */
+    private array $contexts = [[[], []]];
 
     /** @var array<string, int> */
-    private array $key_list_numbers = [self::ANY_KEYS => self::ANY_KEYS_LIST, '' => self::NO_KEYS_LIST];
+    private array $context_ids = ["\1" => self::NO_CONTEXT];
 
-    /** @var array<int, array<int, int>> effect => list of keys => the one after, -1 if the closure doesn't take it */
+    /** @var array<int, array<int, int>> effect => context => the context after it, -1 if the closure doesn't take it */
     private array $transitions = [];
 
-    /** @var array<int, array<int, true>> node => the lists of keys closures have there */
-    private array $key_lists_at = [];
+    /** @var array<int, int> context => the same out of any call */
+    private array $contexts_outside = [];
 
-    /** @var array<string, int> */
-    private array $entry_numbers = [];
-
-    /** @var list<bool> whether the entry is the body of a specialized call */
-    private array $entry_is_call = [];
-
-    /** @var list<array<int, true>> entry => its states: `$node << 32 | $key_list` */
-    private array $entry_states = [];
-
-    /** @var list<array<int, array<string, true>>> entry => the ones entered from it, with the calls, '' for any */
-    private array $entry_next = [];
-
-    /** @var list<array<string, array<int, true>>> entry => the calls it is entered through, with their own entries */
-    private array $entry_callers = [];
-
-    /** @var list<array<string, array<int, true>>> entry => the calls it may be left through, with the states after */
-    private array $entry_exits = [];
-
-    /** @var list<array<int, true>> entry => the callees that may hold the closure there */
-    private array $entry_callees = [];
-
-    /** @var list<array{int, int}> the states to go on from, with their entries */
-    private array $queue = [];
+    /** @var array<string, list<array{string, ?string}>> what was found from a state */
+    private array $found = [];
 
     /**
      * @param array<string, array<string, Path>> $edges
@@ -168,8 +145,8 @@ final class ClosureCallSearch
     }
 
     /**
-     * The nodes called that may hold the closure of the node $closure_id, each with the specialized call whose body it
-     * is called in, or null if it is in none
+     * The nodes called that may hold the closure of the node $closure_id, each with the specialized call the closure is
+     * in there, or null if it is in none or in calls of which any matches
      *
      * @return list<array{string, ?string}>
      * @psalm-external-mutation-free
@@ -180,203 +157,146 @@ final class ClosureCallSearch
             return [];
         }
 
-        $first_entry = $this->getEntry($this->numbers[$closure_id], self::NO_KEYS_LIST, false);
-        $this->search();
+        $number = $this->numbers[$closure_id];
+        $context = self::NO_CONTEXT;
+        $passed = [];
+
+        // closures are often given one after the other to the same function-like: what is found past it is the same
+        while (!isset($this->callees[$number]) && !isset($passed[$number])) {
+            $passed[$number] = true;
+            $steps = $this->steps[$number] ?? [];
+            $step = $steps[0] ?? null;
+
+            if ($step === null || count($steps) !== 1) {
+                break;
+            }
+
+            $context = $this->getContextAfter($context, $step);
+
+            if ($context === -1) {
+                return [];
+            }
+
+            $number = $step >> 32;
+        }
+
+        return $this->found[$number . ' ' . $context] ??= $this->findFrom($number, $context);
+    }
+
+    /**
+     * @return list<array{string, ?string}>
+     * @psalm-external-mutation-free
+     */
+    private function findFrom(int $number, int $context): array
+    {
+        $visited = [$number << 32 | $context => true];
+        $queue = [[$number, $context]];
+
+        for ($i = 0; isset($queue[$i]); $i++) {
+            [$number, $context] = $queue[$i];
+
+            foreach ($this->steps[$number] ?? [] as $step) {
+                $to_context = $this->getContextAfter($context, $step);
+                $to_number = $step >> 32;
+                $state = $to_number << 32 | $to_context;
+
+                if ($to_context === -1 || isset($visited[$state])) {
+                    continue;
+                }
+
+                if (count($queue) >= self::MAX_STATES) {
+                    Perf\Collector::cap('taint.closure_states');
+
+                    break 2;
+                }
+
+                $visited[$state] = true;
+                $queue[] = [$to_number, $to_context];
+            }
+        }
 
         $found = [];
 
-        foreach ($this->entry_callees[$first_entry] as $callee => $_) {
-            $found[$this->callees[$callee]][''] = true;
-        }
+        foreach ($queue as [$number, $context]) {
+            [$keys, $calls] = $this->contexts[$context];
 
-        $seen = [$first_entry => true];
-        $entries = [$first_entry];
-
-        while (($entry = array_pop($entries)) !== null) {
-            foreach ($this->entry_next[$entry] as $next_entry => $calls) {
-                foreach ($this->entry_callees[$next_entry] as $callee => $_) {
-                    $found[$this->callees[$callee]] = ($found[$this->callees[$callee]] ?? []) + $calls;
-                }
-
-                if (!isset($seen[$next_entry])) {
-                    $seen[$next_entry] = true;
-                    $entries[] = $next_entry;
-                }
+            if (isset($this->callees[$number]) && ($keys === [] || $keys === [self::ANY_KEYS])) {
+                $call = $calls === [] ? null : $calls[array_key_last($calls)];
+                $found[$this->callees[$number] . ' ' . ($call ?? '')] = [$this->callees[$number], $call];
             }
         }
 
         ksort($found);
-        $called = [];
 
-        foreach ($found as $callee_id => $calls) {
-            ksort($calls);
-
-            foreach ($calls as $call => $_) {
-                $called[] = [$callee_id, $call === '' ? null : $call];
-            }
-        }
-
-        return $called;
-    }
-
-    /** @psalm-external-mutation-free */
-    private function search(): void
-    {
-        while (($item = array_pop($this->queue)) !== null) {
-            [$entry, $state] = $item;
-            $node = $state >> 32;
-            $key_list = $state & 0xFFFFFFFF;
-
-            if (isset($this->callees[$node])
-                && ($key_list === self::ANY_KEYS_LIST || $key_list === self::NO_KEYS_LIST)
-            ) {
-                $this->entry_callees[$entry][$node] = true;
-            }
-
-            foreach ($this->steps[$node] ?? [] as $step) {
-                $this->takeStep($entry, $key_list, $step >> 32, $step & 0xFFFFFFFF);
-            }
-        }
-    }
-
-    /** @psalm-external-mutation-free */
-    private function takeStep(int $entry, int $key_list, int $to_node, int $effect_number): void
-    {
-        $effect = $this->effects[$effect_number];
-
-        if (str_starts_with($effect, self::ENTER)) {
-            $call = substr($effect, strlen(self::ENTER));
-            $body = $this->getEntry($to_node, $key_list, true);
-            $this->entry_next[$entry][$body][$call] = true;
-
-            if (!isset($this->entry_callers[$body][$call][$entry])) {
-                $this->entry_callers[$body][$call][$entry] = true;
-
-                foreach ($this->entry_exits[$body][$call] ?? [] as $state => $_) {
-                    $this->reach($entry, $state >> 32, $state & 0xFFFFFFFF);
-                }
-            }
-
-            return;
-        }
-
-        $leaves = str_starts_with($effect, self::LEAVE);
-
-        if ($leaves && $this->entry_is_call[$entry]) {
-            $call = substr($effect, strlen(self::LEAVE));
-            $this->entry_exits[$entry][$call][$to_node << 32 | $key_list] = true;
-
-            foreach ($this->entry_callers[$entry][$call] ?? [] as $caller => $_) {
-                $this->reach($caller, $to_node, $key_list);
-            }
-
-            return;
-        }
-
-        if (!$leaves && $effect !== self::ANY_CALL && $effect !== self::NOTHING) {
-            $key_list = $this->transitions[$effect_number][$key_list]
-                ??= $this->getKeyListAfter($this->key_lists[$key_list], $effect);
-
-            if ($key_list === -1) {
-                return;
-            }
-        }
-
-        if (isset($this->shared[$to_node])
-            || (!$this->entry_is_call[$entry] && ($leaves || $effect === self::ANY_CALL))
-        ) {
-            $this->entry_next[$entry][$this->getEntry($to_node, $key_list, false)][''] = true;
-        } else {
-            $this->reach($entry, $to_node, $key_list);
-        }
+        return array_values($found);
     }
 
     /**
-     * The entry starting at the node $node with the keys $key_list, in the body of a specialized call or out of any
+     * The context after the step $step, -1 if the closure doesn't take it
      *
      * @psalm-external-mutation-free
      */
-    private function getEntry(int $node, int $key_list, bool $is_call): int
+    private function getContextAfter(int $context, int $step): int
     {
-        $key_list = $this->limitKeyLists($node, $key_list);
-        $key = $node . ' ' . $key_list . ($is_call ? ' call' : '');
+        $effect = $step & 0xFFFFFFFF;
 
-        if (!isset($this->entry_numbers[$key])) {
-            $entry = count($this->entry_states);
-            $this->entry_numbers[$key] = $entry;
-            $this->entry_is_call[] = $is_call;
-            $this->entry_states[] = [];
-            $this->entry_next[] = [];
-            $this->entry_callers[] = [];
-            $this->entry_exits[] = [];
-            $this->entry_callees[] = [];
-            $this->reach($entry, $node, $key_list);
+        if ($effect !== 0) {
+            $context = $this->transitions[$effect][$context] ??= $this->applyEffect($context, $this->effects[$effect]);
         }
 
-        return $this->entry_numbers[$key];
+        return $context !== -1 && isset($this->shared[$step >> 32])
+            ? $this->contexts_outside[$context] ??= $this->getContextId($this->contexts[$context][0], [])
+            : $context;
     }
 
     /** @psalm-external-mutation-free */
-    private function reach(int $entry, int $node, int $key_list): void
+    private function applyEffect(int $context, string $effect): int
     {
-        $key_list = $this->limitKeyLists($node, $key_list);
-        $state = $node << 32 | $key_list;
+        [$keys, $calls] = $this->contexts[$context];
 
-        if (!isset($this->entry_states[$entry][$state])
-            && !isset($this->entry_states[$entry][$node << 32 | self::ANY_KEYS_LIST])
-        ) {
-            $this->entry_states[$entry][$state] = true;
-            $this->queue[] = [$entry, $state];
-        }
-    }
-
-    /** @psalm-external-mutation-free */
-    private function limitKeyLists(int $node, int $key_list): int
-    {
-        if ($key_list === self::ANY_KEYS_LIST || isset($this->key_lists_at[$node][$key_list])) {
-            return $key_list;
+        if (str_starts_with($effect, self::ENTER)) {
+            return $this->getContextId($keys, [...$calls, substr($effect, strlen(self::ENTER))]);
         }
 
-        if (count($this->key_lists_at[$node] ?? []) >= self::MAX_KEY_LISTS) {
-            Perf\Collector::cap('taint.closure_key_lists');
+        if (str_starts_with($effect, self::LEAVE)) {
+            if ($calls === []) {
+                return $context;
+            }
 
-            return self::ANY_KEYS_LIST;
+            return $calls[array_key_last($calls)] === substr($effect, strlen(self::LEAVE))
+                ? $this->getContextId($keys, array_slice($calls, 0, -1))
+                : -1;
         }
 
-        $this->key_lists_at[$node][$key_list] = true;
+        $keys = self::getKeysAfter($keys, $effect);
 
-        return $key_list;
+        return $keys === null ? -1 : $this->getContextId($keys, $calls);
     }
 
     /**
      * @param list<string> $keys
-     * @return int -1 if a value under $keys doesn't take the path
+     * @param list<string> $calls
      * @psalm-external-mutation-free
      */
-    private function getKeyListAfter(array $keys, string $path_type): int
+    private function getContextId(array $keys, array $calls): int
     {
-        $keys = self::getKeysAfter($keys, $path_type);
-
-        if ($keys === null) {
-            return -1;
-        }
-
         if (count($keys) > self::MAX_KEYS) {
             $keys = [self::ANY_KEYS, ...array_slice($keys, -self::MAX_KEYS)];
         }
 
-        $key = implode("\0", $keys);
+        $calls = array_slice($calls, -self::MAX_CALLS);
+        $context = implode("\0", $keys) . "\1" . implode("\0", $calls);
 
-        if (!isset($this->key_list_numbers[$key])) {
-            $this->key_list_numbers[$key] = count($this->key_lists);
-            $this->key_lists[] = $keys;
+        if (!isset($this->context_ids[$context])) {
+            $this->context_ids[$context] = count($this->contexts);
+            $this->contexts[] = [$keys, $calls];
         }
 
-        return $this->key_list_numbers[$key];
+        return $this->context_ids[$context];
     }
 
     /**
-     * Numbers the nodes the closures reach, whatever their keys, that reach a callee
+     * Numbers the nodes the closures reach, whatever the context, that reach a callee
      *
      * @param array<string, array<string, Path>> $edges
      * @param array<string, array<string, string>> $specializations
@@ -457,7 +377,7 @@ final class ClosureCallSearch
 
     /**
      * The nodes the value of the node $id goes on to, as the resolution goes on from it (see
-     * TaintFlowResolution::walk()), with what that does to it
+     * TaintFlowResolution::walk()), with what that does to the context
      *
      * @param array<string, array<string, Path>> $edges
      * @param array<string, array<string, string>> $specializations
@@ -492,19 +412,19 @@ final class ClosureCallSearch
 
             // the calls of an impure function-like share its body: it is left through any of them
             return [
-                substr($id, 0, $separator) => isset($despecialized_calls[$call]) ? self::ANY_CALL : self::ENTER . $call,
+                substr($id, 0, $separator) => isset($despecialized_calls[$call]) ? self::NOTHING : self::ENTER . $call,
             ];
         }
 
         foreach ($specializations[$id] ?? [] as $call => $to_id) {
-            $steps[$to_id] = isset($despecialized_calls[$call]) ? self::ANY_CALL : self::LEAVE . $call;
+            $steps[$to_id] = isset($despecialized_calls[$call]) ? self::NOTHING : self::LEAVE . $call;
         }
 
         return $steps;
     }
 
     /**
-     * What a path of type $path_type to the node $to_id does, null if no closure takes it
+     * What a path of type $path_type to the node $to_id does to the context, null if no closure takes it
      *
      * @psalm-pure
      */
