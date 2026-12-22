@@ -4268,6 +4268,33 @@ final class ConstantTest extends TestCase
                     A::foo(3);
                     A::foo(A::D_4);',
             ],
+            'wildcardOfArrayConstants' => [
+                'code' => '<?php
+                    final class S {
+                        const M_ONE = ["c" => 1];
+                        const M_TWO = ["d" => 2];
+                        const M_EMPTY = [];
+                        const M_NAME = "name";
+
+                        /** @return self::M_* */
+                        public static function any(int $i): array|string {
+                            return match ($i) {
+                                1 => self::M_ONE,
+                                2 => self::M_TWO,
+                                3 => self::M_EMPTY,
+                                default => self::M_NAME,
+                            };
+                        }
+                    }
+
+                    $any = S::any(1);
+                ',
+                'assertions' => [
+                    '$any===' => "'name'|array<never, never>|array{c: 1}|array{d: 2}",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'wildcardAtStartOfConstantName' => [
                 'code' => '<?php
                     class A {
