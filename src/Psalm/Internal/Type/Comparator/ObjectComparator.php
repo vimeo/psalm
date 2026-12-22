@@ -144,6 +144,21 @@ final class ObjectComparator
                 }
             }
 
+            // a class with the properties of the shape, as when the shape is alone
+            if (!$any_inputs_contained
+                && $intersection_container_type instanceof TObjectWithProperties
+                && $input_type_part instanceof TNamedObject
+                && $input_type_part->value !== 'stdClass'
+            ) {
+                $any_inputs_contained = KeyedArrayComparator::isContainedByObjectWithProperties(
+                    $codebase,
+                    $input_type_part,
+                    $intersection_container_type,
+                    $allow_interface_equality,
+                    null,
+                );
+            }
+
             if (!$any_inputs_contained) {
                 return false;
             }
