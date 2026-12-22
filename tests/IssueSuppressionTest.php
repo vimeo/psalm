@@ -880,6 +880,21 @@ final class IssueSuppressionTest extends TestCase
                         return new DateTime();
                     }',
             ],
+            'suppressOnArgumentNextToAnUnknownAnnotation' => [
+                'code' => '<?php
+                    function takesMixed(mixed $_a): void {}
+
+                    takesMixed(
+                        /**
+                         * @psalm-unknown-annotation
+                         * @psalm-suppress UndefinedFunction
+                         */
+                        unknown_function_call()
+                    );',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidDocblock', 'MixedArgument'],
+                'php_version' => '8.0',
+            ],
             'suppressAllStatementIssues' => [
                 'code' => '<?php
                     /** @psalm-suppress all */
