@@ -4664,6 +4664,48 @@ final class MixinAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'cyclicGrowingGenericMixinOfARecursiveTypeAlias' => [
+                'code' => '<?php
+                    final class Reader
+                    {
+                        public function read(): int
+                        {
+                            return 1;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     */
+                    final class Box {}
+
+                    /**
+                     * @template T
+                     * @mixin SelfCycle<SelfCycle<T>>
+                     */
+                    final class SelfCycle {}
+
+                    /**
+                     * @psalm-type Nested = null|Box<Nested>
+                     * @mixin SelfCycle<Nested>
+                     * @mixin Reader
+                     */
+                    final class Host
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    $r = (new Host())->read();',
+                'assertions' => [
+                    '$r===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'cyclicBareMixinToGenericHostPreservesTemplateArguments' => [
                 'code' => '<?php
                     /** @template V */

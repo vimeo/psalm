@@ -205,6 +205,47 @@ final class ProjectCheckerTest extends DeferredAnalyzerTestCase
         yield 'serverMode' => ['serverMode'];
     }
 
+    public function testServerModeScansTheProjectFilesListedByName(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(Config::loadFromXML(
+            (string) getcwd(),
+            '<psalm>
+                <projectFiles>
+                    <directory name="tests/fixtures/DummyProject" />
+                    <file name="tests/fixtures/stubs_directory/nested/two.php" />
+                </projectFiles>
+            </psalm>',
+        ), false);
+        $codebase = $this->project_analyzer->getCodebase();
+
+        $this->project_analyzer->serverMode();
+        $codebase->scanFiles();
+
+        $scanned_files = $codebase->scanner->getScannedFiles();
+        $this->assertTrue($scanned_files[self::fixturePath('stubs_directory/nested/two.php')] ?? null);
+        $this->assertTrue($scanned_files[self::fixturePath('DummyProject/Bar.php')] ?? null);
+    }
+
+    public function testServerModeLoadsThePreloadedStubs(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(Config::loadFromXML(
+            (string) getcwd(),
+            '<psalm>
+                <projectFiles>
+                    <directory name="tests/fixtures/DummyProject" />
+                </projectFiles>
+                <stubs>
+                    <file name="tests/fixtures/stubs_directory/one.phpstub" preloadClasses="true" />
+                </stubs>
+            </psalm>',
+        ), false);
+        $codebase = $this->project_analyzer->getCodebase();
+
+        $this->project_analyzer->serverMode();
+
+        $this->assertTrue($codebase->functions->hasStubbedFunction('stub_directory_one'));
+    }
+
     public function testFullRunDoesNotDependOnWhichRunWroteTheCache(): void
     {
         $shared_providers = $this->getInMemoryProviders(self::getConfigWithScanHookPlugin());

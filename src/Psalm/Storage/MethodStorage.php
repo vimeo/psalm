@@ -37,6 +37,14 @@ final class MethodStorage extends FunctionLikeStorage
      */
     public bool $has_empty_body = false;
 
+    /**
+     * The properties of `$this` the body uses, if it uses nothing else of the object nor calls a static method: null if
+     * it may, or if the method isn't named as one of dictionaries/InternalTaintObjectFlowMap.php
+     *
+     * @var ?list<string>
+     */
+    public ?array $only_this_properties_used = null;
+
     public bool $overridden_downstream = false;
 
     public bool $overridden_somewhere = false;
