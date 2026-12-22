@@ -257,6 +257,112 @@ final class AnnotationTest extends TestCase
         );
     }
 
+    /**
+     * @param list<string> $expected
+     */
+    #[DataProvider('providerVarDocblockIssues')]
+    public function testVarDocblockIssuesAreReportedOnce(string $code, array $expected): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile($file_path, '<?php ' . $code);
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            $expected,
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{string, list<string>}>
+     * @psalm-pure
+     */
+    public static function providerVarDocblockIssues(): iterable
+    {
+        yield 'malformedTypeAboveStatic' => [
+            'function f(): void {
+                /** @var array<int]> $a */
+                static $a = 1, $b = 2;
+            }',
+            ['InvalidDocblock: Invalid string array<int]> $a'],
+        ];
+        yield 'malformedTypeAboveGlobal' => [
+            'function f(): void {
+                /** @var array<int]> $argc */
+                global $argc, $argv;
+                echo $argc, count($argv);
+            }',
+            ['InvalidDocblock: Invalid string array<int]> $argc'],
+        ];
+        yield 'undefinedClassAboveStatic' => [
+            'function f(): void {
+                /** @var Undefined $a */
+                static $a, $b;
+            }',
+            [
+                'UndefinedDocblockClass: Docblock-defined class, interface or enum named Undefined does not exist',
+            ],
+        ];
+        yield 'unknownTagAndTypeAboveAssignment' => [
+            '/** @return mixed */
+            function m() { return 1; }
+            /**
+             * @psalm-foo
+             * @var int $a
+             */
+            $a = m();
+            /** @psalm-trace $a */
+            echo $a;',
+            ['InvalidDocblock: Unrecognised annotation @psalm-foo', 'Trace: $a: int'],
+        ];
+        yield 'malformedTypeAndAnotherAboveAssignment' => [
+            '/** @return array{mixed, mixed} */
+            function m() { return [1, 2]; }
+            /**
+             * @var array<int]> $a
+             * @var int $b
+             */
+            [$a, $b] = m();
+            /** @psalm-trace $b */
+            echo $b, gettype($a);',
+            [
+                'InvalidDocblock: Invalid string array<int]> $a',
+                'MixedAssignment: Unable to determine the type that $a is being assigned to',
+                'Trace: $b: int',
+            ],
+        ];
+        yield 'malformedTypeOfAReadonlyProperty' => [
+            'final class A {
+                /**
+                 * @readonly
+                 * @var array<int]>
+                 */
+                public int $p = 1;
+            }
+            (new A())->p = 2;',
+            ['InaccessibleProperty: A::$p is marked readonly', 'InvalidDocblock: Invalid string array<int]>'],
+        ];
+        yield 'unknownTagOfAProperty' => [
+            'final class A {
+                /**
+                 * @psalm-foo
+                 * @var list<int>
+                 */
+                public array $p = [];
+            }
+            $p = (new A())->p;
+            /** @psalm-trace $p */
+            echo count($p);',
+            ['InvalidDocblock: Unrecognised annotation @psalm-foo', 'Trace: $p: list<int>'],
+        ];
+    }
+
     public function testVariadicListAnnotationWithWrongValuesIsReportedOnce(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
