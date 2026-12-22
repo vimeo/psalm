@@ -85,7 +85,6 @@ use function hash;
 use function implode;
 use function in_array;
 use function max;
-use function memory_get_usage;
 use function microtime;
 use function mkdir;
 use function number_format;
@@ -1715,7 +1714,6 @@ final class ProjectAnalyzer
             return $entry[0];
         }
 
-        $memory_before = memory_get_usage();
         $stmts = $this->codebase->getStatementsForFile($file_path);
 
         if (!isset($this->mutation_statements_seen[$file_path])) {
@@ -1728,8 +1726,9 @@ final class ProjectAnalyzer
             return $stmts;
         }
 
-        // the statements were just unserialized, so the memory growth is about what keeping them costs
-        $bytes = max(1024, memory_get_usage() - $memory_before);
+        // About what keeping the statements costs, from the length of the file and not from the memory used: which
+        // statements are kept must be the same in every run, as those analysed before have attributes of that analysis
+        $bytes = max(1024, 40 * strlen($this->codebase->getFileContents($file_path)));
 
         if ($bytes > self::MUTATION_STATEMENTS_BUDGET) {
             return $stmts;
