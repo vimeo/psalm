@@ -2164,13 +2164,16 @@ final class AssertionReconciler extends Reconciler
      * Narrowing a `Parent<A, B>` to a child class whose templates are passed straight to Parent's
      * (`@extends Parent<T, U>`, `@implements Iterator[P]<K, V>`) gives the child those arguments:
      * `Iterator[pure]<int, string>` narrowed to `Child` is a `Child[pure]<int, string>`. With
-     * $unknown_as_star, the other type templates are `*` rather than leaving the child without arguments.
+     * $unknown_as_star, the other type templates are `*` rather than leaving the child without arguments. An argument
+     * outside the bound of the child's template leaves the child without arguments, unless it is not $check_bounds
+     * (the arguments of `static<...>` are those the method declares, whatever the child's bounds).
      */
-    private static function inferTemplateParamsFromParent(
+    public static function inferTemplateParamsFromParent(
         Codebase $codebase,
         TNamedObject $child,
         TGenericObject $parent,
         bool $unknown_as_star = false,
+        bool $check_bounds = true,
     ): TNamedObject {
         if (!$codebase->classlike_storage_provider->has($child->value)
             || !$codebase->classlike_storage_provider->has($parent->value)
@@ -2232,7 +2235,9 @@ final class AssertionReconciler extends Reconciler
 
                     if ($projection?->isUnknown()) {
                         $projections[count($type_params)] = $projection;
-                    } elseif (!UnionTypeComparator::isContainedBy($codebase, $inferred, reset($type_map))) {
+                    } elseif ($check_bounds
+                        && !UnionTypeComparator::isContainedBy($codebase, $inferred, reset($type_map))
+                    ) {
                         // an argument outside the child's bound: no such child has it
                         return $child;
                     }

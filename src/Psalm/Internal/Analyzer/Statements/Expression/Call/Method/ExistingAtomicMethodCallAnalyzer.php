@@ -268,6 +268,11 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         ) {
             $static_class_is_final = $codebase->classlike_storage_provider->get($static_type->value)->final;
 
+            // a static method has no instance: its `static` is the class of the receiver, as for the return type
+            if ($method_storage !== null && $method_storage->is_static) {
+                $static_type = MethodCallReturnTypeFetcher::getStaticMethodReceiver($static_type);
+            }
+
             if (self::isStaticOfTraitUser(
                 $statements_analyzer,
                 $context,
@@ -631,6 +636,8 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         TemplateResult $template_result,
     ): Union {
         $binds_static = MethodCallReturnTypeFetcher::bindsStaticToReceiverClass($codebase, $static_type);
+        // `self`, and the class whose templates the arguments of `static<...>` are, is where the method appears
+        $declaring_class = $codebase->methods->getAppearingMethodId($method_id)->fq_class_name ?? $fq_class_name;
 
         if ($static_type !== null && $static_type->extra_types !== []) {
             $static_type = self::getStaticOfIntersectionReceiver($codebase, $static_type, $lhs_type_part, $method_id);
@@ -640,7 +647,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             $self_out_type = TypeExpander::expandUnion(
                 $codebase,
                 $self_out_type,
-                $fq_class_name,
+                $declaring_class,
                 null,
                 $class_storage->parent_class,
                 true,
@@ -659,7 +666,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                 $arg_count,
                 $codebase,
             ),
-            $fq_class_name,
+            $declaring_class,
             $static_type,
             $class_storage->parent_class,
             true,

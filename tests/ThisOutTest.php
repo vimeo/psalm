@@ -219,11 +219,19 @@ final class ThisOutTest extends TestCase
                     $ac->change();
 
                     /** @var A<int>&Unchanged $a */
-                    $a->change();',
+                    $a->change();
+
+                    /** @var Unchanged&A<int> $last */
+                    $last->change();
+
+                    /** @var Unchanged&B<int>&A<int> $three */
+                    $three->change();',
                 'assertions' => [
                     '$ab===' => 'B<string>&A<string>',
                     '$ac===' => 'C<string>&A<string>',
                     '$a===' => 'A<string>&Unchanged',
+                    '$last===' => 'A<string>&Unchanged',
+                    '$three===' => 'B<string>&A<string>&Unchanged',
                 ],
             ],
             'changeTemplateArguments' => [
