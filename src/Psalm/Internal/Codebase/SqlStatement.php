@@ -8,7 +8,6 @@ use function array_key_exists;
 use function array_key_last;
 use function array_merge;
 use function array_search;
-use function array_shift;
 use function array_slice;
 use function count;
 use function ctype_digit;
@@ -233,10 +232,13 @@ final class SqlStatement
             return null;
         }
 
-        // the inserted row (MySQL)
+        // the inserted row (MySQL), whose columns can have names of their own
         $alias = $this->takeAlias();
         if ($alias !== null) {
             $updated_tables[$alias] = $table;
+            if ($this->peek() === '(') {
+                $this->takeParenthesized();
+            }
         }
 
         // ON DUPLICATE KEY UPDATE (MySQL), ON CONFLICT ... DO UPDATE SET (PostgreSQL, SQLite)
@@ -589,7 +591,12 @@ final class SqlStatement
                 return null;
             }
 
-            [$qualifier] = self::splitQualifier($target);
+            [$qualifier] = self::scanName($target, 0);
+
+            // `$prefix . 'users.name'`
+            if ($qualifier !== null && self::isHole($target[0] ?? $qualifier)) {
+                $qualifier = ['hole', '', [], false];
+            }
 
             $writes[] = [
                 'table' => $qualifier === null ? $default_table : self::resolveTable($qualifier, $tables),
@@ -771,14 +778,15 @@ final class SqlStatement
 
         $value = self::getValue($item, $tables);
         $name = self::getColumnName($item);
-        [$qualifier, $column] = self::splitQualifier($item);
+        [$qualifier, $start, $end] = self::scanName($item, 0);
         $all_columns = false;
 
         // `*`, `t.*` and a part the analysis doesn't know the text of, which can name any columns
-        if ($name === null || (count($column) === 1 && $column[0][0] === '*')) {
-            $value['columns'] = $qualifier === null
-                ? self::getAllTablesColumns($tables, null)
-                : [[self::resolveTable($qualifier, $tables), null]];
+        if ($name === null || ($end === count($item) && $item[$start][0] === '*')) {
+            if ($qualifier === null) {
+                $value['columns'] = self::getAllTablesColumns($tables, null);
+            }
+
             $all_columns = $alias === null;
         }
 
@@ -937,9 +945,7 @@ final class SqlStatement
         if (self::isHole($token)) {
             $this->position++;
             // `$prefix . 'users'`
-            while (self::isNamePart($this->tokens[$this->position] ?? null)
-                && !in_array($this->peekWord(), self::KEYWORDS, true)
-            ) {
+            while (self::isNamePart($this->tokens[$this->position] ?? null)) {
                 $this->position++;
             }
 
@@ -996,6 +1002,7 @@ final class SqlStatement
         $placeholders = [];
         $columns = [];
         $has_subquery = false;
+        $name_end = 0;
 
         foreach ($tokens as $offset => $token) {
             foreach ($token[2] as $hole) {
@@ -1010,45 +1017,29 @@ final class SqlStatement
             $word = self::getWord($token);
             $has_subquery = $has_subquery || $word === 'select';
 
-            // the rest of a name, the type of a cast (`x::text`, `CAST(x AS text)`) and an alias
             $before = $tokens[$offset - 1] ?? null;
-            if ($before !== null
-                && ($before[0] === '.' || $before[0] === ':' || self::getWord($before) === 'as')
+
+            // the rest of a name, the type of a cast (`x::text`, `CAST(x AS text)`) and an alias
+            if ($offset < $name_end
+                || (!self::isHole($token) && self::getIdentifier($token) === null)
+                || ($before !== null
+                    && ($before[0] === '.' || $before[0] === ':' || self::getWord($before) === 'as'))
             ) {
                 continue;
             }
 
-            // `t.c` or `s.t.c`
-            $qualifier = null;
-            $end = $offset;
-            while (($tokens[$end + 1][0] ?? '') === '.' && isset($tokens[$end + 2])) {
-                $qualifier = $tokens[$end];
-                $end += 2;
-            }
+            [$qualifier, $start, $name_end] = self::scanName($tokens, $offset);
+            $is_whole = $name_end === $start + 1;
 
-            // a hole is a value, unless it names a table
-            if (($tokens[$end + 1][0] ?? '') === '('
-                || (self::getIdentifier($token) === null && ($qualifier === null || !self::isHole($token)))
-            ) {
+            // a function, and a part the analysis doesn't know the text of, which is a value
+            if (($tokens[$name_end][0] ?? '') === '(' || ($is_whole && $qualifier === null && self::isHole($token))) {
                 continue;
             }
 
-            $name_end = $end + 1;
-            while (self::isNamePart($tokens[$name_end] ?? null)) {
-                $name_end++;
-            }
-
-            // the start of the name of a table (`users_$suffix.name`), whose end gives the column
-            if ($name_end > $end + 1 && ($tokens[$name_end][0] ?? '') === '.') {
-                continue;
-            }
-
-            $column = self::getIdentifier($tokens[$end]);
+            $column = self::getIdentifier($tokens[$start] ?? $token);
 
             // `title_$language`, `$prefix . 'title'`
-            if ($tokens[$end][2] !== [] || $tokens[$end][0] === '*' || $name_end > $end + 1
-                || ($qualifier === null && $token[3] && $before !== null && self::isHole($before))
-            ) {
+            if (!$is_whole || ($tokens[$start][2] ?? []) !== [] || ($tokens[$start][0] ?? '') === '*') {
                 $column = null;
             } elseif ($column === null) {
                 continue;
@@ -1149,32 +1140,40 @@ final class SqlStatement
     }
 
     /**
-     * The token naming the table in `t.c` and `s.t.c`, and the tokens after it
+     * The name (`c`, `t.c`, `s.t.c`) at the offset: the token naming its table, where the column starts, and where the
+     * name ends. The table is a hole when the query doesn't say which.
      *
      * @param list<Token> $tokens
-     * @return array{?Token, list<Token>}
+     * @return array{?Token, int, int}
      * @psalm-pure
      */
-    private static function splitQualifier(array $tokens): array
+    private static function scanName(array $tokens, int $offset): array
     {
         $qualifier = null;
+        $end = $offset + 1;
 
-        while (isset($tokens[0]) && (self::isHole($tokens[0]) || self::getIdentifier($tokens[0]) !== null)) {
-            $end = 1;
+        while (isset($tokens[$offset])
+            && (self::isHole($tokens[$offset]) || self::getIdentifier($tokens[$offset]) !== null)
+        ) {
             while (self::isNamePart($tokens[$end] ?? null)) {
                 $end++;
             }
 
-            if (!isset($tokens[$end + 1]) || $tokens[$end][0] !== '.') {
+            if (($tokens[$end][0] ?? '') !== '.' || !isset($tokens[$end + 1])) {
                 break;
             }
 
-            // `$prefix . 'users.name'`
-            $qualifier = $end === 1 ? $tokens[0] : ['hole', '', [], false];
-            $tokens = array_slice($tokens, $end + 1);
+            $qualifier = match (true) {
+                $end === $offset + 1 => $tokens[$offset],
+                // `$prefix . 'users.name'`
+                $end === $offset + 2 && self::isHole($tokens[$offset]) => $tokens[$offset + 1] ?? $tokens[$offset],
+                default => ['hole', '', [], false],
+            };
+            $offset = $end + 1;
+            $end = $offset + 1;
         }
 
-        return [$qualifier, $tokens];
+        return [$qualifier, $offset, $end];
     }
 
     /**
@@ -1185,26 +1184,20 @@ final class SqlStatement
      */
     private static function getColumnName(array $tokens): string|null|false
     {
-        [, $tokens] = self::splitQualifier($tokens);
-        $first = array_shift($tokens);
+        [, $start, $end] = self::scanName($tokens, 0);
 
-        if ($first === null) {
+        if ($end !== count($tokens) || !isset($tokens[$start])) {
             return false;
         }
 
+        $first = $tokens[$start];
         $name = self::getIdentifier($first);
 
         if ($name === null && $first[0] !== 'hole') {
             return false;
         }
 
-        foreach ($tokens as $token) {
-            if (!self::isNamePart($token)) {
-                return false;
-            }
-        }
-
-        return $tokens === [] && $first[2] === [] ? $name : null;
+        return $end === $start + 1 && $first[2] === [] ? $name : null;
     }
 
     /**
@@ -1226,7 +1219,9 @@ final class SqlStatement
      */
     private static function isNamePart(?array $token): bool
     {
-        return $token !== null && $token[3] && (self::isHole($token) || self::getIdentifier($token) !== null);
+        return $token !== null && $token[3]
+            && (self::isHole($token) || self::getIdentifier($token) !== null)
+            && !in_array(self::getWord($token), self::KEYWORDS, true);
     }
 
     /**
