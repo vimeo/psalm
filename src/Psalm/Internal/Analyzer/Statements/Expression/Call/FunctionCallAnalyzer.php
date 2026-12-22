@@ -2969,24 +2969,24 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     $potential_method_id = null;
 
                     if ($var_type_part instanceof TKeyedArray) {
-                        $potential_method_id = CallableTypeComparator::getCallableMethodIdFromTKeyedArray(
+                        if (self::analyzeUnionBoundClassStringCallablePairs(
+                            $statements_analyzer,
+                            $context,
+                            $stmt,
+                            $function_name,
                             $var_type_part,
-                            $codebase,
-                            $context->calling_method_id,
-                            $statements_analyzer->getFilePath(),
-                        );
-
-                        if ($potential_method_id instanceof MethodIdentifier) {
-                            $codebase->methodExists(
-                                $potential_method_id,
-                                $context->calling_method_id,
-                                null,
-                                $statements_analyzer,
-                                $statements_analyzer->getFilePath(),
-                            );
-                        } else {
-                            $potential_method_id = null;
+                            $function_call_info,
+                            $real_stmt,
+                        )) {
+                            $has_valid_function_call_type = true;
+                            continue;
                         }
+
+                        $potential_method_id = self::resolveKeyedArrayCallableMethodId(
+                            $var_type_part,
+                            $statements_analyzer,
+                            $context,
+                        );
                     } elseif ($var_type_part instanceof TLiteralString) {
                         if (!$var_type_part->value) {
                             $invalid_function_call_types[] = '\'\'';
@@ -3095,6 +3095,72 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         return $function_call_info;
+    }
+
+    private static function resolveKeyedArrayCallableMethodId(
+        TKeyedArray $var_type_part,
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+    ): ?MethodIdentifier {
+        $codebase = $statements_analyzer->codebase;
+        $potential_method_id = CallableTypeComparator::getCallableMethodIdFromTKeyedArray(
+            $var_type_part,
+            $codebase,
+            $context->calling_method_id,
+            $statements_analyzer->getFilePath(),
+        );
+
+        if (!$potential_method_id instanceof MethodIdentifier) {
+            return null;
+        }
+
+        $codebase->methodExists(
+            $potential_method_id,
+            $context->calling_method_id,
+            null,
+            $statements_analyzer,
+            $statements_analyzer->getFilePath(),
+        );
+
+        return $potential_method_id;
+    }
+
+    private static function analyzeUnionBoundClassStringCallablePairs(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        PhpParser\Node\Expr $function_name,
+        TKeyedArray $var_type_part,
+        FunctionCallInfo $function_call_info,
+        PhpParser\Node\Expr\FuncCall $real_stmt,
+    ): bool {
+        $expanded_pairs = CallableTypeComparator::expandUnionBoundClassStringPair($var_type_part);
+        if ($expanded_pairs === null) {
+            return false;
+        }
+
+        foreach ($expanded_pairs as $pair) {
+            $pair_method_id = self::resolveKeyedArrayCallableMethodId($pair, $statements_analyzer, $context);
+            if ($pair_method_id !== null) {
+                $function_call_info->callable_methods[] = [
+                    $pair_method_id,
+                    array_values($pair->properties)[0],
+                ];
+            }
+
+            self::signalCallableArrayCall(
+                $statements_analyzer,
+                $context,
+                $stmt,
+                $function_name,
+                $pair,
+                $pair_method_id,
+                $function_call_info,
+                $real_stmt,
+            );
+        }
+
+        return true;
     }
 
     /**
