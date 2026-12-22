@@ -15,6 +15,7 @@ use Symfony\Component\Process\Process;
 
 use function array_column;
 use function array_filter;
+use function array_map;
 use function array_values;
 use function assert;
 use function basename;
@@ -27,6 +28,7 @@ use function json_decode;
 use function json_encode;
 use function ltrim;
 use function mkdir;
+use function preg_match;
 use function preg_replace;
 use function realpath;
 use function scandir;
@@ -35,6 +37,7 @@ use function str_contains;
 use function str_repeat;
 use function str_replace;
 use function strlen;
+use function substr;
 use function substr_count;
 use function symlink;
 use function time;
@@ -46,6 +49,7 @@ use const DIRECTORY_SEPARATOR;
 use const JSON_THROW_ON_ERROR;
 use const PHP_BINARY;
 use const PHP_EOL;
+use const PREG_OFFSET_CAPTURE;
 
 /**
  * Tests some of the most important use cases of the psalm command,
@@ -372,6 +376,80 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $server->stop(0);
 
         $this->assertStringContainsString($expected, $output, $server->getErrorOutput());
+    }
+
+    public function testTheLanguageServerKeepsADuplicateClassOfTheProjectScanForTheFileOpenedSecond(): void
+    {
+        $this->runPsalmInit(1);
+        $root = (string) realpath(self::$tmpDir);
+        $code = "<?php\nfinal class Foo {}\n";
+        file_put_contents($root . '/src/A.php', $code);
+        file_put_contents($root . '/src/B.php', $code);
+
+        $uri = 'file:///' . ltrim(str_replace('\\', '/', $root), '/');
+        $input = new InputStream();
+        $send = static function (array $message) use ($input): void {
+            $body = json_encode($message + ['jsonrpc' => '2.0'], JSON_THROW_ON_ERROR);
+            $input->write('Content-Length: ' . strlen($body) . "\r\n\r\n" . $body);
+        };
+        $open = static fn(string $file_name): array => ['method' => 'textDocument/didOpen', 'params' => [
+            'textDocument' => ['uri' => $uri . '/src/' . $file_name, 'languageId' => 'php', 'version' => 1, 'text' => $code],
+        ]];
+        $send(['id' => 1, 'method' => 'initialize', 'params' => [
+            'processId' => getmypid(),
+            'rootUri' => $uri,
+            'capabilities' => (object) [],
+        ]]);
+        $send(['method' => 'initialized', 'params' => (object) []]);
+        $send($open('A.php'));
+
+        $server = self::newProcess(
+            [PHP_BINARY, __DIR__ . '/../../psalm-language-server', '--root=' . $root],
+            $root,
+            self::agentEnvVarsToUnset(),
+        );
+        $server->setInput($input);
+        $server->start();
+        $output = '';
+        foreach (['A.php', 'B.php'] as $file_name) {
+            if ($file_name === 'B.php') {
+                $send($open('B.php'));
+            }
+            $server->waitUntil(static function (string $_, string $text) use (&$output, $file_name): bool {
+                $output .= $text;
+                return isset(self::publishedIssueTypes($output)[$file_name]);
+            });
+        }
+        $server->stop(0);
+
+        $this->assertContains('DuplicateClass', self::publishedIssueTypes($output)['B.php'], $output);
+    }
+
+    /**
+     * @return array<string, list<string>> the issue types last published for each file
+     * @psalm-pure
+     */
+    private static function publishedIssueTypes(string $output): array
+    {
+        $issue_types = [];
+        $offset = 0;
+        while (preg_match('/Content-Length: (\d+)\r\n\r\n/', $output, $matches, PREG_OFFSET_CAPTURE, $offset)) {
+            $start = $matches[0][1] + strlen($matches[0][0]);
+            $offset = $start + (int) $matches[1][0];
+            if (strlen($output) < $offset) {
+                break;
+            }
+            /** @var object{method?: string, params?: object{uri?: string, diagnostics?: list<object{data?: object{type?: string}}>}} $message */
+            $message = json_decode(substr($output, $start, $offset - $start), flags: JSON_THROW_ON_ERROR);
+            if (($message->method ?? null) === 'textDocument/publishDiagnostics' && isset($message->params)) {
+                $issue_types[basename($message->params->uri ?? '')] = array_map(
+                    static fn(object $diagnostic): string => $diagnostic->data->type ?? '',
+                    $message->params->diagnostics ?? [],
+                );
+            }
+        }
+
+        return $issue_types;
     }
 
     public function testExplainIgnoresTheProjectInTheCurrentDirectory(): void
