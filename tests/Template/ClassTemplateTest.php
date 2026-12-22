@@ -10018,15 +10018,15 @@ final class ClassTemplateTest extends TestCase
                         }
                     }
 
-                    /** @param Box<mixed> $_box */
-                    function takesMixed(Box $_box): void {}
+                    /** @param Box<object> $_box */
+                    function takesObject(Box $_box): void {}
 
                     /**
                      * @template T of Animal
                      * @param Box<T> $box
                      */
                     function give(Box $box): void {
-                        takesMixed($box);
+                        takesObject($box);
                     }',
                 'error_message' => 'InvalidArgument',
                 'error_levels' => ['InvalidTemplateParam'],
