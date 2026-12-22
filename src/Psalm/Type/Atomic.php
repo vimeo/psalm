@@ -591,8 +591,18 @@ abstract class Atomic implements TypeNode, Stringable
                 continue;
             }
 
+            $is_traversable = strtolower($type->value) === 'traversable';
+
+            // a class that doesn't say what it iterates over: its own templates are not the key and the value
+            if (!$is_traversable
+                && !isset($codebase->classlike_storage_provider->get($type->value)
+                    ->template_extended_params['Traversable'])
+            ) {
+                continue;
+            }
+
             // the key and value types, and what iterating it may do (TPurity)
-            $params = strtolower($type->value) === 'traversable'
+            $params = $is_traversable
                 ? ($type instanceof TGenericObject ? $type->type_params : [])
                 : TemplateStandinTypeReplacer::getMappedGenericTypeParams(
                     $codebase,
