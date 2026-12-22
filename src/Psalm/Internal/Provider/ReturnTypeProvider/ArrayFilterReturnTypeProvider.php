@@ -41,6 +41,7 @@ use Psalm\Type\Union;
 
 use function array_any;
 use function array_filter;
+use function array_intersect_key;
 use function count;
 use function is_int;
 use function is_string;
@@ -205,13 +206,11 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
         // each shape keeps its own keys
         foreach ($array instanceof TKeyedArray ? $array->getDisjointMembers() : [$array] as $shape) {
             $properties = [];
-            $class_strings = null;
             $is_list = false;
 
             // the known elements of a list of any length are of the type of the others
             if ($shape instanceof TKeyedArray && ($shape->fallback_params === null || !$shape->is_list)) {
                 $fallback_params = $shape->fallback_params;
-                $class_strings = $shape->class_strings;
                 $is_list = $shape->is_list && count($shape->properties) === 1;
 
                 foreach ($shape->properties as $key => $property_type) {
@@ -237,7 +236,9 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
             $filtered_arrays[] = match (true) {
                 $properties !== [] => TKeyedArray::make(
                     $properties,
-                    $class_strings,
+                    $shape instanceof TKeyedArray && $shape->class_strings !== null
+                        ? array_intersect_key($shape->class_strings, $properties) ?: null
+                        : null,
                     $fallback_params,
                     $is_list,
                 ),

@@ -2197,6 +2197,14 @@ final class ArrayFunctionCallTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['PossiblyInvalidArgument'],
             ],
+            'arrayFilterWithANamedCallbackNarrowsTheValuesOfAnUnknownArray' => [
+                'code' => '<?php
+                    /** @psalm-suppress UndefinedFunction, MixedArgument */
+                    $strings = array_filter(unknown(), "is_string");',
+                'assertions' => [
+                    '$strings===' => 'array<array-key, string>',
+                ],
+            ],
             'arrayFilterDoesNotTakeAnotherArgumentForTheArray' => [
                 'code' => '<?php
                     final class C {
@@ -10886,6 +10894,14 @@ final class ArrayFunctionCallTest extends TestCase
                 'error_message' => 'InvalidArgument',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'arrayFilterWithAModeOf0AndAVoidClosure' => [
+                'code' => '<?php
+                    /** @param array<string, int> $ints */
+                    function f(array $ints): void {
+                        array_filter($ints, function (int $i): void { echo $i; }, 0);
+                    }',
+                'error_message' => 'InvalidReturnType',
             ],
             'arrayFilterThirdArgInvalidBehavesLike0' => [
                 'code' => '<?php
