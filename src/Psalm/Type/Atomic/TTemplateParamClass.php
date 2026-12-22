@@ -9,6 +9,8 @@ use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Type;
 use Psalm\Type\Union;
 
+use function count;
+
 /**
  * Denotes a `class-string` corresponding to a template parameter previously specified in a `@template` tag.
  *
@@ -104,6 +106,24 @@ final class TTemplateParamClass extends TClassString
     {
         $bound_atomic_type = $bound->isSingleAtomic() ? $bound->getSingleAtomic() : null;
         $bound_template = $bound_atomic_type instanceof TTemplateParam ? $bound_atomic_type : null;
+        $union_bound = null;
+
+        if ($bound_atomic_type === null && !$bound->hasMixed() && !$bound->hasObject()) {
+            $union_parts = [];
+
+            foreach ($bound->getAtomicTypes() as $atomic) {
+                if ($atomic instanceof TNamedObject || $atomic instanceof TTemplateParam) {
+                    $union_parts[] = $atomic;
+                }
+            }
+
+            if (count($union_parts) === 1) {
+                $bound_atomic_type = $union_parts[0];
+                $bound_template = $bound_atomic_type instanceof TTemplateParam ? $bound_atomic_type : null;
+            } elseif ($union_parts !== []) {
+                $union_bound = new Union($union_parts);
+            }
+        }
 
         // the class a template bound stands for is the one its own bound names
         $bound_class = $bound_atomic_type;
@@ -129,6 +149,7 @@ final class TTemplateParamClass extends TClassString
             $this->is_interface,
             $this->is_enum,
             $bound_template,
+            $union_bound,
         );
     }
 
