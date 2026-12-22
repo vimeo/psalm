@@ -3841,10 +3841,32 @@ final class ArrayAssignmentTest extends TestCase
                 ],
                 'ignored_issues' => ['PossiblyInvalidArrayOffset', 'PossiblyNullArrayOffset'],
             ],
+            'nestedWriteDropsAnObjectOrArrayKey' => [
+                'code' => '<?php
+                    /** @return int|stdClass */
+                    function intOrObject() { return 1; }
+
+                    /** @return string|array<string> */
+                    function stringOrArray() { return "a"; }
+
+                    $object = ["items" => []];
+                    $object["items"][intOrObject()]["qty"] = 1;
+
+                    $array = ["items" => []];
+                    $array["items"][stringOrArray()]["qty"] = 1;',
+                'assertions' => [
+                    '$object===' => 'array{items: non-empty-array<int, array{qty: 1}>}',
+                    '$array===' => 'array{items: non-empty-array<string, array{qty: 1}>}',
+                ],
+                'ignored_issues' => ['PossiblyInvalidArrayOffset'],
+            ],
             'writeCastsAResourceOrNumericKeyAndDropsAnIterableOne' => [
                 'code' => '<?php
                     /** @return int|resource */
                     function intOrResource() { return 1; }
+
+                    /** @return int|closed-resource */
+                    function intOrClosedResource() { return 1; }
 
                     /** @return int|numeric */
                     function intOrNumeric() { return 1; }
@@ -3858,6 +3880,9 @@ final class ArrayAssignmentTest extends TestCase
 
                     $nested_resource = ["items" => []];
                     $nested_resource["items"][intOrResource()]["qty"] = 1;
+
+                    $closed_resource = [];
+                    $closed_resource[intOrClosedResource()] = 1;
 
                     $numeric = [];
                     $numeric[intOrNumeric()] = 1;
@@ -3873,6 +3898,7 @@ final class ArrayAssignmentTest extends TestCase
                 'assertions' => [
                     '$resource===' => 'non-empty-array<int, 1>',
                     '$nested_resource===' => 'array{items: non-empty-array<int, array{qty: 1}>}',
+                    '$closed_resource===' => 'non-empty-array<int, 1>',
                     '$numeric===' => 'non-empty-array<int|numeric-string, 1>',
                     '$nested_numeric===' => 'array{items: non-empty-array<int|numeric-string, array{qty: 1}>}',
                     '$iterable===' => 'non-empty-array<int, 1>',
