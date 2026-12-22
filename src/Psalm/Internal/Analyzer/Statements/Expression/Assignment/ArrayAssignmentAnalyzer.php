@@ -153,8 +153,8 @@ final class ArrayAssignmentAnalyzer
     }
 
     /**
-     * What was known of a variable or an item a call writes to no longer holds, nor what was known of the whole array
-     * when the key isn't known
+     * What was known of a variable or an item a call writes to no longer holds, nor what was known of the array
+     * holding it when the key isn't known
      */
     public static function forgetClausesOfWrittenLocation(
         StatementsAnalyzer $statements_analyzer,
@@ -162,8 +162,12 @@ final class ArrayAssignmentAnalyzer
         Context $context,
     ): void {
         $class_name = $statements_analyzer->getFQCLN();
-        $var_id = ExpressionIdentifier::getExtendedVarId($stmt, $class_name, $statements_analyzer)
-            ?? ExpressionIdentifier::getRootVarId($stmt, $class_name, $statements_analyzer);
+        $var_id = ExpressionIdentifier::getExtendedVarId($stmt, $class_name, $statements_analyzer);
+
+        while ($var_id === null && $stmt instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+            $stmt = $stmt->var;
+            $var_id = ExpressionIdentifier::getExtendedVarId($stmt, $class_name, $statements_analyzer);
+        }
 
         if ($var_id !== null) {
             $context->removeVarFromConflictingClauses(
