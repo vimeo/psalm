@@ -241,11 +241,12 @@ class Reconciler
         $codebase = $statements_analyzer->codebase;
 
         foreach ($new_types as $key => $new_type_parts) {
-            // a class constant is what it is, but the one of `static` depends on the called class
+            // a class constant of a single type is what it is, but the one of `static` depends on the called class
             if (strpos($key, '::')
                 && !strpos($key, '$')
                 && !strpos($key, '[')
                 && !str_starts_with($key, 'static::')
+                && (!isset($existing_types[$key]) || $existing_types[$key]->isSingle())
             ) {
                 continue;
             }
