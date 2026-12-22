@@ -600,10 +600,10 @@ final class TypeVariableTracker
         // of an eagerly reported coercion would have (the keys are
         // the suppressions' source offsets, which mark them as used);
         // those of the construction only apply to what is reported there
-        $suppressed_issues += $upper_bound->suppressed_issues;
-
-        if ($lower_bound->recorded_order > 0 || $pos === $lower_bound->pos) {
-            $suppressed_issues += $lower_bound->suppressed_issues;
+        foreach ([$upper_bound, $lower_bound] as $bound) {
+            if ($bound->recorded_order > 0 || $pos === $bound->pos) {
+                $suppressed_issues += $bound->suppressed_issues;
+            }
         }
 
         $message = 'Type ' . $lower_bound->type->getId() . ' should be a subtype of ' . $upper_bound->type->getId();
