@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\StaticMethod\AtomicStaticCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState;
 use Psalm\Internal\Analyzer\Statements\Expression\ThrowAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
@@ -42,6 +43,7 @@ use Psalm\Storage\MethodStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TClassString;
+use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
@@ -129,11 +131,11 @@ final class StaticCallAnalyzer extends CallAnalyzer
                     $context,
                 );
             } elseif ($class_name_lc === 'parent') {
-                $parent_class = $context->self
+                $parent_class = $context->self !== null
                     ? $codebase->classlike_storage_provider->get($context->self)->parent_class
                     : null;
 
-                if (!$parent_class) {
+                if ($parent_class === null) {
                     return !IssueBuffer::acceptsOrRecords(
                         new ParentNotFound(
                             'Cannot call method on parent as this class does not extend another',
@@ -146,7 +148,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 $fq_class_name = $codebase->classlike_storage_provider->get(
                     $codebase->classlikes->getUnAliasedName($parent_class),
                 )->name;
-            } elseif ($context->self) {
+            } elseif ($context->self !== null) {
                 $fq_class_name = $context->self;
 
                 if ($class_name_lc === 'static' && isset($context->vars_in_scope['$this'])) {
@@ -188,7 +190,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
                     $stmt->class,
                 );
 
-                if ($context->self
+                if ($context->self !== null
                     && isset(
                         $codebase->classlike_storage_provider->get($context->self)
                             ->used_traits[strtolower($fq_class_name)],
@@ -776,12 +778,18 @@ final class StaticCallAnalyzer extends CallAnalyzer
             $context,
         );
         $property_type = $property_type !== null
-            ? TypeExpander::expandUnion(
+            ? self::localizeParentPropertyType(
                 $codebase,
-                $property_type,
-                $parent_fq_class_name,
+                TypeExpander::expandUnion(
+                    $codebase,
+                    $property_type,
+                    $parent_fq_class_name,
+                    $context->self,
+                    $parent_fq_class_name,
+                ),
                 $context->self,
                 $parent_fq_class_name,
+                $property_fetch->name->name,
             )
             : Type::getMixed();
 
@@ -817,6 +825,38 @@ final class StaticCallAnalyzer extends CallAnalyzer
         $statements_analyzer->node_data->setType($stmt, $is_get ? $property_type : Type::getVoid());
 
         return true;
+    }
+
+    /**
+     * The type of a property of the parent, with what the class passes to its templates (`@extends Box<int>`)
+     */
+    private static function localizeParentPropertyType(
+        Codebase $codebase,
+        Union $property_type,
+        ?string $fq_class_name,
+        string $parent_fq_class_name,
+        string $property_name,
+    ): Union {
+        if ($fq_class_name === null) {
+            return $property_type;
+        }
+
+        $class_storage = $codebase->classlike_storage_provider->get($fq_class_name);
+        $declaring_class = $codebase->classlike_storage_provider->get($parent_fq_class_name)
+            ->declaring_property_ids[$property_name] ?? $parent_fq_class_name;
+        $this_type = ClassAnalyzer::getThisObjectType($class_storage, $class_storage->name);
+
+        return AtomicPropertyFetchAnalyzer::localizePropertyType(
+            $codebase,
+            $property_type,
+            // the arguments only matter for a class with templates
+            $this_type instanceof TGenericObject
+                ? $this_type
+                : new TGenericObject($this_type->value, [Type::getMixed()]),
+            $class_storage,
+            $codebase->classlike_storage_provider->get($declaring_class),
+            null,
+        );
     }
 
     public static function taintReturnType(
