@@ -122,10 +122,8 @@ final class LoopAnalyzer
 
         // a remembered call (`strpos($s, 'a')`) given what the loop writes is made again with what an iteration left,
         // even when the type of what it wrote stays the same
-        if (!$loop_scope->runs_once) {
-            foreach ($assignment_mapper->getWrittenVarIds() as $var_id => $_) {
-                $loop_context->forgetFunctionCallsDependingOn($var_id);
-            }
+        foreach ($assignment_mapper->getWrittenVarIds() as $var_id => $_) {
+            $loop_context->forgetFunctionCallsDependingOn($var_id);
         }
 
         $loop_scope->assigned_root_var_ids = ($loop_parent_context->loop_scope->assigned_root_var_ids ?? [])
