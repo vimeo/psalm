@@ -479,7 +479,9 @@ final class OverlayOracleTest extends TestCase
             $this->check($oracle, $change);
         } catch (RuntimeException $e) {
             $this->assertStringContainsString('"kind":"' . $kind . '"', $e->getMessage());
-            $this->assertStringContainsString($reason, str_replace('\\/', '/', $e->getMessage()));
+            // also those of Windows, escaped in the JSON
+            $message = str_replace(['\\\\', '\\/', '\\'], '/', $e->getMessage());
+            $this->assertStringContainsString($reason, $message);
 
             return;
         }

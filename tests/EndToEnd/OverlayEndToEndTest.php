@@ -17,10 +17,10 @@ use Symfony\Component\Filesystem\Path;
 use function array_column;
 use function array_keys;
 use function assert;
+use function basename;
 use function dirname;
 use function explode;
 use function fclose;
-use function file_exists;
 use function file_get_contents;
 use function file_put_contents;
 use function function_exists;
@@ -809,18 +809,40 @@ final class OverlayEndToEndTest extends TestCase
             . '; }';
     }
 
+    public function testAFileNothingScansIsNoFileOfTheProject(): void
+    {
+        $this->writeFiles(['A.php' => self::A]);
+        file_put_contents($this->project . '/outside.php', self::B);
+        $this->recordReferences();
+
+        [$kind, $message] = $this->failure(['--overlay=outside.php=src/A.php']);
+
+        $this->assertSame('invalid_overlay', $kind);
+        $this->assertStringContainsString('outside.php is not a file Psalm analyses or scans', $message);
+    }
+
     /**
-     * A file system that ignores the case finds the file, and Psalm would analyse nothing
+     * There is no such file, or the file system ignores the case: then PHP gives the name of the file, or the given one
      */
-    public function testAFileInAnotherCaseIsNoFileOfTheProject(): void
+    public function testAFileInAnotherCase(): void
     {
         $this->writeFiles(['A.php' => self::A, 'B.php' => self::B]);
         $this->recordReferences();
-        $exists = file_exists($this->project . '/src/a.php');
+        $path = realpath($this->project . '/src/a.php');
+
+        if ($path !== false && basename($path) === 'A.php') {
+            [$code, $envelope] = $this->overlay(['src/a.php' => self::B]);
+
+            $this->assertSame(2, $code);
+            $this->assertSame([['DuplicateClass', 'src/A.php', 'error']], self::summarize($envelope));
+            $this->assertSame(['src/A.php', 'src/B.php'], $envelope['analyzed_files']);
+
+            return;
+        }
 
         [$kind, $message] = $this->failure(['--overlay=src/a.php=src/B.php']);
 
-        $this->assertSame($exists ? 'invalid_overlay' : 'unsupported', $kind);
+        $this->assertSame($path === false ? 'unsupported' : 'invalid_overlay', $kind);
         $this->assertStringContainsString('a.php', $message);
     }
 
@@ -940,7 +962,6 @@ final class OverlayEndToEndTest extends TestCase
         yield 'baseline update' => ['invalid_request', true, ['--overlay=src/A.php=src/A.php', '--update-baseline']];
         yield 'baseline that is another XML file' => ['config', true, ['--overlay=src/A.php=src/A.php', '--use-baseline=psalm.xml']];
         yield 'overlay of the config' => ['invalid_overlay', true, ['--overlay=psalm.xml=psalm.xml']];
-        yield 'file Psalm does not scan' => ['invalid_overlay', true, ['--overlay=vendor/composer/LICENSE=src/A.php']];
         yield 'deadline' => ['timeout', true, ['--overlay=src/A.php=src/B.php', '--overlay-timeout=0.001']];
         yield 'global cache removal' => ['invalid_request', true, ['--overlay=src/A.php=src/A.php', '--clear-global-cache']];
         yield 'cache consolidation' => ['invalid_request', true, ['--overlay=src/A.php=src/A.php', '--consolidate-cache']];
