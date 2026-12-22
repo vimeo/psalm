@@ -4043,17 +4043,16 @@ final class TemplateStandinTypeReplacer
 
                         $new_input_param = Type::combineUnionTypes(
                             $new_input_param,
+                            // a type argument may name the template it is given for (`Node<Node<T>>`)
                             $candidate_param_types
                                 ? Type::combineUnionTypeArray($candidate_param_types, $codebase)
-                                : new Union([$extended_template], ['from_template_default' => true]),
+                                : TemplateInferredTypeReplacer::replace(
+                                    new Union([$extended_template], ['from_template_default' => true]),
+                                    $replacement_result,
+                                    $codebase,
+                                ),
                         );
                     }
-
-                    $new_input_param = TemplateInferredTypeReplacer::replace(
-                        $new_input_param,
-                        $replacement_result,
-                        $codebase,
-                    );
 
                     // a `*`, `covariant` or `contravariant` argument of the input is one of the container when the
                     // container's template stands for exactly the template that holds it

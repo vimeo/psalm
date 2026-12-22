@@ -7849,6 +7849,48 @@ final class ClassTemplateTest extends TestCase
                         }
                     }',
             ],
+            'typeArgumentNamingTheTemplateItIsGivenForFitsTheParent' => [
+                'code' => '<?php
+                    /** @template-covariant TParent */
+                    class Node {}
+
+                    /**
+                     * @template TParent
+                     * @extends Node<TParent>
+                     */
+                    final class ArrayNode extends Node {
+                        /**
+                         * @param ArrayNode<ArrayNode<TParent>> $node
+                         * @return Node<ArrayNode<TParent>>
+                         */
+                        public function up(ArrayNode $node): Node {
+                            return $node;
+                        }
+                    }',
+            ],
+            'propertyHoldingThisAsATypeArgumentMayBeOfTheClassItself' => [
+                'code' => '<?php
+                    /** @template-covariant TParent */
+                    class Node {}
+
+                    /**
+                     * @template TParent
+                     * @extends Node<TParent>
+                     */
+                    class ArrayNode extends Node {
+                        /** @var Node<$this> */
+                        protected Node $prototype;
+
+                        /** @param Node<$this> $prototype */
+                        public function __construct(Node $prototype) {
+                            $this->prototype = $prototype;
+                        }
+
+                        public function isNested(): bool {
+                            return $this->prototype instanceof self;
+                        }
+                    }',
+            ],
             'templateNestedInAnInvariantGenericParamOfAConstructorIsInferred' => [
                 'code' => '<?php
                     /**
