@@ -11577,35 +11577,35 @@ final class FunctionTemplateTest extends TestCase
                     }',
                 'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36',
             ],
-            'templateBoundedByATemplateAndAnotherTypeIsNotTheTemplate' => [
+            'templateOfWhichOnlyOneBoundPartFitsAnIntersectedIterable' => [
                 'code' => '<?php
                     /**
-                     * @template U of object
-                     * @template T of U|int
+                     * @template T of ArrayObject<int, int>|int
                      * @param T $t
-                     * @param U $u
-                     * @return U
+                     * @return iterable<mixed, mixed>&Countable
                      */
-                    function run($t, $u) {
+                    function run($t) {
                         return $t;
                     }',
-                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:32',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:32',
             ],
-            'intersectedTemplateOfWhichOnlyOneBoundPartFits' => [
+            'templateOfWhichOnlyOneBoundPartFitsAShapeIntersectedWithIt' => [
                 'code' => '<?php
-                    class A {}
-                    class B {}
+                    abstract class Shape implements Countable {
+                        public int $a = 1;
+                    }
 
-                    function takesA(A $_a): void {}
+                    final class Other {}
 
                     /**
-                     * @template T of A|B
-                     * @param T&Countable $x
+                     * @template T of Shape|Other
+                     * @param T $t
+                     * @return object{a: int}&T
                      */
-                    function run(object $x): void {
-                        takesA($x);
+                    function run($t) {
+                        return $t;
                     }',
-                'error_message' => 'PossiblyInvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:32',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:32',
             ],
             'typePredicateImpossibleForATemplateBoundedByATemplate' => [
                 'code' => '<?php
