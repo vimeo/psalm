@@ -352,7 +352,7 @@ class FileAnalyzer extends SourceAnalyzer
                         $location,
                     ),
                 );
-            } elseif (TypeExpander::isCircularTypeAlias($codebase, $source_classlike, $alias->alias_name)) {
+            } elseif (TypeExpander::isCircularTypeAlias($codebase, $source_classlike, $alias->alias_name, true)) {
                 IssueBuffer::maybeAdd(
                     new InvalidTypeImport(
                         'Type alias ' . $alias->alias_name

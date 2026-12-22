@@ -916,6 +916,24 @@ final class ReferenceConstraintTest extends TestCase
                     setAll($a);',
                 'assertions' => ['$a' => 'int'],
             ],
+            'paramOutOnVariadicParamTakingNamedArguments' => [
+                'code' => '<?php
+                    /**
+                     * @param-out int ...$refs
+                     */
+                    function setAll(string &...$refs): void {
+                        foreach ($refs as &$ref) {
+                            $ref = 1;
+                        }
+                    }
+
+                    $a = "x";
+                    $b = "x";
+                    setAll($a, b: $b);',
+                'assertions' => ['$a' => 'int', '$b' => 'int'],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'paramOutRefineType' => [
                 'code' => '<?php
                     /**
@@ -1629,6 +1647,21 @@ final class ReferenceConstraintTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'staticVariableNextToACallOfAFunctionNamedParseStrHasTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    namespace App;
+
+                    function parse_str(string $s): void {
+                        echo $s;
+                    }
+
+                    function f(): int {
+                        static $value = 1;
+                        \App\parse_str("x");
+
+                        return $value;
+                    }',
+            ],
             'staticVariableKeepsItsConstraint' => [
                 'code' => '<?php
                     function counter(): int {
@@ -2195,6 +2228,23 @@ final class ReferenceConstraintTest extends TestCase
                 'error_message' => 'MixedReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.3',
+            ],
+            'staticVariableThatParseStrMayWriteIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function f(string $query): int {
+                        static $value = 1;
+
+                        if (rand(0, 1)) {
+                            return $value;
+                        }
+
+                        parse_str($query);
+
+                        return 0;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => [],
+                'php_version' => '7.4',
             ],
             'staticVariableThatIsBoundToAReferenceIsNotOfTheTypeOfItsInitializer' => [
                 'code' => '<?php
@@ -2841,6 +2891,25 @@ final class ReferenceConstraintTest extends TestCase
                 'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:21',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'referenceKeptByAnOverloadedMethodLimitsTheVariable' => [
+                'code' => '<?php
+                    final class A {
+                        public int $i = 0;
+
+                        /**
+                         * @psalm-overload (int $i): void
+                         * @psalm-overload (int $i, int $n): void
+                         */
+                        public function keep(int &$i, int $n = 0): void {
+                            $this->i = &$i;
+                        }
+                    }
+
+                    $x = 5;
+                    (new A())->keep($x);
+                    $x = "a";',
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:21',
             ],
             'referenceKeptStillLimitsTheVariableAfterAnotherCall' => [
                 'code' => '<?php

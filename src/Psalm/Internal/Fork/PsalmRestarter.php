@@ -411,7 +411,7 @@ final class PsalmRestarter extends XdebugHandler
 
             $settings[$ini_name] = $keeps_current_value
                 ? self::getOpcacheSetting($ini_name)
-                : $to_change[$ini_name] ?? $required_value;
+                : $required_value;
         }
 
         return $settings;

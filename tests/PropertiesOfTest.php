@@ -261,6 +261,65 @@ final class PropertiesOfTest extends TestCase
                     }
                 ',
             ],
+            'propertiesOfAFinalClassWithAParentIsSealed' => [
+                'code' => '<?php
+                    class A {
+                        public string $foo = "";
+                    }
+
+                    final class B extends A {
+                        public int $bar = 0;
+                    }
+
+                    /**
+                     * @psalm-suppress InvalidReturnType
+                     * @return properties-of<B>
+                     */
+                    function b() {}
+
+                    $b = b();',
+                'assertions' => [
+                    '$b===' => 'array{bar: int, foo: string}',
+                ],
+            ],
+            'propertiesOfAFinalClassWithAMissingParentIsUnsealed' => [
+                'code' => '<?php
+                    final class B extends Missing {
+                        public int $bar = 0;
+                    }
+
+                    /**
+                     * @psalm-suppress InvalidReturnType
+                     * @return properties-of<B>
+                     */
+                    function b() {}
+
+                    $b = b();',
+                'assertions' => [
+                    '$b===' => 'array{bar: int, ...<string, mixed>}',
+                ],
+                'ignored_issues' => ['UndefinedClass', 'UnanalyzedCode'],
+            ],
+            'propertiesOfAFinalClassWithAMissingTraitIsUnsealed' => [
+                'code' => '<?php
+                    /** @psalm-suppress UndefinedTrait */
+                    final class B {
+                        use MissingTrait;
+
+                        public int $bar = 0;
+                    }
+
+                    /**
+                     * @psalm-suppress InvalidReturnType
+                     * @return properties-of<B>
+                     */
+                    function b() {}
+
+                    $b = b();',
+                'assertions' => [
+                    '$b===' => 'array{bar: int, ...<string, mixed>}',
+                ],
+            ],
             'allPropertiesOfContainsNoStatic' => [
                 'code' => '<?php
                     class A {

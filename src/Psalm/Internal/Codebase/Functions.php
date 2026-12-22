@@ -8,6 +8,7 @@ use Exception;
 use PhpParser\Node\Arg;
 use PhpParser\Node\Expr\Closure as ClosureNode;
 use PhpParser\Node\Expr\ConstFetch;
+use Psalm\Aliases;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
@@ -438,6 +439,25 @@ final class Functions
     }
 
     /**
+     * The aliases of the namespace that an offset of the file is in
+     *
+     * @psalm-mutation-free
+     */
+    public static function getNamespaceAliases(FileStorage $file_storage, int $offset): ?Aliases
+    {
+        $aliases = null;
+
+        // in the order of the file
+        foreach ($file_storage->namespace_aliases as $namespace_start => $namespace_aliases) {
+            if ($namespace_start < $offset) {
+                $aliases = $namespace_aliases;
+            }
+        }
+
+        return $aliases;
+    }
+
+    /**
      * @return array<lowercase-string,FunctionStorage>
      */
     public function getMatchingFunctionNames(
@@ -467,13 +487,7 @@ final class Functions
 
         $file_storage = $this->file_storage_provider->get($file_path);
 
-        $current_namespace_aliases = null;
-        foreach ($file_storage->namespace_aliases as $namespace_start => $namespace_aliases) {
-            if ($namespace_start < $offset) {
-                $current_namespace_aliases = $namespace_aliases;
-                break;
-            }
-        }
+        $current_namespace_aliases = self::getNamespaceAliases($file_storage, $offset);
 
         // We will search all functions for several patterns. This will
         // be for all used namespaces, the global namespace and matched
@@ -576,9 +590,10 @@ final class Functions
         ?array $args,
         bool &$must_use = true,
     ): int {
+        $function_id = strtolower($function_id);
         // a builtin whose stub says which templates its purity comes from is taken at its word
         // (calls resolve them, see FunctionCallAnalyzer); without a call, they count for their bounds
-        $stub_storage = self::$stubbed_functions[strtolower($function_id)] ?? null;
+        $stub_storage = self::$stubbed_functions[$function_id] ?? null;
 
         if ($stub_storage !== null && $stub_storage->purity_from_templates !== []) {
             return $stub_storage->getWorstCaseCapabilities();
