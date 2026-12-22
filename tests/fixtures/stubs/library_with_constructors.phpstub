@@ -1,0 +1,51 @@
+<?php
+namespace Vendor;
+
+trait Refined
+{
+    /** @return positive-int */
+    public function answer(): int {}
+}
+
+trait HasName
+{
+    private string $name;
+
+    public function __construct() {}
+}
+
+trait Identified
+{
+    /** @param positive-int $id */
+    public function __construct(int $id) {}
+
+    abstract public function label(): string;
+}
+
+class Base
+{
+    protected string $name;
+
+    private string $secret;
+
+    public function __construct() {}
+}
+
+trait Labelled
+{
+    protected string $label;
+}
+
+trait HasLabel
+{
+    use Labelled;
+
+    public function __construct() {}
+}
+
+class LabelledBase
+{
+    use Labelled;
+
+    public function __construct() {}
+}

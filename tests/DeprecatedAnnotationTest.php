@@ -465,6 +465,22 @@ final class DeprecatedAnnotationTest extends TestCase
                      */
                     class TheChildClass extends TheParentClass {}
                 '],
+            'deprecatedPrivatePropertyHiddenByAMagicPropertyReadTwice' => [
+                'code' => '<?php
+                    /** @property int $foo */
+                    final class Doc {
+                        /** @deprecated */
+                        private int $foo = 1;
+
+                        public function __get(string $name): int {
+                            return $name === "bar" ? 1 : 0;
+                        }
+                    }
+
+                    function f(Doc $d): int {
+                        return $d->foo + $d->foo + $d->{"foo"};
+                    }',
+            ],
             'deprecatedPropertyUsedByItsOwnHooks' => [
                 'code' => '<?php
                     final class ShortSet {
@@ -695,6 +711,20 @@ final class DeprecatedAnnotationTest extends TestCase
                 'error_message' => 'DeprecatedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:36 - A::$Old is marked deprecated',
                 'error_levels' => [],
                 'php_version' => '8.4',
+            ],
+            'deprecatedPropertyOfAParentReadByALiteralName' => [
+                'code' => '<?php
+                    class A {
+                        /** @deprecated */
+                        public int $foo = 1;
+                    }
+
+                    final class B extends A {
+                        public function get(): int {
+                            return $this->{"foo"};
+                        }
+                    }',
+                'error_message' => 'DeprecatedProperty',
             ],
             'deprecatedPropertyUsedByAMethodOfAClassDeclaredInItsHook' => [
                 'code' => '<?php

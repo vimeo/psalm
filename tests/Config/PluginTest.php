@@ -1061,6 +1061,85 @@ final class PluginTest extends DeferredAnalyzerTestCase
         $this->analyzeFile($file_path, new Context());
     }
 
+    public function testPropertyProvidersOfAStaticProperty(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                ></psalm>',
+            ),
+        );
+
+        $plugin = new class implements
+            PropertyExistenceProviderInterface,
+            PropertyTypeProviderInterface,
+            PropertyVisibilityProviderInterface {
+            /**
+             * @psalm-pure
+             */
+            #[Override]
+            public static function getClassLikeNames(): array
+            {
+                return ['Foo'];
+            }
+
+            /**
+             * @psalm-capabilities read-props
+             */
+            #[Override]
+            public static function doesPropertyExist(PropertyExistenceProviderEvent $event): ?bool
+            {
+                return $event->getPropertyName() === 'magic' ? true : null;
+            }
+
+            /**
+             * @psalm-capabilities read-props
+             */
+            #[Override]
+            public static function getPropertyType(PropertyTypeProviderEvent $event): ?Union
+            {
+                return $event->getPropertyName() === 'untyped' ? null : Type::getInt();
+            }
+
+            /**
+             * @psalm-pure
+             */
+            #[Override]
+            public static function isPropertyVisible(PropertyVisibilityProviderEvent $event): ?bool
+            {
+                return null;
+            }
+        };
+
+        $codebase = $this->project_analyzer->getCodebase();
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($plugin));
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                class Foo {
+                    public static int|string $declared = 0;
+                    public static string $untyped = "";
+                }
+
+                $magic = Foo::$magic;
+                $declared = Foo::$declared;
+                $untyped = Foo::$untyped;',
+        );
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        self::assertSame('int', $context->vars_in_scope['$magic']->getId());
+        self::assertSame('int', $context->vars_in_scope['$declared']->getId());
+        self::assertSame('string', $context->vars_in_scope['$untyped']->getId());
+    }
+
     public function testMethodProvidersCanReadTheTypesOfTheCall(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(

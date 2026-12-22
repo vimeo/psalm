@@ -62,7 +62,6 @@ When an analysis would cost too much, Psalm cuts it short and knows less. Each `
 |`literals.bitwise`|a bitwise operation on literals has more than 512 results|
 |`literals.cast_int_range`|a cast of a bounded int range of 128 values or more gives a non-literal type|
 |`concat.literal_combinations`, `pow.combinations`|a concatenation or `**` of literals would give more than 64 results|
-|`concat.nesting`|a concatenation is nested more than 100 deep: it is a `string`|
 |`literal_string.length`|a literal string reaches `maxStringLength`|
 |`shaped_array.size`, `match.chain`|an array, a `match` or the enum cases of `cases()` have more items than `maxShapedArraySize`|
 |`shapes.disjoint`|a union has more array shapes than `maxDisjointShapes` (8 by default) to keep apart|
@@ -73,6 +72,8 @@ When an analysis would cost too much, Psalm cuts it short and knows less. Each `
 |`array_assignment.key_values`, `property_names.literals`|an assignment has more than 8 possible keys, or a fetch more than 8 property names|
 |`variable_use_graph.depth`|a variable's uses are more than 200 assignments away|
 |`taint.*`|the taint resolution merges flows it would otherwise tell apart (`MAX_*` and `CONVERGENCE_LEVELS` in `TaintFlowResolution`)|
+|`taint.closure_states`|a closure reaches more than 2,000 places of the graph, in different arrays or calls: calls of it in the other places are not found|
+|`taint.closures_of_argument`|an argument may be passed to more than 32 closures, as the items of every collection to the callback of `map()`: it is followed into none of them|
 |`parser.partial_reparse_size`, `parser.partial_reparse_changes`|the language server sees a changed file with an edit of 5,000 characters or more, 10 or more changes, or more than 500 lines removed or added: the file is reparsed whole|
 
 ### Work

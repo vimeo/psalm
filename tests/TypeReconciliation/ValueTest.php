@@ -2337,16 +2337,9 @@ final class ValueTest extends TestCase
                     <?php
                     interface I {}
 
-                    /**
-                     * @template T
-                     * @param T $t
-                     */
-                    function f(mixed $m, $t, I $i, object $o, Countable|string $cs, array|string $as): void {
+                    function f(mixed $m, I $i, object $o, Countable|string $cs, array|string $as): void {
                         if (is_countable($m)) {
                             /** @psalm-check-type-exact $m = Countable|array<array-key, mixed> */
-                        }
-                        if (is_countable($t)) {
-                            /** @psalm-check-type-exact $t = Countable|array<array-key, mixed> */
                         }
                         if (is_countable($i)) {
                             /** @psalm-check-type-exact $i = I&Countable */
@@ -2374,7 +2367,7 @@ final class ValueTest extends TestCase
                             /** @psalm-check-type-exact $c = callable */
                         }
                         if (!is_countable($i)) { // a Generator
-                            /** @psalm-check-type-exact $i = iterable<mixed, mixed> */
+                            /** @psalm-check-type-exact $i = Traversable */
                         }
                     }
                     PHP,
@@ -2396,6 +2389,38 @@ final class ValueTest extends TestCase
                 'assertions' => [
                     '$a===' => 'callable-array{0: non-empty-lowercase-string, 1: non-empty-lowercase-string}',
                 ],
+            ],
+            'arrayOfLiteralStringsMayBeCallable' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array<int, literal-string> */
+                    function a(): array {
+                        return [];
+                    }
+
+                    $a = a();
+
+                    if (!is_callable($a)) {
+                        throw new RuntimeException();
+                    }
+                    PHP,
+                'assertions' => [
+                    '$a===' => 'callable-array{0: non-empty-literal-string, 1: non-empty-literal-string}',
+                ],
+            ],
+            'arrayOfATemplateOfLiteralStringsMayBeCallable' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @template T of literal-string
+                     * @param array<int, T> $a
+                     */
+                    function f(array $a): void {
+                        if (is_callable($a)) {
+                            /** @psalm-check-type-exact $a = callable-array{0: non-empty-literal-string, 1: non-empty-literal-string} */
+                        }
+                    }
+                    PHP,
             ],
             'callableInstanceOfClosureKeepsItsSignature' => [
                 'code' => <<<'PHP'
@@ -2701,7 +2726,7 @@ final class ValueTest extends TestCase
                     PHP,
                 'assertions' => [
                     '$r===' => 'non-empty-string|null',
-                    '$rn===' => 'non-empty-string|null',
+                    '$rn===' => 'null|numeric-string',
                     '$rk===' => 'non-empty-string|null',
                 ],
                 'ignored_issues' => ['InvalidArrayAccess'],

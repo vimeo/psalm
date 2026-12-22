@@ -490,6 +490,26 @@ final class ReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'returnTypeIsInheritedFromTheMostDerivedInterfaceNamingItsParentInAnotherCase' => [
+                'code' => '<?php
+                    interface Base {
+                        /** @return list<int> */
+                        public function all(): array;
+                    }
+                    interface Narrow extends base {
+                        /** @return non-empty-list<int> */
+                        public function all(): array;
+                    }
+                    final class Both implements Base, Narrow {
+                        public function all(): array { return [1]; }
+                    }
+
+                    $all = (new Both())->all();',
+                'assertions' => [
+                    '$all===' => 'non-empty-list<int>',
+                ],
+                'ignored_issues' => ['InvalidClass'],
+            ],
             'returnTypeIsInheritedFromTwoGenericInterfacesResolvingToTheSameOne' => [
                 'code' => '<?php
                     /** @template T */
@@ -732,6 +752,40 @@ final class ReturnTypeTest extends TestCase
 
                         return "b";
                     }',
+            ],
+            'nullableReturnTypeOfATraitMethodAndOfAChildClass' => [
+                'code' => '<?php
+                    trait T {
+                        public function count(bool $b): ?int {
+                            return $b ? 1 : null;
+                        }
+                    }
+
+                    class A {
+                        use T;
+                    }
+
+                    class B extends A {
+                        /** @return iterable<int, int>|null */
+                        public function ids(): ?iterable {
+                            yield 1;
+                        }
+                    }',
+            ],
+            'mismatchingDocblockReturnTypeIsNotCheckedForNullInATemplatedChildClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class A {}
+
+                    /** @extends A<int> */
+                    final class B extends A {
+                        /** @return int */
+                        public function name(bool $b): ?string {
+                            return $b ? "a" : null;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MismatchingDocblockReturnType'],
             ],
             'mixedDocblockReturnTypeOfAGenerator' => [
                 'code' => '<?php
@@ -2193,6 +2247,187 @@ final class ReturnTypeTest extends TestCase
                 'assertions' => [
                     '$res===' => 'iterable<int, decimal-int-string>',
                 ],
+            ],
+            'closureReturnedAsAVoidOneMayReturnAValue' => [
+                'code' => '<?php
+                    final class Logger {
+                        public function log(string $s): bool {
+                            return $s !== "";
+                        }
+
+                        /** @return Closure(string): void */
+                        public function arrow(): Closure {
+                            return fn(string $s) => $this->log($s);
+                        }
+
+                        /** @return callable(string): void */
+                        public function closure(): callable {
+                            return function (string $s) {
+                                return $this->log($s);
+                            };
+                        }
+
+                        /** @return Closure(string): void */
+                        public function mixedReturn(): Closure {
+                            return fn(string $s): mixed => $this->log($s);
+                        }
+
+                        /** @return Closure(string): void */
+                        public function noReturn(): Closure {
+                            return function (string $s) {
+                                if ($s === "") {
+                                    return;
+                                }
+
+                                $this->log($s);
+                            };
+                        }
+
+                        /** @return Closure(string): void */
+                        public function noReturnStatement(): Closure {
+                            return function (string $s) {
+                                if ($s !== "") {
+                                    $f = function (): int {
+                                        return 1;
+                                    };
+                                    $this->log($s . $f());
+                                }
+                            };
+                        }
+
+                        /** @return Closure(): void */
+                        public function generator(): Closure {
+                            return function () {
+                                yield 1;
+                            };
+                        }
+
+                        /** @return callable(string): void */
+                        public function emptyBody(): callable {
+                            return function (string $_s) {
+                            };
+                        }
+
+                        /** @return Closure(string): void */
+                        public function valueOnSomePaths(): Closure {
+                            return function (string $s) {
+                                if ($s !== "") {
+                                    return $this->log($s);
+                                }
+                            };
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'returnedClosureParamKeepsItsNullDefault' => [
+                'code' => '<?php
+                    /** @return Closure(string): bool */
+                    function typed(): Closure {
+                        return function (?string $a = null): bool {
+                            return $a === null || $a === "a";
+                        };
+                    }
+
+                    /** @return Closure(string): bool */
+                    function untyped(): Closure {
+                        return function ($a = null): bool {
+                            return $a === null || $a === "a";
+                        };
+                    }',
+            ],
+            'returnedClosureParamDefaultIsCheckedAgainstItsDeclaredType' => [
+                'code' => '<?php
+                    /** @return Closure(int): bool */
+                    function f(): Closure {
+                        return function (int|string $a = "x"): bool {
+                            return $a === 1;
+                        };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'returnedClosureKeepsItsDocblockParamType' => [
+                'code' => '<?php
+                    /** @return Closure(int): bool */
+                    function f(): Closure {
+                        return
+                            /** @param int|string $a */
+                            function ($a): bool {
+                                return is_string($a);
+                            };
+                    }',
+            ],
+            'returnedVariadicClosureTakesEveryArgument' => [
+                'code' => '<?php
+                    /** @return Closure(int, string): bool */
+                    function f(): Closure {
+                        return function (...$a): bool {
+                            return $a !== [];
+                        };
+                    }
+
+                    /** @return Closure(int...): bool */
+                    function g(): Closure {
+                        return function ($a, $b): bool {
+                            return $a > $b;
+                        };
+                    }',
+            ],
+            'infersClosureTypesFromANullableReturnType' => [
+                'code' => '<?php
+                    /** @return null|Closure(int): list<int> */
+                    function f(bool $b): ?Closure {
+                        if ($b) {
+                            return null;
+                        }
+
+                        return fn($a) => [$a];
+                    }',
+            ],
+            'returnedGenericClosureIsTypedByItsReturnType' => [
+                'code' => '<?php
+                    /** @return Closure<T>(T): list<T> */
+                    function f(): Closure {
+                        return fn($a) => [$a];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureReturnType'],
+            ],
+            'returnedClosureInATraitIsTypedForEachClass' => [
+                'code' => '<?php
+                    trait T {
+                        /** @return Closure(static): int */
+                        public function getter(): Closure {
+                            return fn($x) => $x->get();
+                        }
+
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    final class A {
+                        use T;
+                    }
+
+                    final class B {
+                        use T;
+                    }',
+            ],
+            'varAboveReturnForgetsTheElementsOfThePreviousType' => [
+                'code' => '<?php
+                    /** @param array{k: int|string} $x */
+                    function f(array $x): int {
+                        if (is_string($x["k"])) {
+                            /** @var array{k: int} $x */
+                            return $x["k"];
+                        }
+
+                        return 1;
+                    }',
             ],
             'infersObjectShapeOfCastScalar' => [
                 'code' => '<?php
@@ -3672,6 +3907,14 @@ final class ReturnTypeTest extends TestCase
                 'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32',
                 'error_levels' => ['MismatchingDocblockReturnType', 'InvalidReturnType'],
             ],
+            'misplacedVarAboveReturn' => [
+                'code' => '<?php
+                    function f(int $x): int {
+                        /** @var $x int */
+                        return $x;
+                    }',
+                'error_message' => 'MissingDocblockType',
+            ],
             'mixedDocblockOfAVoidMethodIsMismatching' => [
                 'code' => '<?php
                     final class A {
@@ -4126,6 +4369,60 @@ final class ReturnTypeTest extends TestCase
                         yield 1;
                     }',
                 'error_message' => 'InvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:33 - Not all code paths of foo end in a return statement, the generator return type string expected',
+            ],
+            'pureGeneratorReturnsImplicitlyOnAPath' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-pure
+                     * @return Generator<int, int, mixed, string>
+                     */
+                    function foo(bool $r): Generator {
+                        if ($r) {
+                            return "string";
+                        }
+
+                        yield 1;
+                    }',
+                'error_message' => 'Not all code paths of foo end in a return statement, the generator return type string expected',
+            ],
+            'wrongReturnForTheNullableTypeOfATraitMethod' => [
+                'code' => '<?php
+                    trait T {
+                        public function count(): ?int {
+                            return [];
+                        }
+                    }
+
+                    final class A {
+                        use T;
+                    }',
+                'error_message' => 'InvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:50',
+            ],
+            'wrongYieldForTheNullableTypeOfAMethodOfAChildClass' => [
+                'code' => '<?php
+                    class A {}
+
+                    final class B extends A {
+                        /** @return iterable<int, int>|null */
+                        public function ids(): ?iterable {
+                            yield "a";
+                        }
+                    }',
+                'error_message' => 'InvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:37',
+            ],
+            'wrongYieldForTheNullableTypeOfAnInterfaceMethod' => [
+                'code' => '<?php
+                    interface I {
+                        /** @return iterable<int, int>|null */
+                        public function ids();
+                    }
+
+                    final class A implements I {
+                        public function ids() {
+                            yield "a";
+                        }
+                    }',
+                'error_message' => 'InvalidReturnType',
             ],
             'voidNeverDeclaredWithOnlyAnImplicitReturn' => [
                 'code' => '<?php

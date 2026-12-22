@@ -15,6 +15,7 @@ use Psalm\Exception\ConfigException;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\BaselineMatcher;
+use Psalm\Internal\CacheMode;
 use Psalm\Internal\CliUtils;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\ReferenceMapGenerator;
@@ -66,6 +67,7 @@ use function function_exists;
 use function fwrite;
 use function gc_collect_cycles;
 use function gc_disable;
+use function getcwd;
 use function getenv;
 use function implode;
 use function in_array;
@@ -107,6 +109,7 @@ require_once __DIR__ . '/../IncludeCollector.php';
 require_once __DIR__ . '/../../IssueBuffer.php';
 require_once __DIR__ . '/../../Report.php';
 require_once __DIR__ . '/IdeDetector.php';
+require_once __DIR__ . '/OverlayExitGuard.php';
 require_once __DIR__ . '/../Perf/Collector.php';
 require_once __DIR__ . '/../Mcp/ProcessGroup.php';
 
@@ -191,6 +194,10 @@ final class Psalm
         'dump-taint-graph:',
         'find-unused-psalm-suppress',
         'error-level:',
+        'record-references',
+        'overlay:',
+        'overlays-from:',
+        'overlay-timeout:',
     ];
 
     /**
@@ -206,6 +213,10 @@ final class Psalm
 
         ErrorHandler::install($argv);
 
+        $overlay_mode = OverlayExitGuard::installIfRequested($argv);
+        // overlay paths are relative to where psalm was started, before it changes to the project root
+        $overlay_cwd = (string) getcwd();
+
         $args = array_slice($argv, 1);
 
         // get options from command line
@@ -218,6 +229,10 @@ final class Psalm
             && '1' === getenv('RUNNER_DEBUG')
         ) {
             $options['debug'] = false;
+        }
+
+        if ($overlay_mode) {
+            OverlayExitGuard::rejectOptions($options);
         }
 
         self::forwardCliCall($options, $argv);
@@ -356,7 +371,14 @@ final class Psalm
             $config->min_type_coverage = null;
         }
 
-        $paths_to_check = CliUtils::getPathsToCheck($options['f'] ?? null);
+        $paths_to_check = CliUtils::getPathsToCheck($options['f'] ?? null, !$overlay_mode);
+
+        if ($overlay_mode && $paths_to_check !== null) {
+            OverlayExitGuard::fail(
+                'invalid_request',
+                'Paths cannot be given with overlays: the overlays name the files',
+            );
+        }
 
         if ($paths_to_check !== null && isset($options['min-type-coverage'])) {
             fwrite(STDERR, 'Cannot check the minimum type coverage when checking specific files' . PHP_EOL);
@@ -409,10 +431,34 @@ final class Psalm
             self::clearGlobalCache($config);
         }
 
-        $issue_baseline = isset($options['i']) ? [] : self::readBaseline($options, $config, $paths_to_check);
+        if ($overlay_mode) {
+            try {
+                $issue_baseline = ProjectBootstrap::readBaseline($options, $config);
+            } catch (ProjectBootstrapException $exception) {
+                OverlayExitGuard::fail('config', $exception->getMessage());
+            }
+        } else {
+            $issue_baseline = isset($options['i']) ? [] : self::readBaseline($options, $config, $paths_to_check);
+        }
 
         Perf\Collector::step('providers');
-        $providers = ProjectBootstrap::initProviders($options, $config, $current_dir);
+        $providers = ProjectBootstrap::initProviders(
+            $options,
+            $config,
+            $current_dir,
+            $overlay_mode ? CacheMode::ReadOnly : CacheMode::Persistent,
+        );
+
+        if (isset($options['record-references'])
+            && ($paths_to_check !== null || !$providers->file_reference_provider->cache?->writesToDisk())
+        ) {
+            fwrite(
+                STDERR,
+                '--record-references needs a full run that writes the cache: no paths, no --init, no --no-cache or'
+                    . ' --no-reference-cache, no noCache="true" in the config' . PHP_EOL,
+            );
+            exit(1);
+        }
 
         $stdout_report_options = self::initStdoutReportOptions($options, $show_info, $output_format, $in_ci);
 
@@ -422,17 +468,19 @@ final class Psalm
             $report_file_paths = [$report_file_paths];
         }
 
+        $file_report_options = ProjectAnalyzer::getFileReportOptions(
+            $report_file_paths,
+            isset($options['report-show-info'])
+                ? $options['report-show-info'] !== 'false' && $options['report-show-info'] !== '0'
+                : true,
+        );
+
         $project_analyzer = ProjectBootstrap::createProjectAnalyzer(
             $options,
             $config,
             $providers,
             $stdout_report_options,
-            ProjectAnalyzer::getFileReportOptions(
-                $report_file_paths,
-                isset($options['report-show-info'])
-                    ? $options['report-show-info'] !== 'false' && $options['report-show-info'] !== '0'
-                    : true,
-            ),
+            $file_report_options,
             $threads,
             $scanThreads,
             $progress,
@@ -440,7 +488,68 @@ final class Psalm
             $run_taint_analysis,
         );
 
+        $project_analyzer->record_references = isset($options['record-references']);
+
         $start_time = microtime(true);
+
+        if ($overlay_mode) {
+            $rebootstrap = static function () use (
+                $path_to_config,
+                $current_dir,
+                $output_format,
+                $autoloaders,
+                $run_taint_analysis,
+                $options,
+                $include_collector,
+                $stdout_report_options,
+                $file_report_options,
+                $threads,
+                $scanThreads,
+                $progress,
+                $plugins,
+            ): ProjectAnalyzer {
+                $config = ProjectBootstrap::loadConfig(
+                    $path_to_config,
+                    $current_dir,
+                    $output_format,
+                    $autoloaders,
+                    $run_taint_analysis,
+                    $options,
+                );
+                $config->setIncludeCollector($include_collector);
+
+                // before the caches, which are keyed on the plugins
+                /** @var string $plugin_path */
+                foreach ($plugins as $plugin_path) {
+                    $config->addPluginPath($plugin_path);
+                }
+
+                return ProjectBootstrap::createProjectAnalyzer(
+                    $options,
+                    $config,
+                    ProjectBootstrap::initProviders($options, $config, $current_dir, CacheMode::ReadOnly),
+                    $stdout_report_options,
+                    $file_report_options,
+                    $threads,
+                    $scanThreads,
+                    $progress,
+                    null,
+                    $run_taint_analysis,
+                );
+            };
+
+            InternalCallMapHandler::getCallMap();
+
+            OverlayCommand::run(
+                $options,
+                $argv,
+                $overlay_cwd,
+                $project_analyzer,
+                $rebootstrap,
+                $include_collector,
+                $issue_baseline,
+            );
+        }
 
         if ($config->run_taint_analysis || $run_taint_analysis) {
             $is_diff = false;
@@ -678,8 +787,11 @@ final class Psalm
      */
     public static function getFileCacheDirectory(Config $config): ?string
     {
+        // only a mode that writes to the cache creates it
+        $mode = OverlayExitGuard::isInstalled() ? CacheMode::ReadOnly : CacheMode::Persistent;
+
         try {
-            $cache_directory = $config->getCacheDirectory();
+            $cache_directory = $mode->getDirectory($config);
         } catch (RuntimeException) {
             return null;
         }
@@ -1630,9 +1742,23 @@ final class Psalm
             --no-reference-cache
                 Runs Psalm without using cached representations of unchanged methods.
 
+            --record-references
+                Experimental. Also records which files depend on which, for overlay analysis (see --overlay).
+
             --no-file-cache
                 Runs Psalm without using caching every single file for later diffing.
                 This reduces the space Psalm uses on disk and file I/O.
+
+        Overlay analysis (see https://psalm.dev/docs/running_psalm/overlays/):
+            --overlay=ORIGINAL=REPLACEMENT
+                Report the issues REPLACEMENT would introduce in place of ORIGINAL (repeatable).
+                Exits 0 (no new error), 2 (new errors) or 255 (no answer). Needs --record-references first.
+
+            --overlays-from=FILE|-
+                The overlays as a JSON request, from a file or standard input
+
+            --overlay-timeout=SECONDS
+                Give up SECONDS after the start, bootstrap and scan included (exit 255)
 
         Miscellaneous:
             -h, --help
