@@ -1584,19 +1584,9 @@ final class AssignmentAnalyzer
             'by_ref' => $by_ref,
         ]);
 
-        $type_location = null;
+        $type_location = $var_comment->getTypeLocation($statements_analyzer);
 
-        if ($var_comment->type_start
-            && $var_comment->type_end
-            && $var_comment->line_number
-        ) {
-            $type_location = new DocblockTypeLocation(
-                $statements_analyzer,
-                $var_comment->type_start,
-                $var_comment->type_end,
-                $var_comment->line_number,
-            );
-
+        if ($type_location !== null) {
             if ($codebase->alter_code) {
                 $codebase->classlikes->handleDocblockTypeInMigration(
                     $codebase,

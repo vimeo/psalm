@@ -934,6 +934,43 @@ final class ClassTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'newOfAnUnknownClassRunsItsArgumentsOnce' => [
+                'code' => '<?php
+                    /** @param class-string $class */
+                    function f(string $class): int {
+                        $i = 0;
+                        new $class($i++);
+                        return $i;
+                    }
+
+                    /** @var class-string $class */
+                    $class = stdClass::class;
+                    $i = 0;
+                    $list = [];
+                    $object = new $class($i++, $list[] = "a");',
+                'assertions' => [
+                    '$i===' => '1',
+                    '$list===' => "list{'a'}",
+                ],
+                'ignored_issues' => ['MixedMethodCall'],
+            ],
+            'newParentInAClosureOfAClassExtendingAnAlias' => [
+                'code' => '<?php
+                    class A {
+                        public function __construct(public int $i) {}
+                    }
+                    class_alias(A::class, "AliasOfA");
+
+                    class B extends AliasOfA {
+                        /** @return Closure(): A */
+                        public function f(): Closure {
+                            return fn(): A => new parent(1);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'classStringNewOfGenericClassKeepsTheTemplateArguments' => [
                 'code' => '<?php
                     /**
@@ -4315,6 +4352,51 @@ final class ClassTest extends TestCase
                         return new $class(5);
                     }',
                 'error_message' => 'UnsafeInstantiation - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:32',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'newOfTheGetClassOfAnObjectIsUnsafe' => [
+                'code' => '<?php
+                    class A {
+                        public function __construct(int $i) {}
+                    }
+
+                    function f(A $a): A {
+                        return new (get_class($a))(1);
+                    }',
+                'error_message' => 'UnsafeInstantiation - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'newOfAnObjectThatMayBeOfAChildClassIsUnsafe' => [
+                'code' => '<?php
+                    class A {
+                        public function __construct(public int $i) {}
+                    }
+
+                    function f(A $given, bool $use_given): A {
+                        $a = new A(1);
+                        if ($use_given) {
+                            $a = $given;
+                        }
+                        return new $a(2);
+                    }',
+                'error_message' => 'UnsafeInstantiation',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'newParentInAClosureChecksTheConstructorArguments' => [
+                'code' => '<?php
+                    class A {
+                        public function __construct(int $i) {}
+                    }
+                    class B extends A {
+                        public function f(): void {
+                            $new = fn(): A => new parent("a");
+                            $new();
+                        }
+                    }',
+                'error_message' => 'InvalidScalarArgument',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
