@@ -12,6 +12,7 @@ use Psalm\Context;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
+use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\PurityWildcardInference;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
@@ -224,7 +225,7 @@ final class ForeachAnalyzer
 
         if ($doc_comment) {
             // reported where the assignment of the value reports it, so that it is reported once
-            $var_comments = AssignmentAnalyzer::getVarComments($statements_analyzer, $doc_comment, $stmt->valueVar);
+            $var_comments = CommentAnalyzer::getVarComments($doc_comment, $statements_analyzer, $stmt->valueVar);
         }
 
         $safe_var_ids = self::getAssignedVarIds($statements_analyzer, $stmt);

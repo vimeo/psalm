@@ -647,20 +647,14 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         // a docblock type overrides the declared value to make stub constants configurable
         $doc_comment = $node->getDocComment();
         if ($doc_comment && $this->codebase->register_stub_files) {
-            try {
-                foreach (CommentAnalyzer::getTypeFromComment(
-                    $this->codebase,
-                    $doc_comment,
-                    $this->file_scanner,
-                    $this->aliases,
-                ) as $var_comment) {
-                    // only check the first @var comment
-                    $var_type = $var_comment->type;
-                    break;
-                }
-            } catch (DocblockParseException) {
-                // do nothing
-            }
+            // only check the first @var comment
+            $var_type = CommentAnalyzer::getTypeFromComment(
+                $this->codebase,
+                $doc_comment,
+                $this->file_scanner,
+                $this->aliases,
+                on_error: CommentAnalyzer::ignoreError(...),
+            )[0]->type;
         }
 
         $deprecated = $doc_comment !== null
@@ -903,18 +897,15 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         if (str_contains($text, 'var') || str_contains($text, 'taint-escape')) {
             $classlike_storage = $this->classlike_node_scanners ? end($this->classlike_node_scanners)->storage : null;
 
-            try {
-                $var_comments = CommentAnalyzer::getTypeFromComment(
-                    $this->codebase,
-                    $doc_comment,
-                    $this->file_scanner,
-                    $this->aliases,
-                    ($classlike_storage->template_types ?? []) + $this->getVisibleFunctionLikeTemplates(),
-                    $this->type_aliases,
-                );
-            } catch (DocblockParseException) {
-                // do nothing
-            }
+            $var_comments = CommentAnalyzer::getTypeFromComment(
+                $this->codebase,
+                $doc_comment,
+                $this->file_scanner,
+                $this->aliases,
+                ($classlike_storage->template_types ?? []) + $this->getVisibleFunctionLikeTemplates(),
+                $this->type_aliases,
+                CommentAnalyzer::ignoreError(...),
+            );
         }
 
         foreach ($var_comments as $var_comment) {
