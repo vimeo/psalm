@@ -139,6 +139,122 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
     }
 
     /**
+     * @return iterable<string, array{array<string, string>, string}>
+     * @psalm-pure
+     */
+    public static function provideProjectCodeThatEndsTheProcess(): iterable
+    {
+        $autoloader = "<?php\nspl_autoload_register(static function (string \$class): void {\n"
+            . "    if (is_file(__DIR__ . \"/lib/\$class.php\")) {\n"
+            . "        require __DIR__ . \"/lib/\$class.php\";\n    }\n});\n";
+        $exit = "<?php\nif (!defined('BASEPATH')) {\n    exit;\n}\n";
+        $config = static fn(string $plugin): string => '<?xml version="1.0"?><psalm autoloader="autoloader.php">'
+            . '<projectFiles><directory name="src"/></projectFiles><plugins>' . $plugin . '</plugins></psalm>';
+
+        yield 'exit in the file of a class' => [
+            ['autoloader.php' => $autoloader, 'lib/Child.php' => $exit . "class Child {}\n"],
+            'loading the class Child with the autoloader of the project: the code it ran called exit() or die().'
+                . ' The last file it included is %aChild.php',
+        ];
+        yield 'exit in the autoloader itself' => [
+            [
+                'autoloader.php' => "<?php\nspl_autoload_register(static function (string \$class): void {\n"
+                    . "    if (\$class === 'Child') {\n        die();\n    }\n});\n",
+            ],
+            'loading the class Child with the autoloader of the project: the code it ran called exit() or die().',
+        ];
+        yield 'fatal error in the file of a class' => [
+            [
+                'autoloader.php' => $autoloader,
+                'lib/Base.php' => "<?php\nclass Base { final public function delete(): void {} }\n",
+                'lib/Child.php' => "<?php\nclass Child extends Base { public function delete(): void {} }\n",
+            ],
+            'loading the class Child with the autoloader of the project:'
+                . ' Cannot override final method Base::delete() in %aChild.php:2',
+        ];
+        yield 'exit in the autoloader of the config' => [
+            ['autoloader.php' => $exit],
+            'loading the autoloader %aautoloader.php: the code it ran called exit() or die().'
+                . ' The last file it included is %aautoloader.php',
+        ];
+        yield 'exit in a file of the Composer autoloader' => [
+            ['boot.php' => $exit],
+            'loading the autoloader %aautoload.php: the code it ran called exit() or die().'
+                . ' The last file it included is %aboot.php',
+        ];
+        yield 'exit in the file of a plugin' => [
+            [
+                'psalm.xml' => $config('<plugin filename="lib/Plugin.php"/>'),
+                'lib/Plugin.php' => $exit . "class Plugin {}\n",
+            ],
+            'loading the plugin file %aPlugin.php: the code it ran called exit() or die().'
+                . ' The last file it included is %aPlugin.php',
+        ];
+        yield 'exit in the class of a plugin Composer finds' => [
+            [
+                'composer.json' => '{"autoload":{"classmap":["lib/"],"files":["boot.php"]}}',
+                'psalm.xml' => $config('<pluginClass class="Plugin"/>'),
+                'lib/Plugin.php' => $exit . "class Plugin {}\n",
+            ],
+            'loading the plugin file %aPlugin.php: the code it ran called exit() or die().'
+                . ' The last file it included is %aPlugin.php',
+        ];
+        yield 'exit in the class of a plugin another autoloader finds' => [
+            [
+                'boot.php' => $autoloader,
+                'psalm.xml' => $config('<pluginClass class="Plugin"/>'),
+                'lib/Plugin.php' => $exit . "class Plugin {}\n",
+            ],
+            'loading the plugin Plugin: the code it ran called exit() or die().'
+                . ' The last file it included is %aPlugin.php',
+        ];
+    }
+
+    /**
+     * @param array<string, string> $files
+     */
+    #[DataProvider('provideProjectCodeThatEndsTheProcess')]
+    public function testProjectCodeThatEndsTheProcessIsReported(array $files, string $expected): void
+    {
+        $project_dir = TemporaryDirectory::create('PsalmEndToEndExitingAutoloader_');
+        mkdir($project_dir . '/src');
+        mkdir($project_dir . '/lib');
+
+        try {
+            $files += [
+                'autoloader.php' => "<?php\n",
+                'boot.php' => "<?php\n",
+                'composer.json' => '{"autoload":{"files":["boot.php"]}}',
+                'src/a.php' => "<?php\nfunction f(): Child { return new Child(); }\n",
+                'psalm.xml' => '<?xml version="1.0"?><psalm autoloader="autoloader.php">'
+                    . '<projectFiles><directory name="src"/></projectFiles></psalm>',
+            ];
+            foreach ($files as $file => $contents) {
+                file_put_contents($project_dir . '/' . $file, $contents);
+            }
+
+            self::newProcess(['composer', 'dump-autoload', '--no-interaction', '--no-plugins'], $project_dir)
+                ->mustRun();
+
+            $analysis = self::newProcess(
+                [PHP_BINARY, $this->psalm, '--no-cache', '--no-progress'],
+                $project_dir,
+                self::agentEnvVarsToUnset(),
+            );
+            $analysis->run();
+        } finally {
+            self::recursiveRemoveDirectory($project_dir);
+        }
+
+        $this->assertSame(1, $analysis->getExitCode(), $analysis->getOutput() . $analysis->getErrorOutput());
+        $this->assertStringMatchesFormat(
+            "%APsalm stopped while $expected\n",
+            $analysis->getErrorOutput(),
+            $analysis->getOutput(),
+        );
+    }
+
+    /**
      * @return iterable<string, array{string|null, string}>
      * @psalm-pure
      */

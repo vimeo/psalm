@@ -9,14 +9,17 @@ use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\Any;
 use Psalm\Storage\Assertion\Falsy;
 use Psalm\Storage\Assertion\InArray;
+use Psalm\Storage\Assertion\IsEqualIsset;
 use Psalm\Storage\Assertion\IsGreaterThan;
 use Psalm\Storage\Assertion\IsGreaterThanOrEqualTo;
 use Psalm\Storage\Assertion\IsIdentical;
+use Psalm\Storage\Assertion\IsIsset;
 use Psalm\Storage\Assertion\IsLessThan;
 use Psalm\Storage\Assertion\IsLessThanOrEqualTo;
 use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Storage\Assertion\IsNotType;
 use Psalm\Storage\Assertion\IsType;
+use Psalm\Storage\Assertion\NonEmpty;
 use Psalm\Storage\Assertion\NonEmptyCountable;
 use Psalm\Storage\Assertion\Truthy;
 use Psalm\Type;
@@ -26,16 +29,19 @@ use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TResource;
 use UnexpectedValueException;
 
+use function array_diff_key;
 use function array_key_first;
 use function array_keys;
 use function array_pop;
 use function array_values;
 use function assert;
 use function count;
+use function str_ends_with;
 use function str_starts_with;
 use function strcspn;
 use function substr;
@@ -179,8 +185,8 @@ final class Algebra
 
         foreach ($cloned_clauses as $clause) {
             foreach ($clause->possibilities as $var_id => $var_possibilities) {
-                foreach ($var_possibilities as $possibility_key => $_) {
-                    $present_possibilities[$var_id][$possibility_key] = true;
+                foreach ($var_possibilities as $possibility_key => $possibility) {
+                    $present_possibilities[$var_id][$possibility_key] = $possibility;
                 }
             }
         }
@@ -270,21 +276,27 @@ final class Algebra
                     => substr($only_key, 1),
                 default => (string) $only_type->getNegation(),
             };
-            $remove_negation = isset($present_possibilities[$clause_var][$negated_clause_type_string]);
+            $var_present_possibilities = $present_possibilities[$clause_var];
+            $impossible_types = [];
 
-            // a variable that is an object, a scalar, an array, an iterable, a callable or a resource is not null
-            $remove_null = isset($present_possibilities[$clause_var]['null'])
-                && $only_type instanceof IsType
-                && ($only_type->type instanceof TNamedObject
-                    || $only_type->type instanceof TObject
-                    || $only_type->type instanceof Scalar
-                    || $only_type->type instanceof TArray
-                    || $only_type->type instanceof TKeyedArray
-                    || $only_type->type instanceof TIterable
-                    || $only_type->type instanceof TCallable
-                    || $only_type->type instanceof TResource);
+            if (isset($var_present_possibilities[$negated_clause_type_string])) {
+                $impossible_types[$negated_clause_type_string] = true;
+            }
 
-            if (!$remove_negation && !$remove_null) {
+            if ($only_key === 'null' || $only_key === '!isset') {
+                foreach ($var_present_possibilities as $possibility_key => $possibility) {
+                    if (self::rulesOutNull($possibility, $clause_var)) {
+                        $impossible_types[$possibility_key] = true;
+                    }
+                }
+            } elseif ((isset($var_present_possibilities['null']) || isset($var_present_possibilities['!isset']))
+                && self::rulesOutNull($only_type, $clause_var)
+            ) {
+                $impossible_types['null'] = true;
+                $impossible_types['!isset'] = true;
+            }
+
+            if ($impossible_types === []) {
                 continue;
             }
 
@@ -294,19 +306,12 @@ final class Algebra
                 }
 
                 if (isset($clause_b->possibilities[$clause_var])) {
-                    $clause_var_possibilities = $clause_b->possibilities[$clause_var];
-                    $has_negation = $remove_negation && isset($clause_var_possibilities[$negated_clause_type_string]);
-                    $has_null = $remove_null && isset($clause_var_possibilities['null']);
+                    $clause_var_possibilities = array_diff_key(
+                        $clause_b->possibilities[$clause_var],
+                        $impossible_types,
+                    );
 
-                    if ($has_negation || $has_null) {
-                        if ($has_negation) {
-                            unset($clause_var_possibilities[$negated_clause_type_string]);
-                        }
-
-                        if ($has_null) {
-                            unset($clause_var_possibilities['null']);
-                        }
-
+                    if (count($clause_var_possibilities) !== count($clause_b->possibilities[$clause_var])) {
                         $updated_clause = $clause_b->withVarPossibilities($clause_var, $clause_var_possibilities);
 
                         // nothing is left of the clause: it contradicts the unit clause, and both stay
@@ -481,6 +486,37 @@ final class Algebra
         }
 
         return array_values($simplified_clauses);
+    }
+
+    /**
+     * Whether a variable the assertion holds for is set and not null
+     *
+     * @psalm-pure
+     */
+    private static function rulesOutNull(Assertion $assertion, string $var_id): bool
+    {
+        if ($assertion instanceof IsNotType) {
+            // not being of a type that is not known says nothing
+            return $assertion->type instanceof TNull && $assertion->comparand === null;
+        }
+
+        if ($assertion instanceof IsType || $assertion instanceof IsIdentical) {
+            return $assertion->type instanceof TNamedObject
+                || $assertion->type instanceof TObject
+                || $assertion->type instanceof Scalar
+                || $assertion->type instanceof TArray
+                || $assertion->type instanceof TKeyedArray
+                || $assertion->type instanceof TIterable
+                || $assertion->type instanceof TCallable
+                || $assertion->type instanceof TResource;
+        }
+
+        if ($assertion instanceof IsIsset || $assertion instanceof IsEqualIsset) {
+            // isset() of an ArrayAccess offset only calls offsetExists(): offsetGet() may return null
+            return !str_ends_with($var_id, ']');
+        }
+
+        return $assertion instanceof Truthy || $assertion instanceof NonEmpty;
     }
 
     /**
