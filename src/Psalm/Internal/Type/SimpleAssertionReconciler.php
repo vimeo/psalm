@@ -613,8 +613,11 @@ final class SimpleAssertionReconciler extends Reconciler
             $types = $existing_var_type->getAtomicTypes();
             foreach ($types as $k => $atomic_type) {
                 if ($atomic_type instanceof TTemplateParam && $assertion_type) {
+                    $object_bound = $atomic_type->as->getAtomicTypes()['object'] ?? null;
+
+                    // an object shape says more than the asserted class
                     if ($atomic_type->as->hasMixed()
-                        || $atomic_type->as->hasObject()
+                        || ($object_bound !== null && !$object_bound instanceof TObjectWithProperties)
                     ) {
                         unset($types[$k]);
                         $atomic_type = $atomic_type->replaceAs(new Union([$assertion_type]));

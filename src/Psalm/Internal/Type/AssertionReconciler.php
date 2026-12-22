@@ -2688,22 +2688,22 @@ final class AssertionReconciler extends Reconciler
 
         $storage = $codebase->classlike_storage_provider->get($object->value);
 
-        // a final class has the public members it declares, unless it takes others through __call(), __get() or
-        // dynamic properties
-        $is_final = $storage->final && !$storage->final_from_docblock;
-
-        if ($is_final) {
+        // a final class has the public members it declares, unless it takes others through __call(), __callStatic(),
+        // __get() or dynamic properties
+        if ($storage->final && !$storage->final_from_docblock) {
             $missing_methods = array_diff_key($shape->methods, $storage->declaring_method_ids);
 
             // PHP never calls __toString() through __call()
             if (isset($missing_methods['__tostring'])
-                || ($missing_methods && !isset($storage->declaring_method_ids['__call']))
+                || ($missing_methods
+                    && !isset($storage->declaring_method_ids['__call'])
+                    && !isset($storage->declaring_method_ids['__callstatic']))
             ) {
                 return null;
             }
         }
 
-        $has_only_public_properties = $is_final && !isset($storage->declaring_method_ids['__get']);
+        $has_only_public_properties = $storage->final && !isset($storage->declaring_method_ids['__get']);
         $has_only_declared_properties = $has_only_public_properties
             && !$storage->hasAttributeIncludingParents('AllowDynamicProperties', $codebase);
 
@@ -3381,6 +3381,15 @@ final class AssertionReconciler extends Reconciler
 
         $checked_methods = self::getCheckedMethods($type_1_atomic);
 
+        if ($checked_methods === null
+            && $type_1_atomic instanceof TNamedObject
+            && $type_2_atomic instanceof TNamedObject
+        ) {
+            // `===` with an object that has the methods
+            $checked_methods = self::getCheckedMethods($type_2_atomic);
+            $type_2_atomic = self::withoutCheckedMethods($type_2_atomic);
+        }
+
         if ($checked_methods === null || !$type_2_atomic instanceof TNamedObject) {
             return false;
         }
@@ -3405,7 +3414,7 @@ final class AssertionReconciler extends Reconciler
      *
      * @psalm-pure
      */
-    private static function getCheckedMethods(Atomic $type): ?TObjectWithProperties
+    public static function getCheckedMethods(Atomic $type): ?TObjectWithProperties
     {
         $shape = $type instanceof TNamedObject ? $type->extra_types['object'] ?? null : $type;
 
@@ -3420,7 +3429,7 @@ final class AssertionReconciler extends Reconciler
     /**
      * @psalm-pure
      */
-    private static function withoutCheckedMethods(TNamedObject $object): TNamedObject
+    public static function withoutCheckedMethods(TNamedObject $object): TNamedObject
     {
         if (self::getCheckedMethods($object) === null) {
             return $object;
@@ -3447,6 +3456,7 @@ final class AssertionReconciler extends Reconciler
         );
         $missing_methods = array_filter(
             $checked_methods->methods,
+            /** @param lowercase-string $method_name */
             static fn(string $method_name): bool => !array_any(
                 $classes,
                 static fn(TNamedObject $class): bool => $codebase->methodExists(
