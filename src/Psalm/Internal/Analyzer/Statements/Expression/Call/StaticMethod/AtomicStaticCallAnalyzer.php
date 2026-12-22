@@ -652,7 +652,7 @@ final class AtomicStaticCallAnalyzer
                 $closure = new TClosure(
                     $method_storage->params,
                     $method_storage->return_type,
-                    $method_storage->capabilities,
+                    self::getPseudoMethodClosureCapabilities($codebase, $method_id, $method_storage, $method_visible),
                 );
                 $method_template_types = $method_storage->template_types ?? [];
             } else {
@@ -1831,6 +1831,41 @@ final class AtomicStaticCallAnalyzer
         }
 
         return $codebase->methods->getStorage($declaring_method_id)->capabilities;
+    }
+
+    /**
+     * What a call of the closure of a `@method static` does: it runs the method or the `__callStatic` behind it, and
+     * what the purity templates stand for
+     *
+     * @return CapabilitySet
+     * @psalm-capabilities read-props
+     */
+    private static function getPseudoMethodClosureCapabilities(
+        Codebase $codebase,
+        MethodIdentifier $method_id,
+        MethodStorage $pseudo_method_storage,
+        bool $method_visible,
+    ): int {
+        if ($pseudo_method_storage->purity_from_templates !== []) {
+            return $pseudo_method_storage->capabilities;
+        }
+
+        if (!$method_visible) {
+            return self::getCallStaticCapabilities($codebase, $method_id->fq_class_name);
+        }
+
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
+
+        $method_storage = $declaring_method_id !== null && $codebase->methods->hasStorage($declaring_method_id)
+            ? $codebase->methods->getStorage($declaring_method_id)
+            : null;
+
+        // the closure can't tell that what the method does depends on its arguments
+        return $method_storage !== null
+            && $method_storage->purity_from_templates === []
+            && $method_storage->conditional_capabilities === []
+                ? $method_storage->capabilities
+                : $pseudo_method_storage->capabilities;
     }
 
     /**
