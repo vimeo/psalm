@@ -164,16 +164,29 @@ final class OverlayEndToEndTest extends TestCase
         $this->assertSame([], $envelope['new_issues']);
     }
 
-    public function testAnotherLiteralInAPreExistingErrorIsNotNew(): void
+    #[DataProvider('provideLiterals')]
+    public function testAnotherLiteralInAPreExistingErrorIsNotNew(string $signature, string $old, string $new): void
     {
-        $with_error = str_replace('return 1;', 'return "1";', self::A);
-        $this->writeFiles(['A.php' => $with_error, 'B.php' => self::B]);
+        $with_error = str_replace(['foo(): int', 'return 1;'], [$signature, 'return ' . $old . ';'], self::A);
+        $this->writeFiles(['A.php' => $with_error]);
         $this->recordReferences();
 
-        [$code, $envelope] = $this->overlay(['src/A.php' => str_replace('return "1";', 'return "2";', $with_error)]);
+        [$code, $envelope] = $this->overlay(['src/A.php' => str_replace($old, $new, $with_error)]);
 
         $this->assertSame(0, $code);
         $this->assertSame([], $envelope['new_issues']);
+    }
+
+    /**
+     * @return iterable<string, array{string, string, string}>
+     * @psalm-pure
+     */
+    public static function provideLiterals(): iterable
+    {
+        yield 'another number' => ['foo(): int', '"1"', '"2"'];
+        yield 'another path' => ['foo(bool $b): string', '$b ? "/admin" : null', '$b ? "/administration" : null'];
+        yield 'array key with an apostrophe' => ['foo(): int', '["a" => 1]["can\'t" . " stop"]', '["a" => 1][" stop"]'];
+        yield 'array key with a backslash' => ['foo(): int', '["a" => 1]["App\\\\" . "B"]', '["a" => 1]["App\\\\"]'];
     }
 
     public function testNoForkPathGivesTheSameAnswer(): void
@@ -372,6 +385,42 @@ final class OverlayEndToEndTest extends TestCase
         $this->assertSame('timeout', self::decodeError($process->getOutput()));
         // the configuration and the scan alone take longer; without pcntl PHP's time limit counts whole seconds
         $this->assertLessThan(self::hasWatchdog() ? 0.25 + 0.5 : 1.0 + 1.0, $elapsed);
+    }
+
+    /**
+     * The code of the project that runs then has a shutdown function of its own, see ErrorHandler
+     */
+    #[DataProvider('provideSlowProcesses')]
+    public function testATimeoutWhileTheProjectLoadsIsTheOnlyAnswer(string $slow): void
+    {
+        if (!self::hasWatchdog()) {
+            $this->markTestSkipped('The time limit of PHP does not count the time a process sleeps');
+        }
+
+        $this->writeSlowProject();
+        $this->recordReferences();
+
+        $process = self::newProcess(
+            // without opcache for the command line, Psalm restarts with it
+            [PHP_BINARY, '-d', 'opcache.enable_cli=0', $this->psalm, '--overlay=src/UseFn.php=src/UseFn.php',
+                '--overlay-timeout=1.5', '--output-format=json', '--no-progress', '--threads=1'],
+            $this->project,
+            [...self::agentEnvVarsToUnset(), 'PSALM_ALLOW_XDEBUG' => false, 'PSALM_TEST_SLOW' => $slow],
+        );
+        $process->run();
+
+        $this->assertSame(255, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertSame('timeout', self::decodeError($process->getOutput()), $process->getOutput());
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function provideSlowProcesses(): iterable
+    {
+        yield 'first process' => ['all'];
+        yield 'restarted process' => ['restarted'];
     }
 
     /**
@@ -593,6 +642,10 @@ final class OverlayEndToEndTest extends TestCase
      */
     public function testARestartedProcessThatEndsWithAnotherExitCodeIsNoAnswer(): void
     {
+        if (!function_exists('pcntl_exec')) {
+            $this->markTestSkipped('Needs pcntl to replace the restarted process');
+        }
+
         $this->writeSlowProject();
         $this->recordReferences();
 
@@ -608,6 +661,41 @@ final class OverlayEndToEndTest extends TestCase
 
         $this->assertSame(255, $process->getExitCode(), $process->getErrorOutput());
         $this->assertStringContainsString('(worker_failed)', $process->getErrorOutput());
+    }
+
+    /**
+     * @param list<string> $arguments
+     */
+    #[DataProvider('provideAnswers')]
+    public function testAShutdownFunctionOfTheProjectDoesNotChangeTheExitCode(int $code, array $arguments): void
+    {
+        $this->writeSlowProject();
+        $this->recordReferences();
+        $trace = $this->project . '/shutdown.txt';
+
+        $process = self::newProcess(
+            // without opcache for the command line, Psalm restarts with it: the function is in both processes
+            [PHP_BINARY, '-d', 'opcache.enable_cli=0', $this->psalm, ...$arguments, '--output-format=json',
+                '--no-progress', '--threads=1'],
+            $this->project,
+            [...self::agentEnvVarsToUnset(), 'PSALM_ALLOW_XDEBUG' => false, 'PSALM_TEST_SLOW' => 'shutdown'],
+        );
+        $process->run();
+
+        $this->assertSame($code, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertJson($process->getOutput());
+        // it runs all the same: it may have something to clean up
+        $this->assertSame('xx', file_get_contents($trace));
+    }
+
+    /**
+     * @return iterable<string, array{int, list<string>}>
+     * @psalm-pure
+     */
+    public static function provideAnswers(): iterable
+    {
+        yield 'no new error' => [0, ['--overlay=src/UseFn.php=src/UseFn.php']];
+        yield 'failure' => [255, ['--overlay=src/UseFn.php=missing.php']];
     }
 
     /**
@@ -633,10 +721,20 @@ final class OverlayEndToEndTest extends TestCase
             if ($slow === "fresh-fails" && getenv("PSALM_OVERLAY_FRESH") === "1") {
                 throw new \\RuntimeException("the fresh process fails while it loads the project");
             }
-            if ($slow === "restarted-exits" && str_starts_with((string) getenv("PSALM_ALLOW_XDEBUG"), "internal|")) {
-                register_shutdown_function(static function (): never { exit(1); });
+            $restarted = str_starts_with((string) getenv("PSALM_ALLOW_XDEBUG"), "internal|");
+            if ($slow === "restarted-exits" && $restarted) {
+                pcntl_exec("/bin/sh", ["-c", "exit 1"]);
             }
-            if ($slow === "all" || ($slow === "fresh" && getenv("PSALM_OVERLAY_FRESH") === "1")) {
+            if ($slow === "shutdown") {
+                register_shutdown_function(static function (): never {
+                    file_put_contents(dirname(__DIR__) . "/shutdown.txt", "x", FILE_APPEND);
+                    exit(2);
+                });
+            }
+            if ($slow === "all"
+                || ($slow === "restarted" && $restarted)
+                || ($slow === "fresh" && getenv("PSALM_OVERLAY_FRESH") === "1")
+            ) {
                 usleep(2_000_000);
             }
             function helper(int $i): ' . $return_type . ' { return ' . ($return_type === 'int' ? '$i' : '(string) $i')
@@ -757,6 +855,7 @@ final class OverlayEndToEndTest extends TestCase
         yield 'file that does not exist' => ['unsupported', true, ['--overlay=src/New.php=src/A.php']];
         yield 'path argument' => ['invalid_request', true, ['--overlay=src/A.php=src/A.php', 'src']];
         yield 'baseline update' => ['invalid_request', true, ['--overlay=src/A.php=src/A.php', '--update-baseline']];
+        yield 'baseline that is another XML file' => ['config', true, ['--overlay=src/A.php=src/A.php', '--use-baseline=psalm.xml']];
         yield 'overlay of the config' => ['invalid_overlay', true, ['--overlay=psalm.xml=psalm.xml']];
         yield 'deadline' => ['timeout', true, ['--overlay=src/A.php=src/B.php', '--overlay-timeout=0.001']];
         yield 'global cache removal' => ['invalid_request', true, ['--overlay=src/A.php=src/A.php', '--clear-global-cache']];

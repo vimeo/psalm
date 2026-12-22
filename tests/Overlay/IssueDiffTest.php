@@ -28,7 +28,10 @@ final class IssueDiffTest extends TestCase
      * @param list<string> $expected "severity type message @offset" of the new issues
      */
     #[DataProvider('provideCases')]
+    #[DataProvider('provideLiteralCases')]
     #[DataProvider('provideMessageCases')]
+    #[DataProvider('provideOccurrenceCases')]
+    #[DataProvider('provideValueCases')]
     public function testNewIssues(array $base, array $overlay, array $contents, array $baseline, array $expected): void
     {
         $new_issues = IssueDiff::getNewIssues(
@@ -150,7 +153,134 @@ final class IssueDiffTest extends TestCase
     }
 
     /**
-     * Values, positions and generated names a message quotes, and what only looks like one
+     * @return iterable<string, array{list<IssueArray>, list<IssueArray>, array{string, string},
+     *     array<string, array<string, array{o: int, s: list<string>}>>, list<string>}>
+     * @psalm-pure
+     */
+    public static function provideLiteralCases(): iterable
+    {
+        $old = str_repeat('x', 100);
+        foreach (['' => [], ', the old one in the baseline' => ["'old'"]] as $suffix => $snippets) {
+            $baseline = $snippets
+                ? ['src/A.php' => ['InvalidScalarArgument' => ['o' => 1, 's' => $snippets]]]
+                : [];
+
+            yield 'another literal before an old one inside the edit is the new one' . $suffix => [
+                [self::issue('InvalidScalarArgument', self::argument('old'), 50, "'old'")],
+                [
+                    self::issue('InvalidScalarArgument', self::argument('new'), 30, "'new'"),
+                    self::issue('InvalidScalarArgument', self::argument('old'), 70, "'old'"),
+                ],
+                [$old, substr($old, 0, 20) . str_repeat('z', 60) . substr($old, 60)],
+                $baseline,
+                ['error InvalidScalarArgument ' . self::argument('new') . ' @30'],
+            ];
+
+            yield 'another literal where an old one was is the new one' . $suffix => [
+                [self::issue('InvalidScalarArgument', self::argument('old'), 50, "'old'")],
+                [
+                    self::issue('InvalidScalarArgument', self::argument('new'), 50, "'new'"),
+                    self::issue('InvalidScalarArgument', self::argument('old'), 60, "'old'"),
+                ],
+                [$old, substr($old, 0, 51) . str_repeat('z', 10) . substr($old, 51)],
+                $baseline,
+                ['error InvalidScalarArgument ' . self::argument('new') . ' @50'],
+            ];
+        }
+
+        // `h('old'); $x = 'old'; h($x);` to `h('old'); h('new'); $x = 'other'; h($x);`, with and without a comment
+        // before it
+        foreach (['' => [25, 10], ', without a comment' => [20, 30]] as $suffix => [$offset, $prefix]) {
+            yield 'an old issue inside the edit leaves the one after it its place' . $suffix => [
+                [
+                    self::issue('InvalidScalarArgument', self::argument('old'), 20, "'old'"),
+                    self::issue('InvalidScalarArgument', self::argument('old'), 70, '$x'),
+                ],
+                [
+                    self::issue('InvalidScalarArgument', self::argument('old'), $offset, "'old'"),
+                    self::issue('InvalidScalarArgument', self::argument('new'), 40, "'new'"),
+                    self::issue('InvalidScalarArgument', self::argument('other'), 90, '$x'),
+                ],
+                [$old, substr($old, 0, $prefix) . str_repeat('z', 60) . substr($old, $prefix + 40)],
+                ['src/A.php' => ['InvalidScalarArgument' => ['o' => 1, 's' => ["'new'"]]]],
+                ['info InvalidScalarArgument ' . self::argument('new') . ' @40'],
+            ];
+        }
+    }
+
+    /**
+     * Which one of the occurrences is the new one
+     *
+     * @return iterable<string, array{list<IssueArray>, list<IssueArray>, array{string, string},
+     *     array<string, array<string, array{o: int, s: list<string>}>>, list<string>}>
+     * @psalm-pure
+     */
+    public static function provideOccurrenceCases(): iterable
+    {
+        $old = str_repeat('x', 100);
+
+        // `$x = 'old'; h($x);` to `$x = 'other'; h('old'); h($x);`
+        yield 'a new issue with the message of an old one that kept its place is the new one' => [
+            [self::issue('InvalidScalarArgument', self::argument('old'), 50, '$x')],
+            [
+                self::issue('InvalidScalarArgument', self::argument('old'), 40, "'old'"),
+                self::issue('InvalidScalarArgument', self::argument('other'), 60, '$x'),
+            ],
+            [$old, substr($old, 0, 30) . str_repeat('z', 20) . substr($old, 40)],
+            ['src/A.php' => ['InvalidScalarArgument' => ['o' => 1, 's' => ["'old'"]]]],
+            ['info InvalidScalarArgument ' . self::argument('old') . ' @40'],
+        ];
+
+        // `h($x);` to `h($y); h($x);`
+        yield 'new code before old code with the same message is the new one' => [
+            [self::issue('InvalidScalarArgument', self::argument('old'), 50, '$x')],
+            [
+                self::issue('InvalidScalarArgument', self::argument('old'), 50, '$y'),
+                self::issue('InvalidScalarArgument', self::argument('old'), 60, '$x'),
+            ],
+            [$old, substr($old, 0, 51) . str_repeat('z', 10) . substr($old, 51)],
+            [],
+            ['error InvalidScalarArgument ' . self::argument('old') . ' @50'],
+        ];
+
+        // `$x = 'old'; h($x);` to `$x = 'other'; h('old'); h($x); // comment`
+        yield 'a new issue with the message of an old one inside the edit is the new one' => [
+            [self::issue('InvalidScalarArgument', self::argument('old'), 50, '$x')],
+            [
+                self::issue('InvalidScalarArgument', self::argument('old'), 40, "'old'"),
+                self::issue('InvalidScalarArgument', self::argument('other'), 60, '$x'),
+            ],
+            [$old, substr($old, 0, 30) . str_repeat('z', 50) . substr($old, 60)],
+            [],
+            ['error InvalidScalarArgument ' . self::argument('old') . ' @40'],
+        ];
+
+        // the same code in a function after it, which ends like the old one
+        yield 'the same code with another literal after an old one is the new one' => [
+            [self::issue('InvalidScalarArgument', self::argument('old'), 50, '$x')],
+            [
+                self::issue('InvalidScalarArgument', self::argument('old'), 50, '$x'),
+                self::issue('InvalidScalarArgument', self::argument('new'), 80, '$x'),
+            ],
+            [$old, substr($old, 0, 40) . str_repeat('z', 30) . substr($old, 40)],
+            [],
+            ['error InvalidScalarArgument ' . self::argument('new') . ' @80'],
+        ];
+
+        yield 'an old issue with a rewritten literal stays where it is' => [
+            [self::issue('InvalidScalarArgument', self::argument('a'), 10)],
+            [
+                self::issue('InvalidScalarArgument', self::argument('b'), 10),
+                self::issue('InvalidScalarArgument', self::argument('c'), 80),
+            ],
+            [$old, substr($old, 0, 12) . str_repeat('z', 70) . substr($old, 82)],
+            [],
+            ['error InvalidScalarArgument ' . self::argument('c') . ' @80'],
+        ];
+    }
+
+    /**
+     * Positions and generated names a message quotes, and what only looks like one
      *
      * @return iterable<string, array{list<IssueArray>, list<IssueArray>, array{string, string},
      *     array<string, array<string, array{o: int, s: list<string>}>>, list<string>}>
@@ -233,6 +363,18 @@ final class IssueDiffTest extends TestCase
             [],
             [],
         ];
+    }
+
+    /**
+     * The values a message quotes, and what makes it another issue
+     *
+     * @return iterable<string, array{list<IssueArray>, list<IssueArray>, array{string, string},
+     *     array<string, array<string, array{o: int, s: list<string>}>>, list<string>}>
+     * @psalm-pure
+     */
+    public static function provideValueCases(): iterable
+    {
+        $old = str_repeat('x', 100);
 
         $value_changes = [
             'another string literal is not new' => [
@@ -255,6 +397,53 @@ final class IssueDiffTest extends TestCase
                 "The inferred type ''foo bar'' does not match the declared return type 'int' for App\K::f",
                 "The inferred type '' bar'' does not match the declared return type 'int' for App\K::f",
             ],
+            'another path in a nullable type is not new' => [
+                'InvalidNullableReturnType',
+                "The declared return type 'string' for App\K::f is not nullable, but ''/bar'|null' contains null",
+                "The declared return type 'string' for App\K::f is not nullable, but ''/foo'|null' contains null",
+            ],
+            'another path in a falsable type is not new' => [
+                'InvalidFalsableReturnType',
+                "The declared return type 'string' for App\K::f does not allow false, but ''/bar'|false' contains false",
+                "The declared return type 'string' for App\K::f does not allow false, but ''/foo'|false' contains false",
+            ],
+            'another literal in a nullable type of a property is not new' => [
+                'PossiblyNullPropertyAssignmentValue',
+                "\$this->p with non-nullable declared type 'string' cannot be assigned nullable type '''|null'",
+                "\$this->p with non-nullable declared type 'string' cannot be assigned nullable type ''x'|null'",
+            ],
+            'another path in a falsable type of a property is not new' => [
+                'PossiblyFalsePropertyAssignmentValue',
+                "\$this->p with non-falsable declared type 'string' cannot be assigned possibly false type ''/a'|false'",
+                "\$this->p with non-falsable declared type 'string' cannot be assigned possibly false type ''/b'|false'",
+            ],
+            'another path in a possibly different type of a property is not new' => [
+                'PossiblyInvalidPropertyAssignmentValue',
+                "\$this->p with declared type 'int' cannot be assigned possibly different type ''/x'|1'",
+                "\$this->p with declared type 'int' cannot be assigned possibly different type '''|1'",
+            ],
+            'another path in a parent type of a property is not new' => [
+                'PropertyTypeCoercion',
+                "\$this->c expects 'class-string<App\P>',  parent type ''/x'|class-string' provided",
+                "\$this->c expects 'class-string<App\P>',  parent type '''|class-string' provided",
+            ],
+            'another literal that is no object is not new' => [
+                'InvalidPropertyAssignment',
+                "\$x with non-object type ''/foo'' cannot treated as an object",
+                "\$x with non-object type '''' cannot treated as an object",
+            ],
+            'another path in a possibly null type is not new' => [
+                'PossiblyNullPropertyAssignment',
+                "\$x with possibly null type ''/foo'|null' cannot be assigned to",
+                "\$x with possibly null type ''/bar'|null' cannot be assigned to",
+            ],
+            'another possibly undefined array offset is not new' => [
+                'PossiblyUndefinedStringArrayOffset',
+                "Possibly undefined array offset ''/x'' is risky given expected type 'string'. "
+                    . 'Consider using isset beforehand.',
+                "Possibly undefined array offset '''' is risky given expected type 'string'. "
+                    . 'Consider using isset beforehand.',
+            ],
             'an empty string literal is not new' => [
                 'InvalidScalarArgument',
                 "Argument 1 of App\\ti expects int, but 'it\\'s' provided",
@@ -264,6 +453,19 @@ final class IssueDiffTest extends TestCase
                 'InvalidReturnStatement',
                 "The inferred type 'array{a: 'x'}' does not match the declared return type 'int' for App\K::f",
                 "The inferred type 'array{a: ' - y'}' does not match the declared return type 'int' for App\K::f",
+            ],
+            'another string literal in the explanation of a mismatch is not new' => [
+                'InvalidArgument',
+                "Argument 1 of App\sh expects array{a: int, b: int}, but array{a: 'x', b: 'x'} provided\n"
+                    . "  offsets 'a', 'b' expect int, 'x' provided",
+                "Argument 1 of App\sh expects array{a: int, b: int}, but array{a: 'x', b: 'y'} provided\n"
+                    . "  offset 'a' expects int, 'x' provided\n"
+                    . "  offset 'b' expects int, 'y' provided",
+            ],
+            'another string literal with a line break in a condition is not new' => [
+                'ParadoxicalCondition',
+                "Condition (\$s is string(a\nb)) contradicts a previously-established condition (\$s is not string(a\nb))",
+                "Condition (\$s is string(a\nc)) contradicts a previously-established condition (\$s is not string(a\nc))",
             ],
             'another int literal is not new' => [
                 'InvalidReturnStatement',
@@ -389,6 +591,13 @@ final class IssueDiffTest extends TestCase
                 "The declared return type 'stdClass' for App\K::f is incorrect, got 'string'",
                 "The declared return type 'stdClass' for App\K::f is incorrect, got 'int'",
             ],
+            'another type in a message with an explanation is new' => [
+                'InvalidArgument',
+                "Argument 1 of App\sh expects array{a: int}, but array{a: 'x'} provided\n"
+                    . "  offset 'a' expects int, 'x' provided",
+                "Argument 1 of App\sh expects array{a: int}, but array{a: null} provided\n"
+                    . "  offset 'a' expects int, null provided",
+            ],
             'another type in a union is new' => [
                 'NullableReturnStatement',
                 "The declared return type 'string' for App\K::f is not nullable, but the function returns 'null|string'",
@@ -491,6 +700,14 @@ final class IssueDiffTest extends TestCase
             "Argument 1 of f expects int, but array{'App\\\\Foo'::class: 1, 'b c': true} provided",
             "Argument 1 of f expects int, but array{'App\\\\Foo'::class: #, '#': bool} provided",
         ];
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function argument(string $literal): string
+    {
+        return "Argument 1 of App\\ti expects int, but '" . $literal . "' provided";
     }
 
     /**

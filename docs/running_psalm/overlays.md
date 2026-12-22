@@ -1,5 +1,7 @@
 # Overlay analysis
 
+Overlay analysis is experimental: the options, the exit statuses and the JSON output may change in any release.
+
 Overlay analysis answers one question: which issues would this project have if some files had other contents, that it does not have now? Mutation testing (a mutant either breaks the types or not), editors and coding agents ask it. The project files and what the cache holds about them are never changed.
 
 ```php
@@ -34,16 +36,20 @@ sed 's/public function foo/private function foo/' src/A.php > /tmp/A.php
 vendor/bin/psalm --overlay=src/A.php=/tmp/A.php --output-format=json
 # exit 2
 # {"protocol":1,"new_issues":[{"severity":"error","type":"InaccessibleMethod","file_name":"src/B.php","line_from":8,...}],
-#  "analyzed_files":["src/A.php","src/B.php"],"not_checked":["unused_code"]}
+#  "analyzed_files":["src/A.php","src/B.php"],"not_checked":["unused_code","taint"],"not_modelled":[]}
 ```
 
 ## What counts as new
 
-An issue is new when the analysis with the overlays has it more often than the analysis without them, comparing the file, the type and the message (positions quoted in a message are left out). With `return "1";` already reported in `A::foo()`:
+An issue is new when the analysis with the overlays has it more often than the analysis without them, comparing the file, the type and the message. The positions and the literal values a message quotes are left out. With `return "1";` already reported in `A::foo()`:
 
 ```php
-return  "1";       // the same issue on a moved or rewritten line: not new
+return  "1";       // not new: the same issue on a moved or rewritten line
+return "2";        // not new: the same issue with another string
+return [];         // InvalidReturnStatement: array<never, never> is another type
 ```
+
+So an edit that only changes a literal in code that already has the issue is not reported, as long as the issue keeps its type and the types it prints apart from the literal. Another enum case is not a literal: `return Suit::Clubs;` instead of `return Suit::Hearts;` counts as another issue.
 
 The baseline and `issueHandlers` apply as in a normal run, under the original path. The baseline covers the issues that were there before the overlay first: a new issue becomes `info` only through an entry nothing else uses. `UnusedPsalmSuppress`, `UnusedBaselineEntry` and `UnusedIssueHandlerSuppression` are never new.
 
@@ -75,7 +81,7 @@ With `--output-format=json` a failure prints `{"protocol":1,"error":{"kind":"...
 
 ## Which files are analysed
 
-Psalm analyses the overlaid files, the files their changes can reach, and lists them in `analyzed_files`. A change inside a method body reaches the overlaid file, the classes inheriting from it, the users of its traits and the files including it. A changed visibility also reaches the callers of that member. Another change to existing declarations (a type, a parameter, a default value) also reaches the files that depend on the overlaid file according to the reference index. Added or removed declarations reach every project file, and so does a change to a global constant, a class constant, an enum case, or a function of an autoload file (any function with `allFunctionsGlobal`): the last three are analysed in a separate process. Passes over the whole project (unused code and `ClassMustBeFinal`, taint analysis, purity suggestions) do not run. Those the configuration runs are listed in `not_checked`, unless the request asks for `"whole_project": true`.
+Psalm analyses the overlaid files, the files their changes can reach, and lists them in `analyzed_files`. A change inside a method body reaches the overlaid file, the classes inheriting from it, the users of its traits and the files including it. A changed visibility also reaches the callers of that member. Another change to existing declarations (a type, a parameter, a default value) also reaches the files that depend on the overlaid file according to the reference index. Added or removed declarations reach every project file, and so does a change to a global constant, a class constant, an enum case, or a function of an autoload file (any function with `allFunctionsGlobal`): the last three are analysed in a separate process. Passes over the whole project do not run, see [What an answer leaves out](#what-an-answer-leaves-out).
 
 `--record-references` makes the normal run write a reference index into the cache, so the run needs a cache it writes to (no `--no-cache`, `--no-reference-cache` or `noCache="true"`). Overlay analysis needs the index, and refuses it when a project file, an extra file, a stub file, `composer.json`, the `autoloader` file, a plugin file or the baseline differs from what the recording run found before it read them. A changed config (with the files it includes through XInclude) or `composer.lock` leaves no cache for the index. Overlay analysis never writes to the cache, so it also refuses a cache that has nothing for its config and its version of Psalm (`references_not_recorded`), rather than parse the whole project into memory. Record with the baseline options the overlay runs use (`--use-baseline`, `--ignore-baseline`):
 
@@ -83,6 +89,58 @@ Psalm analyses the overlaid files, the files their changes can reach, and lists 
 vendor/bin/psalm --overlay=src/A.php=/tmp/A.php
 # exit 255: The cache has no reference index: run `psalm --record-references` first
 ```
+
+## What an answer leaves out
+
+Two lists of the JSON output name what the answer does not cover. Neither changes the exit status: `0` with a list that is not empty does not mean that a normal run finds nothing new.
+
+`not_checked` names the passes over the whole project that the config runs and this answer skipped. `"whole_project": true` in a request runs them, and analyses every project file:
+
+```bash
+echo '{"overlays": [{"path": "src/A.php", "replacement": "/tmp/A.php"}]}' \
+  | vendor/bin/psalm --overlays-from=- --output-format=json
+# "not_checked":["unused_code","taint"]    a new unused method or tainted output is not reported
+echo '{"whole_project": true, "overlays": [{"path": "src/A.php", "replacement": "/tmp/A.php"}]}' \
+  | vendor/bin/psalm --overlays-from=- --output-format=json
+# "not_checked":[]                         both are reported
+```
+
+`unused_code` includes `ClassMustBeFinal`. The third pass is `purity_suggestions`, for a config with `suggestPurityAnnotations="true"`.
+
+`not_modelled` names every enabled plugin, for `whole_project` requests too. Psalm does not know which files a plugin reads, so an overlay of a migration, a route file or a template can miss or misjudge what the plugin reports:
+
+```bash
+# the overlay changes $table->string('title') to $table->integer('title') in a migration,
+# and src/Titles.php returns $post->title from a method declared string
+vendor/bin/psalm \
+  --overlay=database/migrations/2026_01_01_000000_create_posts_table.php=/tmp/create_posts_table.php --output-format=json
+# exit 0, "not_modelled":["psalm/laravel"]    a normal run reports InvalidReturnStatement in src/Titles.php
+```
+
+The custom scanners and checkers of [`<fileExtensions>`](configuration.md#fileextensions) are not listed.
+
+## Known limits
+
+In these cases the exit status can be `0` although a normal run reports a new issue. The comment names the change in the overlay and what is missed:
+
+```php
+// in a file Composer always loads ("files" in the autoload section)
+if (!class_exists('App\Old')) {
+    class_alias(\App\A::class, 'App\Old');  // removed: new \App\Old() stays valid
+}
+
+// in one such file, with const BASE = 1; in another
+const DOUBLE = BASE * 2;                   // BASE = 2: DOUBLE stays 2
+
+// with public const X = 1; in class A
+enum E: int { case One = A::X; }           // A::X = 2: E::One->value === 1 stays valid
+
+// a method in another file than class A
+/** @return ($x is 1 ? int : string) */
+public function f(int $x = A::X)           // A::X = 2: f() still returns int
+```
+
+The last two keep the value that `A::X` had when Psalm scanned them. In a method body, `A::X` has its new value.
 
 ## Several files, inline contents
 
