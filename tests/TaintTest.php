@@ -38810,11 +38810,26 @@ final class TaintTest extends TestCase
             ],
             'taintArraySplicedUnpackedValue' => [
                 'code' => '<?php // --taint-analysis
+                    /** @return list<list<string>> */
+                    function replacement(): array {
+                        return [[(string) $_GET["value"]]];
+                    }
+
                     $values = ["literal"];
-                    $replacement = [[(string) $_GET["value"]]];
-                    array_splice($values, 0, 0, ...$replacement);
-                    echo $values[0];',
+                    array_splice($values, 0, 1, ...replacement());
+                    echo implode("", $values);',
                 'error_message' => 'TaintedHtml',
+            ],
+            'taintArraySplicedValueNamedAfterUnpackedArguments' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param list<int> $range */
+                    function splice(array $range): void {
+                        $values = ["literal"];
+                        array_splice($values, ...$range, replacement: [(string) $_GET["value"]]);
+                        echo implode("", $values);
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
             ],
             'taintArraySplicedNamedValue' => [
                 'code' => '<?php // --taint-analysis
