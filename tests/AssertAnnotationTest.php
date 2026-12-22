@@ -4758,6 +4758,48 @@ final class AssertAnnotationTest extends TestCase
                         echo $str;
                     }',
             ],
+            'assertedNonEmptyArrayOfAShapeAListOrAnIterable' => [
+                'code' => '<?php
+                    /** @psalm-assert non-empty-array $value */
+                    function assertNonEmpty(mixed $value): void {
+                        if (!is_array($value) || $value === []) {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @param list<int> $list */
+                    function ofList(array $list): void {
+                        assertNonEmpty($list);
+                        /** @psalm-check-type-exact $list = non-empty-list<int> */;
+                    }
+
+                    /** @param list{0?: int, 1?: string} $list */
+                    function ofSealedList(array $list): void {
+                        assertNonEmpty($list);
+                        /** @psalm-check-type-exact $list = list{0: int, 1?: string} */;
+                    }
+
+                    /** @param array{a?: int, b?: string} $shape */
+                    function ofShape(array $shape): void {
+                        assertNonEmpty($shape);
+                        /** @psalm-check-type-exact $shape = array{a: int, b?: string}|array{a?: int, b: string} */;
+                    }
+
+                    /** @param array{a?: int, ...<string, int>} $shape */
+                    function ofUnsealedShape(array $shape): void {
+                        assertNonEmpty($shape);
+                        /** @psalm-check-type-exact $shape = non-empty-array{a?: int, ...<string, int>} */;
+                    }
+
+                    /** @param iterable<string, int> $iterable */
+                    function ofIterable(iterable $iterable): void {
+                        assertNonEmpty($iterable);
+                        /** @psalm-check-type-exact $iterable = non-empty-array<string, int> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'nonEmptyListOfStrings' => [
                 'code' => '<?php
                     /**
