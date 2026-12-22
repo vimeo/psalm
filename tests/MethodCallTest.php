@@ -10594,6 +10594,15 @@ final class MethodCallTest extends TestCase
                     }',
                 'error_message' => 'AbstractMethodCall',
             ],
+            'abstractInstanceMethodCallThroughSelf' => [
+                'code' => '<?php
+                    abstract class Base {
+                        abstract public function bar(): int;
+
+                        public function callAbstract(): int { return self::bar(); }
+                    }',
+                'error_message' => 'AbstractMethodCall',
+            ],
             'abstractMethodCallThroughParent' => [
                 'code' => '<?php
                     abstract class Base {

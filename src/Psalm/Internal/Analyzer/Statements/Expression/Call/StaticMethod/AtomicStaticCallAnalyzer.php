@@ -802,6 +802,13 @@ final class AtomicStaticCallAnalyzer
             && $codebase->methods->getDeclaringMethodId($method_id, $with_pseudo)
             && self::checkStatic($statements_analyzer, $stmt, $context, $method_id)
         ) {
+            ExistingAtomicStaticCallAnalyzer::checkAbstractCall(
+                $statements_analyzer,
+                $stmt,
+                $method_id,
+                new CodeLocation($statements_analyzer, $stmt),
+            );
+
             // the forwarded instance call analyses the arguments
             $args_analyzed = true;
 

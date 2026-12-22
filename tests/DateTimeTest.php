@@ -298,6 +298,14 @@ final class DateTimeTest extends TestCase
                         }
                     }',
             ],
+            'parentFormatInASubclass' => [
+                'code' => '<?php
+                    final class Date extends DateTimeImmutable
+                    {
+                        /** @return numeric-string */
+                        public function year(): string { return parent::format("Y"); }
+                    }',
+            ],
             'formatAfterModify' => [
                 'code' => '<?php
                     $datetime = new DateTime();
