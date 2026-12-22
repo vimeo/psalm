@@ -8070,10 +8070,14 @@ final class ArrayFunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $replaced_strings = array{5: 2|string, id: 1|string, ...<string, string>} */;
                     }
 
-                    function hiddenIntKey(string $key): void {
-                        $replaced = array_replace([5 => 2], [$key => "x"]);
-                        if ($replaced[5] === "x") {
+                    /** @param array<int<1, 5>|string, string> $ints_and_strings */
+                    function hiddenIntKey(string $key, array $ints_and_strings): void {
+                        $replaced = array_replace([7 => 2], [$key => "x"]);
+                        if ($replaced[7] === "x") {
                         }
+
+                        $replaced_mixed = array_replace([7 => 2], $ints_and_strings);
+                        /** @psalm-check-type-exact $replaced_mixed = array{7: 2|string, ...<int<1, 5>|string, string>} */;
                     }
 
                     /**
@@ -8085,8 +8089,13 @@ final class ArrayFunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $merged = array{id: 1, ...<TKey, string>} */;
                     }
 
-                    /** @param array<int, string> $ints */
-                    function recursive(array $ints): void {
+                    /**
+                     * @param array<int, string> $ints
+                     * @param array{id?: int} $optional
+                     */
+                    function recursive(array $ints, array $optional): void {
+                        $replaced_ints = array_replace_recursive($ints, $optional);
+                        /** @psalm-check-type-exact $replaced_ints = array{id?: int, ...<int, string>} */;
                         $replaced = array_replace_recursive(["id" => 1, 5 => 2], $ints);
                         /** @psalm-check-type-exact $replaced = array{5: 2|string, id: 1, ...<int, string>} */;
                     }',
