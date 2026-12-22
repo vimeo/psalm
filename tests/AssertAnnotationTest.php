@@ -4787,10 +4787,8 @@ final class AssertAnnotationTest extends TestCase
 
                     /** @param array{a?: int, ...<string, int>} $shape */
                     function ofUnsealedShape(array $shape): void {
-                        if ($shape) {
-                            $truthy = $shape;
-                            /** @psalm-check-type-exact $truthy = non-empty-array{a?: int, ...<string, int>} */;
-                        }
+                        assertNonEmpty($shape);
+                        /** @psalm-check-type-exact $shape = non-empty-array{a?: int, ...<string, int>} */;
                     }
 
                     /** @param iterable<string, int> $iterable */
