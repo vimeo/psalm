@@ -1012,7 +1012,8 @@ final class DataFlowNode implements Stringable
     }
 
     /**
-     * What the id $id of a node at a location has after it (see $location_suffix), '' if it has nothing
+     * What the id $id of a node of getForAssignment(), or of a specialized one, has after its location (see
+     * $location_suffix), '' if it has nothing
      *
      * @psalm-pure
      */

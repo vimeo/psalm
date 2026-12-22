@@ -163,7 +163,7 @@ final class HardcodedSecretSearch
     /** @var array<string, bool> see isFollowedFrom() */
     private array $followed_files = [];
 
-    /** @var array<string, string|list<string>> the nodes with a path to each node: a single one is kept as its id */
+    /** @var array<string, string|non-empty-list<string>> the nodes with a path to each node: a single one is kept as its id */
     private array $origins = [];
 
     /**
@@ -284,7 +284,7 @@ final class HardcodedSecretSearch
         ksort($this->found, SORT_STRING);
         $found = [];
         foreach ($this->found as [$label, $location, $state]) {
-            // an array all written in the code, one of whose items is known to be the one fetched
+            // an array all written in the code isn't reported with one of its items
             if (!$this->hasFoundIn($location)) {
                 $found[] = [$label, $location, $this->getTrail($state)];
             }
@@ -314,7 +314,9 @@ final class HardcodedSecretSearch
     }
 
     /**
-     * @return array<string, string|list<string>> the nodes with a path to each node: see TaintFlowGraph::getOrigins()
+     * The nodes with a path to each node (see TaintFlowGraph::getOrigins())
+     *
+     * @return array<string, string|non-empty-list<string>>
      * @psalm-mutation-free
      */
     public function getOrigins(): array
@@ -1291,15 +1293,16 @@ final class HardcodedSecretSearch
             }
 
             // the literals a function returns have no path to it, which would say what its return is escaped for
-            $storage = $this->code->getFunction(DataFlowNode::getMethodOfBody($id));
-            if (self::isEscaped($storage->removed_taints ?? 0)) {
+            $function_id = DataFlowNode::getMethodOfBody($id);
+            $declaring_id = $this->code->getDeclaringId($function_id);
+            if (self::isEscaped($this->code->getFunction($declaring_id)->removed_taints ?? 0)) {
                 return [];
             }
 
             // what an inherited method returns is read at the node of the one it is inherited from
-            if ($storage === null) {
+            if ($declaring_id !== $function_id) {
                 foreach ($origins as $origin_id) {
-                    if ($this->code->getFunction(DataFlowNode::getMethodOfBody($origin_id)) !== null) {
+                    if (DataFlowNode::getMethodOfBody($origin_id) === $declaring_id) {
                         return $origins;
                     }
                 }
