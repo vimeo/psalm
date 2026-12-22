@@ -1436,6 +1436,17 @@ final class TypeParseTest extends TestCase
         yield 'type after parentheses' => ['(int)string', 'Unexpected string after a type, an operator is missing'];
         yield 'parentheses after parentheses' => ['(int)(string)', 'Unrecognised token ('];
         yield 'array suffix after an operator' => ['int|[]', 'Unexpected token ['];
+        yield 'ellipsis after a shape' => ['array{a: int}...', 'Unexpected token ...'];
+        yield 'generic ellipsis after a shape' => ['array{a: int}...<int>', 'Unexpected token ...'];
+        yield 'ellipsis after a callable' => ['callable(int)...', 'Unexpected token ...'];
+        yield 'ellipsis in an open generic' => ['callable(array<int...)', 'Unexpected token ...'];
+        yield 'return type of an open callable' => ['callable(int,: string', 'Unexpected token :'];
+        yield 'union after an open shape' => ['array{a: array{b: int,|string}', 'Unexpected token |'];
+        yield 'intersection after an open shape' => ['array{a: array{b: int,&Foo}', 'Unexpected token &'];
+        yield 'conditional in the condition of another' => [
+            '(T is U is int ? true : bool ? float : string)',
+            'Unexpected token ? after a type',
+        ];
         yield 'condition on a shape' => ['array<int, array{a: int} is string>', 'Unexpected token is'];
         yield 'condition without its types' => ['T is int', 'Invalid conditional, expected ? after is'];
         yield 'doubled intersection operator' => ['A&&B', 'Missing type after &'];
@@ -2692,6 +2703,14 @@ final class TypeParseTest extends TestCase
     {
         $this->expectException(TypeParseTreeException::class);
         Type::parseString('string...');
+    }
+
+    public function testVariadicShapeOfACallable(): void
+    {
+        $this->assertSame(
+            'callable[impure](array{a: int}...):void',
+            (string) Type::parseString('callable(array{a: int}...): void'),
+        );
     }
 
     public function testBadFullStop(): void
