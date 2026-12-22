@@ -330,7 +330,8 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
                                 . ' with docblock-defined type '
                                 . $existing_var_type . ' and !isset assertion',
                             $code_location,
-                            'cannot resolve !isset '.$existing_var_type. ' ' . $key,
+                            'cannot resolve !isset ' . $existing_var_type . ' '
+                                . CoalesceAnalyzer::getDisplayName($key, $code_location),
                         ),
                         $suppressed_issues,
                     );
@@ -341,7 +342,8 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
                                 . CoalesceAnalyzer::getDisplayName($key, $code_location) . ' with type '
                                 . $existing_var_type . ' and !isset assertion',
                             $code_location,
-                            'cannot resolve !isset '.$existing_var_type. ' ' . $key,
+                            'cannot resolve !isset ' . $existing_var_type . ' '
+                                . CoalesceAnalyzer::getDisplayName($key, $code_location),
                         ),
                         $suppressed_issues,
                     );
