@@ -1106,14 +1106,10 @@ final class AssignmentAnalyzer
             }
         }
 
-        if ($extended_var_id !== null
-            && $assign_var instanceof PhpParser\Node\Expr\PropertyFetch
-            && $assign_var->name instanceof PhpParser\Node\Identifier
-        ) {
+        if ($extended_var_id !== null && $assign_var instanceof PhpParser\Node\Expr\PropertyFetch) {
             self::removeClausesOfPossibleAliases(
                 $context,
                 $extended_var_id,
-                $assign_var->name->name,
                 $assign_value_type,
                 $statements_analyzer,
             );
@@ -1307,13 +1303,16 @@ final class AssignmentAnalyzer
     private static function removeClausesOfPossibleAliases(
         Context $context,
         string $assigned_var_id,
-        string $property_name,
         Union $assigned_type,
         StatementsAnalyzer $statements_analyzer,
     ): void {
-        $suffix = '->' . $property_name;
+        [$assigned_object_id, $suffix] = InstancePropertyAssignmentAnalyzer::splitPropertyVarId($assigned_var_id);
+
+        if ($suffix === null) {
+            return;
+        }
+
         $alias_ids = [];
-        $assigned_object_id = substr($assigned_var_id, 0, -strlen($suffix));
 
         foreach ($context->clauses as $clause) {
             foreach ($clause->possibilities as $var_id => $_) {
@@ -1584,19 +1583,9 @@ final class AssignmentAnalyzer
             'by_ref' => $by_ref,
         ]);
 
-        $type_location = null;
+        $type_location = $var_comment->getTypeLocation($statements_analyzer);
 
-        if ($var_comment->type_start
-            && $var_comment->type_end
-            && $var_comment->line_number
-        ) {
-            $type_location = new DocblockTypeLocation(
-                $statements_analyzer,
-                $var_comment->type_start,
-                $var_comment->type_end,
-                $var_comment->line_number,
-            );
-
+        if ($type_location !== null) {
             if ($codebase->alter_code) {
                 $codebase->classlikes->handleDocblockTypeInMigration(
                     $codebase,

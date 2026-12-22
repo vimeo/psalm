@@ -320,8 +320,8 @@ class FileScanner implements FileSource
     }
 
     /**
-     * Records the variables of the global scope the code of the file may write from elsewhere: those it declares
-     * `global` and those it reads in `$GLOBALS` (see ConstantFlags)
+     * Records the variables of the global scope the code of the file may read or write from elsewhere: those it
+     * declares `global` and those it uses in `$GLOBALS`
      *
      * @param list<PhpParser\Node\Stmt\Global_> $global_stmts
      * @param int $globals_count how many times the file uses `$GLOBALS`

@@ -13,7 +13,6 @@ use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\DocComment;
 use Psalm\Exception\DocblockParseException;
-use Psalm\Exception\IncorrectDocblockException;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\Statements\Block\DoAnalyzer;
@@ -51,7 +50,6 @@ use Psalm\Internal\Perf;
 use Psalm\Internal\PhpVisitor\ReadVariablesVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Provider\TypeVariableResolvingNodeTypeProvider;
-use Psalm\Internal\ReferenceConstraint;
 use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Scanner\ParsedDocblock;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -64,7 +62,6 @@ use Psalm\Issue\CheckType;
 use Psalm\Issue\ComplexFunction;
 use Psalm\Issue\ComplexMethod;
 use Psalm\Issue\InvalidDocblock;
-use Psalm\Issue\MissingDocblockType;
 use Psalm\Issue\Trace;
 use Psalm\Issue\UnanalyzedCode;
 use Psalm\Issue\UndefinedDocblockClass;
@@ -87,7 +84,6 @@ use Throwable;
 use UnexpectedValueException;
 
 use function array_column;
-use function array_combine;
 use function array_intersect_key;
 use function array_map;
 use function array_replace;
@@ -151,16 +147,12 @@ final class StatementsAnalyzer extends SourceAnalyzer
     private array $function_analyzers = [];
 
     /**
-     * @var array<string, array{0: string, 1: CodeLocation}>
+     * The assignments of variables, by the hash of their location, with the issues suppressed there: an unused variable
+     * is only reported once the whole function is analysed
+     *
+     * @var array<string, array{string, CodeLocation, array<array-key, string>}>
      */
     private array $unused_var_locations = [];
-
-    /**
-     * The issues suppressed where a variable is assigned, as it's only reported once the whole function is analysed
-     *
-     * @var array<string, array<array-key, string>>
-     */
-    private array $unused_var_suppressions = [];
 
     /**
      * @var array<string, true>
@@ -397,26 +389,27 @@ final class StatementsAnalyzer extends SourceAnalyzer
      */
     public function getDataFlowGraphWithSuppressed(): TaintFlowGraph|CombinedFlowGraph|VariableUseGraph|null
     {
-        if ($this->taint_flow_graph
-            && ($suppressed_issues = $this->getSuppressedIssues())
-            && $this->getCodebase()->config->suppressesIssueType($suppressed_issues, 'TaintedInput')
-        ) {
-            return $this->variable_use_graph ?? $this->discarded_flow_graph;
-        }
-        return $this->data_flow_graph;
+        return $this->taint_flow_graph && $this->suppressesTaints()
+            ? $this->variable_use_graph ?? $this->discarded_flow_graph
+            : $this->data_flow_graph;
     }
+
     /**
      * @psalm-mutation-free
      */
     public function getTaintFlowGraphWithSuppressed(): ?TaintFlowGraph
     {
-        if ($this->taint_flow_graph
-            && ($suppressed_issues = $this->getSuppressedIssues())
-            && $this->getCodebase()->config->suppressesIssueType($suppressed_issues, 'TaintedInput')
-        ) {
-            return null;
-        }
-        return $this->taint_flow_graph;
+        return $this->taint_flow_graph && !$this->suppressesTaints() ? $this->taint_flow_graph : null;
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private function suppressesTaints(): bool
+    {
+        $suppressed_issues = $this->getSuppressedIssues();
+
+        return $suppressed_issues && $this->codebase->config->suppressesIssueType($suppressed_issues, 'TaintedInput');
     }
 
     /**
@@ -426,11 +419,14 @@ final class StatementsAnalyzer extends SourceAnalyzer
      */
     public function getHandlerTaints(PhpParser\Node\Expr $expr, Context $context): array
     {
-        if (!$this->taint_flow_graph) {
+        $event_dispatcher = $this->codebase->config->eventDispatcher;
+
+        if (!$this->taint_flow_graph
+            || (!$expr instanceof PhpParser\Node\Expr\FuncCall && !$event_dispatcher->plugins_change_taints)
+        ) {
             return [0, 0];
         }
 
-        $event_dispatcher = $this->codebase->config->eventDispatcher;
         $event = new AddRemoveTaintsEvent($expr, $context, $this, $this->codebase);
 
         return [$event_dispatcher->dispatchAddTaints($event), $event_dispatcher->dispatchRemoveTaints($event)];
@@ -510,12 +506,12 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
         try {
             // hoist functions to the top
-            $this->hoistFunctions($stmts, $context);
+            $this->hoistFunctions($stmts);
 
             $codebase = $this->codebase;
 
             if ($codebase->config->hoist_constants) {
-                self::hoistConstants($this, $stmts, $context);
+                $this->hoistConstants($stmts, $context);
             }
 
             $stmts = array_values($stmts);
@@ -530,10 +526,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 try {
                     if (Perf\Collector::$enabled) {
                         $perf_start = Perf\Collector::statementStart();
-                        $analysis_result = self::analyzeStatement($this, $stmt, $context, $global_context);
+                        $analysis_result = $this->analyzeStatement($stmt, $context, $global_context);
                         Perf\Collector::statementEnd($this, $stmt, $perf_start);
                     } else {
-                        $analysis_result = self::analyzeStatement($this, $stmt, $context, $global_context);
+                        $analysis_result = $this->analyzeStatement($stmt, $context, $global_context);
                     }
 
                     if ($this->stopsAt($stmt, $analysis_result === false || $this->analysis_stopped)) {
@@ -569,7 +565,6 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 && !$context->collect_initializations
                 && $codebase->find_unused_variables
                 && $context->check_variables
-                && !$this->analysis_stopped
             ) {
                 $this->checkUnreferencedVars($stmts, $context);
             }
@@ -692,16 +687,16 @@ final class StatementsAnalyzer extends SourceAnalyzer
         foreach ($stmts as $stmt) {
             // a function has a scope of its own
             if ($stmt instanceof PhpParser\Node\Stmt\Function_) {
-                self::analyzeStatement($this, $stmt, $context, $global_context);
+                $this->analyzeStatement($stmt, $context, $global_context);
 
                 continue;
             }
 
             $conditional_functions = self::getConditionalFunctions($stmt);
-            $this->hoistFunctions($conditional_functions, $context);
+            $this->hoistFunctions($conditional_functions);
 
             foreach ($conditional_functions as $function) {
-                self::analyzeStatement($this, $function, $context, $global_context);
+                $this->analyzeStatement($function, $context, $global_context);
             }
 
             if (!self::isDeclaration($stmt)) {
@@ -1069,7 +1064,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
     /**
      * @param  array<PhpParser\Node\Stmt>   $stmts
      */
-    private function hoistFunctions(array $stmts, Context $context): void
+    private function hoistFunctions(array $stmts): void
     {
         foreach ($stmts as $stmt) {
             if ($stmt instanceof PhpParser\Node\Stmt\Function_) {
@@ -1079,28 +1074,6 @@ final class StatementsAnalyzer extends SourceAnalyzer
                     $fq_function_name = strtolower($ns) . '\\' . $function_name;
                 } else {
                     $fq_function_name = $function_name;
-                }
-
-                if ($this->data_flow_graph
-                    && $this->codebase->find_unused_variables
-                ) {
-                    foreach ($stmt->stmts as $function_stmt) {
-                        if ($function_stmt instanceof PhpParser\Node\Stmt\Global_) {
-                            foreach ($function_stmt->vars as $var) {
-                                if (!$var instanceof PhpParser\Node\Expr\Variable
-                                    || !is_string($var->name)
-                                ) {
-                                    continue;
-                                }
-
-                                $var_id = '$' . $var->name;
-
-                                if ($var_id !== '$argv' && $var_id !== '$argc') {
-                                    $context->byref_constraints[$var_id] = new ReferenceConstraint();
-                                }
-                            }
-                        }
-                    }
                 }
 
                 try {
@@ -1119,25 +1092,22 @@ final class StatementsAnalyzer extends SourceAnalyzer
     /**
      * @param  array<PhpParser\Node\Stmt>   $stmts
      */
-    private static function hoistConstants(
-        StatementsAnalyzer $statements_analyzer,
+    private function hoistConstants(
         array $stmts,
         Context $context,
     ): void {
-        $codebase = $statements_analyzer->codebase;
-
         foreach ($stmts as $stmt) {
             if ($stmt instanceof PhpParser\Node\Stmt\Const_) {
                 foreach ($stmt->consts as $const) {
                     ConstFetchAnalyzer::setDeclaredConstType(
-                        $statements_analyzer,
+                        $this,
                         $const->name->name,
                         SimpleTypeInferer::infer(
-                            $codebase,
-                            $statements_analyzer->node_data,
+                            $this->codebase,
+                            $this->node_data,
                             $const->value,
-                            $statements_analyzer->getAliases(),
-                            $statements_analyzer,
+                            $this->getAliases(),
+                            $this,
                         ) ?? Type::getMixed(),
                         $context,
                     );
@@ -1151,21 +1121,21 @@ final class StatementsAnalyzer extends SourceAnalyzer
             ) {
                 $const_name = ConstFetchAnalyzer::getConstName(
                     $define_args[0]->value,
-                    $statements_analyzer->node_data,
-                    $codebase,
-                    $statements_analyzer->getAliases(),
+                    $this->node_data,
+                    $this->codebase,
+                    $this->getAliases(),
                 );
 
                 if ($const_name !== null) {
                     ConstFetchAnalyzer::setConstType(
-                        $statements_analyzer,
+                        $this,
                         $const_name,
                         SimpleTypeInferer::infer(
-                            $codebase,
-                            $statements_analyzer->node_data,
+                            $this->codebase,
+                            $this->node_data,
                             $define_args[1]->value,
-                            $statements_analyzer->getAliases(),
-                            $statements_analyzer,
+                            $this->getAliases(),
+                            $this,
                         ) ?? Type::getMixed(),
                         $context,
                     );
@@ -1178,8 +1148,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
      * The type of a static property a trace names (`self::$items`, `Foo::$items`): what the context knows of it, or
      * its declared type
      */
-    private static function getStaticPropertyTraceType(
-        StatementsAnalyzer $statements_analyzer,
+    private function getStaticPropertyTraceType(
         Context $context,
         string $traced_variable,
     ): ?Union {
@@ -1188,15 +1157,13 @@ final class StatementsAnalyzer extends SourceAnalyzer
         }
 
         [, $class_name, $property_name] = $matches;
-        $codebase = $statements_analyzer->codebase;
-
         $fq_class_name = match (strtolower($class_name)) {
             'self', 'static' => $context->self,
-            'parent' => $statements_analyzer->getParentFQCLN(),
-            default => Type::getFQCLNFromString($class_name, $statements_analyzer->getAliases()),
+            'parent' => $this->getParentFQCLN(),
+            default => Type::getFQCLNFromString($class_name, $this->getAliases()),
         };
 
-        if ($fq_class_name === null || !$codebase->classOrInterfaceOrEnumExists($fq_class_name)) {
+        if ($fq_class_name === null || !$this->codebase->classOrInterfaceOrEnumExists($fq_class_name)) {
             return null;
         }
 
@@ -1207,17 +1174,17 @@ final class StatementsAnalyzer extends SourceAnalyzer
             return $context->vars_in_scope[$property_id];
         }
 
-        $declaring_class = $codebase->properties->getDeclaringClassForProperty(
+        $declaring_class = $this->codebase->properties->getDeclaringClassForProperty(
             $property_id,
             true,
-            $statements_analyzer,
+            $this,
         );
 
         if ($declaring_class === null) {
             return null;
         }
 
-        $class_storage = $codebase->classlike_storage_provider->get($declaring_class);
+        $class_storage = $this->codebase->classlike_storage_provider->get($declaring_class);
         $property = $class_storage->properties[$property_name];
 
         if (!$property->is_static) {
@@ -1226,7 +1193,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
         return $property->type
             ? TypeExpander::expandUnion(
-                $codebase,
+                $this->codebase,
                 $property->type,
                 $class_storage->name,
                 $class_storage->name,
@@ -1238,14 +1205,11 @@ final class StatementsAnalyzer extends SourceAnalyzer
     /**
      * @param list<array{string, bool}> $checked_types
      */
-    private static function analyzeCheckedTypes(
-        StatementsAnalyzer $statements_analyzer,
+    private function analyzeCheckedTypes(
         PhpParser\Node\Stmt $stmt,
         Context $context,
         array $checked_types,
     ): void {
-        $codebase = $statements_analyzer->codebase;
-
         foreach ($checked_types as [$check_type_line, $is_exact]) {
             [$checked_var, $check_type_string] = array_map(
                 'trim',
@@ -1256,9 +1220,9 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 IssueBuffer::maybeAdd(
                     new InvalidDocblock(
                         "Invalid format for @psalm-check-type" . ($is_exact ? "-exact" : ""),
-                        new CodeLocation($statements_analyzer->source, $stmt),
+                        new CodeLocation($this->source, $stmt),
                     ),
-                    $statements_analyzer->getSuppressedIssues(),
+                    $this->getSuppressedIssues(),
                 );
             } else {
                 $checked_var_id = $checked_var;
@@ -1271,31 +1235,34 @@ final class StatementsAnalyzer extends SourceAnalyzer
                     IssueBuffer::maybeAdd(
                         new InvalidDocblock(
                             "Attempt to check undefined variable $checked_var_id",
-                            new CodeLocation($statements_analyzer->source, $stmt),
+                            new CodeLocation($this->source, $stmt),
                         ),
-                        $statements_analyzer->getSuppressedIssues(),
+                        $this->getSuppressedIssues(),
                     );
                 } else {
                     try {
                         $checked_type = $context->vars_in_scope[$checked_var_id];
 
                         // a type variable is contained by any type, which records no bound here: check what it holds
-                        $type_variable_resolver = new TypeVariableResolver($codebase, construction_site_only: false);
+                        $type_variable_resolver = new TypeVariableResolver(
+                            $this->codebase,
+                            construction_site_only: false,
+                        );
                         $type_variable_resolver->traverse($checked_type);
 
-                        $path = $statements_analyzer->getFilePath();
-                        $file_storage = $codebase->file_storage_provider->get($path);
+                        $path = $this->getFilePath();
+                        $file_storage = $this->codebase->file_storage_provider->get($path);
 
                         $check_tokens = TypeTokenizer::getFullyQualifiedTokens(
                             $check_type_string,
-                            $statements_analyzer->getAliases(),
-                            $statements_analyzer->getTemplateTypeMap(),
+                            $this->getAliases(),
+                            $this->getTemplateTypeMap(),
                             $file_storage->type_aliases,
                         );
                         $check_type = TypeParser::parseTokens(
                             $check_tokens,
                             null,
-                            $statements_analyzer->getTemplateTypeMap() ?? [],
+                            $this->getTemplateTypeMap() ?? [],
                             $file_storage->type_aliases,
                             true,
                         );
@@ -1305,13 +1272,13 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
                         if ($check_type->possibly_undefined !== $checked_type->possibly_undefined
                             || !UnionTypeComparator::isContainedBy(
-                                $codebase,
+                                $this->codebase,
                                 $checked_type,
                                 $check_type,
                                 allow_float_int_equality: !$is_exact,
                             )
                             || ($is_exact && !UnionTypeComparator::isContainedBy(
-                                $codebase,
+                                $this->codebase,
                                 $check_type,
                                 $checked_type,
                                 allow_float_int_equality: false,
@@ -1322,18 +1289,18 @@ final class StatementsAnalyzer extends SourceAnalyzer
                                 new CheckType(
                                     "Checked variable $checked_var = {$check_type->getId()} does not match "
                                         . "$check_var = {$checked_type->getId()}",
-                                    new CodeLocation($statements_analyzer->source, $stmt),
+                                    new CodeLocation($this->source, $stmt),
                                 ),
-                                $statements_analyzer->getSuppressedIssues(),
+                                $this->getSuppressedIssues(),
                             );
                         }
                     } catch (TypeParseTreeException $e) {
                         IssueBuffer::maybeAdd(
                             new InvalidDocblock(
                                 $e->getMessage(),
-                                new CodeLocation($statements_analyzer->source, $stmt),
+                                new CodeLocation($this->source, $stmt),
                             ),
-                            $statements_analyzer->getSuppressedIssues(),
+                            $this->getSuppressedIssues(),
                         );
                     }
                 }
@@ -1354,24 +1321,23 @@ final class StatementsAnalyzer extends SourceAnalyzer
     /**
      * A class, enum or interface declared inside another statement, e.g. in a condition
      */
-    private static function analyzeNestedClassLike(
-        StatementsAnalyzer $statements_analyzer,
+    private function analyzeNestedClassLike(
         PhpParser\Node\Stmt\ClassLike $stmt,
         Context $context,
         ?Context $global_context,
     ): void {
         // the storage is keyed by the name in the namespace the class is declared in
         $fq_class_name = $stmt->name !== null
-            ? Type::getFQCLNFromString($stmt->name->name, $statements_analyzer->getAliases())
+            ? Type::getFQCLNFromString($stmt->name->name, $this->getAliases())
             : null;
 
         try {
             if ($stmt instanceof PhpParser\Node\Stmt\Interface_ && $fq_class_name !== null) {
-                (new InterfaceAnalyzer($stmt, $statements_analyzer->source, $fq_class_name))->analyze($global_context);
+                (new InterfaceAnalyzer($stmt, $this->source, $fq_class_name))->analyze($global_context);
             } elseif ($stmt instanceof PhpParser\Node\Stmt\Class_ || $stmt instanceof PhpParser\Node\Stmt\Enum_) {
                 $class_analyzer = new ClassAnalyzer(
                     $stmt,
-                    $statements_analyzer->source,
+                    $this->source,
                     $fq_class_name,
                 );
 
@@ -1379,7 +1345,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
                     null,
                     $global_context,
                     // the class is analysed without the context of the code declaring it, which is only known here
-                    $stmt->name === null && CliOutput::isInCliOnlyCode($statements_analyzer, $context),
+                    $stmt->name === null && CliOutput::isInCliOnlyCode($this, $context),
                 );
             }
         } catch (InvalidArgumentException) {
@@ -1393,33 +1359,32 @@ final class StatementsAnalyzer extends SourceAnalyzer
      *
      * @return false|null
      */
-    private static function analyzeDeclarationStatement(
-        StatementsAnalyzer $statements_analyzer,
+    private function analyzeDeclarationStatement(
         PhpParser\Node\Stmt $stmt,
         Context $context,
         ?Context $global_context,
     ): ?bool {
         if ($stmt instanceof PhpParser\Node\Stmt\Trait_) {
-            TraitAnalyzer::analyze($statements_analyzer, $stmt, $context);
+            TraitAnalyzer::analyze($this, $stmt, $context);
         } elseif ($stmt instanceof PhpParser\Node\Stmt\ClassLike) {
-            self::analyzeNestedClassLike($statements_analyzer, $stmt, $context, $global_context);
+            $this->analyzeNestedClassLike($stmt, $context, $global_context);
         } elseif ($stmt instanceof PhpParser\Node\Stmt\Nop
             || $stmt instanceof PhpParser\Node\Stmt\Goto_
             || $stmt instanceof PhpParser\Node\Stmt\Label
         ) {
             // do nothing
         } elseif ($stmt instanceof PhpParser\Node\Stmt\Declare_) {
-            DeclareAnalyzer::analyze($statements_analyzer, $stmt, $context);
+            DeclareAnalyzer::analyze($this, $stmt, $context);
         } elseif ($stmt instanceof PhpParser\Node\Stmt\HaltCompiler) {
             $context->has_returned = true;
         } elseif ($stmt instanceof PhpParser\Node\Stmt\Block) {
-            return $statements_analyzer->analyze($stmt->stmts, $context, $global_context);
+            return $this->analyze($stmt->stmts, $context, $global_context);
         } elseif (IssueBuffer::accepts(
             new UnrecognizedStatement(
                 'Psalm does not understand ' . $stmt::class,
-                new CodeLocation($statements_analyzer->source, $stmt),
+                new CodeLocation($this->source, $stmt),
             ),
-            $statements_analyzer->getSuppressedIssues(),
+            $this->getSuppressedIssues(),
         )) {
             return false;
         }
@@ -1430,224 +1395,157 @@ final class StatementsAnalyzer extends SourceAnalyzer
     /**
      * @return false|null
      */
-    private static function analyzeStatement(
-        StatementsAnalyzer $statements_analyzer,
+    private function analyzeStatement(
         PhpParser\Node\Stmt $stmt,
         Context $context,
         ?Context $global_context,
     ): ?bool {
-        $codebase = $statements_analyzer->codebase;
-
         // it never runs, and its name is the one of another class-like
         if ($stmt instanceof PhpParser\Node\Stmt\ClassLike
             && $stmt->name !== null
-            && $codebase->classlikes->isReplacedByAlias(
-                Type::getFQCLNFromString($stmt->name->name, $statements_analyzer->getAliases()),
+            && $this->codebase->classlikes->isReplacedByAlias(
+                Type::getFQCLNFromString($stmt->name->name, $this->getAliases()),
             )
         ) {
             return null;
         }
 
-        if ($codebase->config->eventDispatcher->before_statement_checks !== []
-            && self::dispatchBeforeStatementAnalysis($stmt, $context, $statements_analyzer, $codebase) === false
+        if ($this->codebase->config->eventDispatcher->before_statement_checks !== []
+            && $this->dispatchBeforeStatementAnalysis($stmt, $context) === false
         ) {
             // the plugin knows it
-            $statements_analyzer->unanalyzed_code_is_reported = true;
+            $this->unanalyzed_code_is_reported = true;
 
             return false;
         }
 
-        $ignore_variable_property = false;
-        $ignore_variable_method = false;
-
-        if ($statements_analyzer->getProjectAnalyzer()->debug_lines) {
-            fwrite(STDERR, $statements_analyzer->getFilePath() . ':' . $stmt->getLine() . "\n");
+        if ($this->getProjectAnalyzer()->debug_lines) {
+            fwrite(STDERR, $this->getFilePath() . ':' . $stmt->getLine() . "\n");
         }
 
+        $ignored_variable_property = $context->ignore_variable_property;
+        $ignored_variable_method = $context->ignore_variable_method;
         $new_issues = [];
         $traced_variables = [];
-
         $checked_types = [];
-        $hasParsed = false;
+        $this->parsed_docblock = null;
 
         foreach (self::getComments($stmt) as $docblock) {
             if (!$docblock instanceof Doc) {
                 continue;
             }
-            $hasParsed = true;
-            $statements_analyzer->parseStatementDocblock($docblock, $stmt);
 
-            if (isset($statements_analyzer->parsed_docblock->tags['psalm-trace'])) {
-                foreach ($statements_analyzer->parsed_docblock->tags['psalm-trace'] as $traced_variable_line) {
-                    $possible_traced_variable_names = preg_split(
-                        '/(?:\s*,\s*|\s+)/',
-                        $traced_variable_line,
-                        -1,
-                        PREG_SPLIT_NO_EMPTY,
-                    );
-                    if ($possible_traced_variable_names) {
-                        $traced_variables = [...$traced_variables, ...$possible_traced_variable_names];
-                    }
+            $this->parseStatementDocblock($docblock, $stmt);
+            $tags = $this->parsed_docblock->tags ?? [];
+
+            foreach ($tags['psalm-trace'] ?? [] as $traced_variable_line) {
+                $names = preg_split('/[\s,]+/', $traced_variable_line, -1, PREG_SPLIT_NO_EMPTY);
+
+                if ($names !== false) {
+                    $traced_variables = [...$traced_variables, ...$names];
                 }
             }
 
-            foreach ($statements_analyzer->parsed_docblock->tags['psalm-check-type'] ?? [] as $inexact_check) {
+            foreach ($tags['psalm-check-type'] ?? [] as $inexact_check) {
                 $checked_types[] = [$inexact_check, false];
             }
-            foreach ($statements_analyzer->parsed_docblock->tags['psalm-check-type-exact'] ?? [] as $exact_check) {
+            foreach ($tags['psalm-check-type-exact'] ?? [] as $exact_check) {
                 $checked_types[] = [$exact_check, true];
             }
 
-            if (isset($statements_analyzer->parsed_docblock->tags['psalm-ignore-variable-method'])) {
-                $context->ignore_variable_method = $ignore_variable_method = true;
+            if (isset($tags['psalm-ignore-variable-method'])) {
+                $context->ignore_variable_method = true;
             }
 
-            if (isset($statements_analyzer->parsed_docblock->tags['psalm-ignore-variable-property'])) {
-                $context->ignore_variable_property = $ignore_variable_property = true;
+            if (isset($tags['psalm-ignore-variable-property'])) {
+                $context->ignore_variable_property = true;
             }
 
-            if (isset($statements_analyzer->parsed_docblock->tags['psalm-suppress'])) {
-                $suppressed = $statements_analyzer->parsed_docblock->tags['psalm-suppress'];
-                if ($suppressed) {
-                    // the suppressions of every docblock of the statement are removed after it
-                    $new_issues = $new_issues
-                        + ExpressionAnalyzer::addSuppressions($statements_analyzer, $suppressed, $stmt);
-                }
+            if (isset($tags['psalm-suppress'])) {
+                // the suppressions of every docblock of the statement are removed after it
+                $new_issues += ExpressionAnalyzer::addSuppressions($this, $tags['psalm-suppress'], $stmt);
             }
 
-            $statements_analyzer->analyzeScopeThis($stmt, $context);
+            $this->analyzeScopeThis($stmt, $context);
 
-            if (isset($statements_analyzer->parsed_docblock->combined_tags['var'])
+            if (isset($this->parsed_docblock->combined_tags['var'])
                 && !($stmt instanceof PhpParser\Node\Stmt\Expression
                     && $stmt->expr instanceof PhpParser\Node\Expr\Assign)
                 && !$stmt instanceof PhpParser\Node\Stmt\Foreach_
                 && !$stmt instanceof PhpParser\Node\Stmt\Return_
                 && !$stmt instanceof PhpParser\Node\Stmt\Property
             ) {
-                $file_path = $statements_analyzer->getFilePath();
-
-                $file_storage_provider = $codebase->file_storage_provider;
-
-                $file_storage = $file_storage_provider->get($file_path);
-
-                $template_type_map = $statements_analyzer->getTemplateTypeMap();
-
-                $var_comments = [];
-
-                try {
-                    $var_comments = $codebase->config->disable_var_parsing
-                        ? []
-                        : CommentAnalyzer::arrayToDocblocks(
-                            $codebase,
-                            $docblock,
-                            $statements_analyzer->parsed_docblock,
-                            $statements_analyzer->getSource(),
-                            $statements_analyzer->getAliases(),
-                            $template_type_map,
-                            $file_storage->type_aliases,
-                            $stmt instanceof PhpParser\Node\Stmt\ClassConst,
-                        );
-                } catch (IncorrectDocblockException $e) {
-                    IssueBuffer::maybeAdd(
-                        new MissingDocblockType(
-                            $e->getMessage(),
-                            new CodeLocation($statements_analyzer, $stmt),
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-                } catch (DocblockParseException $e) {
-                    IssueBuffer::maybeAdd(
-                        new InvalidDocblock(
-                            $e->getMessage(),
-                            new CodeLocation($statements_analyzer, $stmt),
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-                }
+                $var_comments = CommentAnalyzer::getVarComments(
+                    $docblock,
+                    $this,
+                    $stmt,
+                    $stmt instanceof PhpParser\Node\Stmt\ClassConst,
+                );
 
                 foreach ($var_comments as $var_comment) {
-                    AssignmentAnalyzer::assignTypeFromVarDocblock(
-                        $statements_analyzer,
-                        $stmt,
-                        $var_comment,
-                        $context,
-                    );
+                    AssignmentAnalyzer::assignTypeFromVarDocblock($this, $stmt, $var_comment, $context);
                 }
             }
         }
-        if (!$hasParsed) {
-            $statements_analyzer->parsed_docblock = null;
+
+        $is_unevaluated = $context->has_returned
+            && !$context->collect_initializations
+            && !self::isDeclaration($stmt)
+            && !$stmt instanceof PhpParser\Node\Stmt\HaltCompiler
+            && !$stmt instanceof PhpParser\Node\Stmt\Declare_;
+        $analysis_result = null;
+
+        if (!$is_unevaluated) {
+            $analysis_result = $this->analyzeStatementOfItsKind($stmt, $context, $global_context);
+        } elseif ($this->codebase->find_unused_variables) {
+            IssueBuffer::maybeAdd(
+                new UnevaluatedCode(
+                    'Expressions after return/throw/continue',
+                    new CodeLocation($this->source, $stmt),
+                ),
+                $this->getSuppressedIssues(),
+            );
         }
 
-        if ($context->has_returned
-            && !$context->collect_initializations
-            && !($stmt instanceof PhpParser\Node\Stmt\Nop)
-            && !($stmt instanceof PhpParser\Node\Stmt\Function_)
-            && !($stmt instanceof PhpParser\Node\Stmt\Class_)
-            && !($stmt instanceof PhpParser\Node\Stmt\Interface_)
-            && !($stmt instanceof PhpParser\Node\Stmt\Trait_)
-            && !($stmt instanceof PhpParser\Node\Stmt\HaltCompiler)
-            && !($stmt instanceof PhpParser\Node\Stmt\Declare_)
-        ) {
-            if ($codebase->find_unused_variables) {
-                IssueBuffer::maybeAdd(
-                    new UnevaluatedCode(
-                        'Expressions after return/throw/continue',
-                        new CodeLocation($statements_analyzer->source, $stmt),
-                    ),
-                    $statements_analyzer->source->getSuppressedIssues(),
-                );
-            }
+        if ($new_issues) {
+            $this->removeSuppressedIssues($new_issues);
+        }
 
-            if ($new_issues) {
-                $statements_analyzer->removeSuppressedIssues($new_issues);
-            }
+        $context->ignore_variable_property = $ignored_variable_property;
+        $context->ignore_variable_method = $ignored_variable_method;
 
+        if ($is_unevaluated) {
             return null;
         }
 
-        $analysis_result = self::analyzeStatementOfItsKind($statements_analyzer, $stmt, $context, $global_context);
-
-        if ($new_issues) {
-            $statements_analyzer->removeSuppressedIssues($new_issues);
-        }
-
-        if ($ignore_variable_property) {
-            $context->ignore_variable_property = false;
-        }
-
-        if ($ignore_variable_method) {
-            $context->ignore_variable_method = false;
-        }
-
-        if ($analysis_result === false || $statements_analyzer->analysis_stopped) {
+        if ($analysis_result === false || $this->analysis_stopped) {
             return false;
         }
 
         foreach ($traced_variables as $traced_variable) {
             $traced_type = $context->vars_in_scope[$traced_variable]
-                ?? self::getStaticPropertyTraceType($statements_analyzer, $context, $traced_variable);
+                ?? $this->getStaticPropertyTraceType($context, $traced_variable);
 
             if ($traced_type !== null) {
                 IssueBuffer::maybeAdd(
                     new Trace(
                         $traced_variable . ': ' . $traced_type->getId(),
-                        new CodeLocation($statements_analyzer->source, $stmt),
+                        new CodeLocation($this->source, $stmt),
                     ),
-                    $statements_analyzer->getSuppressedIssues(),
+                    $this->getSuppressedIssues(),
                 );
             } else {
                 IssueBuffer::maybeAdd(
                     new UndefinedTrace(
                         'Attempt to trace undefined variable ' . $traced_variable,
-                        new CodeLocation($statements_analyzer->source, $stmt),
+                        new CodeLocation($this->source, $stmt),
                     ),
-                    $statements_analyzer->getSuppressedIssues(),
+                    $this->getSuppressedIssues(),
                 );
             }
         }
 
-        self::analyzeCheckedTypes($statements_analyzer, $stmt, $context, $checked_types);
+        $this->analyzeCheckedTypes($stmt, $context, $checked_types);
 
         return null;
     }
@@ -1655,75 +1553,54 @@ final class StatementsAnalyzer extends SourceAnalyzer
     /**
      * @return false|null
      */
-    private static function analyzeStatementOfItsKind(
-        StatementsAnalyzer $statements_analyzer,
+    private function analyzeStatementOfItsKind(
         PhpParser\Node\Stmt $stmt,
         Context $context,
         ?Context $global_context,
     ): ?bool {
-        TryAnalyzer::addThrownTypesToFinally($statements_analyzer, $stmt, $context);
+        TryAnalyzer::addThrownTypesToFinally($this, $stmt, $context);
+        $result = null;
 
         if ($stmt instanceof PhpParser\Node\Stmt\If_) {
-            if (IfElseAnalyzer::analyze($statements_analyzer, $stmt, $context) === false) {
-                return false;
-            }
+            $result = IfElseAnalyzer::analyze($this, $stmt, $context);
         } elseif ($stmt instanceof PhpParser\Node\Stmt\TryCatch) {
-            if (TryAnalyzer::analyze($statements_analyzer, $stmt, $context) === false) {
-                return false;
-            }
+            $result = TryAnalyzer::analyze($this, $stmt, $context);
         } elseif ($stmt instanceof PhpParser\Node\Stmt\For_) {
-            if (ForAnalyzer::analyze($statements_analyzer, $stmt, $context) === false) {
-                return false;
-            }
+            $result = ForAnalyzer::analyze($this, $stmt, $context);
         } elseif ($stmt instanceof PhpParser\Node\Stmt\Foreach_) {
-            if (ForeachAnalyzer::analyze($statements_analyzer, $stmt, $context) === false) {
-                return false;
-            }
+            $result = ForeachAnalyzer::analyze($this, $stmt, $context);
         } elseif ($stmt instanceof PhpParser\Node\Stmt\While_) {
-            WhileAnalyzer::analyze($statements_analyzer, $stmt, $context);
+            WhileAnalyzer::analyze($this, $stmt, $context);
         } elseif ($stmt instanceof PhpParser\Node\Stmt\Do_) {
-            DoAnalyzer::analyze($statements_analyzer, $stmt, $context);
+            DoAnalyzer::analyze($this, $stmt, $context);
         } elseif ($stmt instanceof PhpParser\Node\Stmt\Const_) {
-            ConstFetchAnalyzer::analyzeConstAssignment($statements_analyzer, $stmt, $context);
+            ConstFetchAnalyzer::analyzeConstAssignment($this, $stmt, $context);
         } elseif ($stmt instanceof PhpParser\Node\Stmt\Unset_) {
-            UnsetAnalyzer::analyze($statements_analyzer, $stmt, $context);
+            UnsetAnalyzer::analyze($this, $stmt, $context);
         } elseif ($stmt instanceof PhpParser\Node\Stmt\Return_) {
-            ReturnAnalyzer::analyze($statements_analyzer, $stmt, $context);
+            ReturnAnalyzer::analyze($this, $stmt, $context);
         } elseif ($stmt instanceof PhpParser\Node\Stmt\Switch_) {
-            if (SwitchAnalyzer::analyze($statements_analyzer, $stmt, $context) === false) {
-                return false;
-            }
+            $result = SwitchAnalyzer::analyze($this, $stmt, $context);
         } elseif ($stmt instanceof PhpParser\Node\Stmt\Break_) {
-            BreakAnalyzer::analyze($statements_analyzer, $stmt, $context);
+            BreakAnalyzer::analyze($this, $stmt, $context);
         } elseif ($stmt instanceof PhpParser\Node\Stmt\Continue_) {
-            ContinueAnalyzer::analyze($statements_analyzer, $stmt, $context);
+            ContinueAnalyzer::analyze($this, $stmt, $context);
         } elseif ($stmt instanceof PhpParser\Node\Stmt\Static_) {
-            StaticAnalyzer::analyze($statements_analyzer, $stmt, $context);
+            StaticAnalyzer::analyze($this, $stmt, $context);
         } elseif ($stmt instanceof PhpParser\Node\Stmt\Echo_) {
-            if (EchoAnalyzer::analyze($statements_analyzer, $stmt, $context) === false) {
-                return false;
-            }
+            EchoAnalyzer::analyze($this, $stmt, $context);
         } elseif ($stmt instanceof PhpParser\Node\Stmt\Function_) {
-            FunctionAnalyzer::analyzeStatement($statements_analyzer, $stmt, $context);
+            FunctionAnalyzer::analyzeStatement($this, $stmt, $context);
         } elseif ($stmt instanceof PhpParser\Node\Stmt\Expression) {
-            if (ExpressionAnalyzer::analyze(
-                $statements_analyzer,
-                $stmt->expr,
-                $context,
-                false,
-                $global_context,
-                $stmt,
-            ) === false) {
-                return false;
-            }
+            $result = ExpressionAnalyzer::analyze($this, $stmt->expr, $context, false, $global_context, $stmt);
 
-            if ($stmt->expr instanceof PhpParser\Node\Expr\New_) {
-                $new_type = $statements_analyzer->node_data->getType($stmt->expr);
+            if ($result !== false && $stmt->expr instanceof PhpParser\Node\Expr\New_) {
+                $new_type = $this->node_data->getType($stmt->expr);
 
                 if ($new_type !== null) {
                     // nothing holds the new object: it dies right away
                     DestructorAnalyzer::chargeDestruction(
-                        $statements_analyzer,
+                        $this,
                         $context,
                         $new_type,
                         'the discarded new object',
@@ -1734,12 +1611,16 @@ final class StatementsAnalyzer extends SourceAnalyzer
         } elseif ($stmt instanceof PhpParser\Node\Stmt\InlineHTML) {
             // do nothing
         } elseif ($stmt instanceof PhpParser\Node\Stmt\Global_) {
-            GlobalAnalyzer::analyze($statements_analyzer, $stmt, $context, $global_context);
+            GlobalAnalyzer::analyze($this, $stmt, $context, $global_context);
         } elseif ($stmt instanceof PhpParser\Node\Stmt\Property) {
-            InstancePropertyAssignmentAnalyzer::analyzeStatement($statements_analyzer, $stmt, $context);
+            InstancePropertyAssignmentAnalyzer::analyzeStatement($this, $stmt, $context);
         } elseif ($stmt instanceof PhpParser\Node\Stmt\ClassConst) {
-            ClassConstAnalyzer::analyzeAssignment($statements_analyzer, $stmt, $context);
-        } elseif (self::analyzeDeclarationStatement($statements_analyzer, $stmt, $context, $global_context) === false) {
+            ClassConstAnalyzer::analyzeAssignment($this, $stmt, $context);
+        } else {
+            $result = $this->analyzeDeclarationStatement($stmt, $context, $global_context);
+        }
+
+        if ($result === false) {
             return false;
         }
 
@@ -1748,37 +1629,30 @@ final class StatementsAnalyzer extends SourceAnalyzer
             || $stmt instanceof PhpParser\Node\Stmt\While_
             || $stmt instanceof PhpParser\Node\Stmt\Do_
         ) {
-            TryAnalyzer::addThrownTypesToFinally($statements_analyzer, $stmt, $context, true);
+            TryAnalyzer::addThrownTypesToFinally($this, $stmt, $context, true);
         }
 
-        return self::afterStatementAnalysis(
-            $stmt,
-            $context,
-            $statements_analyzer,
-            $statements_analyzer->codebase,
-        );
+        return $this->afterStatementAnalysis($stmt, $context);
     }
 
     /**
      * Once a statement is analyzed, the variables bound to static variables or globals write them (see
      * StaticAnalyzer::taintBoundStaticVariables() and GlobalAnalyzer::taintBoundGlobals()), and plugins are told
      */
-    private static function afterStatementAnalysis(
+    private function afterStatementAnalysis(
         PhpParser\Node\Stmt $stmt,
         Context $context,
-        StatementsAnalyzer $statements_analyzer,
-        Codebase $codebase,
     ): ?false {
-        StaticAnalyzer::taintBoundStaticVariables($statements_analyzer, $context);
-        GlobalAnalyzer::taintBoundGlobals($statements_analyzer, $context);
+        StaticAnalyzer::taintBoundStaticVariables($this, $context);
+        GlobalAnalyzer::taintBoundGlobals($this, $context);
 
-        if ($codebase->config->eventDispatcher->after_statement_checks === []) {
+        if ($this->codebase->config->eventDispatcher->after_statement_checks === []) {
             return null;
         }
 
-        if (self::dispatchAfterStatementAnalysis($stmt, $context, $statements_analyzer, $codebase) === false) {
+        if ($this->dispatchAfterStatementAnalysis($stmt, $context) === false) {
             // the plugin knows it
-            $statements_analyzer->unanalyzed_code_is_reported = true;
+            $this->unanalyzed_code_is_reported = true;
 
             return false;
         }
@@ -1786,42 +1660,38 @@ final class StatementsAnalyzer extends SourceAnalyzer
         return null;
     }
 
-    private static function dispatchAfterStatementAnalysis(
+    private function dispatchAfterStatementAnalysis(
         PhpParser\Node\Stmt $stmt,
         Context $context,
-        StatementsAnalyzer $statements_analyzer,
-        Codebase $codebase,
     ): ?false {
         $event = new AfterStatementAnalysisEvent(
             $stmt,
             $context,
-            $statements_analyzer,
-            $codebase,
+            $this,
+            $this->codebase,
             [],
         );
 
-        $result = $codebase->config->eventDispatcher->dispatchAfterStatementAnalysis($event);
-        FileManipulationBuffer::add($statements_analyzer->getFilePath(), $event->getFileReplacements());
+        $result = $this->codebase->config->eventDispatcher->dispatchAfterStatementAnalysis($event);
+        FileManipulationBuffer::add($this->getFilePath(), $event->getFileReplacements());
 
         return $result;
     }
 
-    private static function dispatchBeforeStatementAnalysis(
+    private function dispatchBeforeStatementAnalysis(
         PhpParser\Node\Stmt $stmt,
         Context $context,
-        StatementsAnalyzer $statements_analyzer,
-        Codebase $codebase,
     ): ?false {
         $event = new BeforeStatementAnalysisEvent(
             $stmt,
             $context,
-            $statements_analyzer,
-            $codebase,
+            $this,
+            $this->codebase,
             [],
         );
 
-        $result = $codebase->config->eventDispatcher->dispatchBeforeStatementAnalysis($event);
-        FileManipulationBuffer::add($statements_analyzer->getFilePath(), $event->getFileReplacements());
+        $result = $this->codebase->config->eventDispatcher->dispatchBeforeStatementAnalysis($event);
+        FileManipulationBuffer::add($this->getFilePath(), $event->getFileReplacements());
 
         return $result;
     }
@@ -1841,14 +1711,11 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 $this->getSuppressedIssues(),
             );
 
-            $this->parsed_docblock = null;
-        }
-
-        if ($this->parsed_docblock === null) {
             try {
                 $this->parsed_docblock = DocComment::parsePreservingLength($docblock, true);
             } catch (DocblockParseException) {
                 // already reported above
+                $this->parsed_docblock = null;
             }
         }
     }
@@ -1883,7 +1750,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
     /**
      * @param  array<PhpParser\Node\Stmt>   $stmts
      */
-    public function checkUnreferencedVars(array $stmts, Context $context): void
+    private function checkUnreferencedVars(array $stmts, Context $context): void
     {
         $source = $this->getSource();
         $codebase = $source->getCodebase();
@@ -1908,29 +1775,24 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 && $mean > $codebase->config->max_avg_path_length
                 && $average_destination_branches_converging > 1.1
             ) {
-                if ($source instanceof FunctionAnalyzer) {
-                    IssueBuffer::maybeAdd(
-                        new ComplexFunction(
-                            'This function’s complexity is greater than the project limit'
-                                . ' (method graph size = ' . $count .', average path length = ' . round($mean). ')',
+                $graph_stats = ' (method graph size = ' . $count .', average path length = ' . round($mean) . ')';
+
+                IssueBuffer::maybeAdd(
+                    $source instanceof FunctionAnalyzer
+                        ? new ComplexFunction(
+                            'This function’s complexity is greater than the project limit' . $graph_stats,
+                            $function_storage->location,
+                        )
+                        : new ComplexMethod(
+                            'This method’s complexity is greater than the project limit' . $graph_stats,
                             $function_storage->location,
                         ),
-                        $this->getSuppressedIssues(),
-                    );
-                } elseif ($source instanceof MethodAnalyzer) {
-                    IssueBuffer::maybeAdd(
-                        new ComplexMethod(
-                            'This method’s complexity is greater than the project limit'
-                                . ' (method graph size = ' . $count .', average path length = ' . round($mean) . ')',
-                            $function_storage->location,
-                        ),
-                        $this->getSuppressedIssues(),
-                    );
-                }
+                    $this->getSuppressedIssues(),
+                );
             }
         }
 
-        foreach ($this->unused_var_locations as [$var_id, $original_location]) {
+        foreach ($this->unused_var_locations as [$var_id, $original_location, $suppressed_issues]) {
             if (str_starts_with($var_id, '$_')) {
                 continue;
             }
@@ -1951,10 +1813,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
             $assignment_node = DataFlowNode::getForAssignment($var_id, $original_location);
 
-            if (!isset($this->byref_uses[$var_id])
-                && !isset($context->referenced_globals[$var_id])
-                && !VariableFetchAnalyzer::isSuperGlobal($var_id)
-                && $this->variable_use_graph
+            if ($this->variable_use_graph
+                && !$this->isReadOutsideOfItsScope($var_id, $context)
                 && !$this->variable_use_graph->isVariableUsed($assignment_node)
             ) {
                 if (isset($this->foreach_var_positions[$var_id][$original_location->raw_file_start])) {
@@ -1972,8 +1832,6 @@ final class StatementsAnalyzer extends SourceAnalyzer
                     );
                 }
 
-                $suppressed_issues = $this->unused_var_suppressions[$original_location->getHash()];
-
                 // removing a value that is stored into an array element would leave the store without it
                 if ($codebase->alter_code
                     && $issue instanceof UnusedVariable
@@ -1985,10 +1843,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
                     $unused_var_remover->findUnusedAssignment(
                         $this->getCodebase(),
                         $stmts,
-                        array_combine(
-                            array_column($this->unused_var_locations, 0),
-                            array_column($this->unused_var_locations, 1),
-                        ),
+                        array_column($this->unused_var_locations, 1, 0),
                         $var_id,
                         $original_location,
                         fn(PhpParser\Node\Expr\Variable $var): bool => $this->isUsedWrite($var, $context),
@@ -2015,12 +1870,33 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
         $var_id = '$' . $var->name;
 
-        return isset($this->byref_uses[$var_id])
-            || isset($context->referenced_globals[$var_id])
-            || VariableFetchAnalyzer::isSuperGlobal($var_id)
+        return $this->isReadOutsideOfItsScope($var_id, $context)
             || $this->variable_use_graph->isVariableUsed(
                 DataFlowNode::getForAssignment($var_id, new CodeLocation($this->getSource(), $var)),
             );
+    }
+
+    /**
+     * Whether code that the data flow of these statements doesn't follow may read the variable: that of a reference to
+     * it, or of a function-like of the file that takes the global (`global $x`, `$GLOBALS['x']`)
+     */
+    private function isReadOutsideOfItsScope(string $var_id, Context $context): bool
+    {
+        if (isset($this->byref_uses[$var_id])
+            || isset($context->referenced_globals[$var_id])
+            || VariableFetchAnalyzer::isSuperGlobal($var_id)
+        ) {
+            return true;
+        }
+
+        if (!$context->is_global) {
+            return false;
+        }
+
+        $file_storage = $this->codebase->file_storage_provider->get($this->file_path);
+
+        return $file_storage->has_dynamic_global
+            || isset($file_storage->global_variables[substr($var_id, 1)]);
     }
 
     /**
@@ -2094,9 +1970,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
             return;
         }
 
-        $hash = $location->getHash();
-        $this->unused_var_locations[$hash] = [$var_id, $location];
-        $this->unused_var_suppressions[$hash] = $this->getSuppressedIssues();
+        $this->unused_var_locations[$location->getHash()] = [$var_id, $location, $this->getSuppressedIssues()];
     }
 
     /**
@@ -2111,7 +1985,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * @return array<string, array{0: string, 1: CodeLocation}>
+     * @return array<string, array{string, CodeLocation, array<array-key, string>}>
      */
     public function getUnusedVarLocations(): array
     {
@@ -2389,29 +2263,12 @@ final class StatementsAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * @return array<string, FunctionAnalyzer>
-     */
-    public function getFunctionAnalyzers(): array
-    {
-        return $this->function_analyzers;
-    }
-
-    /**
      * @return array<PhpParser\Node\Stmt>
      * @psalm-mutation-free
      */
     public function getOutermostStatements(): array
     {
         return $this->outermost_statements;
-    }
-
-    /**
-     * @param array<string, true> $byref_uses
-     * @psalm-external-mutation-free
-     */
-    public function setByRefUses(array $byref_uses): void
-    {
-        $this->byref_uses = $byref_uses;
     }
 
     /**
@@ -2453,49 +2310,38 @@ final class StatementsAnalyzer extends SourceAnalyzer
      */
     public function getUncaughtThrows(Context $context): array
     {
+        if (!$context->collect_exceptions || !$context->possibly_thrown_exceptions) {
+            return [];
+        }
+
+        $config = $this->codebase->config;
+        $ignored_exceptions = $this->resolveExceptionNames(
+            $context->is_global ? $config->ignored_exceptions_in_global_scope : $config->ignored_exceptions,
+        );
+        $ignored_exceptions_and_descendants = $this->resolveExceptionNames(
+            $context->is_global
+                ? $config->ignored_exceptions_and_descendants_in_global_scope
+                : $config->ignored_exceptions_and_descendants,
+        );
         $uncaught_throws = [];
 
-        if ($context->collect_exceptions) {
-            if ($context->possibly_thrown_exceptions) {
-                $config = $this->codebase->config;
-                $ignored_exceptions = $this->resolveExceptionNames(
-                    $context->is_global ?
-                        $config->ignored_exceptions_in_global_scope :
-                        $config->ignored_exceptions,
-                );
-                $ignored_exceptions_and_descendants = $this->resolveExceptionNames(
-                    $context->is_global ?
-                        $config->ignored_exceptions_and_descendants_in_global_scope :
-                        $config->ignored_exceptions_and_descendants,
-                );
+        foreach ($context->possibly_thrown_exceptions as $possibly_thrown_exception => $codelocations) {
+            if (isset($ignored_exceptions[strtolower($possibly_thrown_exception)])) {
+                continue;
+            }
 
-                foreach ($context->possibly_thrown_exceptions as $possibly_thrown_exception => $codelocations) {
-                    if (isset($ignored_exceptions[strtolower($possibly_thrown_exception)])) {
-                        continue;
+            foreach ($ignored_exceptions_and_descendants as $ignored_exception => $_) {
+                try {
+                    if (TypeExpander::isOrExtends($this->codebase, $possibly_thrown_exception, $ignored_exception)) {
+                        continue 2;
                     }
-
-                    $is_expected = false;
-
-                    foreach ($ignored_exceptions_and_descendants as $expected_exception => $_) {
-                        try {
-                            if ($expected_exception === strtolower($possibly_thrown_exception)
-                                || $this->codebase->classExtends($possibly_thrown_exception, $expected_exception)
-                                || $this->codebase->interfaceExtends($possibly_thrown_exception, $expected_exception)
-                            ) {
-                                $is_expected = true;
-                                break;
-                            }
-                        } catch (InvalidArgumentException) {
-                            $is_expected = true;
-                            break;
-                        }
-                    }
-
-                    if (!$is_expected) {
-                        $uncaught_throws[$possibly_thrown_exception] = $codelocations;
-                    }
+                } catch (InvalidArgumentException) {
+                    // the thrown class is missing
+                    continue 2;
                 }
             }
+
+            $uncaught_throws[$possibly_thrown_exception] = $codelocations;
         }
 
         return $uncaught_throws;

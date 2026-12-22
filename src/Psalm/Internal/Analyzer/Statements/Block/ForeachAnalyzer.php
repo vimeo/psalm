@@ -26,6 +26,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\MethodCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -225,14 +226,7 @@ final class ForeachAnalyzer
             $var_comments = AssignmentAnalyzer::getVarComments($statements_analyzer, $doc_comment, $stmt->valueVar);
         }
 
-        $key_var_id = self::getPlainVarId($stmt->keyVar);
-        $value_var_id = self::getPlainVarId($stmt->valueVar);
-
-        if ($value_var_id !== null) {
-            $statements_analyzer->foreach_var_positions[$value_var_id][$stmt->valueVar->getStartFilePos()] = true;
-        }
-
-        $safe_var_ids = self::getAssignedVarIds($stmt, $key_var_id, $value_var_id);
+        $safe_var_ids = self::getAssignedVarIds($statements_analyzer, $stmt);
 
         self::applyVarCommentsOfOtherVars($statements_analyzer, $var_comments, $safe_var_ids, $context);
 
@@ -334,19 +328,7 @@ final class ForeachAnalyzer
             IssueBuffer::startRecording();
         }
 
-        // TODO support references with destructuring
-        $by_ref_var_id = $stmt->byRef ? $value_var_id : null;
-
-        if ($by_ref_var_id !== null) {
-            self::releaseValueVariable(
-                $statements_analyzer,
-                $stmt,
-                $by_ref_var_id,
-                $value_type,
-                $context,
-                $foreach_context,
-            );
-        }
+        self::releaseValueVariable($statements_analyzer, $stmt, $value_type, $context, $foreach_context);
 
         self::markDestructuredKeysChangedByLoop($statements_analyzer, $stmt, $foreach_context);
 
@@ -368,9 +350,7 @@ final class ForeachAnalyzer
             $statements_analyzer->node_data->unmarkEvaluated([$stmt->expr]);
         }
 
-        if ($by_ref_var_id !== null) {
-            self::bindToAnItem($statements_analyzer, $stmt->expr, $var_id, $by_ref_var_id, $context, $foreach_context);
-        }
+        self::bindToAnItem($statements_analyzer, $stmt, $var_id, $context, $foreach_context);
 
         // PHP evaluates the iterated expression once, before it assigns the value and then a key of the same name
         if ($stmt->keyVar) {
@@ -390,8 +370,7 @@ final class ForeachAnalyzer
         self::applyVarCommentsOfAssignedVars($statements_analyzer, $var_comments, $foreach_context);
 
         self::trackKeyAndValueNodes(
-            $key_var_id,
-            $stmt->byRef ? null : $value_var_id,
+            $stmt,
             $iterator_type,
             $foreach_marker,
             $foreach_context,
@@ -431,26 +410,14 @@ final class ForeachAnalyzer
             throw new UnexpectedValueException('There should be an inner loop context');
         }
 
-        if ($by_ref_var_id !== null && $var_id !== null && isset($context->vars_in_scope[$var_id])) {
-            self::addItemsWrittenByRef(
-                $statements_analyzer,
-                $stmt,
-                $var_id,
-                $by_ref_var_id,
-                $context,
-                $inner_loop_context,
-                $loop_scope,
-            );
-
-            self::taintItemsWrittenByRef(
-                $statements_analyzer,
-                $stmt,
-                $var_id,
-                $by_ref_var_id,
-                $context,
-                $inner_loop_context,
-            );
-        }
+        self::writeItemsByRef(
+            $statements_analyzer,
+            $stmt,
+            $var_id,
+            $context,
+            $inner_loop_context,
+            $loop_scope,
+        );
 
         self::addOffsetsOfEveryItem($statements_analyzer, $stmt, $inner_loop_context, $loop_scope);
 
@@ -495,15 +462,28 @@ final class ForeachAnalyzer
     }
 
     /**
+     * The value variable of a foreach by reference
+     *
+     * TODO support references with destructuring
+     *
+     * @psalm-mutation-free
+     */
+    private static function getByRefVarId(PhpParser\Node\Stmt\Foreach_ $stmt): ?string
+    {
+        return $stmt->byRef ? self::getPlainVarId($stmt->valueVar) : null;
+    }
+
+    /**
      * The variables the loop assigns its key and value to, and those the keys of a destructured value read
      *
      * @return array<string, true>
      */
     private static function getAssignedVarIds(
+        StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Stmt\Foreach_ $stmt,
-        ?string $key_var_id,
-        ?string $value_var_id,
     ): array {
+        $key_var_id = self::getPlainVarId($stmt->keyVar);
+        $value_var_id = self::getPlainVarId($stmt->valueVar);
         $var_ids = [];
 
         if ($key_var_id !== null) {
@@ -511,6 +491,7 @@ final class ForeachAnalyzer
         }
 
         if ($value_var_id !== null) {
+            $statements_analyzer->foreach_var_positions[$value_var_id][$stmt->valueVar->getStartFilePos()] = true;
             $var_ids[$value_var_id] = true;
         } elseif ($stmt->valueVar instanceof PhpParser\Node\Expr\List_) {
             $var_ids += AssignmentAnalyzer::getDestructuredVarIds($stmt->valueVar);
@@ -599,12 +580,13 @@ final class ForeachAnalyzer
     private static function releaseValueVariable(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Stmt\Foreach_ $stmt,
-        string $value_var_id,
         Union $value_type,
         Context $context,
         Context $foreach_context,
     ): void {
-        if (!$stmt->valueVar instanceof PhpParser\Node\Expr\Variable) {
+        $value_var_id = self::getByRefVarId($stmt);
+
+        if ($value_var_id === null || !$stmt->valueVar instanceof PhpParser\Node\Expr\Variable) {
             return;
         }
 
@@ -628,14 +610,19 @@ final class ForeachAnalyzer
      */
     private static function bindToAnItem(
         StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Expr $expr,
+        PhpParser\Node\Stmt\Foreach_ $stmt,
         ?string $array_var_id,
-        string $value_var_id,
         Context $context,
         Context $foreach_context,
     ): void {
+        $value_var_id = self::getByRefVarId($stmt);
+
+        if ($value_var_id === null) {
+            return;
+        }
+
         $foreach_context->references_to_external_scope[$value_var_id]
-            = AssignmentAnalyzer::isItemExternal($statements_analyzer, $expr, $context)
+            = AssignmentAnalyzer::isItemExternal($statements_analyzer, $stmt->expr, $context)
             // an item of the local array is bound to an external reference
             || ($array_var_id !== null && array_any(
                 $context->references_to_external_scope,
@@ -646,7 +633,7 @@ final class ForeachAnalyzer
 
         // what is written to the value is written to an item of the property
         $item_type = $array_var_id !== null
-            ? AssignmentAnalyzer::getReferencedPropertyItemType($statements_analyzer, $expr, $foreach_context)
+            ? AssignmentAnalyzer::getReferencedPropertyItemType($statements_analyzer, $stmt->expr, $foreach_context)
             : null;
 
         if ($item_type !== null && !$item_type->hasMixed()) {
@@ -881,16 +868,17 @@ final class ForeachAnalyzer
 
     /**
      * What the key and the value variables of a foreach take from the iterated value, for the data flow
-     *
-     * @param ?string $copied_var_id the value variable, null when it is a reference to the item
      */
     private static function trackKeyAndValueNodes(
-        ?string $key_var_id,
-        ?string $copied_var_id,
+        PhpParser\Node\Stmt\Foreach_ $stmt,
         ?Union $iterator_type,
         ?string $foreach_marker,
         Context $foreach_context,
     ): void {
+        $key_var_id = self::getPlainVarId($stmt->keyVar);
+        // a reference to the item is no copy of it
+        $copied_var_id = $stmt->byRef ? null : self::getPlainVarId($stmt->valueVar);
+
         if ($key_var_id === null || !isset($foreach_context->vars_in_scope[$key_var_id])) {
             return;
         }
@@ -924,6 +912,43 @@ final class ForeachAnalyzer
         if ($foreach_marker !== null) {
             $foreach_context->foreach_keys[$key_var_id] = [$key_node_ids, $foreach_marker];
         }
+    }
+
+    /**
+     * What a foreach by reference writes to the items of the array it iterates over
+     */
+    private static function writeItemsByRef(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Stmt\Foreach_ $stmt,
+        ?string $array_var_id,
+        Context $context,
+        Context $inner_loop_context,
+        LoopScope $loop_scope,
+    ): void {
+        $value_var_id = self::getByRefVarId($stmt);
+
+        if ($value_var_id === null || $array_var_id === null || !isset($context->vars_in_scope[$array_var_id])) {
+            return;
+        }
+
+        self::addItemsWrittenByRef(
+            $statements_analyzer,
+            $stmt,
+            $array_var_id,
+            $value_var_id,
+            $context,
+            $inner_loop_context,
+            $loop_scope,
+        );
+
+        self::taintItemsWrittenByRef(
+            $statements_analyzer,
+            $stmt,
+            $array_var_id,
+            $value_var_id,
+            $context,
+            $inner_loop_context,
+        );
     }
 
     /**
@@ -1333,13 +1358,13 @@ final class ForeachAnalyzer
 
         // the property iterated over holds them too (see InstancePropertyAssignmentAnalyzer)
         if ($stmt->expr instanceof PhpParser\Node\Expr\PropertyFetch
-            && $stmt->expr->name instanceof PhpParser\Node\Identifier
+            && ($prop_name = InstancePropertyFetchAnalyzer::getPropertyName($statements_analyzer, $stmt->expr)) !== null
             && ($object_type = $statements_analyzer->node_data->getType($stmt->expr->var))
             && $object_type->isSingleAtomic()
             && ($object_atomic_type = $object_type->getSingleAtomic()) instanceof TNamedObject
         ) {
             $codebase = $statements_analyzer->codebase;
-            $property_id = $object_atomic_type->value . '::$' . $stmt->expr->name->name;
+            $property_id = $object_atomic_type->value . '::$' . $prop_name;
             $declaring_class = $codebase->properties->getDeclaringClassForProperty($property_id, true);
 
             if ($declaring_class !== null
@@ -1963,7 +1988,9 @@ final class ForeachAnalyzer
             if ($iterator_atomic_type instanceof TIterable
                 || self::classLikeIs($codebase, $context, $iterator_atomic_type->value, 'Traversable')
             ) {
-                if (self::classLikeIs($codebase, $context, $iterator_atomic_type->value, 'IteratorAggregate')) {
+                if ($iterator_atomic_type instanceof TNamedObject
+                    && self::classLikeIs($codebase, $context, $iterator_atomic_type->value, 'IteratorAggregate')
+                ) {
                     $has_valid_iterator = true;
 
                     self::handleIteratorAggregate(
