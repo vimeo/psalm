@@ -19,6 +19,7 @@ use function assert;
 use function dirname;
 use function explode;
 use function fclose;
+use function file_get_contents;
 use function file_put_contents;
 use function function_exists;
 use function getenv;
@@ -126,10 +127,14 @@ final class OverlayEndToEndTest extends TestCase
         [$code, $envelope] = $this->overlay(['src/A.php' => str_replace('public function', 'private function', self::A)]);
 
         $this->assertSame(2, $code);
-        $this->assertSame(['protocol', 'new_issues', 'analyzed_files', 'not_checked'], array_keys($envelope));
+        $this->assertSame(
+            ['protocol', 'new_issues', 'analyzed_files', 'not_checked', 'not_modelled'],
+            array_keys($envelope),
+        );
         $this->assertSame(1, $envelope['protocol']);
         $this->assertSame(['src/A.php', 'src/B.php'], $envelope['analyzed_files']);
         $this->assertSame(['unused_code'], $envelope['not_checked']);
+        $this->assertSame([], $envelope['not_modelled']);
         $this->assertSame([['InaccessibleMethod', 'src/B.php', 'error']], self::summarize($envelope));
     }
 
@@ -380,6 +385,49 @@ final class OverlayEndToEndTest extends TestCase
         [, $envelope] = $this->overlay(['src/A.php' => str_replace('public function', 'private function', self::A)]);
 
         $this->assertSame([], $envelope['not_checked']);
+    }
+
+    public function testNotModelledListsThePlugins(): void
+    {
+        $this->writeSlowProject();
+        // Psalm enables the plugin of a library the project requires
+        file_put_contents($this->project . '/composer.json', str_replace(
+            '{"autoload"',
+            '{"require-dev": {"phpunit/phpunit": "*"}, "autoload"',
+            (string) file_get_contents($this->project . '/composer.json'),
+        ));
+        file_put_contents($this->project . '/psalm.xml', str_replace(
+            '</psalm>',
+            '<plugins><plugin filename="ConfigPlugin.php" /></plugins></psalm>',
+            self::CONFIG,
+        ));
+        foreach (['ConfigPlugin', 'OptionPlugin'] as $class) {
+            file_put_contents(
+                $this->project . '/' . $class . '.php',
+                '<?php final class ' . $class . ' implements \Psalm\Plugin\EventHandler\AfterFileAnalysisInterface {
+                    public static function afterAnalyzeFile(
+                        \Psalm\Plugin\EventHandler\Event\AfterFileAnalysisEvent $event,
+                    ): void {}
+                }',
+            );
+        }
+        $options = ['--plugin=OptionPlugin.php'];
+        $this->recordReferences($options);
+        $debug = ['PSALM_OVERLAY_DEBUG' => '1'];
+        $plugins = ['ConfigPlugin.php', 'OptionPlugin.php', 'psalm/phpunit'];
+
+        $body = ['src/UseFn.php' => str_replace('helper(1)', 'helper(2)', self::USE_FN)];
+        [$code, $envelope] = $this->overlay($body, $debug, false, $options);
+        $this->assertSame([0, $plugins], [$code, $envelope['not_modelled'] ?? null]);
+
+        [$code, $envelope] = $this->overlay($body, $debug, true, $options);
+        $this->assertSame([0, [], $plugins], [$code, $envelope['not_checked'], $envelope['not_modelled'] ?? null]);
+
+        // a new signature of an autoloaded function takes a new process
+        $signature = ['src/functions.php' => str_replace('int $i', 'int $i, int $j = 0', self::slowFunctions('int'))];
+        [$code, $envelope, $stderr] = $this->overlay($signature, $debug, false, $options);
+        $this->assertStringContainsString('"strategy":"S3-fresh"', $stderr);
+        $this->assertSame([0, $plugins], [$code, $envelope['not_modelled'] ?? null]);
     }
 
     public function testAnAnswerThatCannotBeWrittenExits255(): void

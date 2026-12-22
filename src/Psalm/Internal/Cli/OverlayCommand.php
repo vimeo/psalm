@@ -275,6 +275,9 @@ final class OverlayCommand
             $not_checked[] = 'purity_suggestions';
         }
 
+        $not_modelled = $config->getPluginNames();
+        sort($not_modelled);
+
         if (getenv(Strategy::DEBUG_ENV) === '1') {
             $populated = 0;
             foreach (ClassLikeStorageProvider::getAll() as $storage) {
@@ -295,6 +298,7 @@ final class OverlayCommand
             $baseline,
             $registry_files,
             $not_checked,
+            $not_modelled,
             $taint,
             $rebootstrap,
         );
