@@ -9534,7 +9534,7 @@ final class TypeVariableTest extends TestCase
                         }
                     }',
                 'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR
-                    . 'somefile.php:19:34 - Cannot access value on variable $counts using a 42|string offset, '
+                    . 'somefile.php:19:34 - Cannot access value on variable $counts using a 42|string offset $name, '
                     . 'expecting string',
                 'error_levels' => [],
                 'php_version' => '8.1',

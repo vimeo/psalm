@@ -4009,7 +4009,7 @@ final class ArrayAssignmentAnalyzer
     /**
      * @return array{TLiteralInt|TLiteralString|null, string, bool}
      */
-    private static function getArrayAssignmentOffsetType(
+    public static function getArrayAssignmentOffsetType(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\ArrayDimFetch $child_stmt,
         Union $child_stmt_dim_type,
