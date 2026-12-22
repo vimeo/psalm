@@ -8088,6 +8088,152 @@ final class ArrayAssignmentTest extends TestCase
                     '$key_exists===' => 'array<string, array{first: string, last: string}>',
                 ],
             ],
+            'nestedWriteInALoopUnderTheLastKeyKeepsTheOtherKeysDefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return list<string> */
+                    function getLines(): array {
+                        return [];
+                    }
+
+                    $sections = [];
+                    foreach (getLines() as $line) {
+                        if ($line === "---") {
+                            $last = array_key_last($sections);
+                            if ($last !== null) {
+                                $sections[$last]["closed"] = true;
+                            }
+                            continue;
+                        }
+                        $sections[] = ["title" => $line, "closed" => false];
+                    }
+                    PHP,
+                'assertions' => [
+                    '$sections===' => 'list<array{closed: bool, title: string}>',
+                ],
+            ],
+            'nestedWriteInALoopUnderAKeyCheckedInAnotherWayKeepsTheOtherKeysDefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return list<string> */
+                    function getLines(): array {
+                        return [];
+                    }
+
+                    $call = [];
+                    foreach (getLines() as $line) {
+                        if ($line !== "---") {
+                            $call[] = ["title" => $line, "closed" => false];
+                        } elseif (array_key_last($call) !== null) {
+                            $call[array_key_last($call)]["closed"] = true;
+                        }
+                    }
+
+                    $is_int = [];
+                    foreach (getLines() as $line) {
+                        $first = array_key_first($is_int);
+                        if ($line !== "---") {
+                            $is_int[] = ["title" => $line, "closed" => false];
+                        } elseif (is_int($first)) {
+                            $is_int[$first]["closed"] = true;
+                        }
+                    }
+
+                    $map = [];
+                    $previous = null;
+                    foreach (getLines() as $line) {
+                        if ($line !== "---") {
+                            $map[$line] = ["title" => $line, "closed" => false];
+                            $previous = $line;
+                        } elseif ($previous !== null) {
+                            $map[$previous]["closed"] = true;
+                        }
+                    }
+
+                    $nested = ["rows" => []];
+                    foreach (getLines() as $line) {
+                        $last = array_key_last($nested["rows"]);
+                        if ($line !== "---") {
+                            $nested["rows"][] = ["title" => $line, "closed" => false];
+                        } elseif ($last !== null) {
+                            $nested["rows"][$last]["closed"] = true;
+                        }
+                    }
+                    PHP,
+                'assertions' => [
+                    '$call===' => 'list<array{closed: bool, title: string}>',
+                    '$is_int===' => 'list<array{closed: bool, title: string}>',
+                    '$map===' => 'array<string, array{closed: bool, title: string}>',
+                    '$nested===' => 'array{rows: list<array{closed: bool, title: string}>}',
+                ],
+            ],
+            'nestedWriteInALoopUnderTheLastKeyOfAPropertyKeepsTheOtherKeysDefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Sections {
+                        /** @var list<array{closed: bool, title: string}> */
+                        public array $rows = [];
+
+                        /** @param list<string> $lines */
+                        public function read(array $lines): void {
+                            $this->rows = [];
+                            foreach ($lines as $line) {
+                                if ($line === "---") {
+                                    $last = array_key_last($this->rows);
+                                    if ($last !== null) {
+                                        $this->rows[$last]["closed"] = true;
+                                    }
+                                    continue;
+                                }
+                                $this->rows[] = ["title" => $line, "closed" => false];
+                            }
+                        }
+                    }
+                    PHP,
+            ],
+            'writeUnderAKeyThatCannotBeLeavesTheArrayAsItIs' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array<string, array<string, int>> */
+                    function getRows(): array {
+                        return [];
+                    }
+
+                    $shape = ["a" => 1];
+                    $rows = getRows();
+                    $key = array_key_last([]);
+                    if ($key !== null) {
+                        $shape[$key] = "x";
+                        $rows["a"][$key] = 1;
+                    }
+                    PHP,
+                'assertions' => [
+                    '$shape===' => 'array{a: 1}',
+                    '$rows===' => 'array<string, array<string, int>>',
+                ],
+                'ignored_issues' => ['DocblockTypeContradiction', 'InvalidArrayOffset'],
+            ],
+            'nestedWriteInALoopUnderAKeyTheArrayMayLackMakesTheOtherKeysOptional' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return list<string> */
+                    function getLines(): array {
+                        return [];
+                    }
+
+                    $sections = [];
+                    foreach (getLines() as $line) {
+                        if ($line === "---") {
+                            $sections[array_key_last($sections) ?? 0]["closed"] = true;
+                            continue;
+                        }
+                        $sections[] = ["title" => $line, "closed" => false];
+                    }
+                    PHP,
+                'assertions' => [
+                    '$sections===' => 'array<int, array{closed: false, title: string}|array{closed: true, title?: string}>',
+                ],
+            ],
             'offsetWriteKeepsAnEmptyCheckOnAnotherKey' => [
                 'code' => <<<'PHP'
                     <?php
