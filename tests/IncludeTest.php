@@ -2549,6 +2549,76 @@ final class IncludeTest extends TestCase
             'expected_issues' => ['main.php: MixedAssignment@2'],
         ];
 
+        yield 'a return that is not analysed gives mixed' => [
+            'includer' => '<?php
+                $x = require __DIR__ . "/inc.php";
+                echo is_object($x) ? 1 : 2;',
+            'included' => '<?php
+                if (rand(0, 1)) {
+                    return Missing::create();
+                }
+
+                return "a";',
+            'expected_issues' => ['main.php: MixedAssignment@2', 'inc.php: UndefinedClass@3'],
+        ];
+
+        yield 'return discarded by a finally that throws' => [
+            'includer' => '<?php
+                echo strlen(require __DIR__ . "/inc.php");',
+            'included' => '<?php
+                try {
+                    try {
+                        return [];
+                    } finally {
+                        throw new RuntimeException();
+                    }
+                } catch (RuntimeException $e) {
+                }
+
+                return "ok";',
+            'expected_issues' => [],
+        ];
+
+        yield 'return replaced by the one of a finally' => [
+            'includer' => '<?php
+                echo strlen(require __DIR__ . "/inc.php");',
+            'included' => '<?php
+                try {
+                    return [];
+                } finally {
+                    return "ok";
+                }',
+            'expected_issues' => ['inc.php: DeprecatedSyntax@5'],
+        ];
+
+        yield 'return kept by a finally that does not leave' => [
+            'includer' => '<?php
+                echo strlen(require __DIR__ . "/inc.php");',
+            'included' => '<?php
+                try {
+                    return [];
+                } finally {
+                    echo 1;
+                }',
+            'expected_issues' => ['main.php: InvalidArgument@2'],
+        ];
+
+        yield 'types returned from two namespaces' => [
+            'includer' => '<?php
+                echo strlen(require __DIR__ . "/inc.php");',
+            'included' => '<?php
+                namespace A {
+                    if (rand(0, 1)) {
+                        return "a";
+                    }
+                }
+
+                namespace B {
+                    return "b";
+                }',
+            'expected_issues' => [],
+        ];
+
         yield 'type of the @var of a return' => [
             'includer' => '<?php
                 echo implode("", require __DIR__ . "/inc.php");',
@@ -2623,6 +2693,37 @@ final class IncludeTest extends TestCase
                 print_r($argv);',
             'expected_issues' => ['inc.php: UndefinedVariable@2'],
         ];
+    }
+
+    public function testTaintReturnedByAnIncludedNamespaceReachesTheIncluder(): void
+    {
+        $this->project_analyzer->trackTaintedInputs();
+        $this->addFile(
+            (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php',
+            '<?php echo require __DIR__ . "/inc.php";',
+        );
+        $this->addFile((string) getcwd() . DIRECTORY_SEPARATOR . 'inc.php', '<?php
+            namespace A;
+
+            if (rand(0, 1)) {
+                return (string) $_GET["a"];
+            }
+
+            return "b";');
+
+        $this->analyzeIncluder();
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $this->assertNotNull($codebase->taint_flow_graph);
+        $codebase->taint_flow_graph->connectSinksAndSources($codebase->progress);
+
+        $this->assertContains(
+            'TaintedHtml',
+            array_map(
+                static fn(IssueData $issue): string => $issue->type,
+                IssueBuffer::getIssuesDataForFile((string) getcwd() . DIRECTORY_SEPARATOR . 'main.php'),
+            ),
+        );
     }
 
     /**
