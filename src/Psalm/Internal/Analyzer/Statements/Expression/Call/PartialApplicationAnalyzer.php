@@ -695,6 +695,20 @@ final class PartialApplicationAnalyzer
             }
         }
 
+        if ($root instanceof StaticPropertyFetch
+            && ($root_var_id = ExpressionIdentifier::getExtendedVarId(
+                $root,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            )) !== null
+        ) {
+            StaticPropertyAssignmentAnalyzer::forgetAliasesOfStaticProperty(
+                $statements_analyzer->codebase,
+                $context,
+                $root_var_id,
+            );
+        }
+
         if ($location instanceof Variable) {
             AssignmentAnalyzer::assignByRefParam($statements_analyzer, $location, $param_type, $type, $context, false);
         } elseif ($location instanceof ArrayDimFetch) {
@@ -722,15 +736,19 @@ final class PartialApplicationAnalyzer
             }
         } elseif ($var_id !== null) {
             // taking a reference to a property does not assign it, but a call of the closure may
-            if ($location instanceof StaticPropertyFetch) {
-                StaticPropertyAssignmentAnalyzer::forgetAliasesOfStaticProperty(
-                    $statements_analyzer->codebase,
+            $context->forgetPropertyDescendents($var_id);
+
+            if ($location instanceof PropertyFetch) {
+                InstancePropertyAssignmentAnalyzer::addAssignedTypeToPossibleAliases(
+                    $statements_analyzer,
                     $context,
                     $var_id,
+                    null,
+                    $type,
+                    true,
                 );
             }
 
-            $context->forgetPropertyDescendents($var_id);
             $context->vars_in_scope[$var_id] = $type;
         }
 

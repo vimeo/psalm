@@ -2855,6 +2855,47 @@ final class TypeAlgebraTest extends TestCase
                         }
                     }',
             ],
+            'aWriteLosesTheClausesAboutWhatMayBeTheSameProperty' => [
+                'code' => '<?php
+                    class S {
+                        public static ?int $value = null;
+                        /** @var array{k: ?int} */
+                        public static array $static_items = ["k" => null];
+                        /** @var array{k: ?int} */
+                        public array $items = ["k" => null];
+                    }
+                    final class Child extends S {}
+
+                    function staticProperty(bool $b): void {
+                        if ($b && Child::$value === null) {
+                            return;
+                        }
+                        S::$value = null;
+                        if ($b && Child::$value === null) {
+                            echo "null";
+                        }
+                    }
+
+                    function staticItem(bool $b): void {
+                        if ($b && Child::$static_items["k"] === null) {
+                            return;
+                        }
+                        S::$static_items["k"] = null;
+                        if ($b && Child::$static_items["k"] === null) {
+                            echo "null";
+                        }
+                    }
+
+                    function item(S $s, S $other, bool $b): void {
+                        if ($b && $other->items["k"] === null) {
+                            return;
+                        }
+                        $s->items["k"] = null;
+                        if ($b && $other->items["k"] === null) {
+                            echo "null";
+                        }
+                    }',
+            ],
             'aWriteUnderAVariableKeyLosesTheClausesAboutTheItemsItMayWrite' => [
                 'code' => '<?php
                     /** @param-out ?int $x */
