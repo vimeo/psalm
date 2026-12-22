@@ -9953,6 +9953,37 @@ final class FunctionTemplateTest extends TestCase
                         return $t;
                     }',
             ],
+            'templateWhereStaticIntersectedWithItIsExpected' => [
+                'code' => '<?php
+                    abstract class Q {
+                        /**
+                         * @template T of static
+                         * @param T $t
+                         * @return static&T
+                         */
+                        public function staticBound($t) {
+                            return $t;
+                        }
+
+                        /**
+                         * @template T of Q
+                         * @param T $t
+                         * @return static&T
+                         */
+                        public function classBound($t) {
+                            return $t;
+                        }
+
+                        /**
+                         * @template T of Q
+                         * @param T $t
+                         * @return (static&T)|int
+                         */
+                        public function inAUnion($t) {
+                            return $t;
+                        }
+                    }',
+            ],
             'templateBoundedByTemplatesOfTheReturnedUnion' => [
                 'code' => '<?php
                     /**
@@ -11606,6 +11637,56 @@ final class FunctionTemplateTest extends TestCase
                         return $t;
                     }',
                 'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:32',
+            ],
+            'templateOfWhichOnlyOneBoundPartFitsAnInterfaceIntersectedWithItAndAShape' => [
+                'code' => '<?php
+                    abstract class Shape implements Countable {
+                        public int $a = 1;
+                    }
+
+                    final class OtherShape {
+                        public int $a = 1;
+                    }
+
+                    /**
+                     * @template T of Shape|OtherShape
+                     * @param T $t
+                     * @return object{a: int}&T&Countable
+                     */
+                    function run($t) {
+                        return $t;
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:32',
+            ],
+            'templateWhereStaticIntersectedWithAnInterfaceIsExpected' => [
+                'code' => '<?php
+                    interface Named {}
+
+                    abstract class Q {
+                        /**
+                         * @template T of Q
+                         * @param T $t
+                         * @return static&Named
+                         */
+                        public function run($t) {
+                            return $t;
+                        }
+                    }',
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:36',
+            ],
+            'templateOfAClassOrAnIntWhereStaticOrAnIntIsExpected' => [
+                'code' => '<?php
+                    abstract class Q {
+                        /**
+                         * @template T of Q|int
+                         * @param T $t
+                         * @return static|int
+                         */
+                        public function run($t) {
+                            return $t;
+                        }
+                    }',
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:36',
             ],
             'typePredicateImpossibleForATemplateBoundedByATemplate' => [
                 'code' => '<?php
