@@ -1150,9 +1150,10 @@ final class Populator
             }
         }
 
-        if ($storage->location) {
-            $file_path = $storage->location->file_path;
+        // an anonymous class has no name, thus no location
+        $file_path = ($storage->location ?? $storage->stmt_location)?->file_path;
 
+        if ($file_path !== null) {
             // a name may be a class_alias(): the file of the class-like it stands for is inherited from too
             foreach ([
                 ...$storage->parent_interfaces,
@@ -2031,7 +2032,9 @@ final class Populator
     private function registerMixinDependencies(): void
     {
         foreach ($this->classlike_storage_provider->getNew() as $storage) {
-            if (!$storage->location) {
+            $file_path = ($storage->location ?? $storage->stmt_location)?->file_path;
+
+            if ($file_path === null) {
                 continue;
             }
 
@@ -2070,10 +2073,7 @@ final class Populator
                             continue;
                         }
 
-                        $this->file_reference_provider->addFileInheritanceToClass(
-                            $storage->location->file_path,
-                            $mixin_name_lc,
-                        );
+                        $this->file_reference_provider->addFileInheritanceToClass($file_path, $mixin_name_lc);
 
                         $pending[] = $mixin_storage;
                     }
