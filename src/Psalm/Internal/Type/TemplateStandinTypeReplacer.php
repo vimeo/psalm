@@ -927,7 +927,10 @@ final class TemplateStandinTypeReplacer
         // only what the atom takes: `Box<int>` is a candidate for the bare `T` of `Box<array<T>>|T`
         return self::withoutAtomicTypes(
             $input_type,
-            static fn(Atomic $input_atomic_type): bool => self::isContainedByAny(
+            // `[]` stays in the bare `T`, as beside `array<T>`: taking it from there would leave `T` with `never`
+            static fn(Atomic $input_atomic_type): bool => !($input_atomic_type instanceof TArray
+                && $input_atomic_type->isEmptyArray()
+            ) && self::isContainedByAny(
                 $codebase,
                 $input_atomic_type,
                 self::hasKnownReturnType($codebase, $input_atomic_type)
