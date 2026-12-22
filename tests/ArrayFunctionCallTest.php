@@ -870,21 +870,48 @@ final class ArrayFunctionCallTest extends TestCase
             'arrayMapAndArrayFilterEvaluateTheirArrayOnce' => [
                 'code' => '<?php
                     $a = $b = $c = $d = 1;
-                    $e = 0;
+                    $e = $f = 0;
                     $rows = [[1], [2]];
+                    /** @var array<string, list<int>> */
+                    $namedRows = [];
                     array_map("strval", [$a++]);
                     array_map("strval", array_map("intval", [$b++]));
                     array_filter([$c++], "is_int");
                     array_map("max", [$d++], [$d++]);
-                    array_map("strval", $rows[$e++]);',
+                    array_map("strval", $rows[$e++]);
+                    array_map("strval", $namedRows["k{$rows[$f++][0]}"]);',
                 'assertions' => [
                     '$a===' => '2',
                     '$b===' => '2',
                     '$c===' => '2',
                     '$d===' => '3',
                     '$e===' => '1',
+                    '$f===' => '1',
                 ],
                 'ignored_issues' => ['UnusedFunctionCall', 'RedundantCondition'],
+            ],
+            'arrayFilterReadsAgainAnArrayTheCallNarrowed' => [
+                'code' => '<?php
+                    declare(strict_types=1);
+
+                    class Rows {
+                        /** @var mixed */
+                        public static $static;
+
+                        /** @var mixed */
+                        public $property;
+
+                        public static function isFilled(array $row): bool { return $row !== []; }
+
+                        public function filter(mixed $variable): void {
+                            array_filter(self::$static, [Rows::class, "isFilled"]);
+                            array_filter($this->property, [Rows::class, "isFilled"]);
+                            array_filter($variable, [Rows::class, "isFilled"]);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument', 'MixedArgumentTypeCoercion', 'UnusedFunctionCall'],
+                'php_version' => '8.0',
             ],
             'arrayMapWithAVoidFunctionHoldsNull' => [
                 'code' => '<?php
