@@ -157,6 +157,7 @@ final class ArrayAssignmentAnalyzer
      * @param bool $assigns_root_property false when a reference to the item is only taken: a property holding the
      *     array then only has its type updated, it isn't assigned
      * @param bool $by_reference whether the item is passed by reference (or a reference to it is taken)
+     * @param bool $root_is_analyzed whether the expression holding the array was analyzed already
      * @return false|null
      */
     public static function updateArrayType(
@@ -167,6 +168,7 @@ final class ArrayAssignmentAnalyzer
         Context $context,
         bool $assigns_root_property = true,
         bool $by_reference = false,
+        bool $root_is_analyzed = false,
     ): ?bool {
         $root_array_expr = $stmt;
 
@@ -180,12 +182,14 @@ final class ArrayAssignmentAnalyzer
         $child_stmts[] = $root_array_expr;
         $root_array_expr = $root_array_expr->var;
 
-        ExpressionAnalyzer::analyze(
-            $statements_analyzer,
-            $root_array_expr,
-            $context,
-            true,
-        );
+        if (!$root_is_analyzed) {
+            ExpressionAnalyzer::analyze(
+                $statements_analyzer,
+                $root_array_expr,
+                $context,
+                true,
+            );
+        }
 
         $codebase = $statements_analyzer->codebase;
 
@@ -209,6 +213,7 @@ final class ArrayAssignmentAnalyzer
                     $context,
                     $assigns_root_property,
                     $by_reference,
+                    true,
                 );
             } finally {
                 $append_stmt->dim = null;
