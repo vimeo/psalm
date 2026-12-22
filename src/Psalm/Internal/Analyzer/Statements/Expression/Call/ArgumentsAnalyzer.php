@@ -266,7 +266,7 @@ final class ArgumentsAnalyzer
 
         // assert() reconciles its own argument, not the arguments of another call inside it
         $was_inside_assert = $context->inside_assert;
-        $context->inside_assert = $was_inside_assert && $method_id === 'assert';
+        $context->inside_assert = $was_inside_assert && $method_id !== null && strtolower($method_id) === 'assert';
 
         $union_receiver_assertions = UnionReceiverAssertions::forArguments($args, $context);
         $union_receiver_assertions?->startArguments($statements_analyzer);
@@ -3006,6 +3006,67 @@ final class ArgumentsAnalyzer
     }
 
     /**
+     * @param array<int, FunctionLikeParameter> $function_params
+     * @return array<string, array<string, string>> see TemplateResult::$templates_of_one_param
+     * @psalm-capabilities read-props
+     */
+    private static function getTemplatesOfOneParam(FunctionLikeStorage $function_storage, array $function_params): array
+    {
+        $templates = [];
+
+        foreach ($function_params as $offset => $param) {
+            $param_template = $param->type?->isSingleAtomic() ? $param->type->getSingleAtomic() : null;
+
+            if (!$param_template instanceof TTemplateParam
+                || !str_starts_with($param_template->param_name, 'TGeneratedFromParam')
+                || $param->is_variadic
+                || !$param_template->as->isSingleAtomic()
+            ) {
+                continue;
+            }
+
+            $template = $param_template->as->getSingleAtomic();
+
+            // a template of the class is also the type of what the object holds
+            if (!$template instanceof TTemplateParam || $template->defining_class !== $param_template->defining_class) {
+                continue;
+            }
+
+            $collector = new TemplateTypeCollector(true);
+
+            foreach ($function_params as $other_offset => $other_param) {
+                if ($other_offset !== $offset && $other_param->type !== null) {
+                    $collector->traverse($other_param->type);
+                }
+            }
+
+            // an argument for a `class-string<U>` gives a type to the `T` of `@template U of T`
+            foreach ($function_storage->template_types ?? [] as $template_name => $bounds) {
+                if ($template_name !== $param_template->param_name) {
+                    foreach ($bounds as $bound) {
+                        $collector->traverse($bound);
+                    }
+                }
+            }
+
+            if ($function_storage instanceof MethodStorage && $function_storage->if_this_is_type !== null) {
+                $collector->traverse($function_storage->if_this_is_type);
+            }
+
+            if (!array_any(
+                $collector->getTemplateTypes(),
+                static fn(TTemplateParam $other_template): bool
+                    => $other_template->param_name === $template->param_name
+                        && $other_template->defining_class === $template->defining_class,
+            )) {
+                $templates[$param_template->param_name][$param_template->defining_class] = $template->param_name;
+            }
+        }
+
+        return $templates;
+    }
+
+    /**
      * @param   list<PhpParser\Node\Arg>  $args
      * @param   array<int,FunctionLikeParameter>        $function_params
      * @psalm-suppress ComplexMethod there's just not much that can be done about this
@@ -3161,6 +3222,9 @@ final class ArgumentsAnalyzer
         }
 
         $template_result->conditional_return_context = $function_storage->return_type ?? null;
+        $template_result->templates_of_one_param = $function_storage !== null
+            ? self::getTemplatesOfOneParam($function_storage, $function_params)
+            : [];
 
         // the receiver's bindings and `static`, which closure typing reads from it too
         $call_template_result = $template_result;
@@ -3597,47 +3661,36 @@ final class ArgumentsAnalyzer
                     // the sinks of the values of an array parameter are on each call's own argument (see
                     // ArgumentAnalyzer::addArgumentArraySinks())
                     if ($sinks) {
-                        if (!$function_storage) {
-                            // Mirror the value-node keying in ArgumentAnalyzer::processTaintedness:
-                            // when the caller has no storage, resolve it from the cased method id so
-                            // the sink is keyed by the declared parameter index (via $function_param),
-                            // and only a genuinely storage-less callable falls back to getForCallableArg().
-                            $sink = ($in_call_map
-                                ? null
-                                : DataFlowNode::getForMethodArgumentById(
-                                    $codebase->methods,
-                                    $cased_method_id,
-                                    $param_offset,
-                                    $code_location,
-                                    $function_param,
-                                ))
-                                ?? DataFlowNode::getForCallableArg(
-                                    $in_call_map
-                                        ? 'builtin'
-                                        : ($method_id instanceof MethodIdentifier
-                                            ? 'magic-method'
-                                            : 'callable-object'),
-                                    $cased_method_id,
-                                    $param_offset,
-                                    $code_location,
-                                    $sinks,
-                                );
-                        } else {
-                            $sink = DataFlowNode::getForMethodArgument(
-                                $cased_method_id,
-                                DataFlowNode::getParameterOffset(
-                                    $function_storage,
-                                    $function_param,
-                                    $param_offset,
-                                ),
-                                $function_storage,
-                                $specialize_taint ? $code_location : null,
-                            );
+                        $sink = ArgumentAnalyzer::getParameterNode(
+                            $statements_analyzer,
+                            $cased_method_id,
+                            $method_id instanceof MethodIdentifier ? $method_id : null,
+                            $function_storage,
+                            $function_param,
+                            $param_offset,
+                            $args[$argument_offset]->value,
+                            $in_call_map,
+                            $specialize_taint ? $code_location : null,
+                        );
 
+                        if (!$sink) {
+                            $sink = DataFlowNode::getForCallableArg(
+                                $in_call_map
+                                    ? 'builtin'
+                                    : ($method_id instanceof MethodIdentifier
+                                        ? 'magic-method'
+                                        : 'callable-object'),
+                                $cased_method_id,
+                                $param_offset,
+                                $code_location,
+                                $sinks,
+                            );
+                        } elseif ($function_storage
+                            && $specialize_taint
+                            && isset($format_removed_taints[$argument_offset])
+                        ) {
                             // the node is this call's own: what its format prints of this argument only
-                            if ($specialize_taint && isset($format_removed_taints[$argument_offset])) {
-                                $sink = $sink->setTaints($sink->taints & ~$format_removed_taints[$argument_offset]);
-                            }
+                            $sink = $sink->setTaints($sink->taints & ~$format_removed_taints[$argument_offset]);
                         }
 
                         $statements_analyzer->taint_flow_graph->addSink($sink);
