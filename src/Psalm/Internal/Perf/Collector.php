@@ -741,14 +741,14 @@ final class Collector
     /**
      * Calls a handler of an event as EventDispatcher does, and times the call
      *
-     * @template TEvent of object
+     * @template TEvent
      * @template TResult
      * @param callable(TEvent): TResult $handler
      * @param TEvent $event
      * @param string $class the class of the handler
      * @return TResult
      */
-    public static function timed(callable $handler, object $event, string $class, string $hook): mixed
+    public static function timed(callable $handler, mixed $event, string $class, string $hook): mixed
     {
         $start = self::nowNs();
         $result = $handler($event);
