@@ -893,6 +893,43 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                     'Ns\A' => 'Ns\B',
                 ],
             ],
+            'renameClassWithUndeclaredStaticMethods' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    /** @psalm-no-seal-methods */
+                    class A {
+                        public static function __callStatic(string $name, array $args): mixed {
+                            return null;
+                        }
+
+                        public static function foo(A $a): void {
+                            A::bar();
+                            self::bar();
+                            static::bar();
+                            $a::bar();
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    /** @psalm-no-seal-methods */
+                    class B {
+                        public static function __callStatic(string $name, array $args): mixed {
+                            return null;
+                        }
+
+                        public static function foo(self $a): void {
+                            B::bar();
+                            self::bar();
+                            static::bar();
+                            $a::bar();
+                        }
+                    }',
+                'migrations' => [
+                    'Ns\A' => 'Ns\B',
+                ],
+            ],
             'renameClassWithInstanceProperty' => [
                 'input' => '<?php
                     namespace Ns;
