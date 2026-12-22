@@ -422,6 +422,20 @@ final class WhileTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'whileStringOfAnArrayGrowingFromAShorterOneThanItsFirstValueIsWidened' => [
+                'code' => '<?php
+                    $s = ["text" => "placeholder"];
+                    while (rand(0, 1)) {
+                        if (rand(0, 1)) {
+                            $s["text"] = "";
+                        } else {
+                            $s["text"] .= "a";
+                        }
+                    }',
+                'assertions' => [
+                    '$s===' => 'array{text: literal-string}',
+                ],
+            ],
             'whileStringBesideARecursiveAliasIsWidened' => [
                 'code' => <<<'PHP'
                     <?php
@@ -2303,6 +2317,48 @@ final class WhileTest extends TestCase
                         return $c->p;
                     }',
             ],
+            'propertyAssignedInTheRightOperandOfAnOrInTheWhileConditionHasTheAssignedTypeAfterTheLoop' => [
+                'code' => '<?php
+                    final class C {
+                        public ?string $p = null;
+                    }
+
+                    function next_string(): string {
+                        return rand(0, 1) ? "a" : "";
+                    }
+
+                    function f(C $c, bool $a): string {
+                        while ($a || ($c->p = next_string()) !== "") {
+                            $a = false;
+                        }
+
+                        return $c->p;
+                    }',
+            ],
+            'arrayWithAnItemAssignedInTheWhileConditionIsStillAnArrayAfterTheLoop' => [
+                'code' => '<?php
+                    function next_string(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function f(array $items): void {
+                        echo count($items);
+                    }
+
+                    $b = ["k" => "z"];
+                    while (($b["k"] = next_string()) !== null) {
+                        echo "again";
+                    }
+                    f($b);',
+            ],
+            'arrayItemAssignedInTheWhileConditionIsDefinedAfterTheLoop' => [
+                'code' => '<?php
+                    $a = [];
+                    while ($a["k"] = rand(0, 5)) {
+                        echo "again";
+                    }
+                    echo $a["k"];',
+            ],
             'variableAssignedInTheWhileConditionHoldsWhatTheBodyAssignedBeforeABreak' => [
                 'code' => <<<'PHP'
                     <?php
@@ -4076,6 +4132,31 @@ final class WhileTest extends TestCase
                     function f(C $c): string {
                         while (($c->p = next_string()) !== "" && $c->reset()) {
                             echo "again";
+                        }
+
+                        return $c->p;
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'propertyTheRightOperandOfAnOrMayChangeAfterAssigningItIsPossiblyNull' => [
+                'code' => '<?php
+                    final class C {
+                        public ?string $p = null;
+
+                        public function reset(): bool {
+                            $this->p = null;
+
+                            return true;
+                        }
+                    }
+
+                    function next_string(): string {
+                        return rand(0, 1) ? "a" : "";
+                    }
+
+                    function f(C $c, bool $a): string {
+                        while ($a || (($c->p = next_string()) !== "" && $c->reset())) {
+                            $a = false;
                         }
 
                         return $c->p;
