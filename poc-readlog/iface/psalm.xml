@@ -1,0 +1,4 @@
+<?xml version="1.0"?>
+<psalm errorLevel="1" xmlns="https://getpsalm.org/schema/config" findUnusedCode="false" cacheDirectory="/tmp/arch-psalm8-fable/cache-iface" runTaintAnalysis="false">
+    <projectFiles><directory name="src" /></projectFiles>
+</psalm>

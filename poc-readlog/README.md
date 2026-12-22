@@ -44,3 +44,14 @@ php analyze.php ../reads-index.json; php order.php ../reads-fwd.json ../reads-re
 | Parts table of the populated world (532 scanned files, 740 class-likes) | `StorageFingerprint::getSignature()` + xxh128: 276 to 282 ms; `serialize()` + xxh128 of every class-like storage: 103 to 107 ms |
 | World digest, cold against warm cache | differ: 740 against 739 class-likes (`ValueError`), reports identical. Cause not investigated |
 | `__get` on a storage whose properties are unset (ghost) | 184 ns against 14.5 ns for three property reads (12.7 times); reads, `isset()` on an element and a write through it work |
+
+## The read no reference leads to (`iface/`)
+
+`F::run()` passes `$a->getB()` to a parameter of type `I`; `B implements I`; `F.php` never names `B`.
+
+```bash
+cd iface && PSALM_READLOG=/tmp/iface.json php $POC/psalm --threads=1 --record-references --no-progress
+```
+
+- Reads of `F.php`: `c:app\f c:app\i c:app\a c:app\b` and the file storages of `F.php` and `A.php`.
+- Reference index: `B.php` is referenced by `A.php` only; `F.php` is a dependent of `A.php` and `I.php`, not of `B.php`.
