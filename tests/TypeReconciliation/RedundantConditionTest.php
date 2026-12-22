@@ -3785,6 +3785,47 @@ final class RedundantConditionTest extends TestCase
                         }
                     }',
             ],
+            'assigningThePropertyOfAnotherObjectByItsNameForgetsWhatIsKnownOfItsAlias' => [
+                'code' => '<?php
+                    final class C {
+                        public string $p = "";
+                        public ?string $q = null;
+                        /** @var array<string, int> */
+                        public array $items = [];
+
+                        public function clause(C $other): void {
+                            if ($this->p === "a") {
+                                return;
+                            }
+
+                            $other->{"p"} = "a"; // $other may be $this
+
+                            if ($this->p === "a") {
+                                echo 1;
+                            }
+                        }
+
+                        public function type(C $other): void {
+                            if ($this->q !== null) {
+                                $name = "q";
+                                $other->$name = null;
+
+                                if ($this->q === null) {
+                                    echo 1;
+                                }
+                            }
+                        }
+
+                        public function item(C $other): void {
+                            $this->items["k"] = 1;
+                            $other->{"items"}["k"] = 2;
+
+                            if ($this->items["k"] === 2) {
+                                echo 1;
+                            }
+                        }
+                    }',
+            ],
             'concatenatingToThePropertyOfAnotherObjectForgetsWhatTheClausesSayOfItsAlias' => [
                 'code' => '<?php
                     final class C {
@@ -8470,6 +8511,69 @@ final class RedundantConditionTest extends TestCase
                         echo "always";
                     }',
                 'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:26 - 123 can never contain string',
+            ],
+            'negatedIsObjectOfAnIterableIntersectedWithAClassIsImpossible' => [
+                'code' => '<?php
+                    /** @param iterable<int, string>&Countable $value */
+                    function check($value): void {
+                        if (!is_object($value)) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'negatedIsObjectOfAnIterableIntersectedWithATemplateOfObjectsIsImpossible' => [
+                'code' => '<?php
+                    /**
+                     * @template T of Countable
+                     * @param iterable<int, string>&T $value
+                     */
+                    function check($value): void {
+                        if (!is_object($value)) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'destructuringAnIterableIntersectedWithATemplateOfObjects' => [
+                'code' => '<?php
+                    /**
+                     * @template T of Countable
+                     * @param iterable<int, string>&T $value
+                     */
+                    function check($value): void {
+                        [$first] = $value;
+                    }',
+                'error_message' => 'InvalidArrayOffset',
+            ],
+            'negatedInstanceofTraversableOfAnIterableIntersectedWithAClassIsImpossible' => [
+                'code' => '<?php
+                    /** @param iterable<int, string>&Countable $value */
+                    function check($value): void {
+                        if (!$value instanceof Traversable) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'negatedIsArrayOfAScalarIsRedundant' => [
+                'code' => '<?php
+                    /** @param scalar $value */
+                    function check($value): void {
+                        if (!is_array($value)) {
+                            echo "always";
+                        }
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType',
+            ],
+            'methodNameOfANativeCallableArrayIsAString' => [
+                'code' => '<?php
+                    function check(callable $value): void {
+                        if (!is_string($value) && !is_object($value) && is_string($value[1])) {
+                            echo $value[1];
+                        }
+                    }',
+                'error_message' => 'RedundantCondition - ',
             ],
             'negatedIsStringOfAReturnValueIsRedundant' => [
                 'code' => '<?php

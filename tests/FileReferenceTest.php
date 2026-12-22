@@ -14,6 +14,7 @@ use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\CacheMode;
 use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Overlay\ReferenceIndex;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FakeFileProvider;
 use Psalm\Internal\Provider\FileReferenceCacheProvider;
@@ -771,6 +772,28 @@ final class FileReferenceTest extends TestCase
         );
     }
 
+    public function testTheReferenceIndexKeepsTheDependentsOfAFullRun(): void
+    {
+        $files = $this->analyzeProject([
+            'a.php' => '<?php class A { public function foo(): void {} }',
+            'b.php' => '<?php final class B extends A {}',
+            'c.php' => '<?php final class C { public function f(A $a): void { $a->foo(); } }',
+            'd.php' => '<?php namespace App; function helper(): void {}',
+        ]);
+        $codebase = $this->project_analyzer->getCodebase();
+
+        $index = ReferenceIndex::build($codebase, array_values($files), [$files['a.php'] => 'hash']);
+
+        self::assertSame([$files['b.php']], $index->files[$files['a.php']]['i']);
+        self::assertContains($files['c.php'], $index->files[$files['a.php']]['a']);
+        self::assertSame([$files['c.php']], $index->members[CodeUseGraph::functionLikeNode('a::foo')]);
+        self::assertContains('app\helper', $index->functions);
+
+        $cache = new FileReferenceCacheProvider($codebase->config, '', CacheMode::Memory);
+        $index->save($cache);
+        self::assertEquals($index, ReferenceIndex::load($cache));
+    }
+
     /**
      * @param array<string, string> $contents file name => contents
      * @return array<string, string> file name => path
@@ -1459,6 +1482,10 @@ final class FileReferenceTest extends TestCase
                         'func foo\\c::foo' => true,
                     ],
                     'const foo\\a::C' => [
+                        'func foo\\b::__construct' => true,
+                        'func foo\\c::foo' => true,
+                    ],
+                    'use-alias use:A:bcf863c38be34a3d' => [
                         'func foo\\b::__construct' => true,
                         'func foo\\c::foo' => true,
                     ],

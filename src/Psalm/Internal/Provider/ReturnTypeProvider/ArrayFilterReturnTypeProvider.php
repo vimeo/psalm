@@ -216,7 +216,6 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
                         $function_call_arg,
                         $fake_array_args,
                         $assertions,
-                        $fake_var_discriminator,
                     );
 
                     $assertion_id = $extended_var_id . "[\$__fake_{$fake_var_discriminator}_offset_var__]";
@@ -571,7 +570,6 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
                     $function_call_arg->getAttributes(),
                 )],
                 $mapping_assertions,
-                $fake_var_discriminator,
             );
             IssueBuffer::stopDiscardedRecording($edits_before);
 

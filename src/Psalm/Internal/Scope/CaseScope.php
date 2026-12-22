@@ -4,10 +4,8 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Scope;
 
-use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
-use Psalm\Type;
 use Psalm\Type\Union;
 
 use function array_intersect_key;
@@ -98,36 +96,6 @@ final class CaseScope
         $this->released_references_at_breaks = $this->released_references_at_breaks === null
             ? $released_references
             : array_intersect_key($this->released_references_at_breaks, $released_references);
-    }
-
-    /**
-     * Gives the breaks recorded in a try what its finally, which runs before they leave the switch, assigns
-     */
-    public function applyFinallyToBreaks(Context $finally_context, Codebase $codebase): void
-    {
-        if ($this->break_vars === null) {
-            return;
-        }
-
-        $assigned_var_ids = $finally_context->assigned_var_ids + $finally_context->possibly_assigned_var_ids;
-
-        foreach ($assigned_var_ids as $var_id => $_) {
-            $type = $finally_context->vars_in_scope[$var_id] ?? null;
-
-            if ($type === null) {
-                continue;
-            }
-
-            $this->vars_possibly_in_scope_at_breaks[$var_id] = true;
-
-            if (isset($finally_context->assigned_var_ids[$var_id])) {
-                $this->break_vars[$var_id] = $type;
-            } elseif (isset($this->break_vars[$var_id])) {
-                $this->break_vars[$var_id] = Type::combineUnionTypes($this->break_vars[$var_id], $type, $codebase);
-            } else {
-                $this->break_vars[$var_id] = $type->setPossiblyUndefined(true);
-            }
-        }
     }
 
     /**
