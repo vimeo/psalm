@@ -10160,6 +10160,20 @@ final class MethodCallTest extends TestCase
                     Base::bar();',
                 'error_message' => 'AbstractMethodCall',
             ],
+            'undefinedStaticMethodOfATemplateBoundedByATemplate' => [
+                'code' => '<?php
+                    class A {}
+
+                    /**
+                     * @template T of A
+                     * @template U of T
+                     * @param U $object
+                     */
+                    function foo($object): void {
+                        $object::bar();
+                    }',
+                'error_message' => 'UndefinedMethod',
+            ],
             'tooManyArgumentsToStatic' => [
                 'code' => '<?php
                     class A {
