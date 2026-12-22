@@ -603,6 +603,34 @@ final class IntRangeTest extends TestCase
                     '$f===' => 'int<min, 0>',
                 ],
             ],
+            'modIsLessThanTheLargestDivisor' => [
+                'code' => '<?php
+                    /** @var int $anything */
+                    $anything = 7;
+                    /** @var int<min, 0> $negative */
+                    $negative = -7;
+                    /** @var int<1, 10> $divisor */
+                    $divisor = 5;
+                    /** @var int<-10, -1> $negativeDivisor */
+                    $negativeDivisor = -5;
+                    /** @var int<min, -1> $unboundedDivisor */
+                    $unboundedDivisor = -5;
+
+                    $a = $anything % $divisor;
+                    $b = $negative % $divisor;
+                    $c = $anything % $negativeDivisor;
+                    $d = $anything % $unboundedDivisor;
+                    $e = $anything % (-9223372036854775807 - 1);
+                    $f = $anything % 1;',
+                'assertions' => [
+                    '$a===' => 'int<-9, 9>',
+                    '$b===' => 'int<-9, 0>',
+                    '$c===' => 'int<-9, 9>',
+                    '$d===' => 'int',
+                    '$e===' => 'int<-9223372036854775807, 9223372036854775807>',
+                    '$f===' => 'int<0, 0>',
+                ],
+            ],
             'pow' => [
                 'code' => '<?php
                     function getInt(): int{return 0;}
@@ -2044,6 +2072,74 @@ final class IntRangeTest extends TestCase
 
                     echo $_arr[$j];',
             ],
+            'incrementedIntBelowPhpIntMaxIsContainedInARangeUpToPhpIntMax' => [
+                'code' => '<?php
+                    /** @param int<2, 9223372036854775807> $i */
+                    function takes(int $i): void { echo $i; }
+
+                    function review(int $revision): void {
+                        if ($revision < 1 || $revision >= PHP_INT_MAX) {
+                            return;
+                        }
+                        takes($revision + 1);
+                    }',
+            ],
+            'intRangeContainedInARangeUpToPhpIntMaxWithoutALowerBound' => [
+                'code' => '<?php
+                    /** @param int<min, 9223372036854775807> $i */
+                    function takes(int $i): void { echo $i; }
+
+                    /** @param int<3, 4> $i */
+                    function give(int $i): void { takes($i); }',
+            ],
+            'intRangeContainedInARangeFromPhpIntMinWithoutAnUpperBound' => [
+                'code' => '<?php
+                    /** @param int<-9223372036854775808, max> $i */
+                    function takes(int $i): void { echo $i; }
+
+                    /** @param int<3, 4> $i */
+                    function give(int $i): void { takes($i); }',
+            ],
+            'intRangeContainedInARangeFromPhpIntMin' => [
+                'code' => '<?php
+                    /** @param int<-9223372036854775808, 10> $i */
+                    function takes(int $i): void { echo $i; }
+
+                    /** @param int<3, 4> $i */
+                    function give(int $i): void { takes($i); }',
+            ],
+            'intRangeContainedInLiteralsUpToPhpIntMax' => [
+                'code' => '<?php
+                    /** @param 9223372036854775806|9223372036854775807 $i */
+                    function takes(int $i): void { echo $i; }
+
+                    /** @param int<9223372036854775806, 9223372036854775807> $i */
+                    function give(int $i): void { takes($i); }',
+            ],
+            'intRangeWithoutAnUpperBoundContainedInPhpIntMax' => [
+                'code' => '<?php
+                    /** @param 0|9223372036854775807 $i */
+                    function takes(int $i): void { echo $i; }
+
+                    /** @param int<9223372036854775807, max> $i */
+                    function give(int $i): void { takes($i); }',
+            ],
+            'intRangeContainedInLiteralsFromPhpIntMin' => [
+                'code' => '<?php
+                    /** @param -9223372036854775808|-9223372036854775807 $i */
+                    function takes(int $i): void { echo $i; }
+
+                    /** @param int<-9223372036854775808, -9223372036854775807> $i */
+                    function give(int $i): void { takes($i); }',
+            ],
+            'intRangeWithoutALowerBoundContainedInPhpIntMin' => [
+                'code' => '<?php
+                    /** @param 0|-9223372036854775808 $i */
+                    function takes(int $i): void { echo $i; }
+
+                    /** @param int<min, -9223372036854775808> $i */
+                    function give(int $i): void { takes($i); }',
+            ],
             'modulo' => [
                 'code' => '<?php
                     function getInt(): int{return 0;}
@@ -2839,6 +2935,33 @@ final class IntRangeTest extends TestCase
                     function shareOfSquaredLength(string $text): int {
                         return share(strlen($text) ** 2);
                     }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'intRangeOneAboveLiteralsIsNotContained' => [
+                'code' => '<?php
+                    /** @param 1|2|3|4 $i */
+                    function takes(int $i): void { echo $i; }
+
+                    /** @param int<1, 5> $i */
+                    function give(int $i): void { takes($i); }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'intRangeUpToPhpIntMaxIsNotContainedInPhpIntMax' => [
+                'code' => '<?php
+                    /** @param 0|9223372036854775807 $i */
+                    function takes(int $i): void { echo $i; }
+
+                    /** @param int<9223372036854775806, 9223372036854775807> $i */
+                    function give(int $i): void { takes($i); }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'intRangeFromPhpIntMinIsNotContainedInPhpIntMin' => [
+                'code' => '<?php
+                    /** @param 0|-9223372036854775808 $i */
+                    function takes(int $i): void { echo $i; }
+
+                    /** @param int<-9223372036854775808, -9223372036854775807> $i */
+                    function give(int $i): void { takes($i); }',
                 'error_message' => 'InvalidArgument',
             ],
             'comparisonBelowTheRangeNamesLessThan' => [

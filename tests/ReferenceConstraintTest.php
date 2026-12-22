@@ -1494,6 +1494,46 @@ final class ReferenceConstraintTest extends TestCase
                         echo $x;
                     }',
             ],
+            'byRefConstraintOfABranchThatReturnsIsDropped' => [
+                'code' => '<?php
+                    function fillInt(int &$i): void { $i = 1; $GLOBALS["int"] = &$i; }
+                    function fillString(string &$i): void { $i = "a"; $GLOBALS["string"] = &$i; }
+
+                    function f(int $c): void {
+                        if ($c === 1) {
+                            $v = 5;
+                            fillInt($v);
+                            return;
+                        } elseif ($c === 2) {
+                            $v = 5;
+                            fillInt($v);
+                            throw new Exception();
+                        } else {
+                            $v = "b";
+                            fillString($v);
+                        }
+                        $v = "c";
+                        echo $v;
+                    }',
+            ],
+            'byRefConstraintOfAnElseThatReturnsDoesNotConflict' => [
+                'code' => '<?php
+                    function fillInt(int &$i): void { $i = 1; $GLOBALS["int"] = &$i; }
+                    function fillString(string &$i): void { $i = "a"; $GLOBALS["string"] = &$i; }
+
+                    function f(bool $c): void {
+                        if ($c) {
+                            $v = 5;
+                            fillInt($v);
+                        } else {
+                            $v = "b";
+                            fillString($v);
+                            return;
+                        }
+                        $v = 6;
+                        echo $v;
+                    }',
+            ],
             'byRefConstraintOfAnIfContainsTheOuterOne' => [
                 'code' => '<?php
                     function fillObject(object &$data): void { $data = new ArrayObject([1]); }
@@ -2931,6 +2971,99 @@ final class ReferenceConstraintTest extends TestCase
                     read($x);
                     $x = "a";',
                 'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:21',
+            ],
+            'byRefConstraintIsKeptAfterABranchThatReturnsBindsTheVariableElsewhere' => [
+                'code' => '<?php
+                    function fillInt(int &$i): void { $i = 1; $GLOBALS["int"] = &$i; }
+
+                    function f(bool $c, string $o): void {
+                        $v = 5;
+                        if ($c) {
+                            fillInt($v);
+                        } else {
+                            $v = &$o;
+                            return;
+                        }
+                        $v = "c";
+                        echo $v;
+                    }',
+                'error_message' => 'ReferenceConstraintViolation',
+            ],
+            'byRefConstraintOfABranchThatThrowsIsKeptInACatch' => [
+                'code' => '<?php
+                    function fillInt(int &$i): void { $i = 1; $GLOBALS["int"] = &$i; }
+                    function fillString(string &$i): void { $i = "a"; $GLOBALS["string"] = &$i; }
+
+                    function f(bool $c): void {
+                        try {
+                            if ($c) {
+                                $v = 5;
+                                fillInt($v);
+                                throw new Exception();
+                            }
+                        } catch (Exception $e) {
+                        }
+                        $v = "c";
+                        echo $v;
+                    }',
+                'error_message' => 'ReferenceConstraintViolation',
+            ],
+            'byRefConstraintOfABranchThatContinuesIsKept' => [
+                'code' => '<?php
+                    function fillInt(int &$i): void { $i = 1; $GLOBALS["int"] = &$i; }
+                    function fillString(string &$i): void { $i = "a"; $GLOBALS["string"] = &$i; }
+
+                    function f(bool $c): void {
+                        foreach ([1, 2] as $_) {
+                            if ($c) {
+                                $v = 5;
+                                fillInt($v);
+                                continue;
+                            }
+                            $v = "c";
+                            echo $v;
+                        }
+                    }',
+                'error_message' => 'ReferenceConstraintViolation',
+            ],
+            'byRefConstraintOfTheConditionOfAnIfThatReturnsIsKept' => [
+                'code' => '<?php
+                    function fillInt(int &$i): void { $i = 1; $GLOBALS["int"] = &$i; }
+                    function fillString(string &$i): void { $i = "a"; $GLOBALS["string"] = &$i; }
+
+                    function test(int &$i): bool { $i = 1; $GLOBALS["int"] = &$i; return (bool) rand(0, 1); }
+
+                    function f(): void {
+                        $v = 5;
+                        if (test($v)) {
+                            return;
+                        }
+                        $v = "c";
+                        echo $v;
+                    }',
+                'error_message' => 'ReferenceConstraintViolation',
+            ],
+            'byRefConstraintOfABranchThatReturnsWiderThanTheReferencedProperty' => [
+                'code' => '<?php
+                    function fillInt(int &$i): void { $i = 1; $GLOBALS["int"] = &$i; }
+                    function fillString(string &$i): void { $i = "a"; $GLOBALS["string"] = &$i; }
+
+                    function fillIntOrString(int|string &$i): void { $i = "a"; }
+
+                    class A {
+                        public int $foo = 1;
+
+                        public function f(): void {
+                            $r = &$this->foo;
+                            if (rand(0, 1)) {
+                                fillIntOrString($r);
+                                return;
+                            }
+                        }
+                    }',
+                'error_message' => 'ConflictingReferenceConstraint',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'contradictoryReferenceConstraints' => [
                 'code' => '<?php

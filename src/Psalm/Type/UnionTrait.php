@@ -10,6 +10,7 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\Type\LeafTypes;
 use Psalm\Internal\TypeVisitor\CanContainObjectTypeVisitor;
 use Psalm\Internal\TypeVisitor\ClasslikeReplacer;
 use Psalm\Internal\TypeVisitor\ContainsClassLikeVisitor;
@@ -76,7 +77,6 @@ use function count;
 use function explode;
 use function implode;
 use function in_array;
-use function ksort;
 use function sort;
 use function str_contains;
 use function strpos;
@@ -389,44 +389,14 @@ trait UnionTrait
         ?string $this_class,
         bool $use_phpdoc_format,
     ): string {
-        $other_types = [];
-
-        $literal_ints = [];
-        $literal_strings = [];
-
-        $has_non_literal_int = false;
-        $has_non_literal_string = false;
+        $types = [];
 
         foreach ($this->types as $type) {
-            $type_string = $type->toNamespacedString($namespace, $aliased_classes, $this_class, $use_phpdoc_format);
-            if ($type instanceof TLiteralInt) {
-                $literal_ints[] = $type_string;
-            } elseif ($type instanceof TLiteralString) {
-                $literal_strings[] = $type_string;
-            } else {
-                if ($type::class === TString::class) {
-                    $has_non_literal_string = true;
-                } elseif ($type::class === TInt::class) {
-                    $has_non_literal_int = true;
-                }
-                $other_types[] = $type_string;
-            }
+            $types[] = $type->toNamespacedString($namespace, $aliased_classes, $this_class, $use_phpdoc_format);
         }
 
-        if (count($literal_ints) <= 3 && !$has_non_literal_int) {
-            $other_types = [...$other_types, ...$literal_ints];
-        } else {
-            $other_types[] = 'int';
-        }
-
-        if (count($literal_strings) <= 3 && !$has_non_literal_string) {
-            $other_types = [...$other_types, ...$literal_strings];
-        } else {
-            $other_types[] = 'string';
-        }
-
-        sort($other_types);
-        return implode('|', array_unique($other_types));
+        sort($types);
+        return implode('|', array_unique($types));
     }
 
     /**
@@ -451,13 +421,7 @@ trait UnionTrait
             );
         }
 
-        if (!$this->isSingleAndMaybeNullable()) {
-            if ($analysis_php_version_id < 8_00_00) {
-                return null;
-            }
-        } elseif ($analysis_php_version_id < 7_00_00
-            || (isset($this->types['null']) && $analysis_php_version_id < 7_01_00)
-        ) {
+        if (!$this->canPhpDeclareAsManyTypes($analysis_php_version_id)) {
             return null;
         }
 
@@ -550,21 +514,33 @@ trait UnionTrait
         }
 
         if ($falsable) {
-            if ($nullable) {
-                $php_types['null'] = 'null';
-            }
-            $php_types['false'] = 'false';
-            ksort($php_types);
-            return implode('|', array_unique($php_types));
+            $php_types[] = 'false';
         }
 
-        if ($analysis_php_version_id < 8_00_00) {
-            return ($nullable ? '?' : '') . implode('|', array_unique($php_types));
-        }
         if ($nullable) {
-            $php_types['null'] = 'null';
+            if ($analysis_php_version_id < 8_00_00) {
+                return '?' . implode('|', $php_types);
+            }
+
+            $php_types[] = 'null';
         }
+
         return implode('|', array_unique($php_types));
+    }
+
+    /**
+     * Whether the PHP version has a syntax for a declaration of that many types: union types are from PHP 8.0, and
+     * `?` from PHP 7.1
+     *
+     * @psalm-mutation-free
+     */
+    private function canPhpDeclareAsManyTypes(int $analysis_php_version_id): bool
+    {
+        if (!$this->isSingleAndMaybeNullable()) {
+            return $analysis_php_version_id >= 8_00_00;
+        }
+
+        return $analysis_php_version_id >= (isset($this->types['null']) ? 7_01_00 : 7_00_00);
     }
 
     /**
@@ -576,19 +552,13 @@ trait UnionTrait
             return $this->types['mixed']->canBeFullyExpressedInPhp($analysis_php_version_id);
         }
 
-        if ($analysis_php_version_id < 7_00_00
-            || (!$this->isSingleAndMaybeNullable() && $analysis_php_version_id < 8_00_00)
-        ) {
+        if (!$this->canPhpDeclareAsManyTypes($analysis_php_version_id)) {
             return false;
         }
 
         $types = $this->types;
 
         if (isset($types['null']) && count($types) > 1) {
-            if ($analysis_php_version_id < 7_01_00) {
-                return false;
-            }
-
             unset($types['null']);
         }
 
@@ -697,19 +667,7 @@ trait UnionTrait
      */
     public function isTemplatedClassString(): bool
     {
-        if (!$this->isSingleAtomic()) {
-            return false;
-        }
-        $has = false;
-        foreach ($this->types as $t) {
-            if ($t instanceof TTemplateParamClass) {
-                if ($has) {
-                    return false;
-                }
-                $has = true;
-            }
-        }
-        return $has;
+        return $this->isSingleAtomic() && $this->getSingleAtomic() instanceof TTemplateParamClass;
     }
 
     /**
@@ -1118,12 +1076,13 @@ trait UnionTrait
     public function hasUnconstrainedMixedTemplate(): bool
     {
         foreach ($this->types as $type) {
-            // a template intersected with a class is an object
-            if ($type instanceof TTemplateParam
+            $bounds = $type instanceof TTemplateParam ? $type->getIntersectedBounds() : null;
+
+            if ($bounds !== null
                 && array_all(
-                    [$type, ...$type->extra_types],
-                    static fn(Atomic $part): bool => $part instanceof TTemplateParam
-                        && ($part->as->hasUnconstrainedMixed() || $part->as->hasUnconstrainedMixedTemplate()),
+                    $bounds,
+                    static fn(Union $bound): bool => $bound->hasUnconstrainedMixed()
+                        || $bound->hasUnconstrainedMixedTemplate(),
                 )
             ) {
                 return true;
@@ -1205,7 +1164,7 @@ trait UnionTrait
             }
             if ($check_templates
                 && $t instanceof TTemplateParam
-                && $t->as->isMixed()
+                && $t->as->isMixed(true)
             ) {
                 continue;
             }
@@ -1398,7 +1357,7 @@ trait UnionTrait
             if (!($type instanceof TInt
                 || ($check_templates
                     && $type instanceof TTemplateParam
-                    && $type->as->isInt()
+                    && $type->as->isInt(true)
                 )
             )) {
                 return false;
@@ -1413,7 +1372,7 @@ trait UnionTrait
      */
     public function isFloat(): bool
     {
-        if ($this->types === []) {
+        if ($this->isUnionEmpty()) {
             return false;
         }
 
@@ -1436,7 +1395,7 @@ trait UnionTrait
             if (!($type instanceof TString
                 || ($check_templates
                     && $type instanceof TTemplateParam
-                    && $type->as->isString()
+                    && $type->as->isString(true)
                 ))
             ) {
                 return false;
@@ -1454,10 +1413,11 @@ trait UnionTrait
         foreach ($this->types as $type) {
             if (!($type instanceof TNonEmptyString
                     || $type instanceof TNonEmptyNonspecificLiteralString
+                    || $type instanceof TClassString
                     || ($type instanceof TLiteralString && $type->value !== '')
                     || ($check_templates
                         && $type instanceof TTemplateParam
-                        && $type->as->isNonEmptyString()
+                        && $type->as->isNonEmptyString(true)
                     )
                 )
             ) {
@@ -1503,7 +1463,6 @@ trait UnionTrait
     {
         return count($this->types) === 1 && count($this->literal_string_types) === 1;
     }
-
 
     /**
      * @psalm-mutation-free
@@ -1654,17 +1613,11 @@ trait UnionTrait
      */
     public function getSingleLiteral(): TLiteralInt|TLiteralString|TLiteralFloat
     {
-        if ($this->isSingleLiteral()) {
-            if ($this->literal_int_types) {
-                return $this->literal_int_types[array_key_first($this->literal_int_types)];
-            }
+        if ($this->isSingleAtomic()) {
+            $type = $this->getSingleAtomic();
 
-            if ($this->literal_string_types) {
-                return $this->literal_string_types[array_key_first($this->literal_string_types)];
-            }
-
-            if ($this->literal_float_types) {
-                return $this->literal_float_types[array_key_first($this->literal_float_types)];
+            if ($type instanceof TLiteralInt || $type instanceof TLiteralString || $type instanceof TLiteralFloat) {
+                return $type;
             }
         }
 
@@ -1793,6 +1746,10 @@ trait UnionTrait
      */
     public function getTemplateTypes(): array
     {
+        if (LeafTypes::isLeafUnion($this)) {
+            return [];
+        }
+
         $template_type_collector = new TemplateTypeCollector();
 
         $template_type_collector->traverseArray($this->types);
@@ -2004,14 +1961,10 @@ trait UnionTrait
      */
     public function getRangeInts(): array
     {
-        $ranges = [];
-        foreach ($this->getAtomicTypes() as $atomic) {
-            if ($atomic instanceof TIntRange) {
-                $ranges[$atomic->getKey()] = $atomic;
-            }
-        }
-
-        return $ranges;
+        return array_filter(
+            $this->types,
+            static fn($type): bool => $type instanceof TIntRange,
+        );
     }
 
     /**
@@ -2256,6 +2209,7 @@ trait UnionTrait
 
         return $taints_to_remove;
     }
+
     #[Override]
     public function visit(TypeVisitor $visitor): bool
     {

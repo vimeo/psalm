@@ -7,7 +7,6 @@ namespace Psalm\Internal\Analyzer;
 use PhpParser;
 use Psalm\Aliases;
 use Psalm\CodeLocation;
-use Psalm\CodeLocation\DocblockTypeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\DocComment;
@@ -33,7 +32,9 @@ use RuntimeException;
 use UnexpectedValueException;
 
 use function array_pop;
+use function array_slice;
 use function count;
+use function implode;
 use function is_string;
 use function preg_match;
 use function preg_match_all;
@@ -228,11 +229,9 @@ final class CommentAnalyzer
                     if (count($line_parts) > 1) {
                         if (str_starts_with($line_parts[1], '$')) {
                             $var_id = $line_parts[1];
-                            $description = trim(substr($var_line, $type_end - $type_start + strlen($var_id) + 2));
-                        } else {
-                            $description = trim(substr($var_line, $type_end - $type_start + 1));
                         }
-                        $description = (string) preg_replace('/\\n \\*\\s+/um', ' ', $description);
+
+                        $description = implode(' ', array_slice($line_parts, $var_id === null ? 1 : 2));
                     }
                 }
 
@@ -385,7 +384,7 @@ final class CommentAnalyzer
      * `name` loses its `&` markers and trailing `,`/`;` but keeps a leading `...`, which is only
      * accepted when $allow_variadic is set. `type_length` is the length of the type as written.
      *
-     * @return array{type: string, name: string, type_length: int, has_description: bool}|false|null
+     * @return array{type: string, name: string, type_length: int, description: ?string}|false|null
      *     false when the line is a single word other than `$name`; null when it is a lone `$name`
      *     or isn't in the `<type> $name` shape
      * @throws DocblockParseException if an invalid string is found
@@ -420,7 +419,7 @@ final class CommentAnalyzer
             'type' => $type,
             'name' => trim((string) preg_replace('/[,;]$/', '', str_replace('&', '', $line_parts[1]), 1)),
             'type_length' => strlen($line_parts[0]),
-            'has_description' => isset($line_parts[2]),
+            'description' => isset($line_parts[2]) ? implode(' ', array_slice($line_parts, 2)) : null,
         ];
     }
 
@@ -705,11 +704,16 @@ final class CommentAnalyzer
         return true;
     }
 
-    /** @return list<VarDocblockComment> */
+    /**
+     * The `@var` tags of the docblock the statement was last parsed with, whose errors are reported on $node
+     *
+     * @return list<VarDocblockComment>
+     */
     public static function getVarComments(
         PhpParser\Comment\Doc $doc_comment,
         StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Expr\Variable $var,
+        PhpParser\Node $node,
+        bool $last_only = false,
     ): array {
         $codebase = $statements_analyzer->codebase;
         $parsed_docblock = $statements_analyzer->getParsedDocblock();
@@ -735,12 +739,13 @@ final class CommentAnalyzer
                     $statements_analyzer->getSource()->getAliases(),
                     $statements_analyzer->getSource()->getTemplateTypeMap(),
                     $file_storage->type_aliases,
+                    $last_only,
                 );
         } catch (IncorrectDocblockException $e) {
             IssueBuffer::maybeAdd(
                 new MissingDocblockType(
                     $e->getMessage(),
-                    new CodeLocation($statements_analyzer, $var),
+                    new CodeLocation($statements_analyzer, $node),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -748,7 +753,7 @@ final class CommentAnalyzer
             IssueBuffer::maybeAdd(
                 new InvalidDocblock(
                     $e->getMessage(),
-                    new CodeLocation($statements_analyzer, $var),
+                    new CodeLocation($statements_analyzer, $node),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -803,20 +808,12 @@ final class CommentAnalyzer
                     $statements_analyzer,
                     new CodeLocation($statements_analyzer, $var),
                     $statements_analyzer->getSuppressedIssues(),
+                    context: $context,
                 );
 
                 if ($codebase->alter_code
-                    && $var_comment->type_start
-                    && $var_comment->type_end
-                    && $var_comment->line_number
+                    && ($type_location = $var_comment->getTypeLocation($statements_analyzer)) !== null
                 ) {
-                    $type_location = new DocblockTypeLocation(
-                        $statements_analyzer,
-                        $var_comment->type_start,
-                        $var_comment->type_end,
-                        $var_comment->line_number,
-                    );
-
                     $codebase->classlikes->handleDocblockTypeInMigration(
                         $codebase,
                         $statements_analyzer,

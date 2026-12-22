@@ -83,7 +83,6 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TTemplateParam;
-use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 use UnexpectedValueException;
@@ -174,7 +173,6 @@ final class ArgumentsAnalyzer
         'extract' => self::BY_REF_ARRAY_FUNCTION,
         'array_push' => self::BY_REF_OWN_OUT_TYPE,
         'array_unshift' => self::BY_REF_OWN_OUT_TYPE,
-        'socket_select' => self::BY_REF_OWN_OUT_TYPE,
         'array_splice' => self::BY_REF_OWN_OUT_TYPE,
         'FFI::memcmp' => self::BY_REF_OWN_OUT_TYPE,
         'FFI::cast' => self::BY_REF_OWN_OUT_TYPE,
@@ -266,7 +264,7 @@ final class ArgumentsAnalyzer
 
         // assert() reconciles its own argument, not the arguments of another call inside it
         $was_inside_assert = $context->inside_assert;
-        $context->inside_assert = $was_inside_assert && $method_id === 'assert';
+        $context->inside_assert = $was_inside_assert && $method_id !== null && strtolower($method_id) === 'assert';
 
         $union_receiver_assertions = UnionReceiverAssertions::forArguments($args, $context);
         $union_receiver_assertions?->startArguments($statements_analyzer);
@@ -1494,12 +1492,7 @@ final class ArgumentsAnalyzer
         );
 
         if ($type === null && $expr instanceof PhpParser\Node\Expr\ConstFetch) {
-            return ConstFetchAnalyzer::getConstType(
-                $statements_analyzer,
-                $expr->name->toString(),
-                $expr->name instanceof PhpParser\Node\Name\FullyQualified,
-                $context,
-            );
+            return ConstFetchAnalyzer::getFetchedConstType($statements_analyzer, $expr, $context);
         }
 
         return $type;
@@ -2117,8 +2110,21 @@ final class ArgumentsAnalyzer
         $codebase = $statements_analyzer->codebase;
 
         $static_class_type = $template_result->static_class_type;
+        // the arguments of `static<...>` are those of the class the method appears in; a callable object
+        // (`object::__invoke`) has no class
+        $call_method_id = $method_id !== null && MethodIdentifier::isValidMethodIdReference($method_id)
+            ? MethodIdentifier::fromMethodIdReference($method_id)
+            : null;
+        $declaring_class = $call_method_id !== null
+            && $codebase->classlike_storage_provider->has(
+                $codebase->classlikes->getUnAliasedName($call_method_id->fq_class_name),
+            )
+                ? $codebase->methods->getAppearingMethodId($call_method_id)?->fq_class_name
+                : null;
         $expand_static = static fn(Union $type, string|TNamedObject|null $static_type, bool $final): Union =>
-            $static_type !== null ? TypeExpander::expandStatic($codebase, $type, $static_type, $final) : $type;
+            $static_type !== null
+                ? TypeExpander::expandStatic($codebase, $type, $static_type, $final, $declaring_class)
+                : $type;
 
         $replaced_type = self::getCallableTypeOfClosureArg(
             $statements_analyzer,
@@ -2131,7 +2137,7 @@ final class ArgumentsAnalyzer
         );
 
         // the callable of an imported type alias is what types the closure's params
-        if (array_any($replaced_type->getAtomicTypes(), static fn(Atomic $part): bool => $part instanceof TTypeAlias)) {
+        if ($replaced_type->hasTypeAlias()) {
             $replaced_type = TypeExpander::expandUnion($codebase, $replaced_type, null, null, null);
         }
 
@@ -2350,7 +2356,7 @@ final class ArgumentsAnalyzer
      * @param Union $untyped_replaced_type the type expected, for the parameters that declare no type
      * @param Union $typed_replaced_type the type expected, for those that declare one
      */
-    private static function typeClosureParams(
+    public static function typeClosureParams(
         StatementsAnalyzer $statements_analyzer,
         array $args,
         ?string $method_id,
@@ -2412,9 +2418,14 @@ final class ArgumentsAnalyzer
                             || $replaced_type_part instanceof TClosure)
                         && $replaced_type_part->templates === null
                     ) {
-                        if (isset($replaced_type_part->params[$closure_param_offset]->type)) {
-                            $replaced_param_type = $replaced_type_part->params[$closure_param_offset]->type;
+                        $replaced_param_type = self::getTypePassedToParam(
+                            $codebase,
+                            $replaced_type_part->params ?? [],
+                            $closure_param_offset,
+                            $param_storage->is_variadic,
+                        );
 
+                        if ($replaced_param_type !== null) {
                             // A class template inferred at a construction site is
                             // carried as a type variable (e.g. `` `_0 ``). When it
                             // reaches an untyped closure parameter, resolve it to
@@ -2567,6 +2578,36 @@ final class ArgumentsAnalyzer
     }
 
     /**
+     * What a callable called with arguments of `$params` passes to its parameter at `$offset`: a variadic one takes
+     * all the arguments left
+     *
+     * @param list<FunctionLikeParameter> $params
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function getTypePassedToParam(
+        Codebase $codebase,
+        array $params,
+        int $offset,
+        bool $is_variadic,
+    ): ?Union {
+        $type = CallableTemplates::getParamAt($params, $offset)?->type;
+
+        if ($type === null || !$is_variadic) {
+            return $type;
+        }
+
+        foreach (array_slice($params, $offset + 1) as $param) {
+            if ($param->type === null) {
+                return null;
+            }
+
+            $type = Type::combineUnionTypes($type, $param->type, $codebase);
+        }
+
+        return $type;
+    }
+
+    /**
      * The closure is in the caller's scope: a template of the caller stays, one of the callee is read as its bound
      *
      * @param array<string, array<string, Union>> $caller_template_types
@@ -2680,8 +2721,6 @@ final class ArgumentsAnalyzer
         int $param_offset,
         FunctionLikeParameter $param_storage,
     ): void {
-        $element_marker = ArrayMapReturnTypeProvider::getElementMarker($statements_analyzer, $context, $args);
-
         foreach ($args as $i => $arg) {
             if ($i === 0) {
                 continue;
@@ -2719,7 +2758,7 @@ final class ArgumentsAnalyzer
                     $statements_analyzer,
                     $arg->value,
                     $param_storage,
-                    $element_marker,
+                    ArrayMapReturnTypeProvider::getElementMarker($statements_analyzer, $context, $args),
                 );
             }
         }
@@ -3186,22 +3225,16 @@ final class ArgumentsAnalyzer
                 }
 
                 $lower_bound_type = reset($lower_bounds)->type;
+
+                // an argument holding a template of the function has the caller's (a recursive call) or a leaked one:
+                // in the types of the parameters it would be taken for the template to infer, so it is inferred again
+                if (str_starts_with($class, 'fn-') && self::namesATemplateOf($lower_bound_type, $class)) {
+                    continue;
+                }
+
                 $class_generic_params[$template_name][$class] = $lower_bound_type;
 
                 $template_bound = $function_storage->template_types[$template_name][$class] ?? null;
-
-                // a bound of a template of the function that names that template comes from an argument holding the
-                // caller's template (a recursive call) or a leaked one: the parameters read that name as its bound
-                if (str_starts_with($class, 'fn-')
-                    && self::boundNamesItsTemplate($lower_bound_type, $template_name, $class)
-                ) {
-                    $lower_bound_type = TemplateInferredTypeReplacer::replace(
-                        $lower_bound_type,
-                        new TemplateResult([], [$template_name => [$class => $template_bound ?? Type::getMixed()]]),
-                        $codebase,
-                    );
-                }
-
                 $bound_comparison = new TypeComparisonResult();
 
                 if ($template_bound === null
@@ -3727,7 +3760,6 @@ final class ArgumentsAnalyzer
                 $context,
                 $args,
                 $method_id,
-                $context->check_functions,
             );
 
             return;
@@ -3952,17 +3984,18 @@ final class ArgumentsAnalyzer
     }
 
     /**
+     * Whether the type holds a template of the given class or function-like (`fn-` and its id)
+     *
      * @psalm-pure
      */
-    private static function boundNamesItsTemplate(Union $bound, string $template_name, string $defining_class): bool
+    private static function namesATemplateOf(Union $type, string $defining_class): bool
     {
         $collector = new TemplateTypeCollector(true);
-        $collector->traverseArray($bound->getAtomicTypes());
+        $collector->traverseArray($type->getAtomicTypes());
 
         return array_any(
             $collector->getTemplateTypes(),
-            static fn(TTemplateParam $template_type): bool => $template_type->param_name === $template_name
-                && $template_type->defining_class === $defining_class,
+            static fn(TTemplateParam $template_type): bool => $template_type->defining_class === $defining_class,
         );
     }
 
@@ -5073,16 +5106,6 @@ final class ArgumentsAnalyzer
                     );
 
                     return null;
-                }
-            }
-
-            if ($method_id === 'socket_select') {
-                if (ExpressionAnalyzer::analyze(
-                    $statements_analyzer,
-                    $arg->value,
-                    $context,
-                ) === false) {
-                    return false;
                 }
             }
 

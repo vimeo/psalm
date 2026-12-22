@@ -68,17 +68,21 @@ use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\PatternCharacters;
+use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\TypeVisitor\TypeScanner;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\InvalidDocblock;
 use Psalm\Progress\Progress;
 use Psalm\Progress\VoidProgress;
+use Psalm\Storage\ClassConstantStorage;
 use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\EnumCaseStorage;
 use Psalm\Storage\FileStorage;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\FunctionStorage;
 use Psalm\Storage\MethodStorage;
+use Psalm\Storage\PropertyStorage;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TClassConstant;
@@ -1193,6 +1197,8 @@ final class Codebase
 
         $referenced_files = $project_analyzer->getReferencedFilesFromDiff([...$diff_files, ...$deleted_files], false);
 
+        $this->forgetUseLocationsOfFiles($diff_files);
+
         foreach ($diff_files as $diff_file_path) {
             $this->removeInformationForFile($diff_file_path);
         }
@@ -1212,11 +1218,7 @@ final class Codebase
             $this->file_reference_provider->forgetReferencesFromFile($file_path);
         }
 
-        foreach ($referenced_files as $referenced_file_path) {
-            if (in_array($referenced_file_path, $diff_files, true)) {
-                continue;
-            }
-
+        foreach (array_diff_key($referenced_files, array_fill_keys($diff_files, true)) as $referenced_file_path) {
             if (isset($this->deleted_files[$referenced_file_path])) {
                 unset($referenced_files[$referenced_file_path]);
                 continue;
@@ -1224,10 +1226,7 @@ final class Codebase
 
             $file_storage = $this->file_storage_provider->get($referenced_file_path);
 
-            foreach ($file_storage->classlikes_in_file as $fq_classlike_name) {
-                $this->classlike_storage_provider->remove($fq_classlike_name, $referenced_file_path);
-                $this->classlikes->removeClassLike($fq_classlike_name);
-            }
+            $this->forgetClassLikesOfFile($file_storage);
 
             // the cache has a class extending the name of a class_alias() with the class the name stood for
             $scan_afresh = isset($class_alias_users[$referenced_file_path]);
@@ -1244,21 +1243,7 @@ final class Codebase
             $this->scanner->removeFile($referenced_file_path, $scan_afresh);
         }
 
-        $referenced_files = array_combine($referenced_files, $referenced_files);
-
-        // also those that were deleted and are back, which may not be among the candidates, or have the same contents
-        $autoloaded_files_to_scan = array_filter(
-            $this->autoloaded_files,
-            fn(string $file_path): bool => !$this->file_storage_provider->has($file_path)
-                && $this->file_provider->fileExists($file_path),
-        );
-
-        if ($autoloaded_files_to_scan !== [] || $this->invalidated_autoloaded_constants !== null) {
-            // the scan reads the constants the autoloader defined, like the first one
-            $this->config->restorePredefinedConstants();
-            $this->scanAutoloadedFiles($autoloaded_files_to_scan);
-            $this->restoreAutoloadedSymbols($autoloaded_files_to_scan);
-        }
+        $this->rescanAutoloadedFiles();
 
         $this->scanner->addFilesToDeepScan($referenced_files);
         $this->addFilesToAnalyze(array_combine($candidate_files, $candidate_files));
@@ -1293,6 +1278,29 @@ final class Codebase
         // the files scanned again may declare other constants
         $this->global_constant_types_by_wildcard = [];
         $this->global_constant_names = null;
+    }
+
+    /**
+     * Scans the files the autoloader includes whose information was removed, as the scan of a project file would not
+     * make their functions and constants known to every file
+     *
+     * @internal
+     */
+    public function rescanAutoloadedFiles(): void
+    {
+        // also those that were deleted and are back, which may not be among the candidates, or have the same contents
+        $autoloaded_files_to_scan = array_filter(
+            $this->autoloaded_files,
+            fn(string $file_path): bool => !$this->file_storage_provider->has($file_path)
+                && $this->file_provider->fileExists($file_path),
+        );
+
+        if ($autoloaded_files_to_scan !== [] || $this->invalidated_autoloaded_constants !== null) {
+            // the scan reads the constants the autoloader defined, like the first one
+            $this->config->restorePredefinedConstants();
+            $this->scanAutoloadedFiles($autoloaded_files_to_scan);
+            $this->restoreAutoloadedSymbols($autoloaded_files_to_scan);
+        }
     }
 
     /**
@@ -1497,6 +1505,48 @@ final class Codebase
      */
     public function scanFiles(int $threads = 1, string $step = 'scan.extra'): void
     {
+        [$has_changes, $previous_stage] = $this->scanQueuedFiles($threads, $step);
+
+        Perf\Collector::stage('scan.populate');
+
+        if ($has_changes) {
+            $this->populateAfterScan($threads);
+        }
+
+        Perf\Collector::stage($previous_stage);
+    }
+
+    /**
+     * @internal the scan of scanFiles(), for a caller that populates later
+     * @param string $step see scanFiles()
+     * @return bool whether anything was scanned
+     */
+    public function scanFilesWithoutPopulating(int $threads = 1, string $step = 'scan.extra'): bool
+    {
+        [$has_changes, $previous_stage] = $this->scanQueuedFiles($threads, $step);
+
+        Perf\Collector::stage($previous_stage);
+
+        return $has_changes;
+    }
+
+    /**
+     * @internal the populate step of scanFiles()
+     */
+    public function populateScannedFiles(int $threads = 1): void
+    {
+        $previous_stage = Perf\Collector::stage('scan.populate');
+
+        $this->populateAfterScan($threads);
+
+        Perf\Collector::stage($previous_stage);
+    }
+
+    /**
+     * @return array{bool, string} whether anything was scanned, and the stage to go back to after `scan.files`
+     */
+    private function scanQueuedFiles(int $threads, string $step): array
+    {
         // the classes of the global variables of the config are named nowhere else
         foreach ($this->config->globals as $global_type) {
             (new TypeScanner($this->scanner, null, []))->traverseArray(
@@ -1516,18 +1566,17 @@ final class Codebase
             }
         }
 
-        Perf\Collector::stage('scan.populate');
+        return [$has_changes, $previous_stage];
+    }
 
-        if ($has_changes) {
-            // the classes scanned again may make other `new`
-            $this->constructor_argument_starts = null;
-            $this->populator->populateCodebase(share_equal_values: $threads === 1);
-            // the files scanned again may declare other constants
-            $this->global_constant_types_by_wildcard = [];
-            $this->global_constant_names = null;
-        }
-
-        Perf\Collector::stage($previous_stage);
+    private function populateAfterScan(int $threads): void
+    {
+        // the classes scanned again may make other `new`
+        $this->constructor_argument_starts = null;
+        $this->populator->populateCodebase(share_equal_values: $threads === 1);
+        // the files scanned again may declare other constants
+        $this->global_constant_types_by_wildcard = [];
+        $this->global_constant_names = null;
     }
 
     /**
@@ -1983,9 +2032,7 @@ final class Codebase
      */
     public function getParentInterfaces(string $fq_interface_name): array
     {
-        return $this->classlikes->getParentInterfaces(
-            $this->classlikes->getUnAliasedName($fq_interface_name),
-        );
+        return $this->classlikes->getParentInterfaces($fq_interface_name);
     }
 
     /**
@@ -2195,9 +2242,38 @@ final class Codebase
      */
     public function invalidateInformationForFile(string $file_path): void
     {
+        $this->forgetUseLocationsOfFiles([$file_path]);
         $this->removeInformationForFile($file_path);
         $this->file_reference_provider->clearTypeCoverageForFile($file_path);
         $this->deleted_files[$file_path] = true;
+    }
+
+    /**
+     * @param list<string> $file_paths
+     * @psalm-external-mutation-free
+     */
+    private function forgetUseLocationsOfFiles(array $file_paths): void
+    {
+        $file_paths = array_fill_keys($file_paths, true);
+
+        foreach ($this->use_referencing_locations as $fq_class_name_lc => $locations) {
+            foreach ($locations as $hash => $location) {
+                if (isset($file_paths[$location->file_path])) {
+                    unset($this->use_referencing_locations[$fq_class_name_lc][$hash]);
+                }
+            }
+        }
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals|write-globals
+     */
+    private function forgetClassLikesOfFile(FileStorage $file_storage): void
+    {
+        foreach ($file_storage->classlikes_in_file as $fq_classlike_name) {
+            $this->classlike_storage_provider->remove($fq_classlike_name, $file_storage->file_path);
+            $this->classlikes->removeClassLike($fq_classlike_name);
+        }
     }
 
     /**
@@ -2207,24 +2283,13 @@ final class Codebase
     {
         $this->scanner->removeFile($file_path);
 
-        foreach ($this->use_referencing_locations as $fq_class_name_lc => $locations) {
-            foreach ($locations as $hash => $location) {
-                if ($location->file_path === $file_path) {
-                    unset($this->use_referencing_locations[$fq_class_name_lc][$hash]);
-                }
-            }
-        }
-
         try {
             $file_storage = $this->file_storage_provider->get($file_path);
         } catch (InvalidArgumentException) {
             return;
         }
 
-        foreach ($file_storage->classlikes_in_file as $fq_classlike_name) {
-            $this->classlike_storage_provider->remove($fq_classlike_name, $file_path);
-            $this->classlikes->removeClassLike($fq_classlike_name);
-        }
+        $this->forgetClassLikesOfFile($file_storage);
 
         foreach ($file_storage->classlike_aliases as $alias_name => $fq_classlike_name) {
             $this->classlikes->removeClassAlias($fq_classlike_name, $alias_name);
@@ -2279,21 +2344,13 @@ final class Codebase
 
     public function getFunctionStorageForSymbol(string $file_path, string $symbol): ?FunctionLikeStorage
     {
+        $function_id = substr($symbol, 0, -2);
+
         if (strpos($symbol, '::')) {
-            $symbol = substr($symbol, 0, -2);
-            /** @psalm-suppress ArgumentTypeCoercion */
-            $method_id = new MethodIdentifier(...explode('::', $symbol));
-
-            $declaring_method_id = $this->methods->getDeclaringMethodId($method_id);
-
-            if (!$declaring_method_id) {
-                return null;
-            }
-
-            return $this->methods->getStorage($declaring_method_id);
+            return $this->getMethodStorageForSymbol($function_id);
         }
 
-        $function_id = strtolower(substr($symbol, 0, -2));
+        $function_id = strtolower($function_id);
         $file_storage = $this->file_storage_provider->get($file_path);
 
         if (isset($file_storage->functions[$function_id])) {
@@ -2305,6 +2362,49 @@ final class Codebase
         }
 
         return $this->functions->getStorageForSymbolLookup($function_id, $file_path);
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private function getMethodStorageForSymbol(string $symbol): ?MethodStorage
+    {
+        $method_id = MethodIdentifier::wrap($symbol);
+
+        if ($this->classlikes->getStorageFor($method_id->fq_class_name) === null) {
+            return null;
+        }
+
+        $declaring_method_id = $this->methods->getDeclaringMethodId($method_id);
+
+        return $declaring_method_id === null ? null : $this->methods->getStorage($declaring_method_id);
+    }
+
+    /**
+     * The storage of the property where it is declared, null for one only a docblock declares
+     *
+     * @psalm-capabilities read-props
+     */
+    private function findPropertyStorage(string $fq_class_name, string $property_name): ?PropertyStorage
+    {
+        $class_storage = $this->classlikes->getStorageFor(ltrim($fq_class_name, '\\'));
+        $declaring_class = $class_storage->declaring_property_ids[$property_name] ?? null;
+
+        return $declaring_class === null
+            ? null
+            : $this->classlike_storage_provider->get($declaring_class)->properties[$property_name] ?? null;
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private function findClassConstantOrCase(
+        string $fq_class_name,
+        string $const_name,
+    ): ClassConstantStorage|EnumCaseStorage|null {
+        $class_storage = $this->classlikes->getStorageFor($fq_class_name);
+
+        return $class_storage->enum_cases[$const_name] ?? $class_storage->constants[$const_name] ?? null;
     }
 
     /**
@@ -2324,123 +2424,70 @@ final class Codebase
             );
         }
 
-        //Class
-        if (strpos($reference->symbol, '::')) {
-            //Class Method
-            if (strpos($reference->symbol, '()')) {
-                $symbol = substr($reference->symbol, 0, -2);
+        //Method or Procedural Function
+        if (strpos($reference->symbol, '()')) {
+            $storage = $this->getFunctionStorageForSymbol($reference->file_path, $reference->symbol);
 
-                /** @psalm-suppress ArgumentTypeCoercion */
-                $method_id = new MethodIdentifier(...explode('::', $symbol));
+            if ($storage === null) {
+                return null;
+            }
 
-                $declaring_method_id = $this->methods->getDeclaringMethodId(
-                    $method_id,
-                );
+            return new PHPMarkdownContent(
+                $storage->getHoverMarkdown(),
+                $storage instanceof MethodStorage
+                    ? "{$storage->defining_fqcln}::{$storage->cased_name}"
+                    : strtolower(substr($reference->symbol, 0, -2)),
+                $storage->description,
+            );
+        }
 
-                if (!$declaring_method_id) {
-                    return null;
-                }
+        //Class Property
+        if (str_contains($reference->symbol, '::$')) {
+            [$fq_class_name, $property_name] = explode('::$', $reference->symbol);
+            $storage = $this->findPropertyStorage($fq_class_name, $property_name);
 
-                $storage = $this->methods->getStorage($declaring_method_id);
-
+            if ($storage !== null) {
                 return new PHPMarkdownContent(
-                    $storage->getHoverMarkdown(),
-                    "{$storage->defining_fqcln}::{$storage->cased_name}",
+                    "{$storage->getInfo()} \${$property_name}",
+                    $reference->symbol,
                     $storage->description,
                 );
             }
 
-            [, $symbol_name] = explode('::', $reference->symbol);
+            $class_storage = $this->classlikes->getStorageFor(ltrim($fq_class_name, '\\'));
 
-            //Class Property
-            if (str_contains($reference->symbol, '$')) {
-                $property_id = (string) preg_replace('/^\\\\/', '', $reference->symbol);
-                /** @psalm-suppress PossiblyUndefinedIntArrayOffset */
-                [$fq_class_name, $property_name] = explode('::$', $property_id);
-                $class_storage = $this->classlikes->getStorageFor($fq_class_name);
+            //Get Docblock properties
+            $pseudo_property_type = $class_storage->pseudo_property_set_types['$' . $property_name]
+                ?? $class_storage->pseudo_property_get_types['$' . $property_name]
+                ?? null;
 
-                //Get Real Properties
-                if (isset($class_storage->declaring_property_ids[$property_name])) {
-                    $declaring_property_class = $class_storage->declaring_property_ids[$property_name];
-                    $declaring_class_storage = $this->classlike_storage_provider->get($declaring_property_class);
-
-                    if (isset($declaring_class_storage->properties[$property_name])) {
-                        $storage = $declaring_class_storage->properties[$property_name];
-                        return new PHPMarkdownContent(
-                            "{$storage->getInfo()} {$symbol_name}",
-                            $reference->symbol,
-                            $storage->description,
-                        );
-                    }
-                }
-
-                //Get Docblock properties
-                if (isset($class_storage->pseudo_property_set_types['$'.$property_name])) {
-                    return new PHPMarkdownContent(
-                        'public '.
-                        (string) $class_storage->pseudo_property_set_types['$'.$property_name].' $'.$property_name,
-                        $reference->symbol,
-                    );
-                }
-
-                //Get Docblock properties
-                if (isset($class_storage->pseudo_property_get_types['$'.$property_name])) {
-                    return new PHPMarkdownContent(
-                        'public '.
-                        (string) $class_storage->pseudo_property_get_types['$'.$property_name].' $'.$property_name,
-                        $reference->symbol,
-                    );
-                }
-
-                return null;
-            }
-
-            [$fq_classlike_name, $const_name] = explode(
-                '::',
-                $reference->symbol,
-            );
-
-            $class_constants = $this->classlikes->getConstantsForClass($fq_classlike_name);
-
-            if (!isset($class_constants[$const_name])) {
-                return null;
-            }
-
-            //Class Constant
-            return new PHPMarkdownContent(
-                $class_constants[$const_name]->getHoverMarkdown($const_name),
-                $fq_classlike_name . '::' . $const_name,
-                $class_constants[$const_name]->description,
-            );
+            return $pseudo_property_type === null
+                ? null
+                : new PHPMarkdownContent("public $pseudo_property_type \$$property_name", $reference->symbol);
         }
 
-        //Procedural Function
-        if (strpos($reference->symbol, '()')) {
-            $function_id = strtolower(substr($reference->symbol, 0, -2));
-            $file_storage = $this->file_storage_provider->get(
-                $reference->file_path,
-            );
+        //Class Constant or Enum Case
+        if (str_contains($reference->symbol, '::')) {
+            [$fq_class_name, $const_name] = explode('::', $reference->symbol);
+            $constant = $this->findClassConstantOrCase($fq_class_name, $const_name);
 
-            if (isset($file_storage->functions[$function_id])) {
-                $function_storage = $file_storage->functions[$function_id];
+            if ($constant === null) {
+                return null;
+            }
+
+            if ($constant instanceof EnumCaseStorage) {
+                $value = $constant->getValue($this->classlikes);
 
                 return new PHPMarkdownContent(
-                    $function_storage->getHoverMarkdown(),
-                    $function_id,
-                    $function_storage->description,
+                    "case $const_name" . ($value === null ? '' : ' = ' . $value->getId()) . ';',
+                    $reference->symbol,
                 );
             }
 
-            if (!$function_id) {
-                return null;
-            }
-
-            $function = $this->functions->getStorageForSymbolLookup($function_id, $reference->file_path);
-
             return new PHPMarkdownContent(
-                $function->getHoverMarkdown(),
-                $function_id,
-                $function->description,
+                $constant->getHoverMarkdown($const_name),
+                $reference->symbol,
+                $constant->description,
             );
         }
 
@@ -2455,62 +2502,26 @@ final class Codebase
             }
         }
 
-        try {
-            $storage = $this->classlike_storage_provider->get(
-                $reference->symbol,
-            );
+        $class_storage = $this->classlikes->getStorageFor($reference->symbol);
+
+        if ($class_storage !== null) {
             return new PHPMarkdownContent(
-                ($storage->abstract ? 'abstract ' : '') .
-                    'class ' .
-                    $storage->name,
-                $storage->name,
-                $storage->description,
+                ($class_storage->abstract && !$class_storage->is_interface ? 'abstract ' : '')
+                    . $class_storage->getKind() . ' ' . $class_storage->name,
+                $class_storage->name,
+                $class_storage->description,
             );
-        } catch (InvalidArgumentException) {
-            //continue on as normal
         }
 
-        if (strpos($reference->symbol, '\\')) {
-            $const_name_parts = explode('\\', $reference->symbol);
-            $const_name = array_pop($const_name_parts);
-            $namespace_name = implode('\\', $const_name_parts);
+        //Constant, which only the scan knows if its file was not analyzed in this process
+        $const_name_parts = explode('\\', $reference->symbol);
+        $const_name = array_pop($const_name_parts);
+        $type = NamespaceAnalyzer::getConstantsForNamespace(implode('\\', $const_name_parts))[$const_name]
+            ?? $this->file_storage_provider->get($reference->file_path)->constants[$reference->symbol]
+            ?? ConstFetchAnalyzer::getGlobalConstType($this, $reference->symbol);
 
-            $namespace_constants = NamespaceAnalyzer::getConstantsForNamespace($namespace_name);
-            //Namespace Constant
-            if (isset($namespace_constants[$const_name])) {
-                $type = $namespace_constants[$const_name];
-                return new PHPMarkdownContent(
-                    $reference->symbol . ' ' . $type,
-                    $reference->symbol,
-                );
-            }
-        } else {
-            $file_storage = $this->file_storage_provider->get(
-                $reference->file_path,
-            );
-            // ?
-            if (isset($file_storage->constants[$reference->symbol])) {
-                return new PHPMarkdownContent(
-                    'const ' .
-                        $reference->symbol .
-                        ' ' .
-                        $file_storage->constants[$reference->symbol],
-                    $reference->symbol,
-                );
-            }
-            $type = ConstFetchAnalyzer::getGlobalConstType(
-                $this,
-                $reference->symbol,
-                $reference->symbol,
-            );
-
-            //Global Constant
-            if ($type) {
-                return new PHPMarkdownContent(
-                    'const ' . $reference->symbol . ' ' . $type,
-                    $reference->symbol,
-                );
-            }
+        if ($type !== null) {
+            return new PHPMarkdownContent('const ' . $reference->symbol . ' ' . $type, $reference->symbol);
         }
 
         return new PHPMarkdownContent($reference->symbol);
@@ -2538,71 +2549,24 @@ final class Codebase
         }
 
         try {
-            if (strpos($reference->symbol, '::')) {
-                if (strpos($reference->symbol, '()')) {
-                    $symbol = substr($reference->symbol, 0, -2);
-
-                    /** @psalm-suppress ArgumentTypeCoercion */
-                    $method_id = new MethodIdentifier(
-                        ...explode('::', $symbol),
-                    );
-
-                    $declaring_method_id = $this->methods->getDeclaringMethodId(
-                        $method_id,
-                    );
-
-                    if (!$declaring_method_id) {
-                        return null;
-                    }
-
-                    $storage = $this->methods->getStorage($declaring_method_id);
-
-                    return $storage->location;
-                }
-
-                if (str_contains($reference->symbol, '$')) {
-                    $storage = $this->properties->getStorage(
-                        $reference->symbol,
-                    );
-
-                    return $storage->location;
-                }
-
-                [$fq_classlike_name, $const_name] = explode(
-                    '::',
-                    $reference->symbol,
-                );
-
-                $class_constants = $this->classlikes->getConstantsForClass($fq_classlike_name);
-
-                if (!isset($class_constants[$const_name])) {
-                    return null;
-                }
-
-                return $class_constants[$const_name]->location;
-            }
-
             if (strpos($reference->symbol, '()')) {
-                $file_storage = $this->file_storage_provider->get(
-                    $reference->file_path,
-                );
-
-                $function_id = strtolower(substr($reference->symbol, 0, -2));
-
-                if (isset($file_storage->functions[$function_id])) {
-                    return $file_storage->functions[$function_id]->location;
-                }
-
-                if (!$function_id) {
-                    return null;
-                }
-
-                return $this->functions->getStorageForSymbolLookup($function_id, $reference->file_path)->location;
+                return $this->getFunctionStorageForSymbol($reference->file_path, $reference->symbol)?->location;
             }
 
-            return $this->classlike_storage_provider->get(
-                $reference->symbol,
-            )->location;
+            if (str_contains($reference->symbol, '::$')) {
+                [$fq_class_name, $property_name] = explode('::$', $reference->symbol);
+
+                return $this->findPropertyStorage($fq_class_name, $property_name)?->location;
+            }
+
+            if (str_contains($reference->symbol, '::')) {
+                [$fq_class_name, $const_name] = explode('::', $reference->symbol);
+                $constant = $this->findClassConstantOrCase($fq_class_name, $const_name);
+
+                return $constant instanceof EnumCaseStorage ? $constant->stmt_location : $constant?->location;
+            }
+
+            return $this->classlikes->getStorageFor($reference->symbol)?->location;
         } catch (UnexpectedValueException $e) {
             error_log($e->getMessage());
 
@@ -2625,29 +2589,31 @@ final class Codebase
     }
 
     /**
+     * @throws UnanalyzedFileException if the editor doesn't have the file open
+     */
+    private function getOpenFileContents(string $file_path): string
+    {
+        if (!$this->file_provider->isOpen($file_path)) {
+            throw new UnanalyzedFileException($file_path . ' is not open');
+        }
+
+        return $this->getFileContents($file_path);
+    }
+
+    /**
      * Get Reference from Position
      */
     public function getReferenceAtPositionAsReference(
         string $file_path,
         Position $position,
     ): ?Reference {
-        $is_open = $this->file_provider->isOpen($file_path);
-
-        if (!$is_open) {
-            throw new UnanalyzedFileException($file_path . ' is not open');
-        }
-
-        $file_contents = $this->getFileContents($file_path);
+        $file_contents = $this->getOpenFileContents($file_path);
 
         $offset = PositionConverter::toOffset($position, $file_contents);
 
-        $reference_maps = $this->analyzer->getMapsForFile($file_path);
+        $found = null;
 
-        $reference_start_pos = null;
-        $reference_end_pos = null;
-        $symbol = null;
-
-        foreach ($reference_maps as $reference_map) {
+        foreach ($this->analyzer->getMapsForFile($file_path) as $reference_map) {
             ksort($reference_map);
 
             foreach ($reference_map as $start_pos => [$end_pos, $possible_reference]) {
@@ -2655,29 +2621,25 @@ final class Codebase
                     break;
                 }
 
-                if ($offset > $end_pos) {
-                    continue;
+                if ($offset <= $end_pos) {
+                    $found = [$start_pos, $end_pos, $possible_reference];
                 }
-                $reference_start_pos = $start_pos;
-                $reference_end_pos = $end_pos;
-                $symbol = $possible_reference;
             }
 
-            if ($symbol !== null &&
-                $reference_start_pos !== null &&
-                $reference_end_pos !== null
-            ) {
+            if ($found !== null) {
                 break;
             }
         }
 
-        if ($symbol === null || $reference_start_pos === null || $reference_end_pos === null) {
+        if ($found === null) {
             return null;
         }
 
+        [$start_pos, $end_pos, $symbol] = $found;
+
         $range = new Range(
-            PositionConverter::fromOffset($reference_start_pos, $file_contents),
-            PositionConverter::fromOffset($reference_end_pos, $file_contents),
+            PositionConverter::fromOffset($start_pos, $file_contents),
+            PositionConverter::fromOffset($end_pos, $file_contents),
         );
 
         return new Reference($file_path, $symbol, $range);
@@ -2688,13 +2650,7 @@ final class Codebase
      */
     public function getFunctionArgumentAtPosition(string $file_path, Position $position): ?array
     {
-        $is_open = $this->file_provider->isOpen($file_path);
-
-        if (!$is_open) {
-            throw new UnanalyzedFileException($file_path . ' is not open');
-        }
-
-        $file_contents = $this->getFileContents($file_path);
+        $file_contents = $this->getOpenFileContents($file_path);
 
         $offset = PositionConverter::toOffset($position, $file_contents);
 
@@ -2746,51 +2702,22 @@ final class Codebase
         string $function_symbol,
         ?string $file_path = null,
     ): ?SignatureInformation {
-        $signature_label = '';
-        $signature_documentation = null;
-        if (str_contains($function_symbol, '::')) {
-            /** @psalm-suppress ArgumentTypeCoercion */
-            $method_id = new MethodIdentifier(...explode('::', $function_symbol));
-
-            $declaring_method_id = $this->methods->getDeclaringMethodId($method_id);
-
-            if ($declaring_method_id === null) {
-                return null;
+        try {
+            if (str_contains($function_symbol, '::')) {
+                $storage = $this->getMethodStorageForSymbol($function_symbol);
+            } else {
+                $storage = $this->functions->getStorageForSymbolLookup(strtolower($function_symbol), $file_path);
             }
-
-            $method_storage = $this->methods->getStorage($declaring_method_id);
-            $params = $method_storage->params;
-            $signature_label = $method_storage->cased_name;
-            $signature_documentation = $method_storage->description;
-        } else {
-            try {
-                if ($file_path) {
-                    $function_storage = $this->functions->getStorage(
-                        null,
-                        strtolower($function_symbol),
-                        $file_path,
-                        $file_path,
-                    );
-                } else {
-                    $function_storage = $this->functions->getStorage(null, strtolower($function_symbol));
-                }
-                $params = $function_storage->params;
-                $signature_label = $function_storage->cased_name;
-                $signature_documentation = $function_storage->description;
-            } catch (Exception) {
-                if (InternalCallMapHandler::inCallMap($function_symbol)) {
-                    $callables = InternalCallMapHandler::getCallablesFromCallMap($function_symbol);
-
-                    if (!$callables || !isset($callables[0]->params)) {
-                        return null;
-                    }
-
-                    $params = $callables[0]->params;
-                } else {
-                    return null;
-                }
-            }
+        } catch (InvalidArgumentException | UnexpectedValueException) {
+            return null;
         }
+
+        if ($storage === null) {
+            return null;
+        }
+
+        $params = $storage->params;
+        $signature_label = $storage->cased_name ?? $function_symbol;
 
         $signature_label .= '(';
         $parameters = [];
@@ -2817,7 +2744,7 @@ final class Codebase
         return new SignatureInformation(
             $signature_label,
             $parameters,
-            $signature_documentation,
+            $storage->description,
         );
     }
 
@@ -2826,18 +2753,11 @@ final class Codebase
      */
     public function getCompletionDataAtPosition(string $file_path, Position $position): ?array
     {
-        $is_open = $this->file_provider->isOpen($file_path);
-
-        if (!$is_open) {
-            throw new UnanalyzedFileException($file_path . ' is not open');
-        }
-
-        $file_contents = $this->getFileContents($file_path);
+        $file_contents = $this->getOpenFileContents($file_path);
 
         $offset = PositionConverter::toOffset($position, $file_contents);
 
-        $literal_part = $this->getBeginedLiteralPart($file_path, $position);
-        $begin_literal_offset = $offset - strlen($literal_part);
+        $begin_literal_offset = $offset - strlen(self::getLiteralPartBefore($file_contents, $offset));
 
         [$reference_map, $type_map] = $this->analyzer->getMapsForFile($file_path);
 
@@ -2857,34 +2777,19 @@ final class Codebase
                 : 0;
             $end_pos = $end_pos_excluding_whitespace + $num_whitespace_bytes;
 
-            if ($offset - $end_pos === 1) {
-                $candidate_gap = substr($file_contents, $end_pos, 1);
+            $gap = null;
 
-                if ($candidate_gap === '[') {
-                    $gap = $candidate_gap;
-                    $recent_type = $possible_type;
-
-                    if ($recent_type === 'mixed') {
-                        return null;
-                    }
-
-                    return [$recent_type, $gap, $offset];
-                }
+            if ($offset - $end_pos === 1 && $file_contents[$end_pos] === '[') {
+                $gap = '[';
+            } elseif ($begin_literal_offset - $end_pos === 2) {
+                $candidate_gap = substr($file_contents, $end_pos, 2);
+                $gap = $candidate_gap === '->' || $candidate_gap === '::' ? $candidate_gap : null;
+            } elseif ($begin_literal_offset - $end_pos === 3 && substr($file_contents, $end_pos, 3) === '?->') {
+                $gap = '->';
             }
 
-            if ($begin_literal_offset - $end_pos === 2) {
-                $candidate_gap = substr($file_contents, $end_pos, 2);
-
-                if ($candidate_gap === '->' || $candidate_gap === '::') {
-                    $gap = $candidate_gap;
-                    $recent_type = $possible_type;
-
-                    if ($recent_type === 'mixed') {
-                        return null;
-                    }
-
-                    return [$recent_type, $gap, $offset];
-                }
+            if ($gap !== null) {
+                return $possible_type === 'mixed' ? null : [$possible_type, $gap, $offset];
             }
         }
 
@@ -2919,16 +2824,16 @@ final class Codebase
 
     public function getBeginedLiteralPart(string $file_path, Position $position): string
     {
-        $is_open = $this->file_provider->isOpen($file_path);
+        $file_contents = $this->getOpenFileContents($file_path);
 
-        if (!$is_open) {
-            throw new UnanalyzedFileException($file_path . ' is not open');
-        }
+        return self::getLiteralPartBefore($file_contents, PositionConverter::toOffset($position, $file_contents));
+    }
 
-        $file_contents = $this->getFileContents($file_path);
-
-        $offset = PositionConverter::toOffset($position, $file_contents);
-
+    /**
+     * @psalm-pure
+     */
+    private static function getLiteralPartBefore(string $file_contents, int $offset): string
+    {
         preg_match('/\$?\w+$/', substr($file_contents, 0, $offset), $matches);
 
         return $matches[0] ?? '';
@@ -2980,7 +2885,7 @@ final class Codebase
 
         $completion_items = [];
 
-        $type = Type::parseString($type_string);
+        $type = TypeParser::parseTypeId($type_string);
 
         foreach ($type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TNamedObject) {
@@ -3042,32 +2947,23 @@ final class Codebase
                     }
 
                     if ($gap === '->') {
-                        $pseudo_property_types = [];
-                        foreach ($class_storage->pseudo_property_get_types as $property_name => $type) {
-                            $pseudo_property_types[$property_name] = new CompletionItem(
-                                str_replace('$', '', $property_name),
+                        $pseudo_property_types = [
+                            ...$class_storage->pseudo_property_get_types,
+                            ...$class_storage->pseudo_property_set_types,
+                        ];
+
+                        foreach ($pseudo_property_types as $property_id => $property_type) {
+                            $property_name = str_replace('$', '', $property_id);
+                            $completion_items[] = new CompletionItem(
+                                $property_name,
                                 CompletionItemKind::PROPERTY,
-                                $type->__toString(),
+                                $property_type->__toString(),
                                 null,
                                 '1', //sort text
-                                str_replace('$', '', $property_name),
-                                str_replace('$', '', $property_name),
+                                $property_name,
+                                $property_name,
                             );
                         }
-
-                        foreach ($class_storage->pseudo_property_set_types as $property_name => $type) {
-                            $pseudo_property_types[$property_name] = new CompletionItem(
-                                str_replace('$', '', $property_name),
-                                CompletionItemKind::PROPERTY,
-                                $type->__toString(),
-                                null,
-                                '1',
-                                str_replace('$', '', $property_name),
-                                str_replace('$', '', $property_name),
-                            );
-                        }
-
-                        $completion_items = [...$completion_items, ...array_values($pseudo_property_types)];
                     }
 
                     foreach ($class_storage->declaring_property_ids as $property_name => $declaring_class) {
@@ -3096,16 +2992,30 @@ final class Codebase
                         }
                     }
 
-                    foreach ($class_storage->constants as $const_name => $const) {
-                        $completion_items[] = new CompletionItem(
-                            $const_name,
-                            CompletionItemKind::VARIABLE,
-                            'const ' . $const_name,
-                            $const->description,
-                            null,
-                            $const_name,
-                            $const_name,
-                        );
+                    if ($gap === '::') {
+                        foreach ($class_storage->enum_cases as $case_name => $_) {
+                            $completion_items[] = new CompletionItem(
+                                $case_name,
+                                CompletionItemKind::ENUM,
+                                'case ' . $case_name,
+                                null,
+                                null,
+                                $case_name,
+                                $case_name,
+                            );
+                        }
+
+                        foreach ($class_storage->constants as $const_name => $const) {
+                            $completion_items[] = new CompletionItem(
+                                $const_name,
+                                CompletionItemKind::VARIABLE,
+                                'const ' . $const_name,
+                                $const->description,
+                                null,
+                                $const_name,
+                                $const_name,
+                            );
+                        }
                     }
 
                     if ($gap === '->') {
@@ -3401,7 +3311,7 @@ final class Codebase
         string $type_string,
     ): array {
         $completion_items = [];
-        $type = Type::parseString($type_string);
+        $type = TypeParser::parseTypeId($type_string);
         foreach ($type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TKeyedArray) {
                 foreach ($atomic_type->properties as $property_name => $property) {
@@ -3505,10 +3415,7 @@ final class Codebase
      */
     public function getKeyValueParamsForTraversableObject(Atomic $type): array
     {
-        $key_type = null;
-        $value_type = null;
-
-        ForeachAnalyzer::getKeyValueParamsForTraversableObject($type, $this, $key_type, $value_type);
+        [$key_type, $value_type] = ForeachAnalyzer::getKeyValueParamsForTraversableObject($type, $this);
 
         return [
             $key_type ?? Type::getMixed(),
@@ -3566,12 +3473,15 @@ final class Codebase
      * complement (`~kind`) doesn't ask for the search of hardcoded secrets; a separate sink with that id can.
      *
      * @param ?int $taints the taints the sink must not be given, those of user input (see getInputTaints()) if null
+     * @param ?non-empty-string $message the message of the issues for the flows of $taints into the sink, in place of
+     *      the message of their issue type (`Detected tainted SQL`), e.g. to say why the sink is dangerous
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     public function addTaintSink(
         string $taint_id,
         CodeLocation $code_location,
         ?int $taints = null,
+        ?string $message = null,
     ): ?DataFlowNode {
         if (!$this->taint_flow_graph) {
             return null;
@@ -3584,6 +3494,10 @@ final class Codebase
         );
 
         $this->taint_flow_graph->addSink($sink);
+
+        if ($message !== null) {
+            $this->taint_flow_graph->addSinkMessage($sink->id, $sink->taints, $message);
+        }
 
         return $sink;
     }
@@ -3668,19 +3582,12 @@ final class Codebase
         }
 
         if (MethodIdentifier::isValidMethodIdReference($function_id)) {
-            $method_id = MethodIdentifier::wrap($function_id);
-            if (!$this->classlike_storage_provider->has($method_id->fq_class_name)) {
+            $body = $this->getTaintMethodBody(MethodIdentifier::wrap($function_id));
+            if ($body === null) {
                 return null;
             }
 
-            $declaring_method_id = $this->methods->getDeclaringMethodId($method_id);
-            if ($declaring_method_id === null) {
-                return null;
-            }
-
-            $storage = $this->methods->getStorage($declaring_method_id);
-            // the nodes of the parameters the body of the method takes
-            $cased_function_id = FunctionLikeAnalyzer::getCasedBodyMethodId($this, $method_id);
+            [$cased_function_id, $storage] = $body;
         } else {
             $cased_function_id = ltrim($function_id, '\\');
             $function_id_lc = strtolower($cased_function_id);
@@ -3899,6 +3806,28 @@ final class Codebase
     }
 
     /**
+     * The cased id the taint nodes of the body a call of the method runs are keyed by, and the storage of the method
+     *
+     * @return array{string, MethodStorage}|null
+     * @psalm-capabilities read-props
+     */
+    private function getTaintMethodBody(MethodIdentifier $method_id): ?array
+    {
+        if (!$this->classlike_storage_provider->has($this->classlikes->getUnAliasedName($method_id->fq_class_name))) {
+            return null;
+        }
+
+        $declaring_method_id = $this->methods->getDeclaringMethodId($method_id);
+
+        return $declaring_method_id === null
+            ? null
+            : [
+                FunctionLikeAnalyzer::getCasedBodyMethodId($this, $method_id),
+                $this->methods->getStorage($declaring_method_id),
+            ];
+    }
+
+    /**
      * The cased id the taint nodes of the body of $function are keyed by, and its storage (see getTaintReturnNode())
      *
      * @return array{string, FunctionLikeStorage}|null
@@ -3921,20 +3850,7 @@ final class Codebase
         }
 
         if (MethodIdentifier::isValidMethodIdReference($function)) {
-            $method_id = MethodIdentifier::wrap($function);
-            $fq_class_name = $this->classlikes->getUnAliasedName($method_id->fq_class_name);
-            if (!$this->classlike_storage_provider->has($fq_class_name)) {
-                return null;
-            }
-
-            $declaring_method_id = $this->methods->getDeclaringMethodId($method_id);
-
-            return $declaring_method_id === null
-                ? null
-                : [
-                    FunctionLikeAnalyzer::getCasedBodyMethodId($this, $method_id),
-                    $this->methods->getStorage($declaring_method_id),
-                ];
+            return $this->getTaintMethodBody(MethodIdentifier::wrap($function));
         }
 
         $function_id = strtolower(ltrim($function, '\\'));
