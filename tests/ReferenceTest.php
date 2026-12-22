@@ -792,6 +792,44 @@ final class ReferenceTest extends TestCase
                     '$arr===' => 'list{decimal-int-string, ...<int>}',
                 ],
             ],
+            'itemOfNestedItemBoundByReferenceIsNarrowedByIssetInAnElseif' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $cols
+                     * @param int|string $value
+                     */
+                    function f(array $cols, $value): void {
+                        $rows = [];
+                        foreach ($cols as $col) {
+                            $ref = &$rows["r"][$col];
+                            if (!isset($ref["attributes"])) {
+                                $ref["attributes"] = $value;
+                            } elseif (!is_int($ref["attributes"])) {
+                                $ref["attributes"] = 2;
+                            }
+                        }
+                    }
+                ',
+            ],
+            'itemOfNestedItemBoundByReferenceIsNarrowedByInstanceofInAnElseif' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $cols
+                     * @param object $value
+                     */
+                    function f(array $cols, $value): void {
+                        $rows = [];
+                        foreach ($cols as $col) {
+                            $ref = &$rows["r"][$col];
+                            if (!isset($ref["attributes"])) {
+                                $ref["attributes"] = $value;
+                            } elseif (!($ref["attributes"] instanceof ArrayObject)) {
+                                $ref["attributes"] = new ArrayObject();
+                            }
+                        }
+                    }
+                ',
+            ],
             'writeThroughReferenceToOffsetChangesArrayType' => [ // #13965
                 'code' => '<?php
                     /** @return array{x: string} */
