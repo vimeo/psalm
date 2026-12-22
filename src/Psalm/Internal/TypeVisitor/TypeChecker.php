@@ -70,7 +70,6 @@ use function array_map;
 use function array_search;
 use function array_values;
 use function count;
-use function explode;
 use function spl_object_id;
 use function str_contains;
 use function str_starts_with;
@@ -445,12 +444,6 @@ final class TypeChecker extends TypeVisitor
             $codebase->addReferenceToClass(
                 strtolower($atomic->value),
                 $this->code_location,
-                $this->context,
-            );
-            // the type was written using an import alias: re-analyse if the import changes
-            $codebase->addReferenceToUseAlias(
-                explode('\\', $atomic->text, 2)[0],
-                $this->source->getFilePath(),
                 $this->context,
             );
         }

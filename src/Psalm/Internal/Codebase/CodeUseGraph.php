@@ -18,7 +18,6 @@ use function array_keys;
 use function array_pop;
 use function array_unique;
 use function array_values;
-use function hash;
 use function ltrim;
 use function str_contains;
 use function strlen;
@@ -113,13 +112,12 @@ final class CodeUseGraph
     private const KIND_MISSING_PROPERTY = 'missing-property';
     private const KIND_MISSING_CONSTANT = 'missing-constant';
     private const KIND_MISSING_CLASS = 'missing-class';
-    private const KIND_USE_ALIAS = 'use-alias';
     private const KIND_FILE = 'file';
 
     /**
      * Node kinds whose member id (the part after the kind) is a class member id
      * in the same format used by the statement differ (`class::method`,
-     * `class::$property`, `class::CONSTANT`, `use:Alias:filehash`).
+     * `class::$property`, `class::CONSTANT`).
      */
     private const MEMBER_KINDS = [
         self::KIND_FUNCTION_LIKE => true,
@@ -130,7 +128,6 @@ final class CodeUseGraph
         self::KIND_MISSING_METHOD => true,
         self::KIND_MISSING_PROPERTY => true,
         self::KIND_MISSING_CONSTANT => true,
-        self::KIND_USE_ALIAS => true,
     ];
 
     /**
@@ -389,17 +386,6 @@ final class CodeUseGraph
     }
 
     /**
-     * A node representing a `use` import alias in a given file: methods
-     * referencing the alias get invalidated when the import changes.
-     *
-     * @psalm-pure
-     */
-    public static function useAliasNode(string $alias, string $file_path): string
-    {
-        return self::KIND_USE_ALIAS . ' use:' . $alias . ':' . hash('xxh3', $file_path);
-    }
-
-    /**
      * A node representing the top-level code of a file.
      *
      * @psalm-pure
@@ -463,7 +449,7 @@ final class CodeUseGraph
             return $member;
         }
 
-        if ($kind === self::KIND_FILE || $kind === self::KIND_USE_ALIAS || !isset(self::MEMBER_KINDS[$kind])) {
+        if ($kind === self::KIND_FILE || !isset(self::MEMBER_KINDS[$kind])) {
             return null;
         }
 

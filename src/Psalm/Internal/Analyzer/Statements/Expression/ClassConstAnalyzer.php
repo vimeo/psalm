@@ -394,10 +394,9 @@ final class ClassConstAnalyzer
                     );
                 }
             } else {
-                $fq_class_name = ClassLikeAnalyzer::getFQCLNFromNameReference(
-                    $statements_analyzer,
+                $fq_class_name = ClassLikeAnalyzer::getFQCLNFromNameObject(
                     $stmt->class,
-                    $context,
+                    $statements_analyzer->getAliases(),
                 );
 
                 if (self::isMissingClass(

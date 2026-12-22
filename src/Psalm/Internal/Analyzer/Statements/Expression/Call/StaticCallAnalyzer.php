@@ -125,10 +125,9 @@ final class StaticCallAnalyzer extends CallAnalyzer
             $is_relative_name = in_array($class_name_lc, ['self', 'static', 'parent'], true);
 
             if (!$is_relative_name) {
-                $fq_class_name = ClassLikeAnalyzer::getFQCLNFromNameReference(
-                    $statements_analyzer,
+                $fq_class_name = ClassLikeAnalyzer::getFQCLNFromNameObject(
                     $stmt->class,
-                    $context,
+                    $statements_analyzer->getAliases(),
                 );
             } elseif ($class_name_lc === 'parent') {
                 $parent_class = $context->self !== null
