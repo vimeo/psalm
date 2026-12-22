@@ -1714,32 +1714,13 @@ final class ArrayAssignmentAnalyzer
                 ));
                 $has_matching_objectlike_property = true;
             } elseif ($type instanceof TKeyedArray && $type->disjoint_shapes !== null) {
-                $written_type = $has_several_keys
-                    ? null
-                    : TypeCombiner::writeItemOfEachShape($type, $key_values[0]->value, $current_type, $codebase);
-                if ($written_type !== null) {
-                    $types[$written_type->getKey()] = $written_type;
-                    $has_matching_objectlike_property = true;
-                    $changed = true;
-                    continue;
-                }
-
-                // each shape, sealed, gets the item under the key, whether it has the key or not
-                $written_shapes = [];
-                foreach ($type->disjoint_shapes as $shape) {
-                    $properties = $shape->properties;
-                    foreach ($key_values as $key_value) {
-                        $properties[$key_value->value] = self::writeItemUnderOneOfTheKeys(
-                            $codebase,
-                            $properties[$key_value->value] ?? new Union([new TNever()]),
-                            $current_type,
-                            $has_several_keys,
-                            null,
-                        );
-                    }
-                    $written_shapes[] = $shape->setProperties($properties);
-                }
-                foreach (TypeCombiner::combine($written_shapes, $codebase)->getAtomicTypes() as $written_type) {
+                foreach (self::writeToDisjointShapes(
+                    $codebase,
+                    $type,
+                    $current_type,
+                    $key_values,
+                    $has_several_keys,
+                ) as $written_type) {
                     $types[$written_type->getKey()] = $written_type;
                 }
                 $has_matching_objectlike_property = true;
@@ -1887,6 +1868,50 @@ final class ArrayAssignmentAnalyzer
         }
 
         return $child_stmt_type;
+    }
+
+    /**
+     * Each shape, sealed, gets the item under the key, whether it has the key or not
+     *
+     * @param non-empty-list<TLiteralInt|TLiteralString> $key_values
+     * @return non-empty-array<Atomic>
+     */
+    private static function writeToDisjointShapes(
+        Codebase $codebase,
+        TKeyedArray $type,
+        Union $current_type,
+        array $key_values,
+        bool $has_several_keys,
+    ): array {
+        if (!$has_several_keys) {
+            $written_type = TypeCombiner::writeItemOfEachShape(
+                $type,
+                $key_values[0]->value,
+                $current_type,
+                $codebase,
+            );
+
+            if ($written_type !== null) {
+                return [$written_type];
+            }
+        }
+
+        $written_shapes = [];
+        foreach ($type->getDisjointShapes() as $shape) {
+            $properties = $shape->properties;
+            foreach ($key_values as $key_value) {
+                $properties[$key_value->value] = self::writeItemUnderOneOfTheKeys(
+                    $codebase,
+                    $properties[$key_value->value] ?? new Union([new TNever()]),
+                    $current_type,
+                    $has_several_keys,
+                    null,
+                );
+            }
+            $written_shapes[] = $shape->setProperties($properties);
+        }
+
+        return TypeCombiner::combine($written_shapes, $codebase)->getAtomicTypes();
     }
 
     /**

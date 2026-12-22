@@ -1363,7 +1363,14 @@ final class ArrayFetchAnalyzer
                     $has_valid_expected_offset,
                 );
 
-                if ($type !== $accessed_type) {
+                if ($type !== $accessed_type
+                    // the array a write makes is not one of the template: its shapes replace it
+                    || ($in_assignment
+                        && $key_values
+                        && $original_type instanceof TTemplateParam
+                        && $type instanceof TKeyedArray
+                        && $type->disjoint_shapes !== null)
+                ) {
                     $changed = true;
                     unset($types[$type_string]);
                     $types[$type->getKey()] = $type;

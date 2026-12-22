@@ -2925,8 +2925,7 @@ final class TypeCombiner
         $item_type = $item_type->setPossiblyUndefined(false);
         $written_shapes = [];
         foreach ($array->getDisjointShapes() as $shape) {
-            // a write can make a list of a shape or the opposite
-            if ($shape->is_list || !isset($shape->properties[$key])) {
+            if (!isset($shape->properties[$key])) {
                 return null;
             }
 
