@@ -35,11 +35,9 @@ use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
-use function array_any;
 use function array_diff;
 use function array_diff_key;
 use function array_filter;
-use function array_intersect;
 use function array_intersect_key;
 use function array_key_exists;
 use function array_key_first;
@@ -49,11 +47,9 @@ use function array_merge;
 use function count;
 use function in_array;
 use function is_int;
-use function preg_match;
 use function spl_object_id;
 use function str_contains;
 use function str_ends_with;
-use function str_starts_with;
 
 /**
  * @internal
@@ -79,16 +75,14 @@ final class IfAnalyzer
         array $cond_referenced_var_ids,
         bool $keep_vars_the_condition_asserts,
     ): array {
-        if (!array_any($entry_clauses, static fn(Clause $clause): bool => (bool) $clause->possibilities)) {
-            return $cond_referenced_var_ids;
-        }
-
         $omit_keys = [];
 
         foreach ($entry_clauses as $clause) {
-            foreach ($clause->possibilities as $key => $_) {
-                $omit_keys[$key] = $key;
-            }
+            $omit_keys += array_intersect_key($cond_referenced_var_ids, $clause->possibilities);
+        }
+
+        if (!$omit_keys) {
+            return $cond_referenced_var_ids;
         }
 
         $omit_keys = array_diff_key($omit_keys, Algebra::getTruthsFromFormula($entry_clauses));
@@ -182,10 +176,8 @@ final class IfAnalyzer
 
         $if_context->reconciled_expression_clauses = [];
 
-        $outer_context->vars_possibly_in_scope = [
-            ...$if_context->vars_possibly_in_scope,
-            ...$outer_context->vars_possibly_in_scope,
-        ];
+        $outer_context->vars_possibly_in_scope =
+            $if_context->vars_possibly_in_scope + $outer_context->vars_possibly_in_scope;
 
         $old_if_context = clone $if_context;
 
@@ -218,9 +210,6 @@ final class IfAnalyzer
 
         $has_leaving_statements = ScopeAnalyzer::leavesScope($final_actions);
 
-        $has_break_statement = $final_actions === [ScopeAnalyzer::ACTION_BREAK];
-        $has_continue_statement = $final_actions === [ScopeAnalyzer::ACTION_CONTINUE];
-
         $if_scope->final_actions = $final_actions;
 
         if (in_array(ScopeAnalyzer::ACTION_NONE, $final_actions, true)) {
@@ -247,6 +236,8 @@ final class IfAnalyzer
         );
 
         if (!$has_leaving_statements) {
+            $outer_context->detachReferencesReboundIn($if_context, $statements_analyzer, $stmt->stmts);
+
             self::updateIfScope(
                 $statements_analyzer,
                 $if_scope,
@@ -269,9 +260,7 @@ final class IfAnalyzer
                 );
             }
         } else {
-            if (!$has_break_statement) {
-                $if_scope->reasonable_clauses = [];
-            }
+            $if_scope->reasonable_clauses = [];
 
             // unlike its assignments, the constants a `defined()` of the condition recorded exist after it
             $if_scope->post_leaving_if_context?->addConstantsOf($outer_context);
@@ -294,12 +283,11 @@ final class IfAnalyzer
         // update the parent context as necessary, but only if we can safely reason about type negation.
         // We only update vars that changed both at the start of the if block and then again by an assignment
         // in the if statement.
-        if ($if_scope->negated_types) {
-            $vars_to_update = array_intersect(
-                array_keys($pre_assignment_else_redefined_vars),
-                array_keys($if_scope->negated_types),
-            );
+        $vars_to_update = array_keys(
+            array_intersect_key($pre_assignment_else_redefined_vars, $if_scope->negated_types),
+        );
 
+        if ($vars_to_update) {
             // update() replaces the part of the type that enters the if, which is only known when the code skipping
             // the if cannot see the same values (unlike with `if ($b || $a === null)`). Without an else, the type
             // after the if is then the one at the end of its body or at the start of the implicit else. A mixed
@@ -350,20 +338,7 @@ final class IfAnalyzer
         }
 
         if (!$has_ending_statements) {
-            $vars_possibly_in_scope = array_diff_key(
-                $if_context->vars_possibly_in_scope,
-                $outer_context->vars_possibly_in_scope,
-            );
-
-            if ($if_context->loop_scope) {
-                if (!$has_continue_statement && !$has_break_statement) {
-                    $if_scope->new_vars_possibly_in_scope = $vars_possibly_in_scope;
-                }
-
-                $if_context->loop_scope->vars_possibly_in_scope += $vars_possibly_in_scope;
-            } elseif (!$has_leaving_statements) {
-                $if_scope->new_vars_possibly_in_scope = $vars_possibly_in_scope;
-            }
+            $if_scope->recordVarsPossiblyInScope($if_context, $outer_context, $has_leaving_statements);
         }
 
         if (!$has_leaving_statements) {
@@ -571,8 +546,7 @@ final class IfAnalyzer
      * @param  array<string, bool>   $possibly_assigned_var_ids
      * @param  array<string, bool>   $newly_reconciled_var_ids
      * @param  array<string, int>    $assigned_in_conditional_var_ids
-     * @param  array<PhpParser\Node> $branch_nodes the code of the branch: what it rebinds by reference is detached
-     *                                             in the outer context, unless $detach_references is false
+     * @param  array<PhpParser\Node> $branch_nodes the code of the branch
      */
     public static function updateIfScope(
         StatementsAnalyzer $statements_analyzer,
@@ -582,17 +556,12 @@ final class IfAnalyzer
         array $assigned_var_ids,
         array $possibly_assigned_var_ids,
         array $newly_reconciled_var_ids,
-        array $assigned_in_conditional_var_ids = [],
-        array $branch_nodes = [],
-        bool $detach_references = true,
+        array $assigned_in_conditional_var_ids,
+        array $branch_nodes,
     ): void {
         $codebase = $statements_analyzer->codebase;
 
         $if_scope->addBranchReachingTheEnd($if_context);
-
-        if ($branch_nodes && $detach_references) {
-            $outer_context->detachReferencesReboundIn($if_context, $statements_analyzer, $branch_nodes);
-        }
 
         $branch_writes = new BranchWrites($branch_nodes, $statements_analyzer);
         $redefined_vars = $if_context->getRedefinedVars($outer_context->vars_in_scope);
@@ -616,10 +585,10 @@ final class IfAnalyzer
             // only variables the branch defines: `$a->b` and `$a['b']` are narrowings of an expression, `isset($a)`
             // doesn't define `$a`, and the type of a variable possibly defined before the branch (by an earlier
             // iteration) or by its condition (which the paths skipping the branch evaluate too) isn't all in it
-            if (!preg_match('/^\$[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*$/', $new_var)
-                || (!isset($assigned_var_ids[$new_var]) && !isset($possibly_assigned_var_ids[$new_var]))
+            if ((!isset($assigned_var_ids[$new_var]) && !isset($possibly_assigned_var_ids[$new_var]))
                 || isset($outer_context->vars_possibly_in_scope[$new_var])
                 || isset($assigned_in_conditional_var_ids[$new_var])
+                || !ExpressionIdentifier::isPlainVarId($new_var)
             ) {
                 continue;
             }
@@ -673,12 +642,18 @@ final class IfAnalyzer
 
         $possibly_redefined_vars = $redefined_vars;
 
-        // a variable the branch unset is possibly undefined afterwards
         foreach ($possibly_assigned_var_ids as $var_id => $_) {
-            if (preg_match('/^\$\w+$/', $var_id) === 1
-                && isset($outer_context->vars_in_scope[$var_id])
-                && !isset($if_context->vars_in_scope[$var_id])
-            ) {
+            if (!isset($outer_context->vars_in_scope[$var_id])) {
+                continue;
+            }
+
+            if (isset($if_context->vars_in_scope[$var_id])) {
+                // the branch may assign the type from before the if, part of which the update of the if removed
+                if (isset($if_scope->updated_vars[$var_id])) {
+                    $possibly_redefined_vars[$var_id] = $if_context->vars_in_scope[$var_id];
+                }
+            } elseif (ExpressionIdentifier::isPlainVarId($var_id)) {
+                // a variable the branch unset is possibly undefined afterwards
                 $possibly_redefined_vars[$var_id] = Type::getNever()->setPossiblyUndefined(true);
             }
         }
@@ -908,10 +883,8 @@ final class IfAnalyzer
 
         foreach ($assigned_in_conditional_var_ids as $assigned_var_id => $_) {
             if ($assigned_var_id === $var_id
-                || str_starts_with($var_id, $assigned_var_id . '[')
-                || str_starts_with($var_id, $assigned_var_id . '->')
-                || str_starts_with($assigned_var_id, $var_id . '[')
-                || str_starts_with($assigned_var_id, $var_id . '->')
+                || BranchWrites::isItemOf($var_id, $assigned_var_id)
+                || BranchWrites::isItemOf($assigned_var_id, $var_id)
             ) {
                 $if_scope->new_vars_with_assignments[$var_id] = true;
                 return;
