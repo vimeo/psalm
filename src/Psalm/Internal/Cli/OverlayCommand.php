@@ -54,6 +54,7 @@ use function serialize;
 use function sort;
 use function str_replace;
 use function str_starts_with;
+use function stream_get_contents;
 use function stream_select;
 use function strpos;
 use function substr;
@@ -233,6 +234,11 @@ final class OverlayCommand
      */
     private static function readStandardInput(): string
     {
+        if (!OverlayExitGuard::canHandleSignals()) {
+            // on Windows, stream_select() does not tell whether a pipe can be read
+            return (string) stream_get_contents(STDIN);
+        }
+
         $input = '';
         while (!feof(STDIN)) {
             $read = [STDIN];
