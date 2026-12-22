@@ -64,7 +64,6 @@ use function array_filter;
 use function array_flip;
 use function array_intersect_key;
 use function array_keys;
-use function array_map;
 use function array_pop;
 use function array_reverse;
 use function array_slice;
@@ -1167,8 +1166,8 @@ final class TaintFlowGraph extends DataFlowGraph
         $narrowings = $this->object_narrowings;
         $this->object_parameters = $this->object_narrowings = [];
 
-        $this->non_object_arguments = array_filter(array_map(array_filter(...), $this->non_object_arguments));
-        $this->non_object_returns = array_filter(array_map(array_filter(...), $this->non_object_returns));
+        $this->non_object_arguments = self::withoutObjects($this->non_object_arguments);
+        $this->non_object_returns = self::withoutObjects($this->non_object_returns);
 
         if ($narrowings !== [] && ($this->non_object_arguments !== [] || $this->non_object_returns !== [])) {
             ksort($narrowings);
@@ -1188,6 +1187,28 @@ final class TaintFlowGraph extends DataFlowGraph
         }
 
         $this->non_object_arguments = $this->non_object_returns = [];
+    }
+
+    /**
+     * The values of $values that are no objects, by the nodes that have any
+     *
+     * @param array<string, array<string, bool>> $values see $non_object_arguments
+     * @return array<string, non-empty-array<string, bool>>
+     * @psalm-pure
+     */
+    private static function withoutObjects(array $values): array
+    {
+        $non_objects = [];
+
+        foreach ($values as $id => $are_no_objects) {
+            $kept = array_filter($are_no_objects);
+
+            if ($kept !== []) {
+                $non_objects[$id] = $kept;
+            }
+        }
+
+        return $non_objects;
     }
 
     /**
@@ -2315,10 +2336,11 @@ final class TaintFlowGraph extends DataFlowGraph
     /**
      * Adds the maps $maps to those of the same keys in $into, which keep their own values
      *
-     * @template T
-     * @param array<string, array<array-key, T>> $into
-     * @param array<string, array<array-key, T>> $maps
-     * @param-out array<string, array<array-key, T>> $into
+     * @template TKey of array-key
+     * @template TValue
+     * @param array<string, array<TKey, TValue>> $into
+     * @param array<string, array<TKey, TValue>> $maps
+     * @param-out array<string, array<TKey, TValue>> $into
      * @psalm-capabilities write-refs
      */
     private static function mergeMaps(array &$into, array $maps): void
