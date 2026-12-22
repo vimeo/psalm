@@ -3218,6 +3218,29 @@ final class AnalysisStopTest extends TestCase
             }'));
     }
 
+    public function testArgumentsOfAMissingAttributeAreSkippedInALoopToo(): void
+    {
+        self::assertSame(['UndefinedAttributeClass 3', 'UndefinedAttributeClass 5'], $this->getIssues('<?php
+            function f(): void {
+                echo get_class(new #[Missing(UNDEFINED_CONSTANT)] class {});
+                for ($i = 0; $i < 3; $i++) {
+                    echo get_class(new #[Missing(UNDEFINED_CONSTANT)] class {});
+                }
+            }'));
+    }
+
+    public function testMissingClassComparedWithTheClassOfAnObjectIsReportedOnce(): void
+    {
+        self::assertSame(['UndefinedClass 3', 'UndefinedClass 4', 'UndefinedClass 6'], $this->getIssues('<?php
+            function f(object $o): void {
+                if (get_class($o) === Missing::class) { echo 1; }
+                if ($o::class !== Missing::class) { echo 1; }
+                switch (get_class($o)) {
+                    case Missing::class: echo 1;
+                }
+            }'));
+    }
+
     public function testTypeOfAPropertyAMissingTraitMayAssignIsNotSuggested(): void
     {
         $this->getIssues('<?php

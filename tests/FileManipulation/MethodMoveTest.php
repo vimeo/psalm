@@ -146,6 +146,76 @@ final class MethodMoveTest extends DeferredAnalyzerTestCase
             ['Ns\A::COUNT' => 'Ns\A::TOTAL'],
             'Ns\A::COUNT is declared in Ns\I: refactor it there',
         ];
+        yield 'a constant inherited through another class' => [
+            'class Base { const COUNT = 0; }
+            class Middle extends Base {}
+            class A extends Middle {}',
+            ['Ns\A::COUNT' => 'Ns\A::TOTAL'],
+            'Ns\A::COUNT is declared in Ns\Base: refactor it there',
+        ];
+        yield 'a constant of a trait' => [
+            'trait T { const COUNT = 0; }
+            class A { use T; }',
+            ['Ns\A::COUNT' => 'Ns\A::TOTAL'],
+            'Cannot refactor Ns\A::COUNT: it is declared in the trait Ns\T',
+        ];
+        yield 'a constant of a trait, from the trait' => [
+            'trait T { const COUNT = 0; }
+            class A { use T; }',
+            ['Ns\T::COUNT' => 'Ns\T::TOTAL'],
+            'Cannot refactor Ns\T::COUNT: it is declared in the trait Ns\T',
+        ];
+        yield 'a constant of a trait used by a trait of the parent class' => [
+            'trait U { const COUNT = 0; }
+            trait T { use U; }
+            class Base { use T; }
+            class A extends Base {}',
+            ['Ns\A::COUNT' => 'Ns\A::TOTAL'],
+            'Cannot refactor Ns\A::COUNT: it is declared in the trait Ns\U',
+        ];
+        yield 'a constant of a trait using itself' => [
+            'trait T { use T; const COUNT = 0; }
+            class A { use T; }',
+            ['Ns\T::COUNT' => 'Ns\T::TOTAL'],
+            'Cannot refactor Ns\T::COUNT: it is declared in the trait Ns\T',
+        ];
+        yield 'a constant of a trait used by the trait it uses' => [
+            'trait T { use U; const COUNT = 0; }
+            trait U { use T; }
+            class A { use T; }',
+            ['Ns\T::COUNT' => 'Ns\T::TOTAL'],
+            'Cannot refactor Ns\T::COUNT: it is declared in the trait Ns\T',
+        ];
+        yield 'a constant of a class using a missing trait' => [
+            'class A { use Missing; const COUNT = 0; }',
+            ['Ns\A::COUNT' => 'Ns\A::class'],
+            'A class constant must not be called class',
+        ];
+        yield 'a method into a class name' => [
+            'class A { public static function count(): int { return 0; } }',
+            ['Ns\A::count' => 'Ns\B'],
+            'Cannot refactor Ns\A::count into Ns\B',
+        ];
+        yield 'a promoted property' => [
+            'class A {
+                public function __construct(private int $count) {}
+                public function get(): int { return $this->count; }
+            }',
+            ['Ns\A::$count' => 'Ns\A::$total'],
+            'Cannot rename promoted property Ns\A::$count',
+        ];
+        yield 'a class with the name of an interface' => [
+            'class A {}
+            interface I {}',
+            ['Ns\A' => 'Ns\I'],
+            'Destination class Ns\I already exists',
+        ];
+        yield 'two classes with the same destination' => [
+            'class A {}
+            class B {}',
+            ['Ns\A' => 'Ns\C', 'Ns\B' => 'Ns\C'],
+            'Destination class Ns\C already exists',
+        ];
         yield 'an override has the new name' => [
             'class A { public function count(): int { return 0; } }
             class B extends A {

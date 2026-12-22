@@ -3835,7 +3835,7 @@ final class ArrayFetchAnalyzer
      *
      * @param array<Atomic> $offset_types
      */
-    private static function canBeAnArrayKey(array $offset_types, Codebase $codebase): bool
+    public static function canBeAnArrayKey(array $offset_types, Codebase $codebase): bool
     {
         foreach ($offset_types as $offset_type) {
             if ($offset_type instanceof TString
@@ -3848,18 +3848,25 @@ final class ArrayFetchAnalyzer
             }
 
             if ($offset_type instanceof TClassConstant) {
-                $held_types = TypeExpander::expandAtomic(
-                    $codebase,
-                    $offset_type,
-                    $offset_type->fq_classlike_name,
-                    $offset_type->fq_classlike_name,
-                    null,
-                    true,
-                    true,
+                // a constant that doesn't exist is left as it is
+                $held_types = array_filter(
+                    TypeExpander::expandAtomic(
+                        $codebase,
+                        $offset_type,
+                        $offset_type->fq_classlike_name,
+                        $offset_type->fq_classlike_name,
+                        null,
+                        true,
+                        true,
+                    ),
+                    static fn(Atomic $held_type): bool => !$held_type instanceof TClassConstant,
                 );
             } elseif ($offset_type instanceof TTemplateParam) {
                 $held_types = $offset_type->as->getAtomicTypes();
-            } elseif ($offset_type instanceof TTemplateKeyOf || $offset_type instanceof TTemplateValueOf) {
+            } elseif ($offset_type instanceof TTemplateKeyOf
+                || $offset_type instanceof TTemplateValueOf
+                || $offset_type instanceof TTemplateIndexedAccess
+            ) {
                 $offset_union = new Union([$offset_type]);
                 $expanded_offset_type = TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $offset_union);
 
@@ -3925,6 +3932,7 @@ final class ArrayFetchAnalyzer
                 && !$atomic_key_type instanceof TTemplateParam
                 && !$atomic_key_type instanceof TTemplateKeyOf
                 && !$atomic_key_type instanceof TTemplateValueOf
+                && !$atomic_key_type instanceof TTemplateIndexedAccess
                 && !(
                     $atomic_key_type instanceof TObjectWithProperties
                     && isset($atomic_key_type->methods['__tostring'])

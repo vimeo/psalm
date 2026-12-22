@@ -294,6 +294,26 @@ final class ExpressionIdentifier
         return str_starts_with($comparand, self::CONTAINED_PREFIX) ? $comparand . '(' . $haystack_id . ')' : null;
     }
 
+    /**
+     * The variable that has the value of `$a = $b`, `$a ??= $b`, `$a += $b`, `++$a` or `--$a` afterwards, or the
+     * expression itself
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function getVariableHoldingValue(PhpParser\Node\Expr $expr): PhpParser\Node\Expr
+    {
+        while ($expr instanceof PhpParser\Node\Expr\Assign
+            || $expr instanceof PhpParser\Node\Expr\AssignRef
+            || $expr instanceof PhpParser\Node\Expr\AssignOp
+            || $expr instanceof PhpParser\Node\Expr\PreInc
+            || $expr instanceof PhpParser\Node\Expr\PreDec
+        ) {
+            $expr = $expr->var;
+        }
+
+        return $expr;
+    }
+
     public static function getExtendedVarId(
         PhpParser\Node\Expr $stmt,
         ?string $this_class_name,

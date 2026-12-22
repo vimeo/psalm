@@ -2227,6 +2227,16 @@ final class ConstantTest extends TestCase
                     '$value===' => '\'x\'|\'y\'',
                 ],
             ],
+            'defineEvaluatesItsValueOnce' => [
+                'code' => '<?php
+                    $i = 0;
+                    define("FIRST", $i++);
+                    $first = FIRST;',
+                'assertions' => [
+                    '$i===' => '1',
+                    '$first===' => '0',
+                ],
+            ],
             'defineInBothBranchesOfAnIf' => [
                 'code' => '<?php
                     if (rand(0, 1)) {
@@ -5800,6 +5810,21 @@ final class ConstantTest extends TestCase
                     class FooBar implements FooInterface, BarInterface {}
                     PHP,
             ],
+            'constantDeclaredAgainByTheClassIsNotAmbiguous' => [
+                'code' => '<?php
+                    interface A { const X = 1; }
+                    interface B { const X = 2; }
+                    class P { const X = 3; }
+                    trait T { const X = 4; }
+
+                    class OfInterfaces implements A, B { const X = 5; }
+                    class OfAParent extends P implements A { const X = 5; }
+                    class OfATrait implements A, B { use T; }
+                    interface OfAnInterface extends A, B { const X = 5; }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidClassConstantType'],
+                'php_version' => '8.2',
+            ],
             'constantDefinedByANegatedDefinedGuardInANamespace' => [
                 'code' => '<?php
                     namespace App\\TextUI;
@@ -5909,6 +5934,140 @@ final class ConstantTest extends TestCase
 
                     Child::ternary();',
             ],
+            'classConstantIsNarrowedByACondition' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var ?string */
+                        const NAME = PHP_OS === "Linux" ? "a" : null;
+                        /** @var int|string */
+                        const ID = PHP_OS === "Linux" ? 1 : "b";
+
+                        public static function ofSelf(): int {
+                            return self::NAME === null ? 0 : strlen(self::NAME);
+                        }
+
+                        public static function ofStatic(): int {
+                            return static::NAME === null ? 0 : strlen(static::NAME);
+                        }
+
+                        public static function afterAReturn(): string {
+                            if (is_int(A::ID)) {
+                                return "";
+                            }
+
+                            return A::ID;
+                        }
+                    }',
+            ],
+            'classConstantReadInATryIsDefinedAfterIt' => [
+                'code' => '<?php
+                    class A {
+                        /** @var string */
+                        const DIR = "x";
+                        /** @var ?string */
+                        const NAME = PHP_OS === "Linux" ? "a" : null;
+
+                        /** @throws Exception */
+                        public static function run(?string $value): void {}
+
+                        public static function ofSelf(): string {
+                            try {
+                                self::run(self::DIR);
+                                self::run(self::NAME);
+                            } catch (Exception $e) {
+                                echo $e->getMessage();
+                            }
+
+                            $dir = self::DIR;
+                            $name = self::NAME;
+
+                            return $dir . ($name ?? "");
+                        }
+
+                        public static function ofStatic(): string {
+                            try {
+                                self::run(static::DIR);
+                            } catch (Exception $e) {
+                                echo $e->getMessage();
+                            }
+
+                            $dir = static::DIR;
+
+                            return $dir;
+                        }
+                    }',
+            ],
+            'classConstantInATraitIsThatOfEachClassAndOfTheNamedClass' => [
+                'code' => '<?php
+                    trait T {
+                        public static function namedFirst(): int {
+                            echo A::X;
+
+                            return self::X === 2 ? 5 : self::X;
+                        }
+
+                        public static function selfFirst(): void {
+                            echo self::X;
+                            $named = A::X;
+                            /** @psalm-check-type-exact $named = 1 */
+                        }
+                    }
+
+                    final class A {
+                        use T;
+                        const X = 1;
+                    }
+
+                    final class B {
+                        use T;
+                        const X = 2;
+                    }',
+            ],
+            'classConstantInATraitMayBeThatOfAClassPsalmDoesNotKnow' => [
+                'code' => '<?php
+                    trait T {
+                        public static function f(): string {
+                            if (self::X === 1) {
+                                return "a";
+                            } elseif (self::X === 2) {
+                                return "b";
+                            }
+
+                            throw new Exception("unknown");
+                        }
+                    }
+
+                    final class A {
+                        use T;
+                        const X = 1;
+                    }
+
+                    final class B {
+                        use T;
+                        const X = 2;
+                    }',
+            ],
+            'conditionOnAnotherClassConstantDoesNotNarrow' => [
+                'code' => '<?php
+                    class A {
+                        /** @var ?string */
+                        const NAME = PHP_OS === "Linux" ? "a" : null;
+
+                        public static function f(): void {
+                            if (static::NAME !== null) {
+                                $self = self::NAME;
+                                /** @psalm-check-type-exact $self = "a"|null */
+                                echo $self ?? "";
+                            }
+
+                            if (self::NAME !== null) {
+                                $static = static::NAME;
+                                /** @psalm-check-type-exact $static = string|null */
+                                echo $static ?? "";
+                            }
+                        }
+                    }',
+            ],
             'finalConstantFetchedOnNarrowedInstance' => [
                 'code' => '<?php
                     class Clazz {
@@ -5944,6 +6103,162 @@ final class ConstantTest extends TestCase
                         return $c;
                     }
                 ',
+            ],
+            'constantFetchedOnAClassString' => [
+                'code' => '<?php
+                    class A {
+                        /** @var int */
+                        const C = 1;
+                        const UNTYPED = 1;
+                    }
+
+                    /** @param class-string<A> $class */
+                    function f(string $class): int {
+                        $c = $class::C;
+                        /** @psalm-check-type-exact $c = int */
+                        return $c;
+                    }
+
+                    function g(A $a): int {
+                        $class = get_class($a);
+                        $c = $class::C;
+                        /** @psalm-check-type-exact $c = int */
+                        return $c;
+                    }
+
+                    /** @param class-string<A> $class */
+                    function h(string $class): void {
+                        /** @psalm-suppress MixedAssignment */
+                        $c = $class::UNTYPED;
+                        /** @psalm-check-type-exact $c = mixed */
+                    }',
+            ],
+            'constantFetchedOnATemplate' => [
+                'code' => '<?php
+                    class A {
+                        /** @var int */
+                        const C = 1;
+                    }
+                    class B {
+                        /** @var string */
+                        const C = "b";
+                    }
+
+                    /**
+                     * @template T of A
+                     * @param T $a
+                     * @param class-string<T> $class
+                     */
+                    function f(A $a, string $class): void {
+                        $of_object = $a::C;
+                        $of_class = $class::C;
+                        /** @psalm-check-type-exact $of_object = int */
+                        /** @psalm-check-type-exact $of_class = int */
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param T $o
+                     * @param class-string<T> $class
+                     */
+                    function g(object $o, string $class): void {
+                        $of_object = $o::C;
+                        $of_class = $class::C;
+                        /** @psalm-check-type-exact $of_object = int|string */
+                        /** @psalm-check-type-exact $of_class = int|string */
+                    }',
+            ],
+            'constantFetchedOnAnIntersectionInAnyOrder' => [
+                'code' => '<?php
+                    interface Marker {}
+                    class Named {
+                        /** @var string */
+                        const NAME = "x";
+                    }
+
+                    /** @param Marker&Named $o */
+                    function f(object $o): string {
+                        return $o::NAME;
+                    }
+
+                    /** @param Named&Marker $o */
+                    function g(object $o): string {
+                        return $o::NAME;
+                    }
+
+                    /** @param class-string<Marker&Named> $class */
+                    function h(string $class): string {
+                        return $class::NAME;
+                    }',
+            ],
+            'constantFetchedOnNewStaticMayBeOverridden' => [
+                'code' => '<?php
+                    /** @psalm-consistent-constructor */
+                    class A {
+                        /** @var int */
+                        const C = 1;
+
+                        public static function f(): void {
+                            $late = (new static())::C;
+                            $known = (new self())::C;
+                            /** @psalm-check-type-exact $late = int */
+                            /** @psalm-check-type-exact $known = 1 */
+                        }
+                    }',
+            ],
+            'constantFetchedOnAMissingClassAfterAnEval' => [
+                'code' => '<?php
+                    function f(string $code): void {
+                        eval($code);
+                        /** @psalm-suppress MixedArgument */
+                        echo Defined::NAME;
+                        echo Defined::class;
+                    }',
+            ],
+            'classNameOfATemplate' => [
+                'code' => '<?php
+                    class A {}
+
+                    /**
+                     * @template T
+                     * @param T $o
+                     * @return class-string<T>
+                     */
+                    function unbounded($o): string {
+                        return $o::class;
+                    }
+
+                    /**
+                     * @template T of A
+                     * @template U of T
+                     * @param U $o
+                     * @return class-string<U>
+                     */
+                    function boundedByATemplate(object $o): string {
+                        return $o::class;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classNameOfATemplateBoundedByAUnionMayBeAnyOfItsClasses' => [
+                'code' => '<?php
+                    class A {}
+                    class B {}
+
+                    /**
+                     * @template T of A|B
+                     * @param T $o
+                     */
+                    function f(object $o): int {
+                        /** @psalm-suppress MixedAssignment */
+                        $class = $o::class;
+
+                        return $class === B::class ? 1 : 2;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'valueOfAConstantFetchedOnAFinalClassInstance' => [
                 'code' => '<?php
@@ -6634,6 +6949,42 @@ final class ConstantTest extends TestCase
                 'error_message' => 'UndefinedConstant',
                 'error_levels' => [],
                 'php_version' => '8.3',
+            ],
+            'missingConstantFetchedOnAClassString' => [
+                'code' => '<?php
+                    class A {}
+
+                    /** @param class-string<A> $class */
+                    function f(string $class): void {
+                        echo $class::MISSING;
+                    }',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:30',
+            ],
+            'missingConstantFetchedOnATemplate' => [
+                'code' => '<?php
+                    class A {}
+
+                    /**
+                     * @template T of A
+                     * @param T $a
+                     */
+                    function f(A $a): void {
+                        echo $a::MISSING;
+                    }',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:30',
+            ],
+            'constantFetchedOnANullableClassString' => [
+                'code' => '<?php
+                    class A {
+                        /** @var int */
+                        const C = 1;
+                    }
+
+                    /** @param class-string<A>|null $class */
+                    function f(?string $class): int {
+                        return $class::C;
+                    }',
+                'error_message' => 'UndefinedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:32 - Type null cannot be used as a class',
             ],
             'dynamicFetchWithAnEmptyName' => [
                 'code' => '<?php
@@ -7511,6 +7862,16 @@ final class ConstantTest extends TestCase
                     abstract class Pagination extends Field implements PaginationInterface {}
                     PHP,
                 'error_message' => 'AmbiguousConstantInheritance',
+            ],
+            'constantDeclaredAgainByTheParentClassIsAmbiguous' => [
+                'code' => '<?php
+                    interface A { const X = 1; }
+                    interface B { const X = 2; }
+                    class P implements A { const X = 1; }
+                    class C extends P implements B {}',
+                'error_message' => 'AmbiguousConstantInheritance - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:',
+                'error_levels' => ['InvalidClassConstantType'],
+                'php_version' => '8.1',
             ],
             'overrideClassConstFromInterface' => [
                 'code' => '<?php
