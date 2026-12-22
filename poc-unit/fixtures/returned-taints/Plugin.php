@@ -11,6 +11,6 @@ final class Plugin implements PluginEntryPointInterface, AddTaintsInterface {
     }
     public static function addTaints(AddRemoveTaintsEvent $event): int {
         $expr = $event->getExpr();
-        return $expr instanceof PhpParser\Node\Expr\Variable && $expr->name === 'dirty' ? TaintKind::INPUT_HTML : 0;
+        return $expr instanceof PhpParser\Node\Scalar\String_ && $expr->value === "dirty" ? TaintKind::INPUT_HTML : 0;
     }
 }

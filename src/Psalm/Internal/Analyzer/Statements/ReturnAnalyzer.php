@@ -1260,10 +1260,14 @@ final class ReturnAnalyzer
         // returns or to its calls
         $expr_removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
 
-        // what is added to it makes the calls of the function a source (see taintUsingStorage())
+        // what is added to it makes what the function returns a source, for the calls in the files analysed before too
         $expr_added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event) & ~$expr_removed_taints;
-        $storage->returned_taints |= $expr_added_taints;
-        $storage->added_taints |= $expr_added_taints;
+        $returned_taints = $expr_added_taints & ~$storage->removed_taints
+            & ~($storage->signature_return_type?->getTaintsToRemove($codebase->getInputTaints()) ?? 0);
+
+        if ($returned_taints !== 0) {
+            $statements_analyzer->taint_flow_graph->addSource($method_node->setTaints($returned_taints));
+        }
 
         if ($inferred_type->parent_nodes) {
             // what the returned value cannot hold, given its type or the native return type PHP enforces
@@ -1281,7 +1285,7 @@ final class ReturnAnalyzer
                     $parent_node,
                     $method_node,
                     'return',
-                    $storage->added_taints,
+                    $storage->added_taints | $expr_added_taints,
                     $removed_taints,
                 );
 
