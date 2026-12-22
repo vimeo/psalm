@@ -2384,7 +2384,7 @@ final class TypeExpander
             // the object a method of a mixin is called on is not of the class of the method
             if ($static_class_type instanceof TNamedObject
                 && $this->self_class !== null
-                && $this->codebase->classExists($this->self_class)
+                && $this->codebase->classlikes->getStorageFor($this->self_class)?->is_trait === false
                 && !self::isOrExtends($this->codebase, $static_class_type->value, $this->self_class)
             ) {
                 $static_class_type = null;
