@@ -447,6 +447,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $overridden_method_ids,
         ] = $function_information;
 
+        if ($this instanceof MethodAnalyzer && !$context->collect_initializations) {
+            $this->checkTaintEscapeWithoutEffect();
+        }
+
         if (($storage instanceof MethodStorage || $storage instanceof FunctionStorage)
             && $storage->is_static
         ) {
