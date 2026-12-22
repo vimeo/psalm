@@ -20,6 +20,7 @@ use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\IssueBuffer;
 use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\FileStorage;
 
 use function array_keys;
 use function count;
@@ -36,7 +37,6 @@ use function is_dir;
 use function json_encode;
 use function ksort;
 use function ltrim;
-use function preg_match_all;
 use function preg_replace;
 use function serialize;
 use function strlen;
@@ -460,23 +460,37 @@ final class UnitRecords
         $bytes = serialize($storage);
         self::$hashed_bytes += strlen($bytes);
 
-        preg_match_all('~O:\d+:"Psalm\\\\CodeLocation[^"]*":\d+:\{[^{}]*\}~', $bytes, $matches);
-        $locations = hash('xxh128', implode('', $matches[0]), true);
+        // every second piece is a location
+        $pieces = \preg_split('~(O:\d+:"Psalm\\\\CodeLocation[^"]*":\d+:\{[^{}]*\})~', $bytes, -1, \PREG_SPLIT_DELIM_CAPTURE);
+        $locations = $bytes = '';
+        foreach ($pieces as $i => $piece) {
+            if (($i & 1) === 1) {
+                $locations .= $piece;
+                $bytes .= 'N;';
+            } else {
+                $bytes .= $piece;
+            }
+        }
+        $locations = hash('xxh128', $locations, true);
 
         $bytes = preg_replace(
-            [
-                '~O:\d+:"Psalm\\\\CodeLocation[^"]*":\d+:\{[^{}]*\}~',
-                // offsets, and the hash of the whole file
-                '~"(?:\0[^\0]*\0)?(?:offset_start|offset_end|line_number|start_offset|end_offset|uses_start|uses_end'
-                    . '|namespace_first_stmt_start|docblock_line_number)";i:\d+;~',
-                '~"hash";s:32:"[0-9a-f]{32}";~',
-                '~i:\d+;(?=O:\d+:"Psalm\\\\Aliases")~',
-                // closures are named by their offset
-                '~\d+:"([^":]*):\d+:\d+(?=:-:closure)~',
-            ],
-            ['N;', '', '', '', ':"$1'],
+            '~"(?:\0[^\0]*\0)?(?:offset_start|offset_end|line_number|start_offset|end_offset|uses_start|uses_end'
+                . '|namespace_first_stmt_start|docblock_line_number)";i:\d+;~',
+            '',
             $bytes,
         );
+        if ($storage instanceof FileStorage) {
+            // the hash of the whole file, and what is keyed by an offset
+            $bytes = preg_replace(
+                ['~"hash";s:32:"[0-9a-f]{32}";~', '~i:\d+;(?=O:\d+:"Psalm\\\\Aliases")~'],
+                '',
+                $bytes,
+            );
+        }
+        if (\str_contains($bytes, ':-:closure')) {
+            // closures are named by their offset
+            $bytes = preg_replace('~\d+:"([^":]*):\d+:\d+(?=:-:closure)~', ':"$1', $bytes);
+        }
         if (\str_contains($bytes, 'suppressed_issues";a:')) {
             // keyed by offset
             $bytes = \preg_replace_callback(
