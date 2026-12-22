@@ -3168,6 +3168,31 @@ final class UnusedCodeTest extends TestCase
 
                     echo make(A::class);',
             ],
+            'usedConstructorInstantiatedFromAnObjectAndItsGetClass' => [
+                'code' => '<?php
+                    final class A {
+                        public function __construct() { echo "a"; }
+                    }
+                    final class B {
+                        public function __construct() { echo "b"; }
+                    }
+
+                    function f(A $a, B $b): void {
+                        h(new $a(), new (get_class($b))());
+                    }
+
+                    function h(A $a, B $b): void {
+                        echo $a::class, $b::class;
+                    }
+
+                    /** @param array{A, B} $objects */
+                    function g(array $objects): void {
+                        f($objects[0], $objects[1]);
+                    }
+
+                    /** @psalm-suppress MixedArgument */
+                    g($GLOBALS["objects"]);',
+            ],
             'declarationThatNeverRunsReplacedByAClassAlias' => [
                 'code' => '<?php
                     if (false) {
@@ -5796,6 +5821,44 @@ final class UnusedCodeTest extends TestCase
                     }
                 ',
                 'error_message' => 'UnevaluatedCode',
+            ],
+            'variableMethodIgnoredAroundAnotherIgnoredOne' => [
+                'code' => '<?php
+                    final class A {
+                        private function foo(): void {}
+
+                        public function f(string $m): void {
+                            /** @psalm-ignore-variable-method */
+                            if (rand(0, 1)) {
+                                /** @psalm-ignore-variable-method */
+                                $this->$m();
+                                $this->$m();
+                            }
+                        }
+                    }
+
+                    (new A())->f("foo");',
+                'error_message' => 'Cannot find any calls to private method A::foo',
+                'error_levels' => ['MixedMethodCall'],
+            ],
+            'variablePropertyIgnoredAroundAnotherIgnoredOne' => [
+                'code' => '<?php
+                    final class A {
+                        private int $foo = 1;
+
+                        public function f(string $p): void {
+                            /** @psalm-ignore-variable-property */
+                            if (rand(0, 1)) {
+                                /** @psalm-ignore-variable-property */
+                                echo (string) $this->$p;
+                                echo (string) $this->$p;
+                            }
+                        }
+                    }
+
+                    (new A())->f("foo");',
+                'error_message' => 'Cannot find any references to private property A::$foo',
+                'error_levels' => ['MixedPropertyFetch'],
             ],
             'methodNeverUnevaluatedCode' => [
                 'code' => '<?php

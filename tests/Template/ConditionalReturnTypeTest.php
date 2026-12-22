@@ -2351,6 +2351,38 @@ final class ConditionalReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.2',
             ],
+            'conditionalWithTheSameVoidOrNeverInBothBranches' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $t
+                     * @return (T is int ? void : void)
+                     */
+                    function note($t) {
+                        if ($t) {
+                            return;
+                        }
+
+                        echo "empty";
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $t
+                     * @return (T is int ? never : never)
+                     */
+                    function stop($t) {
+                        exit;
+                    }
+
+                    function fail(int|string $t): never {
+                        note($t);
+                        stop($t);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'emptyConditionalSubjectMatchesFalsyValues' => [
                 'code' => '<?php
                     /**
