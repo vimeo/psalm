@@ -1813,7 +1813,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
 
         foreach ($existing_var_type->getAtomicTypes() as $type) {
             if ($type instanceof TNamedObject
-                && $codebase->classOrInterfaceExists($type->value)
+                && $codebase->classOrInterfaceOrEnumExists($type->value)
                 && self::isMethodAlwaysDeclared($codebase, $type->value, $assertion->method)
                 && (!$assertion->callable
                     || SimpleAssertionReconciler::isMethodPublic($codebase, $type->value, $assertion->method))

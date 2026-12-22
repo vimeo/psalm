@@ -54,7 +54,6 @@ use Psalm\Type\Atomic\TResource;
 use Psalm\Type\Atomic\TShapeWithConstantKeys;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
-use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\Atomic\TValueOf;
 use Psalm\Type\MutableUnion;
 use Psalm\Type\TypeNode;
@@ -629,7 +628,10 @@ final class TypeChecker extends TypeVisitor
 
             if ($expected_template_name !== null) {
                 foreach ($expected_type_params[$expected_template_name] as $defining_class => $expected_type_param) {
-                    if (TemplateDefaults::isLeftToBound($type_param, $expected_type_param)) {
+                    // a bare class name is filled in with the bounds, which may name each other
+                    if ($atomic->getProjection($i) === TypeArgumentProjection::Omitted
+                        || TemplateDefaults::isLeftToBound($type_param, $expected_type_param)
+                    ) {
                         continue;
                     }
 
@@ -796,10 +798,7 @@ final class TypeChecker extends TypeVisitor
      */
     private function checkKeyOrValueOfAlias(TKeyOf|TValueOf $atomic): void
     {
-        if (!array_any(
-            $atomic->type->getAtomicTypes(),
-            static fn(Atomic $part): bool => $part instanceof TTypeAlias,
-        )) {
+        if (!$atomic->type->hasTypeAlias()) {
             return;
         }
 

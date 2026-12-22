@@ -10,9 +10,11 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Codebase\CodeUseGraph;
+use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\PhpVisitor\ReadVariablesVisitor;
 use Psalm\Internal\PhpVisitor\SharedVariableVisitor;
@@ -876,6 +878,34 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
     }
 
     /**
+     * Records the nodes of the parameters of a closure and their sinks, for the calls that don't know which closure
+     * they call (see TaintFlowGraph::addClosureParams())
+     */
+    private static function addParamsToGraph(
+        TaintFlowGraph $graph,
+        DataFlowNode $closure_node,
+        self $closure_analyzer,
+    ): void {
+        $storage = $closure_analyzer->storage;
+        $params = [];
+
+        foreach ($storage->params as $offset => $param) {
+            if ($param->location === null) {
+                continue;
+            }
+
+            $param_node = DataFlowNode::getForMethodArgument($closure_analyzer->getClosureId(), $offset, $storage);
+            $graph->addNode($param_node);
+            FunctionCallReturnTypeFetcher::addParamSinks($graph, $param, $param_node);
+            $params[$offset] = [$param_node->id, $param->name, $param->is_variadic];
+        }
+
+        if ($params !== []) {
+            $graph->addClosureParams($closure_node, $params);
+        }
+    }
+
+    /**
      * Drops parameter types and templates inferred from an earlier call, leaving what the closure declares.
      *
      * @psalm-capabilities read-props|write-props
@@ -1277,6 +1307,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             $graph->addNode($closure_return_node);
             $graph->addNode($closure_node);
             $graph->addClosure($closure_node, self::getCreators($statements_analyzer));
+            self::addParamsToGraph($graph, $closure_node, $closure_analyzer);
             $statements_analyzer->variable_use_graph?->addTaintOnlySource($closure_node);
             $graph->addPath($closure_return_node, $closure_node, 'closure', 0, TaintKind::INPUT_CALLABLE);
             $closure_type = $closure_type->addParentNodes([$closure_node->id => $closure_node]);

@@ -110,6 +110,14 @@ final class TKeyedArray extends Atomic
     public bool $refines_native_array = false;
 
     /**
+     * The key the next append takes when unset() removed the last items of the list, as PHP doesn't use their keys
+     * again: false when it isn't known, null when it is the one after the last item
+     *
+     * @internal
+     */
+    public int|false|null $next_key = null;
+
+    /**
      * @internal
      */
     public function setRefinesNativeArray(bool $refines_native_array): self
@@ -120,6 +128,39 @@ final class TKeyedArray extends Atomic
         $cloned = clone $this;
         $cloned->refines_native_array = $refines_native_array;
         return $cloned;
+    }
+
+    /**
+     * @internal
+     */
+    public function setNextKey(int|false|null $next_key): self
+    {
+        if (!$this->is_list
+            || ($next_key !== false
+                && ($next_key < count($this->properties)
+                    || ($next_key === count($this->properties) && $this->allShapeKeysAlwaysDefined())))
+        ) {
+            $next_key = null;
+        }
+        if ($next_key === $this->next_key) {
+            return $this;
+        }
+        $cloned = clone $this;
+        $cloned->next_key = $next_key;
+        return $cloned;
+    }
+
+    /**
+     * The key the next append to the list takes, false when it isn't known
+     *
+     * @internal
+     */
+    public function getNextKey(): int|false
+    {
+        return $this->next_key
+            ?? ($this->fallback_params === null && $this->allShapeKeysAlwaysDefined()
+                ? count($this->properties)
+                : false);
     }
 
     /**
@@ -274,7 +315,7 @@ final class TKeyedArray extends Atomic
             $cloned->is_list = self::isSequentialList($properties);
         }
         $cloned->properties = $properties;
-        return $cloned->normalizeNonEmpty();
+        return $cloned->setNextKey($cloned->next_key)->normalizeNonEmpty();
     }
 
     /**
@@ -1163,7 +1204,10 @@ final class TKeyedArray extends Atomic
             return false;
         }
 
-        if ($this->is_list !== $other_type->is_list || $this->is_non_empty !== $other_type->is_non_empty) {
+        if ($this->is_list !== $other_type->is_list
+            || $this->is_non_empty !== $other_type->is_non_empty
+            || $this->next_key !== $other_type->next_key
+        ) {
             return false;
         }
 
@@ -1224,6 +1268,7 @@ final class TKeyedArray extends Atomic
             || $this->is_callable !== $other->is_callable
             || $this->is_non_empty !== $other->is_non_empty
             || $this->refines_native_array !== $other->refines_native_array
+            || $this->next_key !== $other->next_key
             || $this->from_docblock !== $other->from_docblock
             || $this->from_type_variable !== $other->from_type_variable
             || $this->class_strings !== $other->class_strings
