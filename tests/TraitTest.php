@@ -795,6 +795,72 @@ final class TraitTest extends TestCase
                 ],
                 'ignored_issues' => ['InvalidPropertyAssignmentValue'],
             ],
+            'selfOfATraitPropertyIsTheUsingClassInAWriteOnAChild' => [
+                'code' => '<?php
+                    trait Linked {
+                        public ?self $next = null;
+                        /** @var array<self> */
+                        public array $all = [];
+                        public ?parent $origin = null;
+                    }
+                    class Origin {}
+                    class Node extends Origin { use Linked; }
+                    class ChildNode extends Node {
+                        public function add(): void {
+                            $this->next = new Node();
+                            $this->all[] = new Node();
+                        }
+                    }
+                    function attachTo(ChildNode $child): void {
+                        $child->next = new Node();
+                        $child->all = [new Node()];
+                        $child->origin = new Origin();
+                    }',
+            ],
+            'selfOfAStaticTraitPropertyIsTheUsingClassInAWriteOnAChild' => [
+                'code' => '<?php
+                    trait HasInstance {
+                        public static ?self $instance = null;
+                    }
+                    class Node { use HasInstance; }
+                    class ChildNode extends Node {
+                        public static function init(): void {
+                            self::$instance = new Node();
+                            static::$instance = new Node();
+                        }
+                    }
+                    ChildNode::$instance = new Node();',
+            ],
+            'selfOfAHookedTraitPropertyIsTheUsingClassAfterAWriteOnAChild' => [
+                'code' => '<?php
+                    trait Linked {
+                        public ?self $next = null {
+                            get => $this->next;
+                            set(?self $next) { $this->next = $next; }
+                        }
+                    }
+                    class Node { use Linked; }
+                    class ChildNode extends Node {}
+                    $child = new ChildNode();
+                    $child->next = new ChildNode();
+                    $next = $child->next;',
+                'assertions' => [
+                    '$next===' => 'Node|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'selfOfATraitPropertyIsTheUsingClassInAReferenceToThePropertyOfAChild' => [
+                'code' => '<?php
+                    trait Linked {
+                        public ?self $next = null;
+                    }
+                    class Node { use Linked; }
+                    class ChildNode extends Node {}
+                    $child = new ChildNode();
+                    $next = &$child->next;
+                    $next = new Node();',
+            ],
             'constantOfTheFirstTraitDeclaringItWins' => [
                 'code' => '<?php
                     trait HasLimit {
@@ -4040,6 +4106,20 @@ final class TraitTest extends TestCase
                         }
                     }',
                 'error_message' => 'PropertyNotSetInConstructor',
+            ],
+            'selfOfATraitPropertyIsNotAnyClassInAWriteOnAChild' => [
+                'code' => '<?php
+                    trait Linked {
+                        public ?self $next = null;
+                    }
+                    class Origin {}
+                    class Node extends Origin { use Linked; }
+                    class ChildNode extends Node {}
+                    function attachTo(ChildNode $child): void {
+                        $child->next = new Origin();
+                    }',
+                'error_message' => 'PropertyTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:40'
+                    . ' - $child->next expects \'Node|null\',  parent type \'Origin\' provided',
             ],
             'docblockPropertyTypeNotContainedBySignatureTypeSelf' => [
                 'code' => '<?php

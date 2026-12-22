@@ -523,12 +523,7 @@ final class StaticPropertyFetchAnalyzer
 
         if ($var_id) {
             if ($property->type) {
-                // `self` of a property declared in a trait is the class using it
-                $self_class_storage = $class_storage->is_trait
-                    ? $codebase->classlikes->getStorageFor(
-                        $codebase->properties->getAppearingClassForProperty($property_id) ?? $fq_class_name,
-                    ) ?? $class_storage
-                    : $class_storage;
+                $self_class_storage = $codebase->properties->getSelfStorage($class_storage, $property_id);
 
                 $context->vars_in_scope[$var_id] = TypeExpander::expandUnion(
                     $codebase,
