@@ -642,6 +642,10 @@ final class OverlayEndToEndTest extends TestCase
      */
     public function testARestartedProcessThatEndsWithAnotherExitCodeIsNoAnswer(): void
     {
+        if (!function_exists('pcntl_exec')) {
+            $this->markTestSkipped('Needs pcntl to replace the restarted process');
+        }
+
         $this->writeSlowProject();
         $this->recordReferences();
 
@@ -657,6 +661,41 @@ final class OverlayEndToEndTest extends TestCase
 
         $this->assertSame(255, $process->getExitCode(), $process->getErrorOutput());
         $this->assertStringContainsString('(worker_failed)', $process->getErrorOutput());
+    }
+
+    /**
+     * @param list<string> $arguments
+     */
+    #[DataProvider('provideAnswers')]
+    public function testAShutdownFunctionOfTheProjectDoesNotChangeTheExitCode(int $code, array $arguments): void
+    {
+        $this->writeSlowProject();
+        $this->recordReferences();
+        $trace = $this->project . '/shutdown.txt';
+
+        $process = self::newProcess(
+            // without opcache for the command line, Psalm restarts with it: the function is in both processes
+            [PHP_BINARY, '-d', 'opcache.enable_cli=0', $this->psalm, ...$arguments, '--output-format=json',
+                '--no-progress', '--threads=1'],
+            $this->project,
+            [...self::agentEnvVarsToUnset(), 'PSALM_ALLOW_XDEBUG' => false, 'PSALM_TEST_SLOW' => 'shutdown'],
+        );
+        $process->run();
+
+        $this->assertSame($code, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertJson($process->getOutput());
+        // it runs all the same: it may have something to clean up
+        $this->assertSame('xx', file_get_contents($trace));
+    }
+
+    /**
+     * @return iterable<string, array{int, list<string>}>
+     * @psalm-pure
+     */
+    public static function provideAnswers(): iterable
+    {
+        yield 'no new error' => [0, ['--overlay=src/UseFn.php=src/UseFn.php']];
+        yield 'failure' => [255, ['--overlay=src/UseFn.php=missing.php']];
     }
 
     /**
@@ -684,7 +723,13 @@ final class OverlayEndToEndTest extends TestCase
             }
             $restarted = str_starts_with((string) getenv("PSALM_ALLOW_XDEBUG"), "internal|");
             if ($slow === "restarted-exits" && $restarted) {
-                register_shutdown_function(static function (): never { exit(1); });
+                pcntl_exec("/bin/sh", ["-c", "exit 1"]);
+            }
+            if ($slow === "shutdown") {
+                register_shutdown_function(static function (): never {
+                    file_put_contents(dirname(__DIR__) . "/shutdown.txt", "x", FILE_APPEND);
+                    exit(2);
+                });
             }
             if ($slow === "all"
                 || ($slow === "restarted" && $restarted)
