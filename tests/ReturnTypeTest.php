@@ -686,6 +686,20 @@ final class ReturnTypeTest extends TestCase
                             return $made;
                         }
 
+                        /** @var array<string, Marker&static> */
+                        private static array $all = [];
+
+                        public static function getFromStaticProperty(): static {
+                            return static::$all["a"] ?? new static();
+                        }
+
+                        /** @return Marker&static */
+                        abstract public static function makeMarked(): object;
+
+                        public static function getFromStaticCall(): static {
+                            return static::makeMarked();
+                        }
+
                         public static function makeStaticFirst(): static {
                             /** @var static&Marker $made */
                             $made = new static();
@@ -761,6 +775,31 @@ final class ReturnTypeTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'staticIntersectedWithAnInterfaceInAnOverriddenReturnTypeIsBoundToTheReceiver' => [
+                'code' => '<?php
+                    interface Marker {
+                        public function mark(): int;
+                    }
+                    interface Other {}
+
+                    abstract class Base {
+                        /** @return Marker&static */
+                        abstract public function get(): object;
+                    }
+
+                    abstract class Child extends Base {
+                        #[Override]
+                        abstract public function get(): Other;
+                    }
+
+                    abstract class GrandChild extends Child {
+                        abstract public function grandOnly(): int;
+                    }
+
+                    function f(GrandChild $grand): int {
+                        return $grand->get()->grandOnly() + $grand->get()->mark();
+                    }',
             ],
             'staticIntersectedWithAnInterfaceHasTheMembersOfTheClass' => [
                 'code' => '<?php
