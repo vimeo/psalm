@@ -34,6 +34,7 @@ use Psalm\Internal\PhpVisitor\TraitFinder;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileReferenceProvider;
 use Psalm\Internal\Scanner\DocblockParser;
+use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\Type\TypeTokenizer;
@@ -2804,8 +2805,10 @@ final class ClassLikes
     private function checkMethodParamReferences(ClassLikeStorage $classlike_storage): void
     {
         foreach ($this->getOwnMethods($classlike_storage) as $method_name => [$method_id, $method_storage]) {
+            // the body of a stubbed trait method is not what runs
             if ($method_storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE
                 && !$classlike_storage->is_interface
+                && !$method_storage->stubbed
             ) {
                 foreach ($method_storage->params as $offset => $param_storage) {
                     if (empty($classlike_storage->overridden_method_ids[$method_name])
@@ -3542,7 +3545,9 @@ final class ClassLikes
                 $constant_type = $constant_type->replaceClassLike('parent', $declaring_storage->parent_class);
             }
 
-            $new_atomic_types[] = $constant_type->getAtomicTypes();
+            foreach ($constant_type->getAtomicTypes() as $atomic_type) {
+                $new_atomic_types[] = $atomic_type;
+            }
             $from_calculation = $from_calculation || $constant_type->from_calculation;
         }
 
@@ -3550,7 +3555,10 @@ final class ClassLikes
             return null;
         }
 
-        return new Union(array_merge([], ...$new_atomic_types), ['from_calculation' => $from_calculation]);
+        return new Union(
+            TypeCombiner::combineSharingKey($new_atomic_types),
+            ['from_calculation' => $from_calculation],
+        );
     }
 
     /**
