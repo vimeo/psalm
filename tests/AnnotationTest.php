@@ -404,7 +404,10 @@ final class AnnotationTest extends TestCase
                 case A;
             }
             echo E::A->name;',
-            ['DeprecatedConstant: Constant E::A is deprecated', 'InvalidDocblock: Unrecognised annotation @psalm-foo'],
+            [
+                'InvalidDocblock: Unrecognised annotation @psalm-foo',
+                'DeprecatedConstant: Enum Case E::A is marked as deprecated',
+            ],
         ];
         yield 'unknownTagOfAProperty' => [
             'final class A {
