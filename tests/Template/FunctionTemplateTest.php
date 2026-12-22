@@ -9866,6 +9866,93 @@ final class FunctionTemplateTest extends TestCase
                         return $x === null ? 0 : $x;
                     }',
             ],
+            'templateOfWhichEachBoundPartFitsAUnionWithATemplate' => [
+                'code' => '<?php
+                    enum Suit {
+                        case Hearts;
+                        case Spades;
+                    }
+
+                    /**
+                     * @template T of int|string
+                     * @template U of object
+                     * @param T $t
+                     * @param U $u
+                     * @return int|string|U
+                     */
+                    function scalars($t, $u) {
+                        return $t;
+                    }
+
+                    /**
+                     * @template T of Suit
+                     * @template U of int
+                     * @param T $t
+                     * @param U $u
+                     * @return Suit::Hearts|Suit::Spades|U
+                     */
+                    function cases($t, $u) {
+                        return $t;
+                    }
+
+                    /**
+                     * @template U of object
+                     * @template T of U|null
+                     * @param T $t
+                     * @param U $u
+                     * @return U|null
+                     */
+                    function boundedByATemplate($t, $u) {
+                        return $t;
+                    }
+
+                    /**
+                     * @template T
+                     * @template U of T|int
+                     * @param U $u
+                     * @param T $t
+                     * @return T|int
+                     */
+                    function boundedByAnUnboundedTemplate($u, $t) {
+                        return $u;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'templateWithStaticOrIntersectionInTheReturnType' => [
+                'code' => '<?php
+                    interface Named {}
+                    class Bar {}
+                    class Foo {
+                        /**
+                         * @template T of Bar|static
+                         * @param T $t
+                         * @return Bar|static
+                         */
+                        public function staticBound($t) {
+                            return $t;
+                        }
+
+                        /**
+                         * @template T of Bar
+                         * @param T&Named $t
+                         * @return (T&Named)|static
+                         */
+                        public function intersection($t) {
+                            return $t;
+                        }
+
+                        /**
+                         * @template T of Bar|null
+                         * @param T $t
+                         * @return T|static
+                         */
+                        public function itself($t) {
+                            return $t;
+                        }
+                    }',
+            ],
             'closureReturningNullAcceptedWhereTheFunctionTemplateAllowsNull' => [
                 'code' => '<?php
                     /**
@@ -11360,6 +11447,35 @@ final class FunctionTemplateTest extends TestCase
                         throw new Exception();
                     }',
                 'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:36',
+            ],
+            'templateOfWhichOnlyOneBoundPartFitsAUnionWithAnotherTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int|string
+                     * @template U of object
+                     * @param T $t
+                     * @param U $u
+                     * @return int|U
+                     */
+                    function run($t, $u) {
+                        return $t;
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:32',
+            ],
+            'templateOfWhichOnlyOneBoundPartFitsAUnionWithStatic' => [
+                'code' => '<?php
+                    class Bar {}
+                    class Foo {
+                        /**
+                         * @template T of int|Bar
+                         * @param T $t
+                         * @return Bar|static
+                         */
+                        public function run($t) {
+                            return $t;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36',
             ],
             'typePredicateImpossibleForATemplateBoundedByATemplate' => [
                 'code' => '<?php
