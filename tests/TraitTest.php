@@ -384,6 +384,50 @@ final class TraitTest extends TestCase
     }
 
     /**
+     * @param list<string> $classes
+     */
+    #[DataProvider('providerClassOrders')]
+    public function testIssueOfATraitNamesTheSameClassWhicheverIsAnalysedFirst(array $classes): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $code = '<?php
+            trait HasDefaults {
+                private static array $defaults = [];
+                public static function reset(): void {
+                    if (is_array(self::$defaults)) { self::$defaults = []; }
+                }
+            }';
+
+        foreach ($classes as $class) {
+            $code .= "\nfinal class $class { use HasDefaults; }";
+        }
+
+        $this->addFile($file_path, $code);
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            ['Type array<array-key, mixed> for AmpClient::$defaults is always array<array-key, mixed>'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+        self::assertSame(1, IssueBuffer::getErrorCount());
+    }
+
+    /**
+     * @return iterable<string, array{list<string>}>
+     * @psalm-pure
+     */
+    public static function providerClassOrders(): iterable
+    {
+        yield 'alphabetical order' => [['AmpClient', 'CurlClient', 'NativeClient']];
+        yield 'reverse order' => [['NativeClient', 'CurlClient', 'AmpClient']];
+    }
+
+    /**
      * @param list<string> $expected_issues line and type of each issue
      */
     #[DataProvider('providerTraitsThatUseEachOther')]

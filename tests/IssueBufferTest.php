@@ -415,6 +415,32 @@ final class IssueBufferTest extends TestCase
     }
 
     /**
+     * Of the issues of two workers with the same dupe_key, the one whose message sorts first is kept. A message that
+     * comes once the issue was removed doesn't bring it back.
+     */
+    #[DataProvider('providerWorkerOrders')]
+    public function testIssuesWithTheSameDupeKeyKeepTheSameMessage(bool $reverse): void
+    {
+        $alpha = self::issue('one.php', 3, 4, 'alpha', 'Alpha', null, dupe_key: 'key');
+        $beta = self::issue('one.php', 3, 4, 'beta', 'Beta', null, dupe_key: 'key');
+        $gamma = self::issue('one.php', 3, 4, 'gamma', 'Gamma', null, dupe_key: 'other key');
+        IssueBuffer::clear();
+
+        foreach ($reverse ? [$beta, $gamma, $alpha] : [$alpha, $gamma, $beta] as $issue) {
+            IssueBuffer::addIssues(['/path/one.php' => [$issue]]);
+        }
+
+        self::assertSame(['/path/one.php' => ['alpha', 'gamma']], self::labels(IssueBuffer::getIssuesData()));
+
+        IssueBuffer::remove('/path/one.php', 'UndefinedDocblockClass', 0);
+        IssueBuffer::addIssues([
+            '/path/one.php' => [self::issue('one.php', 3, 4, 'aaa', 'Aaa', null, dupe_key: 'key')],
+        ]);
+
+        self::assertSame([], IssueBuffer::getIssuesData());
+    }
+
+    /**
      * The issues held back for their group are kept with the others, so that a later analysis (of the changed
      * a.php, which no longer has its issues) reports the earliest of the rest from the cache
      */
@@ -577,6 +603,7 @@ final class IssueBufferTest extends TestCase
         string $class = 'Unknown',
         ?string $group_key = '/vendor/lib.php:120',
         string $type = 'UndefinedDocblockClass',
+        ?string $dupe_key = null,
     ): IssueData {
         return new IssueData(
             IssueData::SEVERITY_ERROR,
@@ -594,6 +621,7 @@ final class IssueBufferTest extends TestCase
             0,
             $column,
             $column,
+            dupe_key: $dupe_key,
             group_key: $group_key,
         );
     }
