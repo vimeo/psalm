@@ -132,8 +132,7 @@ final class MethodComparator
 
         $suppressed_issues += $implementer_classlike_storage->suppressed_issues;
 
-        // a method taken from a trait is one of the class using it: the class overrides the deprecated method, its
-        // bindings apply, and `self` and `parent` are its own
+        // the class that takes the method from a trait overrides the deprecated method too, and its bindings apply
         $implementer_class_storage = $implementer_classlike_storage->is_trait
             && $codebase->classlike_storage_provider->has($implementer_called_class_name)
             ? $codebase->classlike_storage_provider->get($implementer_called_class_name)
@@ -315,6 +314,43 @@ final class MethodComparator
             );
         }
 
+        self::compareParams(
+            $codebase,
+            $stmt,
+            $implementer_classlike_storage,
+            $implementer_class_storage,
+            $guide_classlike_storage,
+            $implementer_called_class_name,
+            $guide_method_storage,
+            $implementer_method_storage,
+            $cased_guide_method_id,
+            $cased_implementer_method_id,
+            $prevent_abstract_override,
+            $prevent_method_signature_mismatch,
+            $code_location,
+            $suppressed_issues,
+        );
+    }
+
+    /**
+     * @param  string[]         $suppressed_issues
+     */
+    private static function compareParams(
+        Codebase $codebase,
+        ?ClassMethod $stmt,
+        ClassLikeStorage $implementer_classlike_storage,
+        ClassLikeStorage $implementer_class_storage,
+        ClassLikeStorage $guide_classlike_storage,
+        string $implementer_called_class_name,
+        MethodStorage $guide_method_storage,
+        MethodStorage $implementer_method_storage,
+        string $cased_guide_method_id,
+        string $cased_implementer_method_id,
+        bool $prevent_abstract_override,
+        bool $prevent_method_signature_mismatch,
+        CodeLocation $code_location,
+        array $suppressed_issues,
+    ): void {
         $guide_params = self::getComparedParams($guide_method_storage);
         $implementer_params = self::getComparedParams($implementer_method_storage);
 
@@ -394,51 +430,23 @@ final class MethodComparator
             );
         }
 
-        $variadic_guide_offset = array_key_last($guide_params);
-
-        // a variadic parameter takes any number of arguments, so an override has to take them too, with the same type
-        // (a stub may give a variadic parameter to a native method that has none)
-        if ($variadic_guide_offset !== null
-            && $guide_params[$variadic_guide_offset]->is_variadic
-            && $prevent_method_signature_mismatch
-            && $guide_classlike_storage->user_defined
-            && !$guide_classlike_storage->stubbed
-        ) {
-            foreach ($implementer_params as $i => $implementer_param) {
-                if ($i > $variadic_guide_offset) {
-                    self::compareMethodParams(
-                        $codebase,
-                        $stmt,
-                        $implementer_classlike_storage,
-                        $implementer_class_storage,
-                        $guide_classlike_storage,
-                        $implementer_called_class_name,
-                        $guide_method_storage,
-                        $implementer_method_storage,
-                        $guide_params[$variadic_guide_offset],
-                        $implementer_param,
-                        $i,
-                        $variadic_guide_offset,
-                        $cased_guide_method_id,
-                        $cased_implementer_method_id,
-                        $prevent_method_signature_mismatch,
-                        $code_location,
-                        $suppressed_issues,
-                    );
-                }
-            }
-
-            if (!$implementer_params[array_key_last($implementer_params)]->is_variadic) {
-                IssueBuffer::maybeAdd(
-                    self::createSignatureMismatch(
-                        $implementer_method_storage,
-                        'Method ' . $cased_implementer_method_id . ' must have a variadic parameter, as '
-                            . $cased_guide_method_id . ' does',
-                        $code_location,
-                    ),
-                    $suppressed_issues,
-                );
-            }
+        if ($prevent_method_signature_mismatch) {
+            self::compareWithVariadicGuideParam(
+                $codebase,
+                $stmt,
+                $implementer_classlike_storage,
+                $implementer_class_storage,
+                $guide_classlike_storage,
+                $implementer_called_class_name,
+                $guide_method_storage,
+                $implementer_method_storage,
+                $guide_params,
+                $implementer_params,
+                $cased_guide_method_id,
+                $cased_implementer_method_id,
+                $code_location,
+                $suppressed_issues,
+            );
         }
 
         if (($guide_classlike_storage->is_interface
@@ -459,7 +467,85 @@ final class MethodComparator
         }
     }
 
-    /** @psalm-pure */
+    /**
+     * A variadic parameter takes any number of arguments, so an override has to take them too, with the same type
+     *
+     * @param  list<FunctionLikeParameter> $guide_params
+     * @param  list<FunctionLikeParameter> $implementer_params
+     * @param  string[]         $suppressed_issues
+     */
+    private static function compareWithVariadicGuideParam(
+        Codebase $codebase,
+        ?ClassMethod $stmt,
+        ClassLikeStorage $implementer_classlike_storage,
+        ClassLikeStorage $implementer_class_storage,
+        ClassLikeStorage $guide_classlike_storage,
+        string $implementer_called_class_name,
+        MethodStorage $guide_method_storage,
+        MethodStorage $implementer_method_storage,
+        array $guide_params,
+        array $implementer_params,
+        string $cased_guide_method_id,
+        string $cased_implementer_method_id,
+        CodeLocation $code_location,
+        array $suppressed_issues,
+    ): void {
+        $variadic_offset = array_key_last($guide_params);
+
+        // a stub may give a variadic parameter to a native method that has none
+        if ($variadic_offset === null
+            || !$guide_params[$variadic_offset]->is_variadic
+            || !$guide_classlike_storage->user_defined
+            || $guide_classlike_storage->stubbed
+        ) {
+            return;
+        }
+
+        foreach ($implementer_params as $i => $implementer_param) {
+            if ($i > $variadic_offset) {
+                self::compareMethodParams(
+                    $codebase,
+                    $stmt,
+                    $implementer_classlike_storage,
+                    $implementer_class_storage,
+                    $guide_classlike_storage,
+                    $implementer_called_class_name,
+                    $guide_method_storage,
+                    $implementer_method_storage,
+                    $guide_params[$variadic_offset],
+                    $implementer_param,
+                    $i,
+                    $variadic_offset,
+                    $cased_guide_method_id,
+                    $cased_implementer_method_id,
+                    true,
+                    $code_location,
+                    $suppressed_issues,
+                );
+            }
+        }
+
+        // a required parameter in place of the variadic one is reported as such
+        if ($implementer_method_storage->required_param_count <= $guide_method_storage->required_param_count
+            && !array_any($implementer_params, static fn(FunctionLikeParameter $param): bool => $param->is_variadic)
+        ) {
+            IssueBuffer::maybeAdd(
+                self::createSignatureOrTraitMismatch(
+                    $codebase,
+                    $guide_classlike_storage,
+                    $implementer_classlike_storage,
+                    $guide_method_storage,
+                    $implementer_method_storage,
+                    'Method ' . $cased_implementer_method_id . ' must have a variadic parameter, as '
+                        . $cased_guide_method_id . ' does',
+                    $code_location,
+                ),
+                $suppressed_issues,
+            );
+        }
+    }
+
+    /** @psalm-mutation-free */
     private static function createSignatureMismatch(
         MethodStorage $implementer_method_storage,
         string $message,
@@ -471,23 +557,26 @@ final class MethodComparator
     }
 
     /**
-     * Whether a mismatch is one between a class and the abstract method of a trait it uses, which PHP only checks since
-     * version 8.0
+     * Before version 8.0, PHP does not compare the abstract method of a trait with the one of the class using it
      *
      * @psalm-mutation-free
      */
-    private static function isUncheckedTraitMismatch(
+    private static function createSignatureOrTraitMismatch(
         Codebase $codebase,
         ClassLikeStorage $guide_classlike_storage,
         ClassLikeStorage $implementer_classlike_storage,
         MethodStorage $guide_method_storage,
         MethodStorage $implementer_method_storage,
-    ): bool {
+        string $message,
+        CodeLocation $location,
+    ): MethodSignatureMismatch|ConstructorSignatureMismatch|TraitMethodSignatureMismatch {
         return $codebase->analysis_php_version_id < 8_00_00
             && $guide_classlike_storage->is_trait !== $implementer_classlike_storage->is_trait
             && in_array($guide_classlike_storage->name, $implementer_classlike_storage->used_traits, true)
             && $implementer_method_storage->defining_fqcln === $implementer_classlike_storage->name
-            && ($implementer_method_storage->abstract || $guide_method_storage->abstract);
+            && ($implementer_method_storage->abstract || $guide_method_storage->abstract)
+            ? new TraitMethodSignatureMismatch($message, $location)
+            : self::createSignatureMismatch($implementer_method_storage, $message, $location);
     }
 
     /**
@@ -747,7 +836,12 @@ final class MethodComparator
             && $guide_method_storage->is_static !== $implementer_method_storage->is_static
         ) {
             IssueBuffer::maybeAdd(
-                new MethodSignatureMismatch(
+                self::createSignatureOrTraitMismatch(
+                    $codebase,
+                    $guide_classlike_storage,
+                    $implementer_classlike_storage,
+                    $guide_method_storage,
+                    $implementer_method_storage,
                     'Method ' . $cased_implementer_method_id . ' must'
                         . ($guide_method_storage->is_static ? '' : ' not') . ' be static, as '
                         . $cased_guide_method_id . ' is' . ($guide_method_storage->is_static ? '' : ' not'),
@@ -1686,12 +1780,7 @@ final class MethodComparator
         CodeLocation $code_location,
         array $suppressed_issues,
     ): void {
-        $guide_self_storage = self::getGuideSelfStorage(
-            $codebase,
-            $guide_classlike_storage,
-            $guide_method_storage,
-            $implementer_class_storage,
-        );
+        $guide_self_storage = self::getSelfStorage($codebase, $guide_classlike_storage, $implementer_class_storage);
 
         $guide_param_signature_type = $guide_param->signature_type
             ? TypeExpander::expandUnion(
@@ -1703,12 +1792,17 @@ final class MethodComparator
             )
             : null;
 
+        $implementer_self_storage = self::getSelfStorage(
+            $codebase,
+            $implementer_classlike_storage,
+            $implementer_class_storage,
+        );
         $implementer_param_signature_type = TypeExpander::expandUnion(
             $codebase,
             $implementer_param_signature_type,
-            $implementer_class_storage->name,
-            $implementer_class_storage->name,
-            $implementer_class_storage->parent_class,
+            $implementer_self_storage->name,
+            $implementer_self_storage->name,
+            $implementer_self_storage->parent_class,
         );
 
         // a param without a type takes anything
@@ -1725,18 +1819,19 @@ final class MethodComparator
                     : 'mixed')
                 . '\' as defined by '
                 . $cased_guide_method_id;
-            $location = self::getParamLocation($codebase, $implementer_param, $code_location);
-            $issue = self::isUncheckedTraitMismatch(
-                $codebase,
-                $guide_classlike_storage,
-                $implementer_classlike_storage,
-                $guide_method_storage,
-                $implementer_method_storage,
-            )
-                ? new TraitMethodSignatureMismatch($message, $location)
-                : self::createSignatureMismatch($implementer_method_storage, $message, $location);
 
-            IssueBuffer::maybeAdd($issue, $suppressed_issues);
+            IssueBuffer::maybeAdd(
+                self::createSignatureOrTraitMismatch(
+                    $codebase,
+                    $guide_classlike_storage,
+                    $implementer_classlike_storage,
+                    $guide_method_storage,
+                    $implementer_method_storage,
+                    $message,
+                    self::getParamLocation($codebase, $implementer_param, $code_location),
+                ),
+                $suppressed_issues,
+            );
         }
     }
 
@@ -1759,20 +1854,20 @@ final class MethodComparator
         CodeLocation $code_location,
         array $suppressed_issues,
     ): void {
+        $implementer_self_storage = self::getSelfStorage(
+            $codebase,
+            $implementer_classlike_storage,
+            $implementer_class_storage,
+        );
         $implementer_method_storage_param_type = TypeExpander::expandUnion(
             $codebase,
             $implementer_param_type,
-            $implementer_class_storage->name,
+            $implementer_self_storage->name,
             $implementer_called_class_name,
-            $implementer_class_storage->parent_class,
+            $implementer_self_storage->parent_class,
         );
 
-        $guide_self_storage = self::getGuideSelfStorage(
-            $codebase,
-            $guide_classlike_storage,
-            $guide_method_storage,
-            $implementer_class_storage,
-        );
+        $guide_self_storage = self::getSelfStorage($codebase, $guide_classlike_storage, $implementer_class_storage);
 
         $guide_method_storage_param_type = TypeExpander::expandUnion(
             $codebase,
@@ -1885,29 +1980,24 @@ final class MethodComparator
     }
 
     /**
-     * The class that `self` and `parent` are about in the parameters of the overridden method: for a method of a trait,
-     * the class using the trait
+     * The class that `self` and `parent` are about in a method of $declaring: for a trait, the class using it, which
+     * is $class or a parent of it
      *
      * @psalm-capabilities read-props
      */
-    private static function getGuideSelfStorage(
+    private static function getSelfStorage(
         Codebase $codebase,
-        ClassLikeStorage $guide_classlike_storage,
-        MethodStorage $guide_method_storage,
-        ClassLikeStorage $implementer_class_storage,
+        ClassLikeStorage $declaring,
+        ClassLikeStorage $class,
     ): ClassLikeStorage {
-        if (!$guide_classlike_storage->is_trait) {
-            return $guide_classlike_storage;
+        if (!$declaring->is_trait) {
+            return $declaring;
         }
 
-        if ($guide_method_storage->abstract) {
-            return $implementer_class_storage;
-        }
-
-        $class_using_trait = self::getClassUsingTrait($codebase, $implementer_class_storage, $guide_classlike_storage);
+        $class_using_trait = self::getClassUsingTrait($codebase, $class, $declaring);
 
         return $class_using_trait === null
-            ? $guide_classlike_storage
+            ? $class
             : $codebase->classlike_storage_provider->get($class_using_trait);
     }
 
@@ -1964,42 +2054,25 @@ final class MethodComparator
             && $implementer_classlike_storage->final
             && !$implementer_classlike_storage->final_from_docblock;
 
-        // what a trait method refers to as self or static is the class it ends up in
-        $implementing_class_name = $implementer_classlike_storage->is_trait
-            ? $implementer_called_class_name
-            : $implementer_classlike_storage->name;
-
-        $class_using_trait = self::getClassUsingTrait(
+        $guide_self_storage = self::getSelfStorage($codebase, $guide_classlike_storage, $implementer_class_storage);
+        $implementer_self_storage = self::getSelfStorage(
             $codebase,
             $implementer_classlike_storage,
-            $guide_classlike_storage,
+            $implementer_class_storage,
         );
-
-        // `parent` of a non-abstract trait method is the parent of the class using the trait
-        $guide_parent_class = $guide_classlike_storage->parent_class;
-
-        if ($guide_classlike_storage->is_trait) {
-            $guide_parent_class = $implementer_classlike_storage->parent_class;
-
-            if (!$guide_method_storage->abstract && $class_using_trait !== null) {
-                $guide_parent_class = $codebase->classlike_storage_provider->get($class_using_trait)->parent_class;
-            }
-        }
 
         $declared_guide_signature_return_type = $guide_signature_return_type;
 
         $guide_signature_return_type = TypeExpander::expandUnion(
             $codebase,
             $guide_signature_return_type,
-            $guide_classlike_storage->is_trait && $guide_method_storage->abstract
-                ? $implementing_class_name
-                : $class_using_trait ?? $guide_classlike_storage->name,
+            $guide_self_storage->name,
             $guide_classlike_storage->is_trait
                 || $guide_classlike_storage->final
                 || $resolve_static_to_final_class
-                ? $implementing_class_name
+                ? $implementer_class_storage->name
                 : $guide_classlike_storage->name,
-            $guide_parent_class,
+            $guide_self_storage->parent_class,
             true,
             true,
             $resolve_static_to_final_class,
@@ -2009,10 +2082,10 @@ final class MethodComparator
             ? TypeExpander::expandUnion(
                 $codebase,
                 $implementer_method_storage->signature_return_type,
-                $implementing_class_name,
+                $implementer_self_storage->name,
                 // an inherited method returns `static` of the class it is called on
                 new TNamedObject($implementer_called_class_name),
-                $implementer_class_storage->parent_class,
+                $implementer_self_storage->parent_class,
             ) : null;
 
         // no return type never satisfies a declared one, not even `mixed`
@@ -2037,15 +2110,15 @@ final class MethodComparator
                     . '\' of inherited method ' . $cased_guide_method_id;
 
             IssueBuffer::maybeAdd(
-                self::isUncheckedTraitMismatch(
+                self::createSignatureOrTraitMismatch(
                     $codebase,
                     $guide_classlike_storage,
                     $implementer_classlike_storage,
                     $guide_method_storage,
                     $implementer_method_storage,
-                )
-                    ? new TraitMethodSignatureMismatch($message, $code_location)
-                    : new MethodSignatureMismatch($message, $code_location),
+                    $message,
+                    $code_location,
+                ),
                 $suppressed_issues,
             );
         }
@@ -2133,14 +2206,19 @@ final class MethodComparator
         array $suppressed_issues,
         bool $inherits_return_type,
     ): void {
+        $guide_self_storage = self::getSelfStorage($codebase, $guide_classlike_storage, $implementer_class_storage);
+        $implementer_self_storage = self::getSelfStorage(
+            $codebase,
+            $implementer_classlike_storage,
+            $implementer_class_storage,
+        );
+
         $implementer_method_storage_return_type = TypeExpander::expandUnion(
             $codebase,
             self::readConditionalsForTheGuideParams($codebase, $implementer_return_type, $guide_method_storage),
-            $implementer_classlike_storage->is_trait
-                ? $implementer_called_class_name
-                : $implementer_classlike_storage->name,
+            $implementer_self_storage->name,
             $implementer_called_class_name,
-            $implementer_class_storage->parent_class,
+            $implementer_self_storage->parent_class,
             true,
             // a conditional is compared by its branches, as the guide's is
             true,
@@ -2150,14 +2228,12 @@ final class MethodComparator
         $guide_method_storage_return_type = TypeExpander::expandUnion(
             $codebase,
             $guide_return_type,
-            $guide_classlike_storage->is_trait
-                ? $implementer_classlike_storage->name
-                : $guide_classlike_storage->name,
+            $guide_self_storage->name,
             $guide_classlike_storage->is_trait
                 || $implementer_method_storage->final
                 ? $implementer_called_class_name
                 : $guide_classlike_storage->name,
-            $guide_classlike_storage->parent_class,
+            $guide_self_storage->parent_class,
             true,
             true,
             $implementer_classlike_storage->final,
@@ -2522,6 +2598,12 @@ final class MethodComparator
             }
 
             $overridden_storage = $codebase->methods->getStorage($overridden_method_id);
+
+            // the called class overrides the method it takes from a trait or a parent
+            if ($overridden_storage === $implementer_method_storage) {
+                continue;
+            }
+
             $overridden_param = $overridden_storage->params[$offset] ?? null;
 
             if ($overridden_param !== null
