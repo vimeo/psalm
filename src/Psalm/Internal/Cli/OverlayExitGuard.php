@@ -188,6 +188,11 @@ final class OverlayExitGuard
         $overlay = false;
         $timeout = null;
         foreach ($argv as $i => $arg) {
+            if ($arg === '--') {
+                // paths follow, whatever they look like
+                break;
+            }
+
             foreach (self::OVERLAY_OPTIONS as $option) {
                 if ($arg === $option || str_starts_with($arg, $option . '=')) {
                     $overlay = true;
