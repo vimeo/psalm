@@ -162,6 +162,27 @@ final class ThrowsAnnotationTest extends TestCase
         );
     }
 
+    public function testAliasAsThrowsCoversTheClassAndItsChildren(): void
+    {
+        $this->assertSame(
+            [],
+            $this->analyzeThrows('<?php
+                class NewError extends Exception {}
+                class ChildError extends NewError {}
+                class_alias(NewError::class, OldError::class);
+
+                /** @throws OldError */
+                function throwsTheClass(): void {
+                    throw new NewError();
+                }
+
+                /** @throws OldError */
+                function throwsAChild(): void {
+                    throw new ChildError();
+                }'),
+        );
+    }
+
     public function testIntersectionWithSelfInATraitAsThrows(): void
     {
         $this->assertSame(

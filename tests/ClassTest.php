@@ -1951,6 +1951,48 @@ final class ClassTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['TypeDoesNotContainType'],
             ],
+            'aliasedInterfaceATraitRequires' => [
+                'code' => '<?php
+                    interface NewI {}
+                    class_alias(NewI::class, OldI::class);
+
+                    /** @psalm-require-implements NewI */
+                    trait T {}
+
+                    class A implements OldI {
+                        use T;
+                    }
+
+                    class B extends A {
+                        use T;
+                    }
+
+                    function takesNew(NewI $_): void {}
+                    takesNew(new A());
+                    takesNew(new B());',
+            ],
+            'aliasOfTheInterfaceATraitRequires' => [
+                'code' => '<?php
+                    interface NewI {}
+                    class_alias(NewI::class, OldI::class);
+
+                    /** @psalm-require-implements OldI */
+                    trait T {}
+
+                    class A implements NewI {
+                        use T;
+                    }
+
+                    class NewC {}
+                    class_alias(NewC::class, OldC::class);
+
+                    /** @psalm-require-extends OldC */
+                    trait U {}
+
+                    class B extends NewC {
+                        use U;
+                    }',
+            ],
             'classAliasInterfaceMethodCall' => [
                 'code' => '<?php
                     interface NewI {}

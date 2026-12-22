@@ -1109,10 +1109,7 @@ final class Scanner
         if ($composer_file_path && file_exists($composer_file_path)) {
             $this->progress->debug('Using composer to locate file for ' . $fq_class_name . "\n");
 
-            $classlikes->addFullyQualifiedClassLikeName(
-                $fq_class_name_lc,
-                (string) realpath($composer_file_path),
-            );
+            $this->setClassLikeFilePath($fq_class_name_lc, (string) realpath($composer_file_path));
 
             return true;
         }
@@ -1124,10 +1121,7 @@ final class Scanner
             if ($file_path !== null && file_exists($file_path)) {
                 $this->progress->debug('Using custom file path provider to locate file for ' . $fq_class_name . "\n");
 
-                $classlikes->addFullyQualifiedClassLikeName(
-                    $fq_class_name_lc,
-                    (string) realpath($file_path),
-                );
+                $this->setClassLikeFilePath($fq_class_name_lc, (string) realpath($file_path));
 
                 return true;
             }
@@ -1168,15 +1162,12 @@ final class Scanner
         }
 
         $new_fq_class_name = $reflected_class->getName();
-        $new_fq_class_name_lc = strtolower($new_fq_class_name);
 
-        if ($new_fq_class_name_lc !== $fq_class_name_lc) {
+        if (strtolower($new_fq_class_name) !== $fq_class_name_lc) {
             $classlikes->addClassAlias($new_fq_class_name, $fq_class_name);
-            $fq_class_name_lc = $new_fq_class_name_lc;
         }
 
         $fq_class_name = $new_fq_class_name;
-        $classlikes->addFullyQualifiedClassLikeName($fq_class_name_lc);
 
         if ($reflected_class->isInterface()) {
             $classlikes->addFullyQualifiedInterfaceName($fq_class_name, $file_path);

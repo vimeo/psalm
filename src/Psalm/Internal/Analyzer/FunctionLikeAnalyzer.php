@@ -1750,7 +1750,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $declaring_templates = [];
 
             foreach ($storage->throws as $expected_exception => $_) {
-                $expected_class = self::resolveThrownClass($expected_exception, $context);
+                $expected_class = $codebase->classlikes->getUnAliasedName(
+                    self::resolveThrownClass($expected_exception, $context),
+                );
 
                 if ($expected_class === $possibly_thrown_exception
                     || (
