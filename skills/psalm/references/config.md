@@ -76,7 +76,7 @@ nullable ones included (`$money == null` is reported). `DateTimeInterface`, `Dat
 
 ## Forbidden functions and methods
 
-`<forbiddenFunctions>` reports each call of a listed function as `ForbiddenCode`. A method is written
+`<forbiddenFunctions>` reports each call and first-class callable (`dd(...)`) of a listed function as `ForbiddenCode`. A method is written
 `Class::method`; it matches calls on that class and on subclasses that inherit the method, `new` for
 `Class::__construct`, and first-class callables. A subclass that overrides the method needs its own entry. `message`
 replaces the default issue message. Calls Psalm cannot resolve to a declared method (`__call`, `call_user_func()`,

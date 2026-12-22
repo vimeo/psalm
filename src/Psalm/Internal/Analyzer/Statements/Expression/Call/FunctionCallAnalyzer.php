@@ -705,6 +705,12 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     $context,
                 );
 
+                NamedFunctionCallHandler::checkForbiddenFunction(
+                    $statements_analyzer,
+                    $stmt,
+                    strtolower($function_call_info->function_id),
+                );
+
                 return true;
             }
         }
