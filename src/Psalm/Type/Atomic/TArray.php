@@ -108,6 +108,20 @@ class TArray extends Atomic
     }
 
     /**
+     * @param array{Union, Union} $type_params
+     * @return static
+     */
+    public function setTypeParams(array $type_params): self
+    {
+        if ($this->type_params === $type_params) {
+            return $this;
+        }
+        $cloned = clone $this;
+        $cloned->type_params = $type_params;
+        return $cloned->setNextKey($cloned->next_key);
+    }
+
+    /**
      * @internal
      */
     public function setNextKey(int|false|null $next_key): static

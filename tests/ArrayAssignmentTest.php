@@ -1794,6 +1794,68 @@ final class ArrayAssignmentTest extends TestCase
                     '$spread===' => "list{'a', 'd'}",
                 ],
             ],
+            'appendAfterUnsetInAnItemThatMayBeMissing' => [
+                'code' => '<?php
+                    $x = [];
+                    if (rand(0, 1)) {
+                        $x["d"] = ["a", "b"];
+                        unset($x["d"][1]);
+                    }
+                    $x["d"][] = "c";',
+                'assertions' => [
+                    '$x===' => "array{d: non-empty-array<int, 'a'|'c'>}",
+                ],
+            ],
+            'foreachAppendingAfterUnsetOfTheLastItemOfAList' => [
+                'code' => '<?php
+                    $a = ["a", "b"];
+                    unset($a[1]);
+                    foreach (["x", "y"] as $a[]) {
+                    }
+                    $b = ["a", "b"];
+                    unset($b[1]);
+                    foreach (["x" => 1, "y" => 2] as $b[] => $_) {
+                    }',
+                'assertions' => [
+                    '$a===' => "array{0: 'a', ...<int<0, max>, 'x'|'y'>}",
+                    '$b===' => "array{0: 'a', ...<int<0, max>, 'x'|'y'>}",
+                ],
+            ],
+            'appendAfterUnsetAndForeachByReference' => [
+                'code' => '<?php
+                    $a = ["a", "b", "c"];
+                    unset($a[2]);
+                    foreach ($a as &$v) {
+                        $v = "z";
+                    }
+                    unset($v);
+                    $a[] = "x";',
+                'assertions' => [
+                    '$a===' => "array{0: 'z', 1: 'z', 3: 'x'}",
+                ],
+            ],
+            'appendMayFillAMissingItemAfterTheLastIntKey' => [
+                'code' => '<?php
+                    $a = ["a", "b", "c"];
+                    if (rand(0, 1)) {
+                        unset($a[2]);
+                    } else {
+                        $a = ["a"];
+                    }
+                    $a[] = "d";
+                    $b = ["k" => 1, 3 => "a"];
+                    if (rand(0, 1)) {
+                        $b[4] = "b";
+                    }
+                    if (rand(0, 1)) {
+                        $b[1] = "b";
+                    }
+                    $b[] = "d";',
+                'assertions' => [
+                    '$a===' => "array{0: 'a', 1?: 'b'|'d', ...<int<0, max>, 'd'>}",
+                    '$b===' => "array{1?: 'b', 3: 'a', 4?: 'b'|'d', k: 1, ...<int<0, max>, 'd'>}",
+                ],
+            ],
             'arrayUnshiftOfAClassStringMap' => [
                 'code' => '<?php
                     /** @param class-string-map<T as Exception, T> $map */
@@ -1887,8 +1949,8 @@ final class ArrayAssignmentTest extends TestCase
                     }
                     $c[] = "c";',
                 'assertions' => [
-                    '$a===' => "array{0: 'a', 2?: 'c', ...<int<0, max>, 'c'>}",
-                    '$b===' => "array{0: 'a', 1?: 'b'|'c', 2?: 'c', ...<int<0, max>, 'c'>}",
+                    '$a===' => "array{0: 'a', ...<int<0, max>, 'c'>}",
+                    '$b===' => "array{0: 'a', 1?: 'b'|'c', ...<int<0, max>, 'c'>}",
                     '$c===' => "array{0: 'a', 1?: 'b', 2: 'c'}",
                 ],
             ],

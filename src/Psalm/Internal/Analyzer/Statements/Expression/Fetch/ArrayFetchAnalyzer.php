@@ -127,6 +127,7 @@ use function count;
 use function implode;
 use function in_array;
 use function is_int;
+use function max;
 use function preg_match;
 use function reset;
 use function spl_object_id;
@@ -2446,25 +2447,36 @@ final class ArrayFetchAnalyzer
             return null;
         }
 
+        $last_int_key = null;
+
         // an append is under the int key after the largest one, none of which is negative unless one is
         if ($appends) {
             $key_type = Type::getListKey();
 
-            foreach ($type->properties as $key => $_) {
+            foreach ($type->properties as $key => $property) {
                 if (is_int($key) && $key < 0) {
                     $key_type = Type::getInt();
+                }
+
+                if (is_int($key) && !$property->possibly_undefined) {
+                    $last_int_key = max($last_int_key ?? $key, $key);
                 }
             }
         }
 
-        [$can_be_int, $can_be_string] = $appends ? [false, false] : self::getKindsOfAWrittenKey($key_type);
+        [$can_be_int, $can_be_string] = self::getKindsOfAWrittenKey($key_type);
 
         $properties = $type->properties;
 
         foreach ($properties as $key => $property) {
-            $may_be_written = $existing_keys !== null
-                ? in_array($key, $existing_keys, true)
-                : (is_int($key) ? $can_be_int : $can_be_string);
+            $may_be_written = match (true) {
+                // an append may fill a missing item after the last int key
+                $appends => is_int($key)
+                    && $property->possibly_undefined
+                    && ($last_int_key === null || $key > $last_int_key),
+                $existing_keys !== null => in_array($key, $existing_keys, true),
+                default => is_int($key) ? $can_be_int : $can_be_string,
+            };
 
             if ($may_be_written && (!$holds_nested_write || self::canHoldANestedWrite($property))) {
                 // an item the write may not have reached may still be missing

@@ -275,7 +275,6 @@ final class TypeCombiner
 
         // whether every array combined is a shape or a list only a docblock gives over a native `array`
         $arrays_refine_native_array = null;
-        $some_next_key = false;
 
         foreach ($types as $type) {
             $from_docblock = $from_docblock || $type->from_docblock;
@@ -284,7 +283,6 @@ final class TypeCombiner
                 $arrays_refine_native_array = ($arrays_refine_native_array ?? true)
                     && $type instanceof TKeyedArray
                     && $type->refines_native_array;
-                $some_next_key = $some_next_key || $type->next_key !== null;
             }
 
             // the shapes of an array that may be empty are combined with the empty array, as the arrays it is made of;
@@ -559,14 +557,8 @@ final class TypeCombiner
             );
         }
 
-        if ($some_next_key) {
-            $next_key = self::getCommonNextKey($types);
-            $new_types = array_map(
-                static fn(Atomic $type): Atomic => $type instanceof TKeyedArray || $type instanceof TArray
-                    ? $type->setNextKey($next_key)
-                    : $type,
-                $new_types,
-            );
+        if ($arrays_refine_native_array !== null) {
+            $new_types = self::setNextKey($new_types, $types);
         }
 
         if (!$new_types) {
@@ -730,26 +722,44 @@ final class TypeCombiner
     }
 
     /**
-     * The key the next append to any of the arrays takes, false when it isn't the same for all of them
+     * Gives the combined arrays the key the next append to any of $types takes when unset() removed the last items of
+     * one of them, false when it isn't the same for all of them
      *
+     * @param list<Atomic> $combined_types
      * @param non-empty-list<Atomic> $types
+     * @return list<Atomic>
      * @psalm-mutation-free
      */
-    private static function getCommonNextKey(array $types): int|false
+    private static function setNextKey(array $combined_types, array $types): array
     {
-        $next_key = null;
+        $next_keys = [];
+        $has_removed_items = false;
 
         foreach ($types as $type) {
             if ($type instanceof TArray || $type instanceof TKeyedArray) {
-                $next_key ??= $type->getNextKey();
-
-                if ($next_key !== $type->getNextKey()) {
-                    return false;
-                }
+                $next_keys[] = $type->getNextKey();
+                $has_removed_items = $has_removed_items || $type->next_key !== null;
             }
         }
 
-        return $next_key ?? false;
+        if (!$has_removed_items) {
+            return $combined_types;
+        }
+
+        $next_key = $next_keys[0];
+
+        foreach ($next_keys as $other_next_key) {
+            if ($other_next_key !== $next_key) {
+                $next_key = false;
+            }
+        }
+
+        return array_map(
+            static fn(Atomic $type): Atomic => $type instanceof TKeyedArray || $type instanceof TArray
+                ? $type->setNextKey($next_key)
+                : $type,
+            $combined_types,
+        );
     }
 
     /**
