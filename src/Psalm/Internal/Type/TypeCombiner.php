@@ -221,6 +221,14 @@ final class TypeCombiner
         );
 
         foreach ($types as $type) {
+            // unset() removed the last items of one of the arrays
+            if (($type instanceof TKeyedArray || $type instanceof TArray) && $type->next_key !== null) {
+                $combined = self::setNextKey($combined, $types);
+                break;
+            }
+        }
+
+        foreach ($types as $type) {
             if ($type->isFromTypeVariable()) {
                 return $combined->setFromTypeVariable(true);
             }
@@ -557,10 +565,6 @@ final class TypeCombiner
             );
         }
 
-        if ($arrays_refine_native_array !== null) {
-            $new_types = self::setNextKey($new_types, $types);
-        }
-
         if (!$new_types) {
             if (!$has_never) {
                 throw new UnexpectedValueException('There should be types here');
@@ -722,44 +726,30 @@ final class TypeCombiner
     }
 
     /**
-     * Gives the combined arrays the key the next append to any of $types takes when unset() removed the last items of
-     * one of them, false when it isn't the same for all of them
+     * Gives the combined array the key the next append to any of $types takes, false when it isn't the same for all of
+     * them
      *
-     * @param list<Atomic> $combined_types
      * @param non-empty-list<Atomic> $types
-     * @return list<Atomic>
-     * @psalm-mutation-free
+     * @psalm-external-mutation-free
      */
-    private static function setNextKey(array $combined_types, array $types): array
+    private static function setNextKey(Union $combined, array $types): Union
     {
-        $next_keys = [];
-        $has_removed_items = false;
+        $array = $combined->getAtomicTypes()['array'] ?? null;
+
+        if (!$array instanceof TKeyedArray && !$array instanceof TArray) {
+            return $combined;
+        }
+
+        $next_key = null;
 
         foreach ($types as $type) {
-            if ($type instanceof TArray || $type instanceof TKeyedArray) {
-                $next_keys[] = $type->getNextKey();
-                $has_removed_items = $has_removed_items || $type->next_key !== null;
+            if ($type instanceof TKeyedArray || $type instanceof TArray) {
+                $type_next_key = $type->getNextKey();
+                $next_key = $next_key === null || $next_key === $type_next_key ? $type_next_key : false;
             }
         }
 
-        if (!$has_removed_items) {
-            return $combined_types;
-        }
-
-        $next_key = $next_keys[0];
-
-        foreach ($next_keys as $other_next_key) {
-            if ($other_next_key !== $next_key) {
-                $next_key = false;
-            }
-        }
-
-        return array_map(
-            static fn(Atomic $type): Atomic => $type instanceof TKeyedArray || $type instanceof TArray
-                ? $type->setNextKey($next_key)
-                : $type,
-            $combined_types,
-        );
+        return $combined->getBuilder()->addType($array->setNextKey($next_key))->freeze();
     }
 
     /**
