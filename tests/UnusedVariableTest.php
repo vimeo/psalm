@@ -2276,6 +2276,23 @@ final class UnusedVariableTest extends TestCase
                         }
                     }',
             ],
+            'usedAsStaticPropertyFetchOnAClassKnownByClassExists' => [
+                'code' => '<?php
+                    function foo(): void {
+                        if (class_exists("Foo")) {
+                            $var = "something";
+                            print_r(Foo::$$var);
+                        }
+                    }',
+            ],
+            'usedAsStaticPropertyFetchOnAClassString' => [
+                'code' => '<?php
+                    /** @param class-string $class */
+                    function foo(string $class): void {
+                        $var = "something";
+                        print_r($class::$$var);
+                    }',
+            ],
             'setInLoopThatsAlwaysEntered' => [
                 'code' => '<?php
                     /**

@@ -410,6 +410,43 @@ final class MethodMoveTest extends DeferredAnalyzerTestCase
                     'Ns\A::Foo' => 'Ns\B::Fe',
                 ],
             ],
+            'moveStaticMethodReadingAStaticPropertyOfAnObject' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class C {
+                        public static int $p = 1;
+                    }
+
+                    class A {
+                        public static function foo(C $c): int {
+                            return $c::$p;
+                        }
+                    }
+
+                    class B {
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class C {
+                        public static int $p = 1;
+                    }
+
+                    class A {
+
+                    }
+
+                    class B {
+
+                        public static function foo(C $c): int {
+                            return $c::$p;
+                        }
+                    }',
+                'migrations' => [
+                    'Ns\A::foo' => 'Ns\B::foo',
+                ],
+            ],
             'moveStaticMethodIntoNamespaceWithExistingUse' => [
                 'input' => '<?php
                     namespace {

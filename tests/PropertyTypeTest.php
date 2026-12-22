@@ -1875,6 +1875,31 @@ final class PropertyTypeTest extends TestCase
                 ],
                 'ignored_issues' => ['MixedAssignment', 'MixedOperand'],
             ],
+            'nameOfAStaticPropertyOfAnObjectIsEvaluatedOnce' => [
+                'code' => '<?php
+                    final class A {
+                        public static int $total = 0;
+                    }
+
+                    final class B {
+                        public static int $total = 0;
+                    }
+
+                    $object = rand(0, 1) ? new A() : new B();
+                    $names = ["total", "total", "total"];
+                    $i = 0;
+                    $total = $object::${$names[$i++]};
+                    $j = 0;
+                    $object::${$names[$j++]} = 1;
+                    $k = 0;
+                    A::${$names[$k++]} = 1;',
+                'assertions' => [
+                    '$total===' => 'int',
+                    '$i===' => '1',
+                    '$j===' => '1',
+                    '$k===' => '1',
+                ],
+            ],
             'keyOfAnIncrementedPropertyItemIsEvaluatedOnce' => [
                 'code' => '<?php
                     final class Box {
@@ -9767,6 +9792,36 @@ final class PropertyTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'staticPropertyFetchUnderALiteralName' => [
+                'code' => '<?php
+                    final class A {
+                        public static int $foo = 1;
+                        public static ?string $bar = null;
+                    }
+
+                    $name = "bar";
+                    $foo = A::${"foo"};
+                    $bar = A::$$name;
+                    $bar_of_object = (new A())::$$name;',
+                'assertions' => [
+                    '$foo===' => 'int',
+                    '$bar===' => 'null|string',
+                    '$bar_of_object===' => 'null|string',
+                ],
+            ],
+            'staticPropertyFetchAfterExtract' => [
+                'code' => '<?php
+                    final class A {
+                        public static int $foo = 1;
+                    }
+
+                    /** @param array<string, mixed> $values */
+                    function f(array $values): int {
+                        extract($values);
+
+                        return A::$foo;
+                    }',
+            ],
             'staticPropertyFetchViaClassStringOfUnknownClass' => [
                 'code' => '<?php
                     /** @param class-string $class */
@@ -16487,6 +16542,28 @@ final class PropertyTypeTest extends TestCase
                         public $prop = 1;
                     }
                     echo A::$prop;
+                ',
+                'error_message' => 'UndefinedPropertyFetch',
+            ],
+            'undefinedStaticPropertyFetchAfterExtract' => [
+                'code' => '<?php
+                    final class A {}
+
+                    /** @param array<string, mixed> $values */
+                    function f(array $values): void {
+                        extract($values);
+
+                        echo A::$prop;
+                    }',
+                'error_message' => 'UndefinedPropertyFetch',
+            ],
+            'staticReadOfNonStaticPropertyUnderALiteralName' => [
+                'code' => '<?php
+                    class A {
+                        /** @var int */
+                        public $prop = 1;
+                    }
+                    echo A::${"prop"};
                 ',
                 'error_message' => 'UndefinedPropertyFetch',
             ],
