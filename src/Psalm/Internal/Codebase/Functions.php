@@ -155,7 +155,10 @@ final class Functions
             return null;
         }
 
-        if ($this->reflection->hasFunction($function_id)) {
+        // the declaration the file sees first: a native function is registered once any file calls it without one
+        if (!isset($file_storage->declaring_function_ids[$function_id])
+            && $this->reflection->hasFunction($function_id)
+        ) {
             return $this->reflection->getFunctionStorage($function_id);
         }
 
