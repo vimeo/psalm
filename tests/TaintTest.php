@@ -1407,6 +1407,55 @@ final class TaintTest extends TestCase
     }
 
     /**
+     * An object put in an attribute is what its __toString() returns, however the string is built
+     */
+    public function testObjectsConvertedToStringsInAttributes(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            final class Link {
+                public function __construct(private string $url) {}
+                public function __toString(): string { return htmlspecialchars($this->url); }
+            }
+            final class Id {
+                public function __construct(private string $id) {}
+                public function __toString(): string { return (string) (int) $this->id; }
+            }
+            $link = new Link((string) ($_GET["url"] ?? ""));
+            $id = new Id((string) ($_GET["id"] ?? ""));
+            echo "<a href=" . $link . ">";
+            echo "<a href={$link}>";
+            echo sprintf("<a href=%s>", $link);
+            echo "<a href=" . $id . ">";
+            echo "<a href={$id}>";
+            echo sprintf("<a href=%s>", $id);
+        ');
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $this->project_analyzer->trackTaintedInputs();
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $issues = array_values(array_filter(
+            IssueBuffer::getIssuesDataForFile($file_path),
+            static fn(IssueData $issue): bool => !in_array($issue->type, self::IGNORE, true),
+        ));
+
+        self::assertEqualsCanonicalizing(
+            [
+                [12, 'TaintedHtmlAttribute'],
+                [12, 'TaintedUrlScheme'],
+                [13, 'TaintedHtmlAttribute'],
+                [13, 'TaintedUrlScheme'],
+                [14, 'TaintedHtmlAttribute'],
+                [14, 'TaintedUrlScheme'],
+            ],
+            array_map(static fn(IssueData $issue): array => [$issue->line_from, $issue->type], $issues),
+        );
+    }
+
+    /**
      * After a literal start fixing the scheme of a URL to one that doesn't run code (a path, a query, `https:`), the
      * value can't make it a `javascript:` URL, wherever the URL is printed later. Unknown text put before it (which may
      * be `javascript:`), a scheme running code before it, and a builtin cutting the URL give the taint back. A scheme
