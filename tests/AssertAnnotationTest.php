@@ -1161,6 +1161,26 @@ final class AssertAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'assertionOfParentIsTheParentClass' => [
+                'code' => '<?php
+                    class Base {
+                        public int $value = 1;
+                    }
+
+                    final class Child extends Base {
+                        /** @psalm-assert-if-true parent $other */
+                        public static function isBase(mixed $other): bool {
+                            return $other instanceof Base;
+                        }
+                    }
+
+                    function getValue(mixed $other): int {
+                        return Child::isBase($other) ? $other->value : 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'parentCallKeepsTemplatedAssertIfFalseOfAnUndocumentedOverride' => [
                 'code' => '<?php
                     interface Item { public function name(): string; }
