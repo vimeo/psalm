@@ -1961,6 +1961,63 @@ final class EnumTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'interfaceGivenWhereAnEnumImplementingItIsExpected' => [
+                'code' => '<?php
+                    interface HasLabel {}
+
+                    enum Suit implements HasLabel {
+                        case Hearts;
+                        case Spades;
+                    }
+
+                    /** @param Suit $suit */
+                    function play(Suit $suit): void {}
+
+                    function f(HasLabel $value): void {
+                        play($value);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'unitEnumGivenWhereAnEnumIsExpected' => [
+                'code' => '<?php
+                    interface HasLabel {}
+
+                    enum Suit implements HasLabel {
+                        case Hearts;
+                        case Spades;
+                    }
+
+                    /** @param Suit $suit */
+                    function play(Suit $suit): void {}
+
+                    function f(UnitEnum $value): void {
+                        play($value);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'interfaceGivenWhereACaseOfAnEnumImplementingItIsExpected' => [
+                'code' => '<?php
+                    interface HasLabel {}
+
+                    enum Suit implements HasLabel {
+                        case Hearts;
+                        case Spades;
+                    }
+
+                    /** @param Suit::Hearts $suit */
+                    function play(Suit $suit): void {}
+
+                    function f(HasLabel $value): void {
+                        play($value);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'genericOfOneCaseGivenWhereTheGenericOfTwoCasesIsExpected' => [
                 'code' => '<?php
                     enum Id {
