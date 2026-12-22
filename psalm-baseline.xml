@@ -945,7 +945,6 @@
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$checked_file_path]]></code>
       <code><![CDATA[!$root_file_path]]></code>
-      <code><![CDATA[$args]]></code>
       <code><![CDATA[$function->cased_name]]></code>
       <code><![CDATA[$namespace]]></code>
     </RiskyTruthyFalsyComparison>
