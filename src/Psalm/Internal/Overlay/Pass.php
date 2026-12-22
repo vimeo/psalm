@@ -138,7 +138,7 @@ final class Pass
         // the process loaded the file as it is on disk, or the scan made what it declares known to every file. Other
         // files have the value of a constant, and the class an alias stands for, since they were scanned
         if (($is_registry_file && str_starts_with($leaf, '/file/functions/'))
-            || preg_match('#^/file/\w*(constants|class_aliases|classlike_aliases)/#', $leaf)
+            || preg_match('#^/file/(\w*constants|classlike_aliases)/#', $leaf)
         ) {
             return Strategy::FRESH;
         }
