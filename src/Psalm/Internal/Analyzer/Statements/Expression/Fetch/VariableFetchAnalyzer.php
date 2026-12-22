@@ -43,8 +43,6 @@ use Psalm\Type\Union;
 
 use function in_array;
 use function is_string;
-use function str_starts_with;
-use function strpbrk;
 
 /**
  * @internal
@@ -68,600 +66,580 @@ final class VariableFetchAnalyzer
     ];
 
     /**
-     * @param bool $from_global - when used in a global keyword
+     * @param bool $array_assignment whether an item of the variable is being written
      * @param bool $assigned_to_reference This is set to true when the expression being analyzed
      *                                    here is being assigned to another variable by reference.
-     * @psalm-suppress ComplexMethod
      */
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\Variable $stmt,
         Context $context,
-        bool $passed_by_reference = false,
-        ?Union $by_ref_type = null,
         bool $array_assignment = false,
-        bool $from_global = false,
         bool $assigned_to_reference = false,
     ): bool {
-        $codebase = $statements_analyzer->codebase;
-
         if ($stmt->name === 'this') {
-            if ($statements_analyzer->isStatic()) {
-                return !IssueBuffer::acceptsOrRecords(
-                    new InvalidScope(
-                        'Invalid reference to $this in a static context',
-                        new CodeLocation($statements_analyzer, $stmt),
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                ) || $context->inside_isset;
-            }
-
-            if (!isset($context->vars_in_scope['$this'])) {
-                if (IssueBuffer::acceptsOrRecords(
-                    new InvalidScope(
-                        'Invalid reference to $this in a non-class context',
-                        new CodeLocation($statements_analyzer, $stmt),
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                )) {
-                    // `isset($this)` is a bool whatever the scope is
-                    return $context->inside_isset;
-                }
-
-                $context->vars_in_scope['$this'] = Type::getMixed();
-                $context->vars_possibly_in_scope['$this'] = true;
-
-                return true;
-            }
-
-            $statements_analyzer->node_data->setType($stmt, $context->vars_in_scope['$this']);
-
-            if ($codebase->store_node_types
-                    && !$context->collect_initializations
-                && ($stmt_type = $statements_analyzer->node_data->getType($stmt))
-            ) {
-                $codebase->analyzer->addNodeType(
-                    $statements_analyzer->getFilePath(),
-                    $stmt,
-                    $stmt_type->getId(),
-                );
-            }
-
-            // using `$this` needs a capability over its properties: reading or writing them
-            $statements_analyzer->signalMutation(
-                ($context->capabilities & Capabilities::WRITE_THIS_PROPS) !== 0
-                    ? Capabilities::NONE
-                    : Capabilities::READ_PROPS,
-                $context,
-                '$this',
-                ImpureVariable::class,
-                $stmt,
-                Capabilities::READ_PROPS,
-            );
-
-            return true;
-        }
-
-        // a superglobal is always defined, and what it holds is tainted whether the other variables are known or not
-        if (!$context->check_variables && !(is_string($stmt->name) && self::isSuperGlobal('$' . $stmt->name))) {
-            if (is_string($stmt->name)) {
-                $var_name = '$' . $stmt->name;
-
-                if (!$context->hasVariable($var_name)) {
-                    $context->vars_in_scope[$var_name] = Type::getMixed();
-                    $context->vars_possibly_in_scope[$var_name] = true;
-                    $statements_analyzer->node_data->setType($stmt, Type::getMixed());
-                } else {
-                    $stmt_type = $context->vars_in_scope[$var_name];
-
-                    self::addDataFlowToVariable($statements_analyzer, $stmt, $var_name, $stmt_type, $context);
-
-                    $context->vars_in_scope[$var_name] = $stmt_type;
-                    // the variables aren't checked: where the variable isn't assigned, it holds a value from
-                    // elsewhere (extract(), the including scope), so it can be anything (an isset() asks about
-                    // the variable)
-                    $statements_analyzer->node_data->setType(
-                        $stmt,
-                        $stmt_type->possibly_undefined && !$context->inside_isset
-                            ? Type::getMixed()->setParentNodes($stmt_type->parent_nodes)
-                            : $stmt_type,
-                    );
-                }
-            } else {
-                $statements_analyzer->node_data->setType($stmt, Type::getMixed());
-            }
-
-            return true;
-        }
-
-        if (is_string($stmt->name) && self::isSuperGlobal('$' . $stmt->name)) {
-            $var_name = '$' . $stmt->name;
-
-            if ($var_name === '$http_response_header') {
-                IssueBuffer::maybeAdd(
-                    new DeprecatedSyntax(
-                        PhpDeprecations::getDeprecatedSinceMessage(
-                            'The $http_response_header variable',
-                            8_05_00,
-                            'http_get_last_response_headers()',
-                        ),
-                        new CodeLocation($statements_analyzer, $stmt),
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            }
-
-            $statements_analyzer->signalMutation(
-                Capabilities::READ_GLOBALS,
-                $context,
-                "superglobal $var_name",
-                ImpureGlobalVariable::class,
-                $stmt,
-            );
-
-            if (isset($context->vars_in_scope[$var_name])) {
-                $type = $context->vars_in_scope[$var_name];
-
-                // assigned on some paths only: the others leave it the type it has by default
-                if ($type->possibly_undefined) {
-                    $type = Type::combineUnionTypes(
-                        $type->setPossiblyUndefined(false),
-                        self::getGlobalType($var_name, $codebase->analysis_php_version_id),
-                        $codebase,
-                    );
-                }
-
-                self::taintVariable($statements_analyzer, $context, $var_name, $type, $stmt);
-
-                $context->vars_in_scope[$var_name] = $type;
-                $statements_analyzer->node_data->setType(
-                    $stmt,
-                    self::getReadSuperGlobalType(
-                        self::taintGlobals($statements_analyzer, $var_name, $type, $array_assignment),
-                        $var_name,
-                        $context,
-                    ),
-                );
-
-                return true;
-            }
-
-            $type = self::getGlobalType($var_name, $codebase->analysis_php_version_id);
-
-            self::taintVariable($statements_analyzer, $context, $var_name, $type, $stmt);
-
-            $statements_analyzer->node_data->setType(
-                $stmt,
-                self::getReadSuperGlobalType(
-                    self::taintGlobals($statements_analyzer, $var_name, $type, $array_assignment),
-                    $var_name,
-                    $context,
-                ),
-            );
-            $context->vars_in_scope[$var_name] = $type;
-            $context->vars_possibly_in_scope[$var_name] = true;
-
-            if ($codebase->store_node_types) {
-                $codebase->analyzer->addNodeReference(
-                    $statements_analyzer->getFilePath(),
-                    $stmt,
-                    $var_name,
-                );
-            }
-
-            return true;
+            return self::analyzeThis($statements_analyzer, $stmt, $context);
         }
 
         if (!is_string($stmt->name)) {
-            $statements_analyzer->signalMutation(
-                Capabilities::READ_PROPS,
-                $context,
-                'unknown variable',
-                ImpureVariable::class,
-                $stmt,
-            );
-
-            $was_inside_general_use = $context->inside_general_use;
-            $context->inside_general_use = true;
-            // the name is read even in isset mode
-            $was_inside_isset = $context->inside_isset;
-            $context->inside_isset = false;
-            $expr_result = ExpressionAnalyzer::analyze($statements_analyzer, $stmt->name, $context);
-            $context->inside_isset = $was_inside_isset;
-            $context->inside_general_use = $was_inside_general_use;
-
-            // any variable assigned so far may be the one fetched
-            if ($statements_analyzer->data_flow_graph) {
-                foreach ($context->vars_in_scope as $scope_var_id => $scope_var_type) {
-                    if (!str_starts_with($scope_var_id, '$')
-                        || strpbrk($scope_var_id, '->[:') !== false
-                    ) {
-                        continue;
-                    }
-
-                    foreach ($scope_var_type->parent_nodes as $parent_node) {
-                        $statements_analyzer->data_flow_graph->addPath(
-                            $parent_node,
-                            DataFlowNode::getForVariableUse(),
-                            'variable-use',
-                        );
-                    }
-                }
-            }
-
-            return $expr_result;
-        }
-
-        if ($passed_by_reference && $by_ref_type) {
-            AssignmentAnalyzer::assignByRefParam(
-                $statements_analyzer,
-                $stmt,
-                $by_ref_type,
-                $by_ref_type,
-                $context,
-            );
-
-            return true;
+            return self::analyzeVariableVariable($statements_analyzer, $stmt, $stmt->name, $context);
         }
 
         $var_name = '$' . $stmt->name;
 
-        if (!$context->hasVariable($var_name)) {
-            if (!isset($context->vars_possibly_in_scope[$var_name])
-                || !$statements_analyzer->getFirstAppearance($var_name)
-            ) {
-                if ($array_assignment || $assigned_to_reference) {
-                    if ($array_assignment) {
-                        // writing an item to an undefined variable creates the array
-                        $stmt_type = Type::getEmptyArray();
-                    } else {
-                        // If a variable is assigned by reference to a variable that
-                        // does not exist, they are automatically initialized as `null`
-                        $stmt_type = Type::getNull();
-                    }
-                    $context->vars_in_scope[$var_name] = $stmt_type;
-                    $context->vars_possibly_in_scope[$var_name] = true;
-
-                    // it might have been defined first in another if/else branch
-                    if (!$statements_analyzer->hasVariable($var_name)) {
-                        $statements_analyzer->registerVariable(
-                            $var_name,
-                            new CodeLocation($statements_analyzer, $stmt),
-                            $context->branch_point,
-                        );
-                    }
-
-                    self::taintVariable($statements_analyzer, $context, $var_name, $stmt_type, $stmt);
-                    $statements_analyzer->node_data->setType($stmt, $stmt_type);
-
-                    if ($assigned_to_reference) {
-                        // Since this variable was created by being assigned to as a reference (ie for
-                        // `$a = &$b` this variable is $b), we need to analyze it as an assignment to null.
-                        AssignmentAnalyzer::analyze($statements_analyzer, $stmt, null, $stmt_type, $context, null);
-                    }
-
-                    return true;
-                } elseif (!$context->inside_isset
-                    || $statements_analyzer->getSource() instanceof FunctionLikeAnalyzer
-                ) {
-                    if ($context->is_global || $from_global) {
-                        $exception = new UndefinedGlobalVariable(
-                            'Cannot find referenced variable ' . $var_name . ' in global scope',
-                            new CodeLocation($statements_analyzer, $stmt),
-                            $var_name,
-                        );
-                    } else {
-                        $exception = new UndefinedVariable(
-                            'Cannot find referenced variable ' . $var_name,
-                            new CodeLocation($statements_analyzer, $stmt),
-                        );
-                    }
-
-                    IssueBuffer::maybeAdd(
-                        $exception,
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-
-                    $type = Type::getMixed();
-                    self::taintVariable($statements_analyzer, $context, $var_name, $type, $stmt);
-
-                    $statements_analyzer->node_data->setType(
-                        $stmt,
-                        GlobalAnalyzer::taintGlobalRead($statements_analyzer, $context, $var_name, $type),
-                    );
-
-                    return true;
-                }
-            }
-
-            $first_appearance = $statements_analyzer->getFirstAppearance($var_name);
-
-            if ($first_appearance && !$context->inside_isset && !$context->inside_unset) {
-                if ($context->is_global) {
-                    $issue = new PossiblyUndefinedGlobalVariable(
-                        'Possibly undefined global variable ' . $var_name . ', first seen on line ' .
-                            $first_appearance->getLineNumber(),
-                        new CodeLocation($statements_analyzer, $stmt),
-                        $var_name,
-                    );
-
-                    if ($codebase->alter_code) {
-                        if ($codebase->shouldFixIssue($issue, $statements_analyzer->getSuppressedIssues())) {
-                            $branch_point = $statements_analyzer->getBranchPoint($var_name);
-
-                            if ($branch_point !== null) {
-                                $statements_analyzer->addVariableInitialization($var_name, $branch_point);
-                            }
-                        }
-                    } else {
-                        IssueBuffer::maybeAdd(
-                            $issue,
-                            $statements_analyzer->getSuppressedIssues(),
-                            (bool) $statements_analyzer->getBranchPoint($var_name),
-                        );
-                    }
-                } else {
-                    $issue = new PossiblyUndefinedVariable(
-                        'Possibly undefined variable ' . $var_name . ', first seen on line ' .
-                            $first_appearance->getLineNumber(),
-                        new CodeLocation($statements_analyzer, $stmt),
-                    );
-
-                    if ($codebase->shouldFixIssue($issue, $statements_analyzer->getSuppressedIssues())) {
-                        $branch_point = $statements_analyzer->getBranchPoint($var_name);
-
-                        if ($branch_point !== null) {
-                            $statements_analyzer->addVariableInitialization($var_name, $branch_point);
-                        }
-                    } else {
-                        IssueBuffer::maybeAdd(
-                            $issue,
-                            $statements_analyzer->getSuppressedIssues(),
-                            (bool) $statements_analyzer->getBranchPoint($var_name),
-                        );
-                    }
-                }
-
-                if ($codebase->store_node_types
-                    && !$context->collect_initializations
-                ) {
-                    $codebase->analyzer->addNodeReference(
-                        $statements_analyzer->getFilePath(),
-                        $stmt,
-                        $first_appearance->raw_file_start . '-' . $first_appearance->raw_file_end . ':mixed',
-                    );
-                }
-
-                $stmt_type = Type::getMixed();
-
-                self::addDataFlowToVariable($statements_analyzer, $stmt, $var_name, $stmt_type, $context);
-
-                $statements_analyzer->node_data->setType(
-                    $stmt,
-                    GlobalAnalyzer::taintGlobalRead($statements_analyzer, $context, $var_name, $stmt_type),
-                );
-
-                $statements_analyzer->registerPossiblyUndefinedVariable($var_name, $stmt);
-
-                return true;
-            }
-        } else {
-            $stmt_type = $context->vars_in_scope[$var_name];
-
-            if (isset($context->captured_by_ref[$var_name])) {
-                // `use (&$x)`: the enclosing scope may change it between calls, so reading it is
-                // reading state, like a property; a recursive closure reading itself is not
-                $source = $statements_analyzer->getSource();
-
-                if (!$source instanceof ClosureAnalyzer || $source->getRecursiveVarId() !== $var_name) {
-                    if ($source instanceof ClosureAnalyzer) {
-                        $source->signalling_by_ref_capture = true;
-                    }
-
-                    $statements_analyzer->signalMutation(
-                        Capabilities::READ_PROPS,
-                        $context,
-                        'variable ' . $var_name . ' captured by reference',
-                        ImpureVariable::class,
-                        $stmt,
-                    );
-
-                    if ($source instanceof ClosureAnalyzer) {
-                        $source->signalling_by_ref_capture = false;
-                    }
-                }
-            }
-
-            self::taintVariable($statements_analyzer, $context, $var_name, $stmt_type, $stmt);
-
-            if ($var_name === '$argv'
-                && $context->is_global
-                && ($graph = $statements_analyzer->getTaintFlowGraphWithSuppressed())
-            ) {
-                $argv_source = self::getArgvTaintSource($statements_analyzer, $graph, $stmt);
-                $stmt_type = $stmt_type->addParentNodes([$argv_source->id => $argv_source]);
-            }
-
-            self::addDataFlowToVariable($statements_analyzer, $stmt, $var_name, $stmt_type, $context);
-
-            $context->vars_in_scope[$var_name] = $stmt_type;
-            // the value that is read is defined, whatever the variable is (an isset() asks about the variable), and
-            // reading an undefined variable gives null (an item assigned to one creates the array)
-            $statements_analyzer->node_data->setType(
+        if (self::isSuperGlobal($var_name)) {
+            self::analyzeSuperGlobal($statements_analyzer, $stmt, $var_name, $context, $array_assignment);
+        } elseif ($context->hasVariable($var_name)) {
+            self::analyzeVariableInScope(
+                $statements_analyzer,
                 $stmt,
-                $context->inside_isset
-                    ? $stmt_type
-                    : ($array_assignment
-                        && ($stmt_type->possibly_undefined || $stmt_type->possibly_undefined_from_try)
-                        && !$stmt_type->hasMixed()
-                        // where it isn't defined, the item written creates the array
-                        ? Type::combineUnionTypes($stmt_type->setPossiblyUndefined(false, false), Type::getEmptyArray())
-                        : ($stmt_type->possibly_undefined
-                            && !$stmt_type->possibly_undefined_from_try
-                            && !$array_assignment
-                            && !$stmt_type->isNullable()
-                            && !$stmt_type->hasMixed()
-                            ? $stmt_type->setPossiblyUndefined(false)->getBuilder()->addType(new TNull())->freeze()
-                            : $stmt_type->setPossiblyUndefined(false))),
+                $var_name,
+                $context,
+                $array_assignment,
+                $assigned_to_reference,
             );
-
-            // a variable some branches or a loop's previous iterations define
-            if ($stmt_type->possibly_undefined
-                && !$stmt_type->possibly_undefined_from_try
-                && !$context->inside_isset
-                && !$context->inside_unset
-                // assigning it by reference or an item to it defines it
-                && !$assigned_to_reference
-                && !$array_assignment
-            ) {
-                // extract() defines variables without a first appearance
-                $first_appearance = $statements_analyzer->getFirstAppearance($var_name);
-                $first_seen = $first_appearance ? ', first seen on line ' . $first_appearance->getLineNumber() : '';
-
-                $issue = $context->is_global
-                    ? new PossiblyUndefinedGlobalVariable(
-                        'Possibly undefined global variable ' . $var_name . $first_seen,
-                        new CodeLocation($statements_analyzer, $stmt),
-                        $var_name,
-                    )
-                    : new PossiblyUndefinedVariable(
-                        'Possibly undefined variable ' . $var_name . $first_seen,
-                        new CodeLocation($statements_analyzer, $stmt),
-                    );
-
-                if ($codebase->alter_code) {
-                    if ($codebase->shouldFixIssue($issue, $statements_analyzer->getSuppressedIssues())) {
-                        $branch_point = $statements_analyzer->getBranchPoint($var_name);
-
-                        if ($branch_point !== null) {
-                            $statements_analyzer->addVariableInitialization($var_name, $branch_point);
-                        }
-                    }
-                } else {
-                    IssueBuffer::maybeAdd(
-                        $issue,
-                        $statements_analyzer->getSuppressedIssues(),
-                        (bool) $statements_analyzer->getBranchPoint($var_name),
-                    );
-                }
-            }
-
-            if ($stmt_type->possibly_undefined_from_try
-                && !$context->inside_isset
-                && !$assigned_to_reference
-                && !$array_assignment
-            ) {
-                if ($context->is_global) {
-                    IssueBuffer::maybeAdd(
-                        new PossiblyUndefinedGlobalVariable(
-                            'Possibly undefined global variable ' . $var_name . ' defined in try block',
-                            new CodeLocation($statements_analyzer, $stmt),
-                            $var_name,
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-                } else {
-                    IssueBuffer::maybeAdd(
-                        new PossiblyUndefinedVariable(
-                            'Possibly undefined variable ' . $var_name . ' defined in try block',
-                            new CodeLocation($statements_analyzer, $stmt),
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-                }
-            }
-
-            if ($codebase->store_node_types
-                && !$context->collect_initializations
-            ) {
-                $codebase->analyzer->addNodeType(
-                    $statements_analyzer->getFilePath(),
+        } elseif (!$context->check_variables) {
+            // extract() or the including scope may have defined it
+            $type = GlobalAnalyzer::taintGlobalRead($statements_analyzer, $context, $var_name, Type::getMixed());
+            $context->vars_in_scope[$var_name] = $type;
+            $context->vars_possibly_in_scope[$var_name] = true;
+            $statements_analyzer->node_data->setType($stmt, $type);
+        } elseif (isset($context->vars_possibly_in_scope[$var_name])
+            && ($first_appearance = $statements_analyzer->getFirstAppearance($var_name))
+        ) {
+            if (!$context->inside_isset && !$context->inside_unset) {
+                self::analyzePossiblyUndefinedVariable(
+                    $statements_analyzer,
                     $stmt,
-                    $stmt_type->getId(),
+                    $var_name,
+                    $context,
+                    $first_appearance,
                 );
-
-                $first_appearance = $statements_analyzer->getFirstAppearance($var_name);
-
-                if ($first_appearance) {
-                    $codebase->analyzer->addNodeReference(
-                        $statements_analyzer->getFilePath(),
-                        $stmt,
-                        $first_appearance->raw_file_start
-                            . '-' . $first_appearance->raw_file_end
-                            . ':' . $stmt_type->getId(),
-                    );
-                }
             }
+        } elseif ($array_assignment || $assigned_to_reference) {
+            self::createVariable($statements_analyzer, $stmt, $var_name, $context, $assigned_to_reference);
+        } elseif (!$context->inside_isset || $statements_analyzer->getSource() instanceof FunctionLikeAnalyzer) {
+            self::analyzeUndefinedVariable($statements_analyzer, $stmt, $var_name, $context);
         }
 
         return true;
     }
 
+    private static function analyzeThis(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\Variable $stmt,
+        Context $context,
+    ): bool {
+        if ($statements_analyzer->isStatic()) {
+            return !IssueBuffer::acceptsOrRecords(
+                new InvalidScope(
+                    'Invalid reference to $this in a static context',
+                    new CodeLocation($statements_analyzer, $stmt),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            ) || $context->inside_isset;
+        }
+
+        if (!isset($context->vars_in_scope['$this'])) {
+            if (IssueBuffer::acceptsOrRecords(
+                new InvalidScope(
+                    'Invalid reference to $this in a non-class context',
+                    new CodeLocation($statements_analyzer, $stmt),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            )) {
+                // `isset($this)` is a bool whatever the scope is
+                return $context->inside_isset;
+            }
+
+            $context->vars_in_scope['$this'] = Type::getMixed();
+            $context->vars_possibly_in_scope['$this'] = true;
+
+            return true;
+        }
+
+        $this_type = $context->vars_in_scope['$this'];
+        $statements_analyzer->node_data->setType($stmt, $this_type);
+
+        if ($statements_analyzer->codebase->store_node_types && !$context->collect_initializations) {
+            $statements_analyzer->codebase->analyzer->addNodeType(
+                $statements_analyzer->getFilePath(),
+                $stmt,
+                $this_type->getId(),
+            );
+        }
+
+        // using `$this` needs a capability over its properties: reading or writing them
+        $statements_analyzer->signalMutation(
+            ($context->capabilities & Capabilities::WRITE_THIS_PROPS) !== 0
+                ? Capabilities::NONE
+                : Capabilities::READ_PROPS,
+            $context,
+            '$this',
+            ImpureVariable::class,
+            $stmt,
+            Capabilities::READ_PROPS,
+        );
+
+        return true;
+    }
+
+    /**
+     * `$$name` and `${expression}`
+     */
+    private static function analyzeVariableVariable(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\Variable $stmt,
+        PhpParser\Node\Expr $name,
+        Context $context,
+    ): bool {
+        $statements_analyzer->signalMutation(
+            Capabilities::READ_PROPS,
+            $context,
+            'unknown variable',
+            ImpureVariable::class,
+            $stmt,
+        );
+
+        $was_inside_general_use = $context->inside_general_use;
+        $context->inside_general_use = true;
+        // the name is read even in an isset() or an unset()
+        $was_inside_isset = $context->inside_isset;
+        $context->inside_isset = false;
+        $was_inside_unset = $context->inside_unset;
+        $context->inside_unset = false;
+        $expr_result = ExpressionAnalyzer::analyze($statements_analyzer, $name, $context);
+        $context->inside_unset = $was_inside_unset;
+        $context->inside_isset = $was_inside_isset;
+        $context->inside_general_use = $was_inside_general_use;
+
+        // any variable assigned so far may be the one fetched
+        $statements_analyzer->markVariablesInScopeUsed($context);
+        $statements_analyzer->node_data->setType($stmt, Type::getMixed());
+
+        return $expr_result;
+    }
+
+    /**
+     * A superglobal is always defined, and what it holds is tainted whether the other variables are known or not
+     */
+    private static function analyzeSuperGlobal(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\Variable $stmt,
+        string $var_name,
+        Context $context,
+        bool $array_assignment,
+    ): void {
+        $codebase = $statements_analyzer->codebase;
+
+        if ($var_name === '$http_response_header') {
+            IssueBuffer::maybeAdd(
+                new DeprecatedSyntax(
+                    PhpDeprecations::getDeprecatedSinceMessage(
+                        'The $http_response_header variable',
+                        8_05_00,
+                        'http_get_last_response_headers()',
+                    ),
+                    new CodeLocation($statements_analyzer, $stmt),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
+
+        $statements_analyzer->signalMutation(
+            Capabilities::READ_GLOBALS,
+            $context,
+            "superglobal $var_name",
+            ImpureGlobalVariable::class,
+            $stmt,
+        );
+
+        $type = $context->vars_in_scope[$var_name] ?? null;
+
+        if ($type === null) {
+            $type = self::getGlobalType($var_name, $codebase->analysis_php_version_id);
+        } elseif ($type->possibly_undefined) {
+            // assigned on some paths only: the others leave it the type it has by default
+            $type = Type::combineUnionTypes(
+                $type->setPossiblyUndefined(false),
+                self::getGlobalType($var_name, $codebase->analysis_php_version_id),
+                $codebase,
+            );
+        }
+
+        $type = self::taintVariable($statements_analyzer, $context, $var_name, $type, $stmt);
+
+        $context->vars_in_scope[$var_name] = $type;
+        $context->vars_possibly_in_scope[$var_name] = true;
+
+        $read_type = self::taintGlobals($statements_analyzer, $var_name, $type, $array_assignment);
+
+        // the value that is read is defined (an isset() asks about it)
+        if (!$context->inside_isset && self::isReadAsSetSuperGlobal($var_name)) {
+            $read_type = $read_type->setPossiblyUndefined(false);
+        }
+
+        $statements_analyzer->node_data->setType($stmt, $read_type);
+
+        if ($codebase->store_node_types) {
+            $codebase->analyzer->addNodeReference($statements_analyzer->getFilePath(), $stmt, $var_name);
+        }
+    }
+
+    private static function analyzeVariableInScope(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\Variable $stmt,
+        string $var_name,
+        Context $context,
+        bool $array_assignment,
+        bool $assigned_to_reference,
+    ): void {
+        if (isset($context->captured_by_ref[$var_name])) {
+            self::signalReadOfCapturedByRef($statements_analyzer, $stmt, $var_name, $context);
+        }
+
+        if ($var_name === '$argv') {
+            self::taintArgv($statements_analyzer, $context, $stmt);
+        }
+
+        $type = $context->vars_in_scope[$var_name];
+        $type = self::taintVariable($statements_analyzer, $context, $var_name, $type, $stmt);
+        $type = self::addDataFlowToVariable($statements_analyzer, $stmt, $var_name, $type, $context);
+
+        $context->vars_in_scope[$var_name] = $type;
+        $statements_analyzer->node_data->setType($stmt, self::getReadType($type, $context, $array_assignment));
+
+        if ($context->check_variables
+            && !$context->inside_isset
+            && !$context->inside_unset
+            // assigning it by reference or an item to it defines it
+            && !$assigned_to_reference
+            && !$array_assignment
+        ) {
+            if ($type->possibly_undefined_from_try) {
+                IssueBuffer::maybeAdd(
+                    self::getPossiblyUndefinedIssue(
+                        $statements_analyzer,
+                        $stmt,
+                        $var_name,
+                        $context,
+                        ' defined in try block',
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
+            } elseif ($type->possibly_undefined) {
+                // a variable some branches or a loop's previous iterations define
+                self::reportPossiblyUndefined(
+                    $statements_analyzer,
+                    $stmt,
+                    $var_name,
+                    $context,
+                    $statements_analyzer->getFirstAppearance($var_name),
+                );
+            }
+        }
+
+        $codebase = $statements_analyzer->codebase;
+
+        if ($codebase->store_node_types && !$context->collect_initializations) {
+            $codebase->analyzer->addNodeType($statements_analyzer->getFilePath(), $stmt, $type->getId());
+
+            $first_appearance = $statements_analyzer->getFirstAppearance($var_name);
+
+            if ($first_appearance) {
+                self::addReferenceToFirstAppearance($statements_analyzer, $stmt, $first_appearance, $type->getId());
+            }
+        }
+    }
+
+    /**
+     * `use (&$x)`: the enclosing scope may change it between calls, so reading it is reading state, like a property; a
+     * recursive closure reading itself is not
+     */
+    private static function signalReadOfCapturedByRef(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\Variable $stmt,
+        string $var_name,
+        Context $context,
+    ): void {
+        $source = $statements_analyzer->getSource();
+        $closure = $source instanceof ClosureAnalyzer ? $source : null;
+
+        if ($closure?->getRecursiveVarId() === $var_name) {
+            return;
+        }
+
+        if ($closure) {
+            $closure->signalling_by_ref_capture = true;
+        }
+
+        $statements_analyzer->signalMutation(
+            Capabilities::READ_PROPS,
+            $context,
+            'variable ' . $var_name . ' captured by reference',
+            ImpureVariable::class,
+            $stmt,
+        );
+
+        if ($closure) {
+            $closure->signalling_by_ref_capture = false;
+        }
+    }
+
+    /**
+     * The value that is read is defined, whatever the variable is (an isset() asks about the variable)
+     */
+    private static function getReadType(Union $type, Context $context, bool $array_assignment): Union
+    {
+        if ($context->inside_isset) {
+            return $type;
+        }
+
+        if (!$context->check_variables && $type->possibly_undefined) {
+            // where the variable isn't assigned, it holds a value from elsewhere (extract(), the including scope),
+            // so it can be anything
+            return Type::getMixed()->setParentNodes($type->parent_nodes);
+        }
+
+        if (!$type->hasMixed()) {
+            if ($array_assignment) {
+                if ($type->possibly_undefined || $type->possibly_undefined_from_try) {
+                    // where it isn't defined, the item written creates the array
+                    return Type::combineUnionTypes($type->setPossiblyUndefined(false, false), Type::getEmptyArray());
+                }
+            } elseif ($type->possibly_undefined && !$type->possibly_undefined_from_try && !$type->isNullable()) {
+                // reading an undefined variable gives null
+                return $type->setPossiblyUndefined(false)->getBuilder()->addType(new TNull())->freeze();
+            }
+        }
+
+        return $type->setPossiblyUndefined(false);
+    }
+
+    /**
+     * A variable assigned on some path, that isn't in scope anymore
+     */
+    private static function analyzePossiblyUndefinedVariable(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\Variable $stmt,
+        string $var_name,
+        Context $context,
+        CodeLocation $first_appearance,
+    ): void {
+        self::reportPossiblyUndefined($statements_analyzer, $stmt, $var_name, $context, $first_appearance);
+
+        if ($statements_analyzer->codebase->store_node_types && !$context->collect_initializations) {
+            self::addReferenceToFirstAppearance($statements_analyzer, $stmt, $first_appearance, 'mixed');
+        }
+
+        $type = self::addDataFlowToVariable($statements_analyzer, $stmt, $var_name, Type::getMixed(), $context);
+
+        $statements_analyzer->node_data->setType(
+            $stmt,
+            GlobalAnalyzer::taintGlobalRead($statements_analyzer, $context, $var_name, $type),
+        );
+
+        $statements_analyzer->registerPossiblyUndefinedVariable($var_name, $stmt);
+    }
+
+    /**
+     * Writing an item to an undefined variable creates the array, and assigning it by reference to another variable
+     * initializes it as null
+     */
+    private static function createVariable(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\Variable $stmt,
+        string $var_name,
+        Context $context,
+        bool $assigned_to_reference,
+    ): void {
+        $type = $assigned_to_reference ? Type::getNull() : Type::getEmptyArray();
+
+        $context->vars_in_scope[$var_name] = $type;
+        $context->vars_possibly_in_scope[$var_name] = true;
+
+        // it might have been defined first in another if/else branch
+        if (!$statements_analyzer->hasVariable($var_name)) {
+            $statements_analyzer->registerVariable(
+                $var_name,
+                new CodeLocation($statements_analyzer, $stmt),
+                $context->branch_point,
+            );
+        }
+
+        $type = self::taintVariable($statements_analyzer, $context, $var_name, $type, $stmt);
+        $statements_analyzer->node_data->setType($stmt, $type);
+
+        if ($assigned_to_reference) {
+            // Since this variable was created by being assigned to as a reference (ie for
+            // `$a = &$b` this variable is $b), we need to analyze it as an assignment to null.
+            AssignmentAnalyzer::analyze($statements_analyzer, $stmt, null, $type, $context, null);
+        }
+    }
+
+    private static function analyzeUndefinedVariable(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\Variable $stmt,
+        string $var_name,
+        Context $context,
+    ): void {
+        $location = new CodeLocation($statements_analyzer, $stmt);
+
+        IssueBuffer::maybeAdd(
+            $context->is_global
+                ? new UndefinedGlobalVariable(
+                    'Cannot find referenced variable ' . $var_name . ' in global scope',
+                    $location,
+                    $var_name,
+                )
+                : new UndefinedVariable('Cannot find referenced variable ' . $var_name, $location),
+            $statements_analyzer->getSuppressedIssues(),
+        );
+
+        $type = self::taintVariable($statements_analyzer, $context, $var_name, Type::getMixed(), $stmt);
+
+        $statements_analyzer->node_data->setType(
+            $stmt,
+            GlobalAnalyzer::taintGlobalRead($statements_analyzer, $context, $var_name, $type),
+        );
+    }
+
+    /**
+     * Reports the read of a variable that isn't always assigned, or has Psalter initialize the variable
+     *
+     * @param CodeLocation|null $first_appearance null for a variable extract() defines
+     */
+    private static function reportPossiblyUndefined(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\Variable $stmt,
+        string $var_name,
+        Context $context,
+        ?CodeLocation $first_appearance,
+    ): void {
+        $codebase = $statements_analyzer->codebase;
+        $branch_point = $statements_analyzer->getBranchPoint($var_name);
+        $issue = self::getPossiblyUndefinedIssue(
+            $statements_analyzer,
+            $stmt,
+            $var_name,
+            $context,
+            $first_appearance ? ', first seen on line ' . $first_appearance->getLineNumber() : '',
+        );
+
+        if (!$codebase->alter_code) {
+            IssueBuffer::maybeAdd($issue, $statements_analyzer->getSuppressedIssues(), (bool) $branch_point);
+        } elseif ($branch_point !== null
+            && $codebase->shouldFixIssue($issue, $statements_analyzer->getSuppressedIssues())
+        ) {
+            $statements_analyzer->addVariableInitialization($var_name, $branch_point);
+        }
+    }
+
+    private static function getPossiblyUndefinedIssue(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\Variable $stmt,
+        string $var_name,
+        Context $context,
+        string $origin,
+    ): PossiblyUndefinedGlobalVariable|PossiblyUndefinedVariable {
+        $location = new CodeLocation($statements_analyzer, $stmt);
+
+        return $context->is_global
+            ? new PossiblyUndefinedGlobalVariable(
+                'Possibly undefined global variable ' . $var_name . $origin,
+                $location,
+                $var_name,
+            )
+            : new PossiblyUndefinedVariable('Possibly undefined variable ' . $var_name . $origin, $location);
+    }
+
+    private static function addReferenceToFirstAppearance(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\Variable $stmt,
+        CodeLocation $first_appearance,
+        string $type_id,
+    ): void {
+        $statements_analyzer->codebase->analyzer->addNodeReference(
+            $statements_analyzer->getFilePath(),
+            $stmt,
+            $first_appearance->raw_file_start . '-' . $first_appearance->raw_file_end . ':' . $type_id,
+        );
+    }
+
+    /**
+     * @return Union $type, with the parent nodes the variable has now
+     */
     private static function addDataFlowToVariable(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\Variable $stmt,
         string $var_name,
-        Union &$stmt_type,
+        Union $type,
         Context $context,
+    ): Union {
+        if (!$statements_analyzer->data_flow_graph) {
+            return $type;
+        }
+
+        if ($context->inside_call || $context->inside_return) {
+            $path_type = 'use-inside-call';
+        } elseif ($context->inside_conditional) {
+            $path_type = 'use-inside-conditional';
+        } elseif ($context->inside_isset) {
+            $path_type = 'use-inside-isset';
+        } elseif ($context->inside_general_use || $context->inside_throw) {
+            $path_type = 'variable-use';
+        } else {
+            return $type;
+        }
+
+        if (!$type->parent_nodes) {
+            $assignment_location = new CodeLocation($statements_analyzer, $stmt);
+            $assignment_node = DataFlowNode::getForAssignment($var_name, $assignment_location);
+
+            // Analysing taints, the new node hides from the taint graph the parent nodes nested in
+            // the value, which carry its taint: lead them to it.
+            $taint_flow_graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
+
+            if ($taint_flow_graph
+                && $taint_flow_graph->addPathsFromNestedParentNodes(
+                    $assignment_node,
+                    $type,
+                    $assignment_location,
+                )
+            ) {
+                $taint_flow_graph->addNode($assignment_node);
+            }
+
+            $type = $type->setParentNodes([$assignment_node->id => $assignment_node]);
+        }
+
+        foreach ($type->parent_nodes as $parent_node) {
+            $statements_analyzer->data_flow_graph->addPath(
+                $parent_node,
+                DataFlowNode::getForVariableUse(),
+                $path_type,
+            );
+        }
+
+        return $type;
+    }
+
+    /**
+     * The arguments of a CLI script taint the $argv of the file scope, where $expr reads or captures it
+     */
+    public static function taintArgv(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr $expr,
     ): void {
-        if ($statements_analyzer->data_flow_graph
-            && ($context->inside_return
-                || $context->inside_call
-                || $context->inside_general_use
-                || $context->inside_conditional
-                || $context->inside_throw
-                || $context->inside_isset)
+        if ($context->is_global
+            && isset($context->vars_in_scope['$argv'])
+            && ($graph = $statements_analyzer->getTaintFlowGraphWithSuppressed())
         ) {
-            if (!$stmt_type->parent_nodes) {
-                $assignment_location = new CodeLocation($statements_analyzer, $stmt);
-                $assignment_node = DataFlowNode::getForAssignment($var_name, $assignment_location);
-
-                // Analysing taints, the new node hides from the taint graph the parent nodes nested in
-                // the value, which carry its taint: lead them to it.
-                $taint_flow_graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
-
-                if ($taint_flow_graph
-                    && $taint_flow_graph->addPathsFromNestedParentNodes(
-                        $assignment_node,
-                        $stmt_type,
-                        $assignment_location,
-                    )
-                ) {
-                    $taint_flow_graph->addNode($assignment_node);
-                }
-
-                $stmt_type = $stmt_type->setParentNodes([
-                    $assignment_node->id => $assignment_node,
-                ]);
-            }
-
-            foreach ($stmt_type->parent_nodes as $parent_node) {
-                if ($context->inside_call || $context->inside_return) {
-                    $statements_analyzer->data_flow_graph->addPath(
-                        $parent_node,
-                        DataFlowNode::getForVariableUse(),
-                        'use-inside-call',
-                    );
-                } elseif ($context->inside_conditional) {
-                    $statements_analyzer->data_flow_graph->addPath(
-                        $parent_node,
-                        DataFlowNode::getForVariableUse(),
-                        'use-inside-conditional',
-                    );
-                } elseif ($context->inside_isset) {
-                    $statements_analyzer->data_flow_graph->addPath(
-                        $parent_node,
-                        DataFlowNode::getForVariableUse(),
-                        'use-inside-isset',
-                    );
-                } else {
-                    $statements_analyzer->data_flow_graph->addPath(
-                        $parent_node,
-                        DataFlowNode::getForVariableUse(),
-                        'variable-use',
-                    );
-                }
-            }
+            $argv_source = self::getArgvTaintSource($statements_analyzer, $graph, $expr);
+            $context->vars_in_scope['$argv'] = $context->vars_in_scope['$argv']->addParentNodes([
+                $argv_source->id => $argv_source,
+            ]);
         }
     }
 
@@ -672,11 +650,11 @@ final class VariableFetchAnalyzer
     public static function getArgvTaintSource(
         StatementsAnalyzer $statements_analyzer,
         TaintFlowGraph $graph,
-        PhpParser\Node\Expr\Variable $stmt,
+        PhpParser\Node\Expr $expr,
     ): DataFlowNode {
         $taint_source = DataFlowNode::getForTaint(
             '$argv',
-            new CodeLocation($statements_analyzer, $stmt),
+            new CodeLocation($statements_analyzer, $expr),
             $statements_analyzer->codebase->getInputTaints(),
         );
         $graph->addSource($taint_source);
@@ -688,11 +666,11 @@ final class VariableFetchAnalyzer
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         string $var_name,
-        Union &$type,
+        Union $type,
         PhpParser\Node\Expr\Variable $stmt,
-    ): void {
+    ): Union {
         if (!$graph = $statements_analyzer->getTaintFlowGraphWithSuppressed()) {
-            return;
+            return $type;
         }
 
         $codebase = $statements_analyzer->codebase;
@@ -715,7 +693,7 @@ final class VariableFetchAnalyzer
 
         if ($taints === 0) {
             if ($var_name === '$_FILES') {
-                $type = self::taintFiles(
+                return self::taintFiles(
                     $graph,
                     new CodeLocation($statements_analyzer, $stmt),
                     $type,
@@ -723,7 +701,7 @@ final class VariableFetchAnalyzer
                 );
             }
 
-            return;
+            return $type;
         }
 
         $taint_source = DataFlowNode::getForTaint(
@@ -734,7 +712,7 @@ final class VariableFetchAnalyzer
         $graph->addSource($taint_source);
 
         // a superglobal read starts a flow of its own, any other variable keeps where its value came from
-        $type = self::isSuperGlobal($var_name)
+        return self::isSuperGlobal($var_name)
             ? $type->setParentNodes([$taint_source->id => $taint_source])
             : $type->addParentNodes([$taint_source->id => $taint_source]);
     }
@@ -793,18 +771,6 @@ final class VariableFetchAnalyzer
         $graph->addPath($name_node, $files_node, 'arrayvalue-assignment');
 
         return $type->setParentNodes([$files_node->id => $files_node]);
-    }
-
-    /**
-     * The value that is read from a superglobal is defined (an isset() asks about it), see isReadAsSetSuperGlobal()
-     *
-     * @psalm-capabilities read-props
-     */
-    private static function getReadSuperGlobalType(Union $type, string $var_name, Context $context): Union
-    {
-        return $context->inside_isset || !self::isReadAsSetSuperGlobal($var_name)
-            ? $type
-            : $type->setPossiblyUndefined(false);
     }
 
     /**
@@ -876,16 +842,16 @@ final class VariableFetchAnalyzer
     {
         if ($var_id === '$argv') {
             // only in CLI, null otherwise
+            // use TNull explicitly instead of this
+            // as it will cause weird errors due to ignore_nullable_issues true
+            // e.g. InvalidPropertyAssignmentValue
+            // $this->argv 'list<string>' cannot be assigned type 'non-empty-list<string>'
             return new Union([
                 Type::getNonEmptyListAtomic(Type::getString()),
                 new TNull(),
             ], [
                 'ignore_nullable_issues' => true,
             ]);
-            // use TNull explicitly instead of this
-            // as it will cause weird errors due to ignore_nullable_issues true
-            // e.g. InvalidPropertyAssignmentValue
-            // $this->argv 'list<string>' cannot be assigned type 'non-empty-list<string>'
         }
 
         if ($var_id === '$argc') {
