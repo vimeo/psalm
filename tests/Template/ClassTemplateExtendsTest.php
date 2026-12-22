@@ -2681,10 +2681,11 @@ final class ClassTemplateExtendsTest extends TestCase
 
                     /** @extends GenericChecker<string> */
                     class StringChecker extends GenericChecker {
-                        public function parentChecked(mixed $value): string {
-                            parent::check($value);
+                        public function check(mixed $value) {}
 
-                            return $value;
+                        public function childChecked(mixed $value): void {
+                            $this->check($value);
+                            /** @psalm-check-type-exact $value = string */;
                         }
                     }',
                 'assertions' => [],
