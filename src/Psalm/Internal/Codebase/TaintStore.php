@@ -40,6 +40,7 @@ use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
 
 use function array_filter;
@@ -634,7 +635,7 @@ final class TaintStore
         bool $is_list,
         array $args,
     ): array {
-        if ($key === null || !isset($args[$key])) {
+        if ($key === null || !isset($args[$key][0])) {
             return [[false, '']];
         }
 
@@ -689,21 +690,27 @@ final class TaintStore
         }
 
         $type = $statements_analyzer->node_data->getType($list);
-        $names = null;
+        $names = [];
         foreach ($type?->getAtomicTypes() ?? [] as $atomic) {
-            if ($atomic instanceof TKeyedArray || $atomic instanceof TArray) {
-                $value_type = $atomic instanceof TKeyedArray
-                    ? $atomic->getGenericValueType()
-                    : $atomic->type_params[1];
-                $names = self::getExactNames($statements_analyzer->codebase, $value_type);
+            if ($atomic instanceof TNull) {
+                continue;
             }
 
-            if ($names === null) {
+            // a parameter taking a list or a key may be given a key
+            $atomic_names = self::getExactNames($statements_analyzer->codebase, match (true) {
+                $atomic instanceof TKeyedArray => $atomic->getGenericValueType(),
+                $atomic instanceof TArray => $atomic->type_params[1],
+                default => new Union([$atomic]),
+            });
+            if ($atomic_names === null) {
+                $names = [];
                 break;
             }
+
+            $names = [...$names, ...$atomic_names];
         }
 
-        return $names ?? [[false, self::getKnownStart($statements_analyzer, $list) ?? '']];
+        return $names === [] ? [[false, self::getKnownStart($statements_analyzer, $list) ?? '']] : $names;
     }
 
     /**
