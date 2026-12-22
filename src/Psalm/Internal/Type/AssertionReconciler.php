@@ -866,7 +866,7 @@ final class AssertionReconciler extends Reconciler
             foreach ($refined_type->getAtomicTypes() as $part) {
                 $refined_parts[] = $part instanceof TNamedObject ? $part->setFromMixed(true) : $part;
             }
-            $refined_type = $refined_type->getBuilder()->setTypes($refined_parts)->freeze();
+            $refined_type = $refined_type->setTypes($refined_parts);
         }
 
         return TypeExpander::expandUnion(

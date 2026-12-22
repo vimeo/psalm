@@ -647,7 +647,7 @@ final class UnsetAnalyzer
             $atomic_types[] = $atomic_type;
         }
 
-        return $changed ? $array_type->getBuilder()->setTypes($atomic_types)->freeze() : null;
+        return $changed ? $array_type->setTypes($atomic_types) : null;
     }
 
     /**
@@ -683,7 +683,7 @@ final class UnsetAnalyzer
         $key_type = array_shift($path);
 
         if ($path === []) {
-            return $type->getBuilder()->setTypes(self::removeOffset($codebase, $type, $key_type))->freeze();
+            return $type->setTypes(self::removeOffset($codebase, $type, $key_type));
         }
 
         return self::replaceElement($codebase, $type, $key_type, null, $path) ?? $type;
