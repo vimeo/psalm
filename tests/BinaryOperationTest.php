@@ -1288,6 +1288,22 @@ final class BinaryOperationTest extends TestCase
                     '$fromClass===' => 'array{Exception::class: int, ...<string, int>}',
                 ],
             ],
+            'unionOfShapesKeepsTheirClassStringKeys' => [
+                'code' => '<?php
+                    /** @var array{Exception?: int} $optional */
+                    $optional = [];
+
+                    $both = [Exception::class => 1] + [Error::class => 2];
+                    $left = [Exception::class => 1] + ["Exception" => 2, "a" => 3];
+                    $right = ["a" => 3] + [Exception::class => 1];
+                    $string = $optional + [Exception::class => "a"];',
+                'assertions' => [
+                    '$both===' => 'array{Error::class: 2, Exception::class: 1}',
+                    '$left===' => 'array{Exception::class: 1, a: 3}',
+                    '$right===' => 'array{Exception::class: 1, a: 3}',
+                    '$string===' => 'array{Exception: \'a\'|int}',
+                ],
+            ],
             'powOfIntsWithAnExponentThatMayBeNegativeIsAFloatOrInt' => [
                 'code' => '<?php
                     /** @var int $base */
@@ -1302,9 +1318,64 @@ final class BinaryOperationTest extends TestCase
                 'assertions' => [
                     '$variable===' => 'float|int',
                     '$literalBase===' => 'float|int',
-                    '$literalExponent===' => 'int',
+                    '$literalExponent===' => 'int<0, max>',
                     '$negativeExponent===' => 'float',
                 ],
+            ],
+            'operationOfAnIntAndALiteralIsAsPreciseAsThatOfARange' => [
+                'code' => '<?php
+                    /** @var int $int */
+                    $int = 2;
+
+                    $square = $int ** 2;
+                    $cube = $int ** 3;
+                    $one = $int ** 0;
+                    $zero = $int * 0;
+                    $double = $int * 2;
+                    $sum = $int + 1;
+                    $difference = 1 - $int;
+                    $shift = 1 << $int;
+                    $or = $int | 1;',
+                'assertions' => [
+                    '$square===' => 'int<0, max>',
+                    '$cube===' => 'int',
+                    '$one===' => '1',
+                    '$zero===' => 'int<0, 0>',
+                    '$double===' => 'int',
+                    '$sum===' => 'int',
+                    '$difference===' => 'int',
+                    '$shift===' => 'int',
+                    '$or===' => 'int',
+                ],
+            ],
+            'literalsALoopChangesAreNotComputed' => [
+                'code' => '<?php
+                    /** @param list<int> $list */
+                    function f(array $list): void {
+                        $product = $sum = $string = 1;
+                        $shift = 2;
+                        $power = 3;
+                        $difference = 5;
+                        $modulo = 7;
+
+                        foreach ($list as $_) {
+                            $product = $product * 2;
+                            $sum = $sum + $product;
+                            $shift = $shift << 1;
+                            $power = $power ** 2;
+                            $difference = $difference - 1;
+                            $modulo = $modulo % 3;
+                            $string = $string * "2";
+                        }
+
+                        /** @psalm-check-type-exact $product = int<1, max> */;
+                        /** @psalm-check-type-exact $sum = 1|int<3, max> */;
+                        /** @psalm-check-type-exact $shift = int */;
+                        /** @psalm-check-type-exact $power = int<1, max> */;
+                        /** @psalm-check-type-exact $difference = int */;
+                        /** @psalm-check-type-exact $modulo = 7|int<0, 2> */;
+                        /** @psalm-check-type-exact $string = int<1, max> */;
+                    }',
             ],
             'comparisonNarrowsTheBoundOfATemplateInTheTypeOfTheVariable' => [
                 'code' => '<?php
@@ -3731,6 +3802,63 @@ final class BinaryOperationTest extends TestCase
                 'ignored_issues' => ['InvalidOperand', 'PossiblyInvalidOperand'],
                 'php_version' => '8.3',
             ],
+            'literalNumericStringsAreComputedAsNumbers' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $int = '5' + 1;
+                    $float = '12.5' + 1;
+                    $exponent = '1e3' + 1;
+                    $division = '10' / '5';
+                    $modulo = '12.5' % 5;
+                    $power = '5' ** 2;
+                    $overflow = '9223372036854775808' * 1;
+                    PHP,
+                'assertions' => [
+                    '$int===' => '6',
+                    '$float===' => 'float(13.5)',
+                    '$exponent===' => 'float(1001)',
+                    '$division===' => '2',
+                    '$modulo===' => '2',
+                    '$power===' => '25',
+                    '$overflow===' => 'float(9.223372036854776E+18)',
+                ],
+            ],
+            'literalNumericStringsAreNotComputedWhereTheyStayStrings' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $bytes = '12' | '3';
+                    $number = new \BcMath\Number('1') + '1.5';
+                    $increment = '5';
+                    $increment++;
+                    PHP,
+                'assertions' => [
+                    '$bytes===' => 'string',
+                    '$number===' => 'BcMath\Number',
+                    '$increment===' => 'float|int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'numericStringWithAFloatIsAFloat' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @var numeric-string $string */
+                    $string = '5';
+                    /** @var float $float */
+                    $float = 1.5;
+
+                    $product = $string * $float;
+                    $sum = $float + $string;
+                    $sumOfStrings = $string + $string;
+                    $modulo = $string % $float;
+                    PHP,
+                'assertions' => [
+                    '$product===' => 'float',
+                    '$sum===' => 'float',
+                    '$sumOfStrings===' => 'float|int',
+                    '$modulo===' => 'int',
+                ],
+            ],
             'bitwiseOperationsOfIntegralFloatsAreNotReported' => [
                 'code' => '<?php
                     /** @var float $f */
@@ -4446,7 +4574,7 @@ final class BinaryOperationTest extends TestCase
                     '$j===' => '1',
                     '$b===' => 'list{2, 2, 3}',
                     '$k===' => '1',
-                    '$c===' => "list{int, '2', '3'}",
+                    '$c===' => "list{0, '2', '3'}",
                 ],
             ],
             'incrementInLoop' => [
@@ -6034,6 +6162,42 @@ final class BinaryOperationTest extends TestCase
                 'error_message' => 'NoValue',
                 'error_levels' => ['PossiblyInvalidOperand'],
                 'php_version' => '8.0',
+            ],
+            'castOfABitwiseOperationOfIntsIsRedundant' => [
+                'code' => '<?php
+                    function f(int $a, int $b): int {
+                        return (int) ($a | $b);
+                    }',
+                'error_message' => 'RedundantCast',
+            ],
+            'castOfAShiftIsRedundant' => [
+                'code' => '<?php
+                    function f(int $a): int {
+                        return (int) ($a >> 3);
+                    }',
+                'error_message' => 'RedundantCast',
+            ],
+            'castOfAModuloOfIntsIsRedundant' => [
+                'code' => '<?php
+                    function f(int $a, int $b): int {
+                        return (int) ($a % $b);
+                    }',
+                'error_message' => 'RedundantCast',
+            ],
+            'castOfAModuloByAnUnboundedRangeIsRedundant' => [
+                'code' => '<?php
+                    /** @param int<1, max> $b */
+                    function f(int $a, int $b): int {
+                        return (int) ($a % $b);
+                    }',
+                'error_message' => 'RedundantCast',
+            ],
+            'divisionByALiteralZeroStringIsNever' => [
+                'code' => '<?php
+                    function f(int $n): void {
+                        $a = $n / "0";
+                    }',
+                'error_message' => 'NoValue',
             ],
             'moduloOfANumericStringByZeroIsNever' => [
                 'code' => '<?php
