@@ -384,18 +384,21 @@ final class TraitTest extends TestCase
     }
 
     /**
-     * An issue about a static property in a trait names the trait, whichever class using it is analysed first
+     * An issue about a member of `self` in a trait names the trait, whichever class using it is analysed first
      *
      * @param list<string> $messages
      * @param list<string> $classes
      */
-    #[DataProvider('providerStaticPropertyChecksInClassOrders')]
-    public function testIssueAboutAStaticPropertyOfATraitNamesTheTrait(string $code, array $messages, array $classes): void
+    #[DataProvider('providerChecksOfSelfInClassOrders')]
+    public function testIssueAboutAMemberOfSelfInATraitNamesTheTrait(string $code, array $messages, array $classes): void
     {
+        $this->project_analyzer->setPhpVersion('8.2', 'tests');
         $this->testConfig->throw_exception = false;
         $file_path = self::$src_dir_path . 'somefile.php';
         $code = '<?php
             trait HasDefaults {
+                private const MAP = ["a" => [1]];
+                private static string $key = "a";
                 private static array $defaults = [];
                 private static ArrayObject $object;
                 public static function reset(): void {
@@ -405,7 +408,8 @@ final class TraitTest extends TestCase
             trait HasNestedDefaults { use HasDefaults; }';
 
         foreach ($classes as $class) {
-            $code .= "\nfinal class $class { use " . ($class === 'CurlClient' ? 'HasNestedDefaults' : 'HasDefaults') . '; }';
+            $code .= "\nfinal class $class { public static array \$list = []; use "
+                . ($class === 'CurlClient' ? 'HasNestedDefaults' : 'HasDefaults') . '; }';
         }
 
         $this->addFile($file_path, $code);
@@ -422,7 +426,7 @@ final class TraitTest extends TestCase
      * @return iterable<string, array{string, list<string>, list<string>}>
      * @psalm-pure
      */
-    public static function providerStaticPropertyChecksInClassOrders(): iterable
+    public static function providerChecksOfSelfInClassOrders(): iterable
     {
         $checks = [
             'is_array' => [
@@ -436,6 +440,18 @@ final class TraitTest extends TestCase
             'isset' => [
                 'self::$defaults = [1]; if (!isset(self::$defaults)) { self::$defaults = []; }',
                 ['Cannot resolve types for HasDefaults::$defaults with type list{1} and !isset assertion'],
+            ],
+            'static property in an offset' => [
+                '$lists = ["a" => [1]]; if (is_array($lists[self::$key])) { self::$defaults = []; }',
+                ['Type list{1} for $lists[HasDefaults::$key] is always array<array-key, mixed>'],
+            ],
+            'constant' => [
+                'if (is_array(self::MAP["a"])) { self::$defaults = []; }',
+                ["Type list{1} for HasDefaults::MAP['a'] is always array<array-key, mixed>"],
+            ],
+            'class named in the trait' => [
+                'if (is_array(AmpClient::$list)) { self::$defaults = []; }',
+                ['Type array<array-key, mixed> for AmpClient::$list is always array<array-key, mixed>'],
             ],
         ];
 
@@ -487,6 +503,19 @@ final class TraitTest extends TestCase
                     }
                     final class UsesCycle { use CycA; }',
                 'expected_issues' => ['2 CircularReference', '5 InvalidReturnType'],
+            ],
+            'checkOfAStaticPropertyInTheCycle' => [
+                'code' => '<?php
+                    trait CycA {
+                        use CycB;
+                        private static array $items = [];
+                        public static function reset(): void {
+                            if (is_array(self::$items)) { self::$items = []; }
+                        }
+                    }
+                    trait CycB { use CycA; }
+                    final class UsesCycle { use CycA; }',
+                'expected_issues' => ['2 CircularReference', '6 RedundantCondition'],
             ],
             'traitThatUsesItself' => [
                 'code' => '<?php
