@@ -12,10 +12,20 @@ use Psalm\Storage\Assertion;
  */
 final class CountingAssertion extends Assertion
 {
-    public static int $comparisons = 0;
+    private static int $comparisons = 0;
 
     public function __construct(private readonly string $name, private readonly bool $negated = false)
     {
+    }
+
+    public static function resetComparisons(): void
+    {
+        self::$comparisons = 0;
+    }
+
+    public static function getComparisons(): int
+    {
+        return self::$comparisons;
     }
 
     #[Override]
