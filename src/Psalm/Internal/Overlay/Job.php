@@ -49,6 +49,9 @@ final class Job
     /** @var list<Closure(): void> what starts each pass that is still to run, the first one first */
     private array $waiting;
 
+    /** @var array<string, string> what the overlaid files hold */
+    private array $originals = [];
+
     private ?Worker $overlay_worker = null;
 
     private ?Worker $base_worker = null;
@@ -116,6 +119,7 @@ final class Job
     {
         $engine = $this->engine;
         $request = $this->request;
+        $this->originals = Engine::readOriginals($request);
 
         $pass = static function (Closure $send) use ($engine, $request): void {
             [$strategy, $files, $removed] = $engine->chooseFiles($request);
@@ -199,6 +203,7 @@ final class Job
             ($this->memo_set)($this->files, $this->request->whole_project, $this->base_issues);
             $this->envelope = $this->engine->buildEnvelope(
                 $this->request,
+                $this->originals,
                 $this->strategy,
                 $this->files,
                 $this->base_issues,

@@ -29,7 +29,6 @@ use function stream_set_blocking;
 use function strlen;
 use function strpos;
 use function substr;
-use function trim;
 use function unserialize;
 
 use const PHP_INT_MAX;
@@ -50,8 +49,8 @@ final class SnapshotServer
     private const MEMO_BYTES = 256 * 1024 * 1024;
 
     /**
-     * The memory a pass takes besides the snapshot, as a multiple of it. A forked pass was measured to own 1.0 to 1.8
-     * snapshots, from a changed method body to every file of the project, and a new process 2.4.
+     * The memory a pass takes besides the snapshot, as a multiple of it. A forked pass was measured to own 1.0 (one
+     * changed method body) to 1.8 snapshots (every project file), a new process 1.4.
      */
     private const SNAPSHOTS_PER_PASS = 2;
 
@@ -152,11 +151,7 @@ final class SnapshotServer
                     $line = substr($this->input, 0, $end);
                     $this->input = substr($this->input, $end + 1);
 
-                    if (trim($line) !== '' && !$this->handle($line)) {
-                        $this->stopAll();
-
-                        return;
-                    }
+                    $this->handle($line);
                 }
             }
 
@@ -225,16 +220,13 @@ final class SnapshotServer
         $this->queue = array_values($this->queue);
     }
 
-    /**
-     * @return bool false to stop
-     */
-    private function handle(string $line): bool
+    private function handle(string $line): void
     {
         $message = json_decode($line, true);
         if (!is_array($message) || !isset($message['method']) || !is_string($message['method'])) {
             $this->sendError(null, new OverlayFailure(OverlayFailure::INVALID_REQUEST, 'Parse error'), -32_700);
 
-            return true;
+            return;
         }
 
         $id = isset($message['id']) && (is_int($message['id']) || is_string($message['id'])) ? $message['id'] : null;
@@ -255,11 +247,11 @@ final class SnapshotServer
                     ],
                 ]]);
 
-                return true;
+                return;
 
             case 'analyze':
                 if ($id === null) {
-                    return true;
+                    return;
                 }
 
                 try {
@@ -269,44 +261,27 @@ final class SnapshotServer
                     $code = $failure->kind === OverlayFailure::INVALID_REQUEST ? -32_602 : null;
                     $this->sendError($id, $failure, $code);
 
-                    return true;
-                }
-
-                if ($this->isInFlight($id)) {
-                    $this->sendError(
-                        $id,
-                        new OverlayFailure(OverlayFailure::INVALID_REQUEST, 'A request with this id is in flight'),
-                        -32_600,
-                    );
-
-                    return true;
+                    return;
                 }
 
                 // set by the supervisor when it received the request: the time before it got here counts
                 /** @var mixed $deadline_at */
                 $deadline_at = $params['deadline_at'] ?? null;
-                $deadline = is_float($deadline_at) || is_int($deadline_at)
-                    ? (float) $deadline_at
-                    : ($request->timeout_ms !== null ? microtime(true) + (float) $request->timeout_ms / 1_000.0 : null);
+                $deadline = is_float($deadline_at) || is_int($deadline_at) ? (float) $deadline_at : null;
                 if ($deadline !== null && $deadline <= microtime(true)) {
                     $this->sendError($id, new OverlayFailure(OverlayFailure::TIMEOUT, self::TIMEOUT_MESSAGE));
 
-                    return true;
+                    return;
                 }
 
                 $this->queue[] = [$request, $id, $deadline];
 
-                return true;
+                return;
 
             case '$/cancel':
                 $this->cancel($params['id'] ?? null);
 
-                return true;
-
-            case 'shutdown':
-                $this->send(['jsonrpc' => '2.0', 'id' => $id, 'result' => []]);
-
-                return false;
+                return;
 
             default:
                 if ($id !== null) {
@@ -317,7 +292,7 @@ final class SnapshotServer
                     ]]);
                 }
 
-                return true;
+                return;
         }
     }
 
@@ -367,24 +342,6 @@ final class SnapshotServer
                 return;
             }
         }
-    }
-
-    /**
-     * @psalm-mutation-free
-     */
-    private function isInFlight(int|string $id): bool
-    {
-        if (isset($this->running[(string) $id])) {
-            return true;
-        }
-
-        foreach ($this->queue as [, $queued_id]) {
-            if ($queued_id === $id) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /**

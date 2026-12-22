@@ -187,6 +187,28 @@ final class Engine
     }
 
     /**
+     * What the overlaid files hold. Read before the passes, which find out whether the project changed meanwhile.
+     *
+     * @return array<string, string>
+     * @throws OverlayFailure
+     */
+    public static function readOriginals(Request $request): array
+    {
+        $originals = [];
+        foreach (array_keys($request->overlays) as $path) {
+            $contents = @file_get_contents($path);
+            if ($contents === false) {
+                throw ProjectState::getFailure($path . ' changed');
+            }
+
+            $originals[$path] = $contents;
+        }
+
+        return $originals;
+    }
+
+    /**
+     * @param array<string, string> $originals see readOriginals()
      * @param Strategy::* $strategy
      * @param list<string> $files
      * @param list<IssueArray> $base_issues
@@ -195,6 +217,7 @@ final class Engine
      */
     public function buildEnvelope(
         Request $request,
+        array $originals,
         string $strategy,
         array $files,
         array $base_issues,
@@ -203,8 +226,8 @@ final class Engine
         $config = $this->project_analyzer->getConfig();
 
         $contents = [];
-        foreach ($request->overlays as $path => $overlay) {
-            $contents[$path] = [(string) file_get_contents($path), $overlay];
+        foreach ($originals as $path => $original) {
+            $contents[$path] = [$original, $request->overlays[$path] ?? ''];
         }
 
         $new_issues = IssueDiff::getNewIssues(
