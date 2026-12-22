@@ -568,6 +568,63 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'templateOfATruthyMixedKeepsTheOtherTypesOfItsUnion' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return T|null
+                     */
+                    function orNull(mixed $value): mixed {
+                        return rand(0, 1) ? $value : null;
+                    }
+
+                    /**
+                     * @template T
+                     * @param array{v: T} $values
+                     * @return T|false
+                     */
+                    function orFalse(array $values): mixed {
+                        return rand(0, 1) ? $values["v"] : false;
+                    }
+
+                    /**
+                     * @template T of array
+                     * @param T $values
+                     * @return T["v"]|null
+                     */
+                    function offsetOrNull(array $values): mixed {
+                        return rand(0, 1) ? $values["v"] : null;
+                    }
+
+                    /** @param array{v: non-empty-mixed} $values */
+                    function f(mixed $mixed, array $values): void {
+                        if (!$mixed) {
+                            return;
+                        }
+
+                        $_null = orNull($mixed);
+                        /** @psalm-check-type-exact $_null = non-empty-mixed|null */
+
+                        $_false = orFalse(["v" => $mixed]);
+                        /** @psalm-check-type-exact $_false = false|non-empty-mixed */
+
+                        $_offset = offsetOrNull($values);
+                        /** @psalm-check-type-exact $_offset = non-empty-mixed|null */
+
+                        if ($_null === null) {
+                            echo "null";
+                        }
+                    }
+
+                    function g(mixed $mixed): void {
+                        $_mixed = orNull($mixed);
+                        /** @psalm-check-type-exact $_mixed = mixed */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment', 'MixedReturnStatement'],
+                'php_version' => '8.0',
+            ],
             'closureGivenToAConstructorAfterTheArgumentBindingItsClassTemplate' => [
                 'code' => '<?php
                     /** @template T */
@@ -3999,6 +4056,27 @@ final class FunctionTemplateTest extends TestCase
                     '$countable' => 'ArrayObject[pure]<never, never>&Countable',
                 ],
                 'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'callableObjectIntersectedThroughATemplateIsStillCallable' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param T $value
+                     * @return T&Countable
+                     */
+                    function countable(object $value): object {
+                        throw new Exception();
+                    }
+
+                    /** @param callable-object $callable */
+                    function f(object $callable): void {
+                        $countable = countable($callable);
+                        echo count($countable);
+                        $countable();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
             'matchMostSpecificTemplate' => [
