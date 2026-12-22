@@ -11,6 +11,7 @@ use function array_keys;
 use function array_pop;
 use function array_unique;
 use function count;
+use function explode;
 use function min;
 use function preg_match;
 use function preg_quote;
@@ -216,6 +217,8 @@ final class IssueDiff
      * The message without the literal values and the positions it quotes: an edit that changes one of them leaves the
      * issue the same. Another type is another issue, so what is left keeps strings, numbers and booleans apart.
      *
+     * Only the first line: the next ones explain a mismatch, and group the keys of a shape by the value they have.
+     *
      * @param GeneratedNames $generated see getGeneratedNames()
      * @psalm-pure
      */
@@ -223,7 +226,10 @@ final class IssueDiff
     {
         $message = self::normalizeGeneratedNames($message, $generated);
 
-        return preg_replace(array_keys(self::VALUES), self::VALUES, $message) ?? $message;
+        $message = preg_replace(array_keys(self::VALUES), self::VALUES, $message) ?? $message;
+
+        // the value of a condition may hold a line break: it is gone here
+        return explode("\n", $message, 2)[0];
     }
 
     /**
