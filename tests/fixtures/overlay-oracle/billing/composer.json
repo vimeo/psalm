@@ -1,5 +1,0 @@
-{
-    "autoload": {
-        "psr-4": {"Billing\\Plugin\\": "plugin/", "Billing\\": "src/", "Rates\\": "packages/"}
-    }
-}

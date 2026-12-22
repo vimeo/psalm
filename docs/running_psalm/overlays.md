@@ -57,13 +57,6 @@ With `return "1";` in the baseline, `return "2";` is not new either, although a 
 
 The baseline and `issueHandlers` apply as in a normal run, under the original path. The baseline covers the issues that were there before the overlay first: a new issue becomes `info` only through an entry nothing else uses. `UnusedPsalmSuppress`, `UnusedBaselineEntry` and `UnusedIssueHandlerSuppression` are never new.
 
-A change to the code of a baselined issue is not new, although a normal run on the changed file reports the issue, because the baseline entry quotes the old code:
-
-```php
-return $id;        // InvalidReturnStatement, covered by the baseline
-return -$id;       // the same issue: not new, but an error in a normal run
-```
-
 Every new issue is listed with its `severity`. The exit status looks at `error` only:
 
 | Exit status | Meaning |

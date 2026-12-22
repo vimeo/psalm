@@ -38,7 +38,7 @@ final class Engine
      * @param array<string, string> $project_files
      * @param array<string, array<string, array{o: int, s: array<int, string>}>> $baseline
      * @param list<string> $registry_files files whose functions and constants the scan registered globally
-     * @param list<key-of<SkippedPasses::ISSUES>> $not_checked the passes over the whole project the configuration runs
+     * @param list<string> $not_checked the passes over the whole project the configuration runs
      * @param list<string> $not_modelled the names of the plugins: what their hooks read is not known
      * @param bool $taint whether the configuration runs a taint analysis
      * @param Closure(): ProjectAnalyzer $rebootstrap a new, configured, unscanned ProjectAnalyzer

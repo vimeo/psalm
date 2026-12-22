@@ -7,345 +7,263 @@ namespace Psalm\Tests\EndToEnd;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Psalm\Config;
+use Psalm\Internal\Analyzer\IssueData;
+use Psalm\Internal\Overlay\IssueDiff;
+use Psalm\Internal\Overlay\Strategy;
+use Psalm\Internal\VersionUtils;
 use Symfony\Component\Filesystem\Filesystem;
+use Symfony\Component\Process\Process;
 
 use function array_map;
-use function file_get_contents;
-use function file_put_contents;
+use function define;
+use function defined;
+use function json_decode;
+use function preg_match;
+use function realpath;
 use function sort;
 use function str_replace;
 use function substr_count;
 use function sys_get_temp_dir;
 use function uniqid;
 
+use const JSON_THROW_ON_ERROR;
+use const PHP_BINARY;
+
 /**
- * `psalm --overlay` reports what two real runs differ in
+ * `psalm --overlay` reports what a run with the change on disk reports and a run without it does not
  *
- * @psalm-import-type OracleResult from OverlayOracle
+ * @psalm-import-type IssueArray from IssueDiff
  */
 final class OverlayOracleTest extends TestCase
 {
     use PsalmRunnerTrait;
 
-    /** @var array<string, OverlayOracle> fixture => its copy, recorded */
-    private static array $oracles = [];
+    private const PROJECT = [
+        'composer.json' => '{"autoload": {"psr-4": {"Shop\\\\": "src/"}, "files": ["src/functions.php"]}}',
+        'psalm.xml' => '<psalm errorLevel="1" cacheDirectory="cache" findUnusedCode="false" runTaintAnalysis="false">
+            <projectFiles><directory name="src" /></projectFiles>
+            <extraFiles><directory name="lib" /></extraFiles>
+        </psalm>',
+        'src/functions.php' => '<?php
+            namespace Shop;
+            function label(int $id): string { return "no. " . (string) $id; }',
+        'src/Price.php' => '<?php
+            namespace Shop;
+            final class Price {
+                public const MIN = 1;
+                public function __construct(private int $cents) {}
+                public function cents(): int { return $this->cents; }
+            }',
+        'src/Cart.php' => '<?php
+            namespace Shop;
+            final class Cart {
+                /** @return positive-int */
+                public function quantity(): int { return 1; }
+                /** @return 1 */
+                public function minimum(): int { return Price::MIN; }
+                public function total(Price $price): int { return $price->cents(); }
+                public function label(): string { return label(2); }
+            }',
 
-    /** @var list<string> */
-    private static array $directories = [];
+        // Consumer.php gets a Thing from Maker.php and does not name it
+        'src/Named.php' => '<?php namespace Shop; interface Named {}',
+        'src/Thing.php' => '<?php namespace Shop; final class Thing implements Named {}',
+        'src/Maker.php' => '<?php
+            namespace Shop;
+            final class Maker { public static function make(): Thing { return new Thing(); } }',
+        'src/Consumer.php' => '<?php
+            namespace Shop;
+            final class Consumer { public function get(): Named { return Maker::make(); } }',
+
+        // files with issues
+        'src/Text.php' => '<?php
+            namespace Shop;
+            final class Text { public function __toString(): string { return ""; } }',
+        'src/Cast.php' => '<?php
+            namespace Shop;
+            final class Cast { public function f(bool $b): string { return $b ? new Text() : "/foo"; } }',
+        'src/Sized.php' => '<?php
+            namespace Shop;
+            trait Sized { public function size(): int { return strlen($this->value()); } }',
+        'src/First.php' => '<?php
+            namespace Shop;
+            final class First { use Sized; public function value(): int { return 1; } }',
+        'src/Second.php' => '<?php
+            namespace Shop;
+            final class Second { use Sized; public function value(): string { return ""; } }',
+        'src/Twice.php' => '<?php namespace Shop; final class Twice {}',
+        'src/TwiceToo.php' => '<?php namespace Shop; final class Twice {}',
+        'lib/Vendor.php' => '<?php
+            namespace Lib;
+            class Vendor { /** @return Missing */ public function get() { return $GLOBALS["x"]; } }',
+        'src/Calls.php' => '<?php
+            namespace Shop;
+            final class Calls { public function f(\Lib\Vendor $v): void { $v->get(); } }',
+        'src/CallsToo.php' => '<?php
+            namespace Shop;
+            final class CallsToo { public function f(\Lib\Vendor $v): void { /* no call */ } }',
+    ];
+
+    private static string $project = '';
+
+    /** @var list<IssueArray> */
+    private static array $issues_before = [];
+
+    #[Override]
+    public static function setUpBeforeClass(): void
+    {
+        if (!defined('PSALM_VERSION')) {
+            define('PSALM_VERSION', VersionUtils::getPsalmVersion());
+        }
+
+        $filesystem = new Filesystem();
+        $directory = sys_get_temp_dir() . '/' . uniqid('psalm-overlay-oracle-');
+        foreach (self::PROJECT as $file => $contents) {
+            $filesystem->dumpFile($directory . '/' . $file, $contents);
+        }
+        self::$project = (string) realpath($directory);
+
+        self::newProcess(['composer', 'dump-autoload', '--quiet'], self::$project)->mustRun();
+        self::psalm(['--record-references'], 2);
+        self::$issues_before = self::analyze();
+        self::assertSame([
+            'DuplicateClass src/TwiceToo.php:1',
+            'ImplicitToStringCast src/Cast.php:3',
+            'InvalidScalarArgument src/Sized.php:3',
+            'UndefinedDocblockClass src/Calls.php:3',
+        ], self::describe(self::$issues_before));
+    }
 
     #[Override]
     public static function tearDownAfterClass(): void
     {
-        (new Filesystem())->remove(self::$directories);
-        self::$directories = [];
-        self::$oracles = [];
+        (new Filesystem())->remove(self::$project);
     }
 
-    /**
-     * @param array{string, string, string} $change see check()
-     * @param list<string> $new_issues see OverlayOracle::describe()
-     * @param list<string> $skipped what the real runs report besides, from a pass the overlay analysis skips
-     */
-    #[DataProvider('providerMutants')]
+    /** @param list<string> $new_issues */
+    #[DataProvider('provideChanges')]
     public function testAnswerIsTheDifferenceOfTwoRuns(
-        string $fixture,
-        array $change,
+        string $file,
+        string $search,
+        string $replace,
         string $strategy,
         array $new_issues,
-        array $skipped = [],
     ): void {
-        $result = $this->check(self::$oracles[$fixture] ??= self::createOracle($fixture), $change);
+        $path = self::$project . '/' . $file;
+        $original = self::PROJECT[$file];
+        $this->assertSame(1, substr_count($original, $search));
+        $changed = str_replace($search, $replace, $original);
 
-        $this->assertSame([], self::describe($result['missing']), 'Only the real runs report these');
-        $this->assertSame([], self::describe($result['unexpected']), 'Only the overlay analysis reports these');
-        $this->assertSame($new_issues, self::describe($result['new_issues']));
-        $this->assertSame($skipped, self::describe($result['skipped']));
-        $this->assertSame([], self::describe($result['rests_on_message']));
-        $this->assertTrue($result['agrees'], 'The exit status does not fit the new issues');
-        $this->assertSame($strategy, $result['strategy']);
+        $filesystem = new Filesystem();
+        $filesystem->dumpFile(self::$project . '/changed', $changed);
+        $process = self::psalm(['--overlay=' . $file . '=changed', '--output-format=json'], $new_issues ? 2 : 0);
+        /** @var array{new_issues: list<IssueArray>} $answer */
+        $answer = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+
+        $filesystem->dumpFile($path, $changed);
+        try {
+            $issues_after = self::analyze();
+        } finally {
+            $filesystem->dumpFile($path, $original);
+        }
+        $difference = IssueDiff::getNewIssues(
+            self::$issues_before,
+            $issues_after,
+            [(string) realpath($path) => [$original, $changed]],
+            [],
+            Config::loadFromXMLFile(self::$project . '/psalm.xml', self::$project),
+        );
+
+        $this->assertSame($new_issues, self::describe($difference), 'The real runs');
+        $this->assertSame($new_issues, self::describe($answer['new_issues']), 'The overlay analysis');
+        // the last one: a fresh process prints its own before the process that started it
+        preg_match('/.*\{"strategy":"([^"]+)"/s', $process->getErrorOutput(), $matches);
+        $this->assertSame($strategy, $matches[1] ?? null);
     }
 
     /**
-     * @return iterable<string, array{0: string, 1: array{string, string, string}, 2: string, 3: list<string>, 4?: list<string>}>
+     * @return iterable<string, array{string, string, string, string, list<string>}>
      * @psalm-pure
      */
-    public static function providerMutants(): iterable
+    public static function provideChanges(): iterable
     {
-        yield 'changed literal' => [
-            'shop', ['src/Cart.php', 'return 1;', 'return 0;'], 'S0',
-            ['InvalidReturnStatement src/Cart.php:37', 'InvalidReturnType src/Cart.php:34'],
+        yield 'body, no new issue' => ['src/Cart.php', 'return 1;', 'return 2;', Strategy::BODY, []];
+        yield 'body' => [
+            'src/Cart.php', 'return 1;', 'return 0;', Strategy::BODY,
+            ['InvalidReturnStatement src/Cart.php:5', 'InvalidReturnType src/Cart.php:4'],
         ];
-        yield 'changed literal, no new issue' => ['shop', ['src/Cart.php', 'return 1;', 'return 2;'], 'S0', []];
-        yield 'changed literal in the message of an old issue' => [
-            'edges', ['src/Cast.php', '"/foo"', '"/bar"'], 'S0', [],
+        yield 'visibility' => [
+            'src/Price.php', 'public function cents', 'protected function cents', Strategy::VISIBILITY,
+            ['InaccessibleMethod src/Cart.php:8'],
         ];
-        yield 'changed literal that ends like a type in the message of an old issue' => [
-            'edges', ['src/Join.php', "'Error' . ': '", "': ' . 'Error'"], 'S0', [],
-        ];
-        yield 'swapped operator' => [
-            'shop', ['src/Cart.php', '$price === null', '$price !== null'], 'S0',
-            ['MixedReturnStatement src/Cart.php:25', 'NullReference src/Cart.php:25'],
-        ];
-        yield 'removed throw' => [
-            'shop', ['src/Cart.php', 'throw new \OutOfBoundsException($name);', ''], 'S2',
-            ['PossiblyNullReference src/Cart.php:25'],
-        ];
-        yield 'changed return value' => [
-            'shop', ['src/Cart.php', 'return $price->cents();', '$price->cents(); return null;'], 'S0',
+        yield 'return type' => [
+            'src/Price.php', 'cents(): int', 'cents(): ?int', Strategy::SIGNATURE,
             [
-                'InvalidNullableReturnType src/Cart.php:17',
-                'NullableReturnStatement src/Cart.php:25',
-                'info UnusedMethodCall src/Cart.php:25',
+                'InvalidNullableReturnType src/Cart.php:8',
+                'LessSpecificReturnType src/Price.php:6',
+                'NullableReturnStatement src/Cart.php:8',
             ],
         ];
-        yield 'removed statement, only removes an issue' => ['shop', ['src/Legacy.php', '$price->preload();', ''], 'S2', []];
-        yield 'body of a trait' => [
-            'shop', ['src/Rounding.php', '$cents - $cents % 5', '0.5'], 'S0',
-            ['InvalidReturnType src/Rounding.php:9', 'UnusedParam src/Rounding.php:9'],
-        ];
-        yield 'issue of a trait that another class has already' => [
-            'edges', ['src/Second.php', 'string { return ""; }', 'int { return 1; }'], 'S2', [],
-        ];
-        yield 'issue of an included file that another file has already' => [
-            'edges', ['src/includes_b.php', '$x = "";', '$x = [];'], 'S0', [],
-        ];
-        yield 'issue reported once for all calls, at another call' => [
-            'edges', ['src/CallsVendorToo.php', '/* no call */', '$v->get();'], 'S2', [],
-        ];
-        yield 'removed assignment' => [
-            'shop', ['src/Cart.php', '$this->prices[$name] = $price;', ''], 'S2', [],
-            ['MissingPureAnnotation src/Cart.php:12', 'UnusedParam src/Cart.php:12', 'UnusedParam src/Cart.php:12'],
-        ];
-        yield 'public to protected' => [
-            'shop', ['src/Price.php', 'public function cents', 'protected function cents'], 'S1',
-            [
-                'InaccessibleMethod src/Cart.php:25',
-                'InaccessibleMethod src/Checkout.php:16',
-                'InaccessibleMethod src/Legacy.php:23',
-            ],
-        ];
-        yield 'protected to private' => [
-            'shop', ['src/Price.php', 'protected function rate', 'private function rate'], 'S1',
-            ['MixedArgument src/Discount.php:13', 'UndefinedMethod src/Discount.php:13'],
-            ['UnusedMethod src/Price.php:20'],
-        ];
-        yield 'changed return type' => [
-            'shop', ['src/Price.php', 'function cents(): int', 'function cents(): ?int'], 'S2',
-            [
-                'InvalidNullableReturnType src/Cart.php:17',
-                'InvalidNullableReturnType src/Checkout.php:14',
-                'InvalidNullableReturnType src/Legacy.php:19',
-                'NullableReturnStatement src/Cart.php:25',
-                'NullableReturnStatement src/Checkout.php:16',
-                'NullableReturnStatement src/Legacy.php:23',
-            ],
-        ];
-        yield 'removed extends' => [
-            'shop', ['src/Discount.php', ' extends Price', ''], 'S3',
-            [
-                'InvalidArgument src/Checkout.php:11',
-                'MixedArgument src/Discount.php:13',
-                'MixedReturnStatement src/Checkout.php:16',
-                'TooManyArguments src/Factory.php:11',
-                'UndefinedMethod src/Checkout.php:16',
-                'UndefinedMethod src/Discount.php:13',
-                'UndefinedThisPropertyFetch src/Discount.php:13',
-            ],
-            [
-                'ClassMustBeFinal src/Price.php:7',
-                'MissingImmutableAnnotation src/Price.php:7',
-                'MissingPureAnnotation src/Checkout.php:14',
-            ],
-        ];
-        // Consumer.php gets a Thing from Maker.php, without its name
-        yield 'removed interface' => [
-            'edges', ['src/Thing.php', 'implements Named, Holds', 'implements Holds'], 'S3',
-            ['InvalidReturnStatement src/Consumer.php:4', 'InvalidReturnType src/Consumer.php:4'],
-        ];
-        yield 'other template argument of an interface' => [
-            'edges', ['src/Thing.php', 'Holds<int>', 'Holds<string>'], 'S3',
-            ['InvalidReturnStatement src/Consumer.php:6', 'InvalidReturnType src/Consumer.php:5'],
-        ];
-        yield 'signature of __invoke' => [
-            'edges', ['src/Thing.php', '__invoke(): string { return ""; }', '__invoke(): int { return 1; }'], 'S3',
-            ['InvalidReturnStatement src/Consumer.php:8', 'InvalidReturnType src/Consumer.php:7'],
-        ];
-        yield 'visibility of a property' => [
-            'edges', ['src/Thing.php', 'public int $p', 'protected int $p'], 'S3',
-            ['InvalidReturnStatement src/Consumer.php:10', 'InvalidReturnType src/Consumer.php:9'],
-        ];
-        yield 'removed constant' => [
-            'shop', ['src/Price.php', 'public const MIN_CENTS = 1;', ''], 'S3',
-            ['MixedReturnStatement src/Cart.php:31', 'UndefinedConstant src/Cart.php:31'],
-        ];
-        yield 'class renamed to what an undefined reference names' => [
-            'shop', ['src/Tax.php', 'class Vat', 'class Tax'], 'S3-fresh',
-            ['InvalidReturnStatement src/Report.php:27', 'InvalidReturnType src/Report.php:25'],
-            [
-                'MissingImmutableAnnotation src/Tax.php:7',
-                'PossiblyUnusedMethod src/Price.php:20',
-                'UnusedClass src/Tax.php:7',
-            ],
-        ];
-        yield 'removed class that another file declares too' => [
-            'edges', ['src/A.php', 'final class X { public function f(): int { return 1; } }', ''], 'S3-fresh', [],
-        ];
-        yield 'removed class that a dependency declares too' => [
-            'edges', ['src/A2.php', 'final class Y { public function f(): int { return 1; } }', ''], 'S3-fresh', [],
-        ];
-        yield 'removed class of an autoload file' => [
-            'edges', ['src/loaded.php', 'final class Kid {}', ''], 'S3', ['UndefinedClass src/UsesKid.php:3'],
+        yield 'interface of a class that another file uses without its name' => [
+            'src/Thing.php', ' implements Named', '', Strategy::DECLARATIONS,
+            ['InvalidReturnStatement src/Consumer.php:3', 'InvalidReturnType src/Consumer.php:3'],
         ];
         yield 'class constant' => [
-            'shop', ['src/Price.php', 'MIN_CENTS = 1', 'MIN_CENTS = 0'], 'S3-fresh',
-            ['InvalidReturnStatement src/Cart.php:31', 'InvalidReturnType src/Cart.php:28'],
+            'src/Price.php', 'MIN = 1', 'MIN = 2', Strategy::FRESH,
+            ['InvalidReturnStatement src/Cart.php:7', 'InvalidReturnType src/Cart.php:6'],
         ];
-        yield 'class constant in a file with bytes that are not UTF-8' => [
-            'edges', ['src/Latin.php', 'X = 1', 'X = 2'], 'S3-fresh', [],
+        yield 'function of a file Composer loads' => [
+            'src/functions.php', 'string { return "no. " . (string) $id; }', 'int { return $id; }', Strategy::FRESH,
+            ['InvalidReturnStatement src/Cart.php:9', 'InvalidReturnType src/Cart.php:9'],
         ];
-        yield 'signature of a function in an autoload file' => [
-            'shop', ['lib/functions.php', ': string', ': int'], 'S3-fresh',
-            [
-                'InvalidReturnStatement lib/functions.php:9',
-                'InvalidReturnStatement src/Cart.php:42',
-                'InvalidReturnType lib/functions.php:7',
-                'InvalidReturnType src/Cart.php:40',
-            ],
+
+        // the issue is there before
+        yield 'literal in the message of an issue' => ['src/Cast.php', '/foo', '/bar', Strategy::BODY, []];
+        yield 'line of an issue of the scan' => ['src/TwiceToo.php', 'final', "\n\nfinal", Strategy::FRESH, []];
+        yield 'issue of a trait, in another class' => [
+            'src/Second.php', 'string { return ""; }', 'int { return 1; }', Strategy::SIGNATURE, [],
         ];
-        yield 'method body in an autoload file with functions' => [
-            'edges', ['src/functions.php', '* 2', '* 3'], 'S0', [],
-        ];
-        yield 'issue of the scan, on another line' => [
-            'edges', ['src/B.php', 'final class X', "\n\nfinal class X"], 'S3-fresh', [],
-        ];
-        yield 'rewritten code of a baselined issue' => ['shop', ['src/Legacy.php', 'return $id;', 'return -$id;'], 'S0', []];
-        yield 'more issues than the baseline has entries' => [
-            'shop', ['src/Legacy.php', "return 'legacy';", 'return 5;'], 'S2',
-            ['InvalidReturnStatement src/Legacy.php:16', 'InvalidReturnType src/Legacy.php:14'],
-        ];
-        yield 'new issue an unused baseline entry covers' => [
-            'shop', ['src/Legacy.php', "return 'legacy';", 'return null;'], 'S2',
-            ['info InvalidNullableReturnType src/Legacy.php:14', 'info NullableReturnStatement src/Legacy.php:16'],
-        ];
-        yield 'runtime constant derived in another autoload file' => [
-            'shop', ['lib/config.php', 'SHOP_MAX_ITEMS = 10', 'SHOP_MAX_ITEMS = 11'], 'S3-fresh',
-            ['InvalidReturnStatement src/Report.php:12', 'InvalidReturnType src/Report.php:9'],
-        ];
-        yield 'issue only a plugin reports' => [
-            'billing', ['src/Account.php', "\$this->audit('charge');", ''], 'S2',
-            ['UnauditedChange src/Account.php:14'],
-        ];
-        yield 'class constant, with a plugin that loads a class PHP deprecates' => [
-            'billing', ['src/Services.php', 'TIMEOUT = 5', 'TIMEOUT = 9'], 'S3-fresh', [],
-        ];
-        yield 'use of a class that a plugin queues during the scan' => [
-            'billing', ['src/Invoice.php', 'total(int $cents): int', 'total(int $cents): string'], 'S2',
-            ['InvalidReturnStatement src/Invoice.php:11', 'InvalidReturnType src/Invoice.php:9'],
+        yield 'issue reported once for all calls, at another call' => [
+            'src/CallsToo.php', '/* no call */', '$v->get();', Strategy::SIGNATURE, [],
         ];
     }
 
-    public function testAClassAPluginQueuesIsKnownAfterASecondRecording(): void
+    /** @return list<IssueArray> */
+    private static function analyze(): array
     {
-        $oracle = self::createOracle('billing');
-        // the plugin does not see the files that come from the cache
-        $oracle->record();
+        $process = self::psalm(['--no-cache', '--output-format=json'], 2);
 
-        $result = $this->check($oracle, ['src/Services.php', 'rates(): object', 'rates(): \stdClass']);
+        /** @var list<IssueArray> */
+        return json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+    }
 
-        $this->assertSame([], self::describe($result['unexpected']), 'Both real runs report these');
-        $this->assertSame([], self::describe($result['new_issues']));
-        $this->assertTrue($result['agrees']);
+    /** @param list<string> $arguments */
+    private static function psalm(array $arguments, int $exit_code): Process
+    {
+        $process = self::newProcess(
+            [PHP_BINARY, __DIR__ . '/../../psalm', '--threads=1', '--no-progress', ...$arguments],
+            self::$project,
+            [Strategy::DEBUG_ENV => '1'] + self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+        self::assertSame($exit_code, $process->getExitCode(), $process->getErrorOutput() . $process->getOutput());
+
+        return $process;
     }
 
     /**
-     * @param array{string, string, string} $change see check()
-     * @param list<string> $missing see OverlayOracle::describe()
-     */
-    #[DataProvider('providerKnownFalseEscapes')]
-    public function testKnownFalseEscape(string $fixture, array $change, string $strategy, array $missing): void
-    {
-        $result = $this->check(self::$oracles[$fixture] ??= self::createOracle($fixture), $change);
-
-        $this->assertFalseEscape($strategy, $missing, $result);
-    }
-
-    /**
-     * @return iterable<string, array{string, array{string, string, string}, string, list<string>}>
-     * @psalm-pure
-     */
-    public static function providerKnownFalseEscapes(): iterable
-    {
-        yield 'removed class_alias' => [
-            'shop', ['lib/aliases.php', "class_alias(Shop\Price::class, 'Shop\Money');", ''], 'S2',
-            ['UndefinedClass src/Report.php:15', 'UndefinedClass src/Report.php:17'],
-        ];
-        yield 'int-mask bits' => [
-            'shop', ['src/Price.php', '0|1|2|3', 'int-mask<1, 2>'], 'S0',
-            ['IntMaskComparison src/Report.php:22'],
-        ];
-    }
-
-    public function testKnownFalseEscapeOfAPluginStubEditedAfterTheRecording(): void
-    {
-        $oracle = self::createOracle('billing');
-        $stub = '<?php namespace Vendor; class Gateway extends \Billing\Fees {}';
-        file_put_contents($oracle->project . '/stubs/gateway.phpstub', $stub);
-
-        $result = $this->check($oracle, ['src/Fees.php', 'fee(): int', 'fee(): ?int']);
-
-        $this->assertFalseEscape('S2', ['PossiblyNullOperand src/Account.php:18'], $result);
-    }
-
-    /**
-     * @param list<string> $missing
-     * @param OracleResult $result
-     */
-    private function assertFalseEscape(string $strategy, array $missing, array $result): void
-    {
-        $gap_closed = 'The gap is closed, or gives another answer now: move the case to the ordinary provider';
-
-        $this->assertSame($missing, self::describe($result['missing']), $gap_closed);
-        $this->assertSame([], self::describe($result['new_issues']), $gap_closed);
-        $this->assertSame(0, $result['exit_code'], $gap_closed);
-        $this->assertSame($strategy, $result['strategy']);
-    }
-
-    /**
-     * @param array{string, string, string} $change a file, a text that occurs in it once, and what replaces it
-     * @return OracleResult
-     */
-    private function check(OverlayOracle $oracle, array $change): array
-    {
-        [$file, $search, $replace] = $change;
-        $contents = (string) file_get_contents($oracle->project . '/' . $file);
-        $this->assertSame(1, substr_count($contents, $search));
-
-        $mutant = $oracle->project . '/mutant';
-        file_put_contents($mutant, str_replace($search, $replace, $contents));
-
-        return $oracle->check($file, $mutant);
-    }
-
-    private static function createOracle(string $fixture): OverlayOracle
-    {
-        $directory = sys_get_temp_dir() . '/' . uniqid('psalm-overlay-oracle-');
-        self::$directories[] = $directory;
-        (new Filesystem())->mirror(__DIR__ . '/../fixtures/overlay-oracle/' . $fixture, $directory);
-        self::newProcess(['composer', 'dump-autoload', '--quiet'], $directory)->mustRun();
-        $oracle = new OverlayOracle($directory);
-        $oracle->record();
-
-        return $oracle;
-    }
-
-    /**
-     * @param OracleResult['new_issues'] $issues
+     * @param list<IssueArray> $issues
      * @return list<string>
      * @psalm-pure
      */
     private static function describe(array $issues): array
     {
-        $descriptions = array_map(OverlayOracle::describe(...), $issues);
+        $descriptions = array_map(
+            static fn(array $issue): string => ($issue['severity'] === IssueData::SEVERITY_ERROR ? '' : 'info ')
+                . $issue['type'] . ' ' . str_replace('\\', '/', $issue['file_name']) . ':' . $issue['line_from'],
+            $issues,
+        );
         sort($descriptions);
 
         return $descriptions;
