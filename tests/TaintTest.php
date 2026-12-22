@@ -9,6 +9,7 @@ use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PhpParser\Node\Expr\ArrayDimFetch;
+use PhpParser\Node\Expr\BinaryOp\Identical;
 use PhpParser\Node\Expr\FuncCall;
 use PhpParser\Node\Expr\MethodCall;
 use PhpParser\Node\Expr\PropertyFetch;
@@ -3944,6 +3945,86 @@ final class TaintTest extends TestCase
     public static function providerPluginSinkOrder(): array
     {
         return ['before the call' => [true], 'after the call' => [false]];
+    }
+
+    /**
+     * A plugin's sink with a message reports its own taints with it, and the taints another sink with its id has with
+     * their usual message
+     */
+    public function testAPluginSinkWithAMessageReportsItsTaintsWithIt(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            interface Repo {
+                /** @psalm-taint-sink sql $query */
+                public function run(string $query): void;
+            }
+            final class Db implements Repo {
+                public function run(string $query): void {}
+            }
+            function show(Db $db): void {
+                $db->run((string) $_GET["q"]);
+                if ((string) $_GET["token"] === "secret") {}
+            }
+        ');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $hook = new class implements AfterExpressionAnalysisInterface {
+            #[Override]
+            public static function afterExpressionAnalysis(AfterExpressionAnalysisEvent $event): ?bool
+            {
+                $expr = $event->getExpr();
+                $codebase = $event->getCodebase();
+                if ($expr instanceof MethodCall) {
+                    $codebase->addTaintSink(
+                        'Db::run#1',
+                        new CodeLocation($event->getStatementsSource(), $expr->getArgs()[0]->value),
+                        TaintKind::INPUT_HTML,
+                        'Query text is shown in the admin page',
+                    );
+                } elseif ($expr instanceof Identical) {
+                    $operand = $event->getStatementsSource()->getNodeTypeProvider()->getType($expr->left);
+                    $sink = $codebase->addTaintSink(
+                        'my-plugin:compared',
+                        new CodeLocation($event->getStatementsSource(), $expr->left),
+                        TaintKind::INPUT_SHELL,
+                        'Compared in a time that depends on the value: use hash_equals()',
+                    );
+                    if ($sink !== null && $operand !== null) {
+                        foreach ($operand->parent_nodes as $node) {
+                            $codebase->addTaintPath($event->getStatementsSource(), $node, $sink);
+                        }
+                    }
+                }
+
+                return null;
+            }
+        };
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $socket = new PluginRegistrationSocket($codebase->config, $codebase);
+        $socket->registerHooksFromClass($hook::class);
+        $codebase->config->initializePlugins($this->project_analyzer);
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $issues = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if (str_starts_with($issue->type, 'Tainted')) {
+                $issues[] = $issue->type . ' ' . $issue->line_from . ': ' . $issue->message;
+            }
+        }
+        sort($issues);
+
+        self::assertSame(
+            [
+                'TaintedHtml 10: Query text is shown in the admin page',
+                'TaintedShell 11: Compared in a time that depends on the value: use hash_equals()',
+                'TaintedSql 10: Detected tainted SQL',
+            ],
+            $issues,
+        );
     }
 
     /**
