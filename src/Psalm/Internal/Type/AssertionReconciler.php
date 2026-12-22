@@ -4806,9 +4806,7 @@ final class AssertionReconciler extends Reconciler
 
             return $new_type->getSingleAtomic();
         } else {
-            return ($allow_string_comparison
-                && ($assertion_type instanceof TNamedObject || $assertion_type instanceof TTemplateParamClass)
-                && !$existing_has_object
+            return ($allow_string_comparison && !$existing_has_object
                 ? self::narrowTemplatesOfStringsToClass(
                     $assertion,
                     $codebase,
