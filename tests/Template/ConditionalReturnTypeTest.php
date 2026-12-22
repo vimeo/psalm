@@ -5454,6 +5454,37 @@ final class ConditionalReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'nullCheckOfAnUnboundedTemplateReadByTheConditionalReturnType' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return ($value is null ? never : T)
+                     */
+                    function notNull(mixed $value): mixed {
+                        if ($value === null) {
+                            throw new RuntimeException();
+                        }
+
+                        return $value;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return ($value is null ? int : T)
+                     */
+                    function orZero(mixed $value): mixed {
+                        if (is_null($value)) {
+                            return 0;
+                        }
+
+                        return $value;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
         ];
     }
 
@@ -6364,6 +6395,22 @@ final class ConditionalReturnTypeTest extends TestCase
                         return pick($t);
                     }',
                 'error_message' => 'MixedReturnStatement',
+            ],
+            'nullCheckOfAnIntTemplateReadByTheConditionalReturnType' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int
+                     * @param T $value
+                     * @return ($value is null ? never : T)
+                     */
+                    function notNull(int $value): int {
+                        if ($value === null) {
+                            throw new RuntimeException();
+                        }
+
+                        return $value;
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
             ],
         ];
     }

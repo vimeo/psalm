@@ -601,8 +601,10 @@ final class SimpleAssertionReconciler extends Reconciler
             $types = $existing_var_type->getAtomicTypes();
             foreach ($types as $k => $atomic_type) {
                 if ($atomic_type instanceof TTemplateParam && $assertion_type) {
+                    // `T of mixed` may be wrapped in another template, e.g. the one of a conditional return type
                     if ($atomic_type->as->hasMixed()
                         || $atomic_type->as->hasObject()
+                        || ($assertion_type instanceof TNull && self::getTemplateBound($atomic_type)->hasMixed())
                     ) {
                         unset($types[$k]);
                         $atomic_type = $atomic_type->replaceAs(new Union([$assertion_type]));
