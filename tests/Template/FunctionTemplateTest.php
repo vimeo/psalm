@@ -11538,6 +11538,21 @@ final class FunctionTemplateTest extends TestCase
                     }',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:29:27 - Argument 1 of f expects Comparable<Pair<Eur, Usd>>, but Pair<Eur, Usd> provided',
             ],
+            'classStringOfAMethodTemplateReturnedWithAContravariantTemplateInItsBound' => [
+                'code' => '<?php
+                    /** @template-contravariant V */
+                    interface Sink {}
+
+                    /** @template-contravariant T */
+                    interface Registry {
+                        /**
+                         * @template U of Sink<T>
+                         * @return class-string<U>
+                         */
+                        public function pick(): string;
+                    }',
+                'error_message' => 'InvalidTemplateParam - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:36 - Template param T of Registry is marked contravariant and cannot be used here',
+            ],
             'functionTemplateBoundedByAClassWhoseTemplateHasAnotherSelfBound' => [
                 'code' => '<?php
                     /** @template T of Model<T> */
