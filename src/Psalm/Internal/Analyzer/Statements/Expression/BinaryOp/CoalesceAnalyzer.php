@@ -19,6 +19,7 @@ use Psalm\Node\Expr\VirtualTernary;
 use Psalm\Node\Expr\VirtualVariable;
 use Psalm\Storage\Assertion\IsIsset;
 use Psalm\Type;
+use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
@@ -49,6 +50,11 @@ final class CoalesceAnalyzer
     private static array $operand_names = [];
 
     /**
+     * Set on the offsets of the left side of a `??` that are taken of an offset
+     */
+    public const COALESCED_OFFSET_ATTRIBUTE = 'coalescedOffset';
+
+    /**
      * The code of the operand on one line; the pretty printer has no method for the nodes Psalm makes up (a partial
      * application), which are named by the operand's position only
      */
@@ -63,6 +69,38 @@ final class CoalesceAnalyzer
         } catch (Error) {
             return 'left operand of ??';
         }
+    }
+
+    /**
+     * Whether the array an item is taken of has its key, as after an assignment to it in an earlier block: an assertion
+     * about an offset of the item leaves the array as it was
+     */
+    private static function isKeyOfItsArray(
+        PhpParser\Node\Expr\ArrayDimFetch $item,
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+    ): bool {
+        if ($item->dim instanceof PhpParser\Node\Scalar\String_ || $item->dim instanceof PhpParser\Node\Scalar\Int_) {
+            $key = $item->dim->value;
+        } else {
+            return false;
+        }
+
+        $array_id = ExpressionIdentifier::getExtendedVarId(
+            $item->var,
+            $statements_analyzer->getFQCLN(),
+            $statements_analyzer,
+        );
+
+        $array_type = $array_id !== null ? $context->vars_in_scope[$array_id] ?? null : null;
+
+        foreach ($array_type?->getAtomicTypes() ?? [] as $atomic) {
+            if ($atomic instanceof TKeyedArray && isset($atomic->properties[$key])) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -156,6 +194,33 @@ final class CoalesceAnalyzer
         Context $context,
     ): bool {
         $left_expr = $stmt->left;
+
+        // where an earlier assertion left an item of an array in scope as mixed (`$v['ca']` after the false
+        // `isset($v['ca']['tls'])`), the isset() clause of the left side is dropped for it, so its offsets are read as
+        // ones of a mixed value: they are no mixed access, as when the item isn't tracked. An offset of a mixed
+        // variable still is, as are those of an item assigned a mixed value in the same block or under a literal key of
+        // an array of known shape, and the offsets `??=` writes
+        $chain = $left_expr->getAttribute('coalesceAssignmentTarget') === true ? null : $left_expr;
+
+        while ($chain instanceof PhpParser\Node\Expr\ArrayDimFetch
+            && $chain->var instanceof PhpParser\Node\Expr\ArrayDimFetch
+        ) {
+            $item_id = ExpressionIdentifier::getExtendedVarId(
+                $chain->var,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+
+            if ($item_id !== null
+                && !isset($context->assigned_var_ids[$item_id])
+                && ($context->vars_in_scope[$item_id] ?? null)?->isMixed()
+                && !self::isKeyOfItsArray($chain->var, $statements_analyzer, $context)
+            ) {
+                $chain->setAttribute(self::COALESCED_OFFSET_ATTRIBUTE, true);
+            }
+
+            $chain = $chain->var;
+        }
 
         $root_expr = $left_expr;
 
