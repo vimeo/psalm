@@ -17296,6 +17296,22 @@ final class TaintTest extends TestCase
                     $closure = fn(): string => (string) $_GET["value"];
                     $closure();',
             ],
+            'dontReportCallingATemplateNarrowedToAClosureFromInput' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     */
+                    function callIt($value): void {
+                        if ($value instanceof Closure) {
+                            $value();
+                        }
+                    }
+
+                    /** @var mixed $value */
+                    $value = $_GET["value"];
+                    callIt($value);',
+            ],
             'dontTaintMethodCallOnNewSpecializedInstanceWithOtherInstances' => [
                 'code' => '<?php
                     /** @psalm-taint-specialize */
@@ -25956,6 +25972,23 @@ final class TaintTest extends TestCase
                     array_filter(["item"], (new Checker((string) $_GET["label"]))->accepts(...));',
                 'error_message' => 'TaintedHtml',
                 'php_version' => '8.1',
+            ],
+            'taintCallingATemplateNarrowedToAStringOrAClosureFromInput' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     */
+                    function callIt($value): void {
+                        if ($value instanceof Closure || is_string($value)) {
+                            $value();
+                        }
+                    }
+
+                    /** @var mixed $value */
+                    $value = $_GET["value"];
+                    callIt($value);',
+                'error_message' => 'TaintedCallable',
             ],
             'taintTheMethodNameOfACallableArrayOfATaintSpecializedObject' => [
                 'code' => '<?php // --taint-analysis
