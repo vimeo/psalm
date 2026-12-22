@@ -31,6 +31,7 @@ use function ksort;
 use function serialize;
 use function sort;
 use function strlen;
+use function strpbrk;
 use function var_export;
 
 use const DIRECTORY_SEPARATOR;
@@ -284,21 +285,23 @@ final class CacheIdentity
                 $value = $components[$name] ?? null;
                 $closest_value = $closest[$name] ?? null;
 
-                return $value === null || $closest_value === null
-                    || self::isHash($value) || self::isHash($closest_value)
-                    ? $name
-                    : $name . ' (' . $closest_value . ', this run ' . $value . ')';
+                return $value !== null && $closest_value !== null
+                    && self::isReadable($value) && self::isReadable($closest_value)
+                    ? $name . ' (' . $closest_value . ', this run ' . $value . ')'
+                    : $name;
             },
             $differences,
         ));
     }
 
     /**
+     * Neither a hash nor on several lines
+     *
      * @psalm-pure
      */
-    private static function isHash(string $value): bool
+    private static function isReadable(string $value): bool
     {
-        return strlen($value) === 32 && ctype_xdigit($value);
+        return !(strlen($value) === 32 && ctype_xdigit($value)) && strpbrk($value, "\r\n") === false;
     }
 
     /**

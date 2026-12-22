@@ -1104,9 +1104,8 @@ final class Psalm
 
             $cache_directory = Path::makeAbsolute($cache_directory, (string) getcwd());
             $differences = $cache->describeClosest();
-            $message = $differences === null
-                ? $cache_directory . ' has no cache'
-                : 'no cache for this run in ' . $cache_directory . '. The closest one differs in ' . $differences;
+            $message = 'no cache for this run in ' . $cache_directory
+                . ($differences === null ? '' : '. The closest one differs in ' . $differences);
         }
 
         fwrite(STDERR, '--read-only-cache: ' . $message . PHP_EOL);

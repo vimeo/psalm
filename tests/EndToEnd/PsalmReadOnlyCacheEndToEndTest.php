@@ -109,7 +109,7 @@ final class PsalmReadOnlyCacheEndToEndTest extends TestCase
         $this->assertSameAnswer($this->psalm(['--no-cache']), $process);
         $this->assertSame(2, $process->getExitCode());
         $this->assertSame(
-            '--read-only-cache: ' . $this->getCacheDirectory() . ' has no cache' . PHP_EOL,
+            '--read-only-cache: no cache for this run in ' . $this->getCacheDirectory() . PHP_EOL,
             $process->getErrorOutput(),
         );
         $this->assertDirectoryDoesNotExist($this->project . '/cache');

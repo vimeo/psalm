@@ -220,6 +220,10 @@ final class CacheIdentityTest extends TestCase
             [['psalm' => '7.0.1', 'php' => '7.4', 'config.level' => '3', 'plugins' => $other_plugins]],
             'psalm (7.0.1, this run 7.0.0)',
         ];
+        yield 'a value with a line break is only named' => [
+            [['psalm' => '7.0.0', 'php' => '7.4', 'config.level' => "'a\nb'", 'plugins' => $plugins]],
+            'config.level',
+        ];
         yield 'components that only one of them has' => [
             [['psalm' => '7.0.0', 'php' => '7.4', 'config.gone' => 'true', 'plugins' => $plugins]],
             'config.level, config.gone',
