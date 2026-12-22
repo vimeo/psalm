@@ -299,9 +299,15 @@ final class ScanFromCacheTest extends TestCase
             $config->eventDispatcher->registerClass($plugin::class);
             self::assertSame([], $this->analyze($config, $providers), $run);
             self::assertArrayHasKey(strtolower(ScanHookPlugin::class), ClassLikeStorageProvider::getAll(), $run);
-            self::assertArrayNotHasKey(
-                strtolower(ScanHookPlugin::class),
-                $providers->file_storage_provider->get($this->srcPath('Other.php'))->referenced_classlikes,
+            // it is no reference of the code: that would make the functions of its file known to this one
+            self::assertSame(
+                [],
+                $providers->file_storage_provider->get($this->srcPath('Services.php'))->referenced_classlikes,
+                $run,
+            );
+            self::assertSame(
+                [],
+                $providers->file_storage_provider->get($this->srcPath('Other.php'))->classlikes_queued_by_plugins,
                 $run,
             );
         }

@@ -397,7 +397,10 @@ final class Scanner
         }
 
         if ($this->file_visited_by_plugins !== null) {
-            $this->file_visited_by_plugins->referenced_classlikes[$fq_classlike_name_lc] = $fq_classlike_name;
+            $this->file_visited_by_plugins->classlikes_queued_by_plugins[$fq_classlike_name] = [
+                'analyze_too' => $analyze_too,
+                'store_failure' => $store_failure,
+            ];
         }
 
         if (!isset($this->classlike_files[$fq_classlike_name_lc])
@@ -992,6 +995,14 @@ final class Scanner
 
             foreach ($file_storage->referenced_classlikes as $fq_classlike_name) {
                 $this->queueClassLikeForScanning($fq_classlike_name, false, false);
+            }
+
+            foreach ($file_storage->classlikes_queued_by_plugins as $fq_classlike_name => $options) {
+                $this->queueClassLikeForScanning(
+                    $fq_classlike_name,
+                    $options['analyze_too'],
+                    $options['store_failure'],
+                );
             }
 
             if ($this->codebase->register_autoload_files
