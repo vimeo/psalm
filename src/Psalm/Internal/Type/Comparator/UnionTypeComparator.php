@@ -16,7 +16,6 @@ use Psalm\Storage\Assertion\Falsy;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type;
 use Psalm\Type\Atomic;
-use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClassConstant;
@@ -54,6 +53,7 @@ use Psalm\Type\Atomic\TValueOf;
 use Psalm\Type\RecursiveUnion;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_diff_key;
 use function array_filter;
 use function array_intersect_key;
@@ -933,13 +933,9 @@ final class UnionTypeComparator
                 }
             }
 
-            $intersected_bound_parts = $input_part instanceof TTemplateParam && $input_part->extra_types
-                ? self::getIntersectedBoundParts($input_part)
-                : null;
-
             // a rigid template of a callable type with no bound is no stand-in for mixed, see AtomicTypeComparator
             if ($input_part instanceof TTemplateParam
-                && (!$input_part->extra_types || $intersected_bound_parts !== null)
+                && !$input_part->extra_types
                 && ($input_part->defining_class !== CallableTemplates::RIGID_OWNER || !$input_part->as->hasMixed())
                 && !self::isComparedWhole(
                     $codebase,
@@ -952,12 +948,12 @@ final class UnionTypeComparator
             ) {
                 $input_parts = [
                     ...$input_parts,
-                    ...($intersected_bound_parts ?? array_values(self::getTemplatePartsToCompare(
+                    ...array_values(self::getTemplatePartsToCompare(
                         $codebase,
                         $input_part,
                         $container_parts,
                         $union_comparison_result,
-                    ))),
+                    )),
                 ];
                 continue;
             }
@@ -980,32 +976,6 @@ final class UnionTypeComparator
     }
 
     /**
-     * What `T&Foo` may be when T is bound to several classes: `A&Foo` and `B&Foo` for `T of A|B|null`. Null when its
-     * bound is one type, or has a part that can't be intersected but may be of the other types.
-     *
-     * @return non-empty-list<TNamedObject|TTemplateParam>|null
-     * @psalm-pure
-     */
-    private static function getIntersectedBoundParts(TTemplateParam $template): ?array
-    {
-        if ($template->defining_class === CallableTemplates::RIGID_OWNER || $template->as->isSingleAtomic()) {
-            return null;
-        }
-
-        $parts = [];
-
-        foreach ($template->as->getAtomicTypes() as $part) {
-            if ($part::class === TNamedObject::class || $part instanceof TTemplateParam) {
-                $parts[] = $part->setIntersectionTypes([...$part->extra_types, ...$template->extra_types]);
-            } elseif (!$part instanceof Scalar && !$part instanceof TNull) {
-                return null;
-            }
-        }
-
-        return $parts ?: null;
-    }
-
-    /**
      * Whether a template is compared as itself: when a template, an intersection or `static` accepts it whole, or when
      * its bound says nothing more. Otherwise each part of its bound has to fit.
      *
@@ -1024,47 +994,33 @@ final class UnionTypeComparator
             return $container_type->hasTemplateOrStatic();
         }
 
-        // `T of U|int` is not a U: only the parts of such a bound tell what it fits
-        $is_bounded_by_several_types_and_a_template = !$template->as->isSingleAtomic()
-            && $template->as->hasTemplate();
         $has_only_templates = true;
 
         foreach ($container_parts as $container_part) {
-            if ($container_part instanceof TTemplateParam) {
-                if ($container_part->param_name === $template->param_name
-                    && $container_part->defining_class === $template->defining_class
-                    && !$container_part->extra_types
-                ) {
-                    return true;
-                }
-
-                if ($is_bounded_by_several_types_and_a_template) {
-                    continue;
-                }
-            } else {
+            if (!$container_part instanceof TTemplateParam) {
                 $has_only_templates = false;
 
-                // a template is accepted where `static` is expected if its whole bound is of the class
-                if ($container_part instanceof TNamedObject
-                    && $container_part->is_static
-                    && !$container_part->extra_types
+                if ($container_part instanceof TNamedObject && $container_part->is_static) {
+                    // a template is accepted where `static` is expected if its whole bound is of the class
+                    $bound_container = $container_part->setIsStatic(false);
+                } elseif (($container_part instanceof TObjectWithProperties || $container_part instanceof TIterable)
+                    && array_any(
+                        $container_part->extra_types,
+                        static fn(Atomic $extra_type): bool => $extra_type instanceof TTemplateParam,
+                    )
                 ) {
-                    if (self::isContainedBy(
-                        $codebase,
-                        $template->as,
-                        new Union([$container_part->setIsStatic(false)]),
-                    )) {
-                        return true;
-                    }
-
+                    $bound_container = $container_part->setIntersectionTypes([]);
+                } elseif ($container_part instanceof TIntersection
+                    || ($container_part instanceof TNamedObject && $container_part->extra_types)
+                ) {
+                    $bound_container = null;
+                } else {
                     continue;
                 }
 
-                if (!$container_part instanceof TIntersection
-                    && (!($container_part instanceof TNamedObject
-                            || $container_part instanceof TObjectWithProperties
-                            || $container_part instanceof TIterable)
-                        || !$container_part->extra_types)
+                // AtomicTypeComparator would accept the template for one part of its bound
+                if ($bound_container
+                    && !self::isContainedBy($codebase, $template->as, new Union([$bound_container]))
                 ) {
                     continue;
                 }
@@ -1081,7 +1037,7 @@ final class UnionTypeComparator
             }
         }
 
-        return $has_only_templates && !$is_bounded_by_several_types_and_a_template;
+        return $has_only_templates;
     }
 
     /**
