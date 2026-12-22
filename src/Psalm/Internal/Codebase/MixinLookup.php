@@ -24,14 +24,16 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
 use function array_keys;
+use function implode;
+use function strlen;
 use function strtolower;
 
 /**
  * A member a class lacks is looked up in its `@mixin`s, then in those of its traits, then in those of its parent
  * class, and so on, each class's in declaration order. The mixins of a mixin are looked up right after it. The first
- * mixin with the member wins. A mixin bound to a type looked up before, or to an ancestor of a class looked up, is
- * skipped, and so is one bound to a class the lookup came through, unless it unwraps a type argument of that class
- * (`@mixin T` of `Wrapper<Wrapper<Reader>>`).
+ * mixin with the member wins. A mixin bound to a type looked up before, or to an ancestor of a class looked up (with
+ * the same bound template arguments, or bare, when generic), is skipped, and so is one bound to a class the lookup
+ * came through, unless it unwraps a type argument of that class (`@mixin T` of `Wrapper<Wrapper<Reader>>`).
  *
  * @internal
  */
@@ -117,7 +119,7 @@ final class MixinLookup
         $scopes[] = $storage;
 
         foreach ($storage->used_traits as $trait_lc => $_) {
-            $trait_lc = strtolower($classlikes->getUnAliasedName($trait_lc));
+            $trait_lc = $classlikes->getUnAliasedNameLc($trait_lc);
 
             if (isset($seen_traits[$trait_lc])) {
                 continue;
@@ -137,8 +139,8 @@ final class MixinLookup
 
     /**
      * @param Closure(ClassLikeStorage): bool $has_member
-     * @param array<lowercase-string, true> $ancestors the parent classes of the classes looked up
-     * @param array<lowercase-string, true> $seen_scopes
+     * @param array<string, true> $ancestors parent classes (with bound template args when generic) of looked-up classes
+     * @param array<string, true> $seen_scopes
      * @param array<string, true> $looked_up the ids of the types looked up
      * @param array<lowercase-string, list<Atomic>> $path the types the lookup came through, by class
      * @return array{type: TNamedObject, storage: ClassLikeStorage, declared: TNamedObject|TTemplateParam}|null
@@ -160,7 +162,23 @@ final class MixinLookup
 
         // the members and mixins of the parent classes are the receiver's already
         foreach ($storage->parent_classes as $parent_class_lc => $_) {
-            $ancestors[$parent_class_lc] = true;
+            $parent_class_lc = $codebase->classlikes->getUnAliasedNameLc($parent_class_lc);
+
+            try {
+                $parent_storage = $codebase->classlike_storage_provider->get($parent_class_lc);
+            } catch (InvalidArgumentException) {
+                $ancestors[$parent_class_lc] = true;
+                continue;
+            }
+
+            $parent_name_lc = strtolower($parent_storage->name);
+
+            if ($parent_storage->template_types !== null && $parent_storage->template_types !== []) {
+                $ancestors[$parent_name_lc . '#bare'] = true;
+                $ancestors[self::scopeKey($codebase, $parent_storage, $storage, $receiver, $self_call)] = true;
+            } else {
+                $ancestors[$parent_name_lc] = true;
+            }
         }
 
         $scopes = [];
@@ -172,15 +190,16 @@ final class MixinLookup
                 $self_storage = $scope;
             }
 
-            $scope_name_lc = strtolower($scope->name);
-            $scopes[] = [$scope, $self_storage, isset($seen_scopes[$scope_name_lc])];
-            $seen_scopes[$scope_name_lc] = true;
+            $scope_key = self::scopeKey($codebase, $scope, $storage, $receiver, $self_call);
+            $scopes[] = [$scope, $self_storage, isset($seen_scopes[$scope_key])];
+            $seen_scopes[$scope_key] = true;
         }
 
         foreach ($scopes as [$scope, $self_storage, $seen_scope]) {
             foreach ($scope->getMixins() as $mixin) {
-                // the named mixins of a class or trait shared with a class looked up before stay bound to that class,
-                // while a `@mixin T` is bound to the type the receiver gives T
+                // the named mixins of a class or trait shared with a class looked up before (with the same
+                // template arguments, if generic) stay bound to that class, while a `@mixin T` is bound to the
+                // type the receiver gives T
                 if ($mixin instanceof TNamedObject && $seen_scope) {
                     continue;
                 }
@@ -204,9 +223,10 @@ final class MixinLookup
                         continue;
                     }
 
-                    $mixin_name_lc = strtolower($codebase->classlikes->getUnAliasedName($bound_mixin->value));
+                    $mixin_name_lc = $codebase->classlikes->getUnAliasedNameLc($bound_mixin->value);
 
                     if (isset($ancestors[$mixin_name_lc])
+                        || (isset($ancestors[$mixin_name_lc . '#bare']) && !$bound_mixin instanceof TGenericObject)
                         || isset($looked_up[$bound_mixin->getId()])
                         // a chain whose type arguments keep growing ends there
                         || (isset($path[$mixin_name_lc]) && !self::unwrapsAll($bound_mixin, $path[$mixin_name_lc]))
@@ -214,13 +234,26 @@ final class MixinLookup
                         continue;
                     }
 
-                    $looked_up[$bound_mixin->getId()] = true;
-
                     try {
                         $mixin_storage = $codebase->classlike_storage_provider->get($mixin_name_lc);
                     } catch (InvalidArgumentException) {
                         continue;
                     }
+
+                    if ($mixin_storage->template_types !== null
+                        && $mixin_storage->template_types !== []
+                        && isset($ancestors[self::scopeKey(
+                            $codebase,
+                            $mixin_storage,
+                            $mixin_storage,
+                            $bound_mixin,
+                            false,
+                        )])
+                    ) {
+                        continue;
+                    }
+
+                    $looked_up[$bound_mixin->getId()] = true;
 
                     if ($has_member($mixin_storage)) {
                         return ['type' => $bound_mixin, 'storage' => $mixin_storage, 'declared' => $mixin];
@@ -246,6 +279,74 @@ final class MixinLookup
         }
 
         return null;
+    }
+
+    /**
+     * Key identifying a class or trait for `$seen_scopes` and generic `$ancestors`. Non-generic classlikes use their
+     * lowercase name; generic ones append their template arguments and star/variance projections in `<...>` so
+     * distinct instantiations never collide with one another or with bare non-generic keys.
+     */
+    private static function scopeKey(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        ClassLikeStorage $receiver_storage,
+        Atomic $receiver,
+        bool $self_call,
+    ): string {
+        $class_name_lc = strtolower($class_storage->name);
+
+        if ($class_storage->template_types === null || $class_storage->template_types === []) {
+            return $class_name_lc;
+        }
+
+        $template_params = ClassTemplateParamCollector::collect(
+            $codebase,
+            $class_storage,
+            $receiver_storage,
+            null,
+            $receiver,
+            $self_call,
+        );
+
+        if ($template_params === null) {
+            return $class_name_lc . '<>';
+        }
+
+        $template_result = new TemplateResult([], $template_params);
+        ClassTemplateParamCollector::markStarBindings(
+            $template_result,
+            $codebase,
+            $receiver_storage,
+            $receiver,
+            $template_params,
+        );
+
+        $parts = [];
+
+        foreach ($class_storage->template_types as $param_name => $_) {
+            $type = $template_params[$param_name][$class_storage->name] ?? null;
+            $type_id = $type !== null ? $type->getId() : '';
+            $star_binding = $template_result->star_bindings[$param_name][$class_storage->name] ?? null;
+
+            if ($star_binding === true) {
+                $star_id = '*';
+            } elseif ($star_binding instanceof TypeArgumentProjection) {
+                $star_id = 'proj:' . $star_binding->name;
+            } elseif ($star_binding !== null) {
+                $star_id = 'type:' . $star_binding->getId();
+            } else {
+                $star_id = '';
+            }
+
+            $input_bound = $template_result->star_input_bounds[$param_name][$class_storage->name] ?? null;
+            $input_id = $input_bound !== null ? $input_bound->getId() : '';
+
+            $parts[] = strlen($type_id) . ':' . $type_id
+                . '#' . strlen($star_id) . ':' . $star_id
+                . '#' . strlen($input_id) . ':' . $input_id;
+        }
+
+        return $class_name_lc . '<' . implode(',', $parts) . '>';
     }
 
     /**
@@ -277,7 +378,8 @@ final class MixinLookup
         }
 
         foreach ($type->type_params as $type_param) {
-            foreach ($type_param->getAtomicTypes() as $atomic_type) {
+            // the aliases of a recursive type are left as they are: unfolded, they hold the type again
+            foreach ($type_param->getRecursiveParts() ?? $type_param->getAtomicTypes() as $atomic_type) {
                 if ($atomic_type->getId() === $id || self::isTypeArgumentOf($id, $atomic_type)) {
                     return true;
                 }

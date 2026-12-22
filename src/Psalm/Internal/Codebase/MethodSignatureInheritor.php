@@ -43,6 +43,13 @@ final class MethodSignatureInheritor
      */
     private array $visited = [];
 
+    /**
+     * The class-likes declaring an overridden method that inherit() has already gone through
+     *
+     * @var array<string, true>
+     */
+    private array $inherited_from = [];
+
     public function __construct(private readonly Codebase $codebase)
     {
     }
@@ -95,8 +102,14 @@ final class MethodSignatureInheritor
         foreach ($class_storage->overridden_method_ids as $method_name => $overridden_method_ids) {
             // an overridden method has what it inherits first
             foreach ($overridden_method_ids as $overridden_method_id) {
-                if ($storage_provider->has($overridden_method_id->fq_class_name)) {
-                    $this->inherit($storage_provider->get($overridden_method_id->fq_class_name));
+                $fq_class_name = $overridden_method_id->fq_class_name;
+
+                if (!isset($this->inherited_from[$fq_class_name])) {
+                    $this->inherited_from[$fq_class_name] = true;
+
+                    if ($storage_provider->has($fq_class_name)) {
+                        $this->inherit($storage_provider->get($fq_class_name));
+                    }
                 }
             }
 
@@ -143,10 +156,7 @@ final class MethodSignatureInheritor
         string $method_name,
         MethodStorage $storage,
     ): void {
-        if ($storage->own_signature !== null
-            || (InternalCallMapHandler::inCallMap((string) new MethodIdentifier($class_storage->name, $method_name))
-                && (!$class_storage->stubbed || !$storage->stubbed))
-        ) {
+        if ($storage->own_signature !== null) {
             return;
         }
 
@@ -170,6 +180,26 @@ final class MethodSignatureInheritor
 
         if ($documenting_method_id !== null && !$methods->hasStorage($documenting_method_id)) {
             $documenting_method_id = null;
+        }
+
+        // skips the clone and the work below for a method with nothing to inherit
+        if ($overridden_method_ids === []
+            && $documenting_method_id === null
+            && ($storage->has_docblock_return_type || ($storage->template_types ?? []) === [])
+            && !array_any(
+                $storage->params,
+                static fn(FunctionLikeParameter $param): bool => $param->by_ref
+                    && !$param->has_docblock_type
+                    && $param->out_type === null,
+            )
+        ) {
+            return;
+        }
+
+        if (InternalCallMapHandler::inCallMap((string) new MethodIdentifier($class_storage->name, $method_name))
+            && (!$class_storage->stubbed || !$storage->stubbed)
+        ) {
+            return;
         }
 
         $own_signature = clone $storage;
@@ -306,16 +336,7 @@ final class MethodSignatureInheritor
                 }
             }
 
-            foreach ($out_types as $fq_class_name => $_) {
-                foreach ($out_types as $other_fq_class_name => $_) {
-                    if ($other_fq_class_name !== $fq_class_name
-                        && $this->isAncestorOf($fq_class_name, $other_fq_class_name)
-                    ) {
-                        unset($out_types[$fq_class_name]);
-                        break;
-                    }
-                }
-            }
+            $out_types = $this->withoutAncestors($out_types);
 
             $inherited_out_type = null;
             $inherited_method_id = null;
@@ -444,18 +465,33 @@ final class MethodSignatureInheritor
         }
 
         // an ancestor of another method documenting the parameter is overridden by that one's docblock
-        foreach ($documenting_params as $fq_class_name => $_) {
-            foreach ($documenting_params as $other_fq_class_name => $_) {
+        return [$this->withoutAncestors($documenting_params), $is_from_documenting_method];
+    }
+
+    /**
+     * The entries of the classes that aren't an ancestor of the class of another entry
+     *
+     * @template T
+     * @param array<string, T> $by_class
+     * @return array<string, T>
+     * @psalm-capabilities read-props
+     */
+    private function withoutAncestors(array $by_class): array
+    {
+        $kept = $by_class;
+
+        foreach ($by_class as $fq_class_name => $_) {
+            foreach ($by_class as $other_fq_class_name => $_) {
                 if ($other_fq_class_name !== $fq_class_name
                     && $this->isAncestorOf($fq_class_name, $other_fq_class_name)
                 ) {
-                    unset($documenting_params[$fq_class_name]);
+                    unset($kept[$fq_class_name]);
                     break;
                 }
             }
         }
 
-        return [$documenting_params, $is_from_documenting_method];
+        return $kept;
     }
 
     /**

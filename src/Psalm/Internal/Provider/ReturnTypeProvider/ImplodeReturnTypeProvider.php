@@ -18,6 +18,7 @@ use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNonEmptyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonEmptyString;
+use Psalm\Type\Atomic\TNonFalsyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonFalsyString;
 use Psalm\Type\Atomic\TNonspecificLiteralInt;
 use Psalm\Type\Atomic\TNonspecificLiteralString;
@@ -117,7 +118,7 @@ final class ImplodeReturnTypeProvider implements FunctionReturnTypeProviderInter
         }
 
         if ($separator_is_literal && $pieces_are_literal) {
-            // a non-falsy result of known literals is that literal: a literal string is not a non-falsy one otherwise
+            // a non-falsy result of known literals is that literal
             $written_in_place = $array_arg->value instanceof PhpParser\Node\Expr\Array_
                 && !array_any(
                     $array_arg->value->items,
@@ -125,10 +126,12 @@ final class ImplodeReturnTypeProvider implements FunctionReturnTypeProviderInter
                 );
             $joined = $is_non_falsy ? self::joinLiterals($separator_type, $array_type, $written_in_place) : null;
 
+            if ($joined !== null) {
+                return new Union([Type::getAtomicStringFromLiteral($joined)]);
+            }
+
             return new Union([
-                $joined !== null
-                    ? Type::getAtomicStringFromLiteral($joined)
-                    : new TNonEmptyNonspecificLiteralString(),
+                $is_non_falsy ? new TNonFalsyNonspecificLiteralString() : new TNonEmptyNonspecificLiteralString(),
             ]);
         }
 
@@ -214,6 +217,7 @@ final class ImplodeReturnTypeProvider implements FunctionReturnTypeProviderInter
         return $type instanceof TLiteralString
             ? $type->value !== '' && $type->value !== '0'
             : $type instanceof TNonFalsyString
+                || $type instanceof TNonFalsyNonspecificLiteralString
                 || $type instanceof TTrue
                 || ($type instanceof TLiteralInt && $type->value !== 0);
     }

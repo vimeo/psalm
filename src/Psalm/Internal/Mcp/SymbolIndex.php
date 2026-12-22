@@ -15,11 +15,12 @@ use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\Type\TypeParser;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
-use Psalm\Type;
+use Psalm\Storage\PropertyStorage;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 
@@ -81,7 +82,7 @@ final class SymbolIndex
             $is_project = $location !== null && $this->config->isInProjectDirs($location->file_path);
 
             if ($member_query === null) {
-                $this->add($found, $storage->name, $name_query, $is_project, self::getKind($storage), $location);
+                $this->add($found, $storage->name, $name_query, $is_project, $storage->getKind(), $location);
             } elseif (!str_contains(strtolower($storage->name), $parts[0])) {
                 continue;
             }
@@ -201,13 +202,15 @@ final class SymbolIndex
 
     /**
      * The methods, properties and constants of the objects of a type, also the inherited ones
+     *
+     * @param string $type a type, or its id, as psalm_inspect shows it
      */
     public function members(string $type, ?string $name): string
     {
         try {
-            $union = Type::parseString(self::normalize($type));
+            $union = TypeParser::parseTypeId(self::normalize($type));
         } catch (TypeParseTreeException $e) {
-            throw new ToolError('`' . $type . '` is not a type: ' . $e->getMessage());
+            throw new ToolError('`' . $type . '` is not a type: ' . $e->getMessage(), 0, $e);
         }
 
         $output = [];
@@ -250,7 +253,7 @@ final class SymbolIndex
             }
 
             $constant_type = $constant->type ?? $constant->inferred_type;
-            $sections['Constants'][] = self::getVisibility($constant->visibility) . ' const ' . $name
+            $sections['Constants'][] = PropertyStorage::getVisibilityText($constant->visibility) . ' const ' . $name
                 . ($constant_type === null ? '' : ': ' . $constant_type->getId());
         }
 
@@ -267,7 +270,7 @@ final class SymbolIndex
             }
 
             $property_type = $property->type ?? $property->signature_type;
-            $sections['Properties'][] = self::getVisibility($property->visibility)
+            $sections['Properties'][] = PropertyStorage::getVisibilityText($property->visibility)
                 . ($property->is_static === true ? ' static' : '')
                 . ($property->readonly ? ' readonly' : '')
                 . ($property_type === null ? '' : ' ' . $this->resolve($property_type, $declaring_storage, $type, null))
@@ -312,6 +315,10 @@ final class SymbolIndex
 
                 // a class shares the pseudo methods of its parents
                 foreach ($class->parent_classes as $parent_class) {
+                    if (!$this->codebase->classlike_storage_provider->has($parent_class)) {
+                        continue;
+                    }
+
                     $parent_storage = $this->getClass($parent_class);
 
                     if (($parent_storage->pseudo_methods[$method_name] ?? null) === $method
@@ -369,7 +376,7 @@ final class SymbolIndex
             }
 
             $lines[] = $storage->name . ' (' . ($storage->abstract && !$storage->is_interface ? 'abstract ' : '')
-                . self::getKind($storage) . ', ' . $relation . ' it'
+                . $storage->getKind() . ', ' . $relation . ' it'
                 . $this->formatLocation($storage->stmt_location, ', ') . ')';
         }
 
@@ -442,7 +449,7 @@ final class SymbolIndex
         $method = $class->methods[$method_id->method_name] ?? null;
 
         return $class->name . '::' . ($method->cased_name ?? $method_id->method_name)
-            . ($method !== null && $method->abstract ? ' (abstract' : ' (' . self::getKind($class))
+            . ($method !== null && $method->abstract ? ' (abstract' : ' (' . $class->getKind())
             . $this->formatLocation($method?->location, ', ') . ')';
     }
 
@@ -450,10 +457,14 @@ final class SymbolIndex
     {
         $parent = $class->parent_class;
 
+        if ($parent !== null && $this->codebase->classlike_storage_provider->has($parent)) {
+            $parent = $this->getClass($parent)->name;
+        }
+
         return $class->name . ' (' . ($class->abstract && !$class->is_interface ? 'abstract ' : '')
-            . ($class->final && !$class->is_enum ? 'final ' : '') . self::getKind($class)
+            . ($class->final && !$class->is_enum ? 'final ' : '') . $class->getKind()
             . $this->formatLocation($class->stmt_location, ', ') . ')'
-            . ($parent === null ? '' : ' extends ' . $this->getClass($parent)->name)
+            . ($parent === null ? '' : ' extends ' . $parent)
             . ($class->class_implements === [] ? '' : ' implements ' . implode(', ', $class->class_implements));
     }
 
@@ -468,7 +479,7 @@ final class SymbolIndex
 
         return ($method->abstract ? 'abstract ' : '')
             . ($method->final ? 'final ' : '')
-            . self::getVisibility($method->visibility)
+            . PropertyStorage::getVisibilityText($method->visibility)
             . ($method->is_static ? ' static' : '')
             . ' function ' . ($method->cased_name ?? $name)
             . '(' . implode(', ', $this->formatParams($method, $declaring_class, $type, $method_name)) . ')'
@@ -576,9 +587,13 @@ final class SymbolIndex
     {
         try {
             return $this->codebase->classlike_storage_provider->get($name);
-        } catch (InvalidArgumentException) {
-            throw new ToolError('`' . $name . '` is not a class that the project declares or uses. Give its fully'
-                . ' qualified name, such as `App\User`: psalm_symbols finds it by a part of it.');
+        } catch (InvalidArgumentException $e) {
+            throw new ToolError(
+                '`' . $name . '` is not a class that the project declares or uses. Give its fully'
+                    . ' qualified name, such as `App\User`: psalm_symbols finds it by a part of it.',
+                0,
+                $e,
+            );
         }
     }
 
@@ -590,29 +605,12 @@ final class SymbolIndex
             : $prefix . $this->config->shortenFileName($location->file_path) . ':' . $location->getLineNumber();
     }
 
-    /** @psalm-capabilities read-props */
-    private static function getKind(ClassLikeStorage $class): string
-    {
-        return match (true) {
-            $class->is_interface => 'interface',
-            $class->is_trait => 'trait',
-            $class->is_enum => 'enum',
-            default => 'class',
-        };
-    }
-
-    /** @psalm-pure */
-    private static function getVisibility(int $visibility): string
-    {
-        return match ($visibility) {
-            ClassLikeAnalyzer::VISIBILITY_PRIVATE => 'private',
-            ClassLikeAnalyzer::VISIBILITY_PROTECTED => 'protected',
-            default => 'public',
-        };
-    }
-
-    /** @psalm-pure */
-    private static function normalize(string $symbol): string
+    /**
+     * The name of a symbol without the `\` and the `()` it may be written with
+     *
+     * @psalm-pure
+     */
+    public static function normalize(string $symbol): string
     {
         return (string) preg_replace('/\(\)$/', '', ltrim(trim($symbol), '\\'));
     }

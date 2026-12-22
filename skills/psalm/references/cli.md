@@ -18,12 +18,12 @@ Run Psalm on the PHP version CI uses: a Psalm installed in a tool directory (`to
 | `github`, `sarif`, `checkstyle`, `junit`, `codeclimate`, … | CI integrations |
 
 `--report=FILE` writes a second report in the format of the file's extension (`.json`, `.sarif`,
-`checkstyle.xml`, …) next to the output on stdout; `scripts/summary.php` reads the JSON one.
+`checkstyle.xml`, `count.txt`, …) next to the output on stdout; `scripts/summary.php` reads the JSON one.
 
 ## Cache and speed
 
-- Psalm caches results and re-analyses only the files that changed and the files that depend on them.
-  `--no-diff` re-analyses every file, `--no-cache` runs without the cache, `--clear-cache` deletes it.
+- Psalm caches what it learns about each file, but every run checks all files: diff mode is disabled, and
+  `--diff` and `--no-diff` have no effect. `--no-cache` runs without the cache, `--clear-cache` deletes it.
 - `--no-taint-analysis` skips taint analysis, for a faster run with less memory while iterating. Some type
   issues are only reported with taint analysis on, so the final run goes without it.
 - Threads: one per CPU core by default, `--threads=N` to change it. Always one on Windows and without the
