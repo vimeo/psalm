@@ -3209,7 +3209,7 @@ final class FunctionTemplateTest extends TestCase
                         }
                     }',
             ],
-            'recursiveCallGivenAnInvariantArgumentOfABoundedTemplate' => [
+            'recursiveCallGivenAnInvariantArgument' => [
                 'code' => '<?php
                     /** @template T */
                     interface Inv {}
@@ -3222,6 +3222,15 @@ final class FunctionTemplateTest extends TestCase
                          */
                         public static function wrap(Inv $i): Inv {
                             return self::wrap($i);
+                        }
+
+                        /**
+                         * @template T
+                         * @param Inv<T> $i
+                         * @return Inv<T>
+                         */
+                        public static function wrapAny(Inv $i): Inv {
+                            return self::wrapAny($i);
                         }
                     }',
             ],
