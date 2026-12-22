@@ -713,6 +713,10 @@ final class ExpressionIdentifier
             return '((int)' . $inner . ')';
         }
 
+        if (!$expr instanceof PhpParser\Node\Expr\BinaryOp) {
+            return null;
+        }
+
         $operator = match (true) {
             $expr instanceof PhpParser\Node\Expr\BinaryOp\Plus => '+',
             $expr instanceof PhpParser\Node\Expr\BinaryOp\Minus => '-',
@@ -723,18 +727,14 @@ final class ExpressionIdentifier
             default => null,
         };
 
-        if ($operator !== null) {
-            $left = self::getArithmeticOffsetKey($expr->left, $source);
-            $right = self::getArithmeticOffsetKey($expr->right, $source);
-
-            if ($left === null || $right === null) {
-                return null;
-            }
-
-            return '(' . $left . $operator . $right . ')';
+        if ($operator === null) {
+            return null;
         }
 
-        return null;
+        $left = self::getArithmeticOffsetKey($expr->left, $source);
+        $right = self::getArithmeticOffsetKey($expr->right, $source);
+
+        return $left !== null && $right !== null ? '(' . $left . $operator . $right . ')' : null;
     }
 
     /**

@@ -7212,6 +7212,19 @@ final class IssetTest extends TestCase
                     }',
                 'error_message' => 'NullArgument',
             ],
+            'nullWrittenToAnOffsetOfAConstantIsGivenByTheVariableItRefersTo' => [
+                'code' => '<?php
+                    const K = "k";
+
+                    /** @param array<string, ?string> $a */
+                    function f(array $a, string $v): int {
+                        $a[K] = &$v;
+                        $a[K] = null;
+
+                        return strlen($v);
+                    }',
+                'error_message' => 'NullArgument',
+            ],
             'offsetOfSelfClassIsForgottenWhenTheOneOfStaticClassIsWritten' => [
                 'code' => '<?php
                     class A {
