@@ -130,8 +130,8 @@ final class Pass
         array &$members,
     ): string {
         // a function or a constant registered globally stays registered as it was, and other files have the values of
-        // such constants since they were scanned; the constants of a namespace are global whatever file has them, unless
-        // only a function defines them
+        // such constants since they were scanned; the constants of a namespace are global whatever file has them, but
+        // for those that only a function defines
         if (preg_match('#^/file/(?!registered_)\w*constants/[^/]*\\\\#', $leaf)
             || ($is_registry_file && preg_match('#^/file/(functions|\w*constants)/#', $leaf))
         ) {
