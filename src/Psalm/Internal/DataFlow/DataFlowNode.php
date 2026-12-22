@@ -70,6 +70,11 @@ final class DataFlowNode implements Stringable
     public const CLOSURE_USE = 'closure-use';
 
     /**
+     * The label of what the call of a closure gives, when the analysis doesn't know which closure it calls
+     */
+    public const CLOSURE_RESULT = 'closure result';
+
+    /**
      * The prefix of the ids of the nodes of getForNarrowingToScalar()
      */
     private const NARROWED_TO_SCALAR = 'narrowed to a scalar: ';
