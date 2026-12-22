@@ -598,7 +598,7 @@ final class IfConditionalAnalyzer
     }
 
     /**
-     * The clauses, where one about a variable that changed, or an item or property of it, is unknown
+     * The clauses, where one that tests a variable that changed is unknown (see AlgebraAnalyzer::testsAnyVar())
      *
      * @param list<Clause> $clauses
      * @param array<string, mixed> $changed_var_ids
@@ -619,16 +619,10 @@ final class IfConditionalAnalyzer
         $remaining_clauses = [];
 
         foreach ($clauses as $clause) {
-            if (!in_array($clause, $clauses_of_new_values, true)) {
-                foreach ($clause->possibilities as $key => $_) {
-                    if (isset($changed_var_ids[$key]) || BranchWrites::isItemOfAny($key, $changed_var_ids)) {
-                        $clause = new Clause([], $cond_object_id, $cond_object_id, true);
-                        break;
-                    }
-                }
-            }
-
-            $remaining_clauses[] = $clause;
+            $remaining_clauses[] = AlgebraAnalyzer::testsAnyVar($clause, $changed_var_ids)
+                && !in_array($clause, $clauses_of_new_values, true)
+                    ? new Clause([], $cond_object_id, $cond_object_id, true)
+                    : $clause;
         }
 
         return $remaining_clauses;
