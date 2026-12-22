@@ -295,7 +295,11 @@ final class ConcatAnalyzer
             }
 
             $sink_taints |= $context_taints;
-            $restored_taints |= $context->getPositionRestoredTaints();
+
+            // an unquoted value has no scheme to restore
+            if (($context_taints & TaintKind::INPUT_URL_SCHEME) !== 0) {
+                $restored_taints |= $context->getPositionRestoredTaints();
+            }
         }
 
         if ($sink_taints === 0) {
