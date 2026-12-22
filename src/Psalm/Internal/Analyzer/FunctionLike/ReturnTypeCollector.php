@@ -8,7 +8,6 @@ use PhpParser;
 use PhpParser\NodeTraverser;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Block\ForeachAnalyzer;
 use Psalm\Internal\PhpVisitor\YieldTypeCollector;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Type;
@@ -219,12 +218,10 @@ final class ReturnTypeCollector
             } elseif ($type instanceof TIterable
                 || $type instanceof TNamedObject
             ) {
-                ForeachAnalyzer::getKeyValueParamsForTraversableObject(
-                    $type,
-                    $codebase,
-                    $key_type,
-                    $value_type,
-                );
+                [$key_type_param, $value_type_param] = $codebase->getKeyValueParamsForTraversableObject($type);
+
+                $key_type = Type::combineUnionTypes($key_type_param, $key_type);
+                $value_type = Type::combineUnionTypes($value_type_param, $value_type);
             }
         }
 

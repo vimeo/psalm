@@ -83,7 +83,6 @@ use Psalm\Type\Union;
 use Throwable;
 use UnexpectedValueException;
 
-use function array_any;
 use function array_column;
 use function array_intersect_key;
 use function array_map;
@@ -202,14 +201,14 @@ final class StatementsAnalyzer extends SourceAnalyzer
     private ?VariableUseGraph $discarded_flow_graph = null;
 
     /**
-     * Locations of foreach values
+     * Where the value variables of the foreach loops are assigned
      *
      * Used to discern ordinary UnusedVariables from UnusedForeachValues
      *
-     * @var array<string, list<CodeLocation>>
+     * @var array<string, array<int, true>>
      * @psalm-internal Psalm\Internal\Analyzer
      */
-    public array $foreach_var_locations = [];
+    public array $foreach_var_positions = [];
 
     private int $depth = 0;
 
@@ -1818,11 +1817,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 && !$this->isReadOutsideOfItsScope($var_id, $context)
                 && !$this->variable_use_graph->isVariableUsed($assignment_node)
             ) {
-                if (array_any(
-                    $this->foreach_var_locations[$var_id] ?? [],
-                    static fn(CodeLocation $location): bool
-                        => $location->raw_file_start === $original_location->raw_file_start,
-                )) {
+                if (isset($this->foreach_var_positions[$var_id][$original_location->raw_file_start])) {
                     $issue = new UnusedForeachValue(
                         $var_id . ' is never referenced or the value is not used',
                         $original_location,

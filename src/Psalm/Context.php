@@ -1456,7 +1456,7 @@ final class Context
         }
 
         if ($changed) {
-            $this->vars_in_scope[$var_id] = $type->getBuilder()->setTypes($atomic_types)->freeze();
+            $this->vars_in_scope[$var_id] = $type->setTypes($atomic_types);
         }
 
         // the shapes of the objects the object is a property of have it narrowed as well

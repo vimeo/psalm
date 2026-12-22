@@ -2902,7 +2902,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         }
 
         $bound_type = TemplateStandinTypeReplacer::replace(
-            $narrowed_atomic_types === [] ? $type : $type->getBuilder()->setTypes($bound_atomic_types)->freeze(),
+            $narrowed_atomic_types === [] ? $type : $type->setTypes($bound_atomic_types),
             new TemplateResult($class_template_params, []),
             $codebase,
             null,
