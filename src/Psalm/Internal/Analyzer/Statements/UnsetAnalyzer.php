@@ -18,11 +18,10 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TypeCombiner;
-use Psalm\Issue\ImpureVariable;
 use Psalm\Issue\InvalidArrayAssignment;
+use Psalm\Issue\InvalidScope;
 use Psalm\Issue\PossiblyInvalidArrayAssignment;
 use Psalm\IssueBuffer;
-use Psalm\Storage\Capabilities;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
@@ -31,18 +30,19 @@ use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
-use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNonEmptyMixed;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_key_first;
 use function array_shift;
 use function array_unshift;
 use function count;
 use function is_int;
+use function is_string;
 use function max;
-use function strtok;
 use function strtolower;
 
 /**
@@ -91,6 +91,19 @@ final class UnsetAnalyzer
         $context->inside_unset = true;
 
         foreach ($stmt->vars as $var) {
+            if ($var instanceof PhpParser\Node\Expr\Variable
+                && $var->name === 'this'
+                && IssueBuffer::acceptsOrRecords(
+                    new InvalidScope(
+                        'Cannot unset $this',
+                        new CodeLocation($statements_analyzer, $var),
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
+                )
+            ) {
+                continue;
+            }
+
             AssignmentAnalyzer::checkConstantObjectWrite($statements_analyzer, $var);
             AssignmentAnalyzer::checkGlobalsWrite($statements_analyzer, $var);
 
@@ -123,7 +136,7 @@ final class UnsetAnalyzer
 
                 if ($container_type !== null && $container_type->hasString()) {
                     // PHP throws an Error for a string, whatever the offset is
-                    $issue_location = new CodeLocation($statements_analyzer->getSource(), $var);
+                    $issue_location = new CodeLocation($statements_analyzer, $var);
                     IssueBuffer::maybeAdd(
                         $container_type->isString()
                             ? new InvalidArrayAssignment(
@@ -139,6 +152,8 @@ final class UnsetAnalyzer
                 }
             }
 
+            self::chargeWrite($statements_analyzer, $var, $context);
+
             $var_id = ExpressionIdentifier::getExtendedVarId(
                 $var,
                 $statements_analyzer->getFQCLN(),
@@ -146,22 +161,6 @@ final class UnsetAnalyzer
             );
 
             if ($var_id) {
-                if ($context->isMutationFree()
-                    && (VariableFetchAnalyzer::isSuperGlobal((string) strtok($var_id, '['))
-                        || isset($context->references_to_external_scope[$var_id])
-                        || isset($context->referenced_globals[$var_id])
-                    )
-                ) {
-                    IssueBuffer::maybeAdd(
-                        new ImpureVariable(
-                            'Cannot modify global ' . $var_id . ' in a '
-                                . Capabilities::toString($context->capabilities) . ' context',
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-                }
-
                 $unset_type = $var instanceof PhpParser\Node\Expr\Variable
                     ? $context->vars_in_scope[$var_id] ?? null
                     : $statements_analyzer->node_data->getType($var);
@@ -177,7 +176,7 @@ final class UnsetAnalyzer
                     );
                 }
 
-                FunctionLikeAnalyzer::unbindByRefParam($statements_analyzer->getCodebase(), $context, $var_id);
+                FunctionLikeAnalyzer::unbindByRefParam($statements_analyzer->codebase, $context, $var_id);
 
                 $context->forgetMethodResultsDependingOn($var_id);
                 $context->remove($var_id);
@@ -216,7 +215,7 @@ final class UnsetAnalyzer
                         $root_var_id,
                         $old_type,
                         new Union(self::removeOffset(
-                            $statements_analyzer->getCodebase(),
+                            $statements_analyzer->codebase,
                             $old_type,
                             $key_type,
                         )),
@@ -258,6 +257,42 @@ final class UnsetAnalyzer
     }
 
     /**
+     * Unsetting an element writes the variable holding the array, while unsetting a variable only drops the binding of
+     * the local scope, unless it is a superglobal
+     */
+    private static function chargeWrite(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $var,
+        Context $context,
+    ): void {
+        $root = $var;
+
+        while ($root instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+            $root = $root->var;
+
+            $container_type = $statements_analyzer->node_data->getType($root);
+
+            // its offsetUnset() or offsetGet() is charged instead: what holds the object is not written. Nothing is
+            // removed from null
+            if ($container_type !== null
+                && array_all(
+                    $container_type->getAtomicTypes(),
+                    static fn(Atomic $type): bool => $type instanceof TNull || $type->isObjectType(),
+                )
+            ) {
+                return;
+            }
+        }
+
+        if ($root instanceof PhpParser\Node\Expr\Variable
+            && is_string($root->name)
+            && ($root !== $var || VariableFetchAnalyzer::isSuperGlobal('$' . $root->name))
+        ) {
+            AssignmentAnalyzer::chargeRootWrite($statements_analyzer, $context, $root, $root->name, $root !== $var);
+        }
+    }
+
+    /**
      * Removing the element $key of the array $array_var_id, of type $old_type, that a property holds may leave it
      * with a value the type of the property does not allow. The method may still give it an allowed one, so this is
      * checked where the method returns
@@ -289,7 +324,7 @@ final class UnsetAnalyzer
             return;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if (!UnionTypeComparator::isContainedBy($codebase, $old_type, $declared_type, true, true)) {
             return;
@@ -382,6 +417,7 @@ final class UnsetAnalyzer
                     $properties = $atomic_root_type->properties;
                     $is_list = $atomic_root_type->is_list;
                     $list_key = null;
+                    $next_key = $atomic_root_type->next_key;
                     if ($atomic_root_type->fallback_params) {
                         $is_list = false;
                     } elseif (isset($properties[$key_value])) {
@@ -389,6 +425,11 @@ final class UnsetAnalyzer
                             && $key_value !== count($properties)-1
                         ) {
                             $is_list = false;
+                        }
+                        if ($atomic_root_type->is_list) {
+                            $next_key = $atomic_root_type->getNextKey();
+                        } elseif (is_int($key_value)) {
+                            $next_key = false;
                         }
                     }
                     unset($properties[$key_value]);
@@ -418,12 +459,7 @@ final class UnsetAnalyzer
                                 ])
                             ;
                         } else {
-                            $root_types [] =
-                                new TArray([
-                                    new Union([new TNever]),
-                                    new Union([new TNever]),
-                                ])
-                            ;
+                            $root_types [] = Type::getEmptyArrayAtomic()->setNextKey($next_key);
                         }
                     } else {
                         $root_types []= TKeyedArray::make(
@@ -434,7 +470,7 @@ final class UnsetAnalyzer
                                 $atomic_root_type->fallback_params[1],
                             ] : null,
                             $is_list,
-                        );
+                        )->setNextKey($next_key);
                     }
                 } else {
                     $properties = [];
@@ -473,7 +509,7 @@ final class UnsetAnalyzer
         Union $child_type,
         array $path,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         while ($child_expr instanceof PhpParser\Node\Expr\ArrayDimFetch && $child_expr->dim) {
             $parent_var_id = ExpressionIdentifier::getExtendedVarId(
@@ -517,6 +553,7 @@ final class UnsetAnalyzer
      * computed from its own type. Null when $array_type holds no array
      *
      * @param non-empty-list<Union> $path
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function replaceElement(
         Codebase $codebase,
@@ -589,7 +626,7 @@ final class UnsetAnalyzer
                     $fallback_params,
                     $atomic_type->is_list,
                     $atomic_type->from_docblock,
-                );
+                )->setNextKey($atomic_type->next_key);
 
                 // an element of a callable array is an object or a string, which unsetting through keeps
                 $atomic_type = $atomic_type->is_callable && $new_atomic_type instanceof TKeyedArray
@@ -610,12 +647,14 @@ final class UnsetAnalyzer
             $atomic_types[] = $atomic_type;
         }
 
-        return $changed ? $array_type->getBuilder()->setTypes($atomic_types)->freeze() : null;
+        return $changed ? $array_type->setTypes($atomic_types) : null;
     }
 
     /**
      * The element $old_type of an array, replaced by $element_type, the type of that element in the context: reading
      * it where it's missing gives null, but unsetting from it doesn't create it
+     *
+     * @psalm-pure
      */
     private static function replaceWithElement(Union $old_type, Union $element_type): Union
     {
@@ -637,13 +676,14 @@ final class UnsetAnalyzer
      * $type once the element under the keys $path is unset in it
      *
      * @param non-empty-list<Union> $path
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function removePath(Codebase $codebase, Union $type, array $path): Union
     {
         $key_type = array_shift($path);
 
         if ($path === []) {
-            return $type->getBuilder()->setTypes(self::removeOffset($codebase, $type, $key_type))->freeze();
+            return $type->setTypes(self::removeOffset($codebase, $type, $key_type));
         }
 
         return self::replaceElement($codebase, $type, $key_type, null, $path) ?? $type;
@@ -679,7 +719,7 @@ final class UnsetAnalyzer
 
         $node = DataFlowNode::getForAssignment(
             $root_var_id,
-            new CodeLocation($statements_analyzer->getSource(), $var->var),
+            new CodeLocation($statements_analyzer, $var->var),
         );
 
         $graph->addNode($node);

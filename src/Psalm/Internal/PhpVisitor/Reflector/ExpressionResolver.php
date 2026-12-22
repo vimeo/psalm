@@ -10,9 +10,12 @@ use PhpParser\ConstExprEvaluator;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\ConstFetch;
 use PhpParser\Node\Stmt;
+use PhpParser\NodeFinder;
 use Psalm\Aliases;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\Scanner\UnresolvedConstant\ArrayOffsetFetch;
@@ -24,10 +27,12 @@ use Psalm\Internal\Scanner\UnresolvedConstant\EnumNameFetch;
 use Psalm\Internal\Scanner\UnresolvedConstant\EnumValueFetch;
 use Psalm\Internal\Scanner\UnresolvedConstant\KeyValuePair;
 use Psalm\Internal\Scanner\UnresolvedConstant\ScalarValue;
+use Psalm\Internal\Scanner\UnresolvedConstant\TooDeepExpression;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedAdditionOp;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedBitwiseAnd;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedBitwiseOr;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedBitwiseXor;
+use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedComparison;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedConcatOp;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedDivisionOp;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedMultiplicationOp;
@@ -36,7 +41,7 @@ use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedShiftRight;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedSubtractionOp;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedTernary;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
-use Psalm\Type;
+use Psalm\Storage\FileStorage;
 use ReflectionClass;
 use ReflectionFunction;
 
@@ -86,11 +91,86 @@ final class ExpressionResolver
         'interface_exists' => 'interface',
         'enum_exists' => 'enum',
     ];
+
+    /**
+     * The storages hold the resolved expressions, and serializing deeper ones can exhaust the stack (#11967)
+     */
+    public const MAX_NESTING = 256;
+
+    /** How many calls of getUnresolvedClassConstExpr() are running, one in another */
+    private static int $nesting = 0;
+
+    /**
+     * The constants of PHP and its extensions, which don't change while Psalm runs
+     *
+     * @var array<string, mixed>|null
+     */
+    private static ?array $predefined_constants = null;
+
+    /**
+     * A constant expression is resolved where it is read: the file declaring it depends on the classes whose
+     * constants it reads
+     */
+    public static function registerConstantExpressionDependencies(
+        Expr $expr,
+        Aliases $aliases,
+        FileStorage $file_storage,
+    ): void {
+        if (self::hasNoSubExpression($expr)) {
+            return;
+        }
+
+        foreach ((new NodeFinder())->findInstanceOf($expr, Expr\ClassConstFetch::class) as $fetch) {
+            if (!$fetch->class instanceof PhpParser\Node\Name
+                || $fetch->class->isSpecialClassName()
+                || ($fetch->name instanceof PhpParser\Node\Identifier && strtolower($fetch->name->name) === 'class')
+            ) {
+                continue;
+            }
+
+            $fq_class_name = ClassLikeAnalyzer::getFQCLNFromNameObject($fetch->class, $aliases);
+            $file_storage->classlikes_used_in_declarations[strtolower($fq_class_name)] = $fq_class_name;
+        }
+    }
+
+    /**
+     * Most defaults and constant values are a literal or a constant, which a search of the expression can skip
+     *
+     * @psalm-pure
+     */
+    public static function hasNoSubExpression(Expr $expr): bool
+    {
+        return ($expr instanceof PhpParser\Node\Scalar && !$expr instanceof PhpParser\Node\Scalar\InterpolatedString)
+            || $expr instanceof ConstFetch;
+    }
+
+    /**
+     * @return UnresolvedConstantComponent|null null if the expression can't be expressed
+     */
     public static function getUnresolvedClassConstExpr(
         PhpParser\Node\Expr $stmt,
         Aliases $aliases,
         ?string $fq_classlike_name,
         ?string $parent_fq_class_name = null,
+    ): ?UnresolvedConstantComponent {
+        if (self::$nesting === self::MAX_NESTING) {
+            return new TooDeepExpression();
+        }
+
+        self::$nesting++;
+
+        try {
+            return self::resolveConstExpr($stmt, $aliases, $fq_classlike_name, $parent_fq_class_name);
+        } finally {
+            self::$nesting--;
+        }
+    }
+
+    private static function resolveConstExpr(
+        PhpParser\Node\Expr $stmt,
+        Aliases $aliases,
+        ?string $fq_classlike_name,
+        ?string $parent_fq_class_name,
     ): ?UnresolvedConstantComponent {
         if ($stmt instanceof PhpParser\Node\Expr\BinaryOp) {
             $left = self::getUnresolvedClassConstExpr(
@@ -150,6 +230,10 @@ final class ExpressionResolver
             if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\ShiftRight) {
                 return new UnresolvedShiftRight($left, $right);
             }
+
+            if (BinaryOpAnalyzer::isComparison($stmt)) {
+                return new UnresolvedComparison($left, $right, $stmt::class);
+            }
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\Ternary) {
@@ -205,32 +289,11 @@ final class ExpressionResolver
                 return new ScalarValue($aliases->namespace);
             }
 
-            // `use const A\SOME;` makes the unqualified `SOME` the constant of A, whatever PHP constant it shadows
-            if ($stmt->name->isUnqualified() && isset($aliases->constants[$stmt->name->getFirst()])) {
-                return new Constant($aliases->constants[$stmt->name->getFirst()], true, $aliases->namespace ?? '');
-            }
-
-            // `namespace\SOME` names a constant of the current namespace, and `use const` doesn't apply to it
-            if ($stmt->name instanceof PhpParser\Node\Name\Relative) {
-                return new Constant(
-                    Type::getFQCLNFromString($stmt->name->toCodeString(), $aliases),
-                    true,
-                    $aliases->namespace ?? '',
-                );
-            }
-
-            // a qualified name is resolved with the imports of the file declaring it, as PHP does
-            if ($stmt->name->isQualified()) {
-                return new Constant(
-                    Type::getFQCLNFromString($stmt->name->toString(), $aliases),
-                    true,
-                    $aliases->namespace ?? '',
-                );
-            }
+            [$fq_const_name, $fallback_const_name] = ConstFetchAnalyzer::resolveName($stmt->name, $aliases);
 
             return new Constant(
-                $stmt->name->toString(),
-                $stmt->name instanceof PhpParser\Node\Name\FullyQualified,
+                $fallback_const_name ?? $fq_const_name,
+                $fallback_const_name === null,
                 $aliases->namespace ?? '',
             );
         }
@@ -579,13 +642,13 @@ final class ExpressionResolver
             && isset($function->getArgs()[0])
             && $function->getArgs()[0]->value instanceof PhpParser\Node\Scalar\String_
         ) {
-            $predefined_constants = get_defined_constants(true);
-            if (isset($predefined_constants['user'])) {
-                unset($predefined_constants['user']);
+            if (self::$predefined_constants === null) {
+                $constants_by_extension = get_defined_constants(true);
+                unset($constants_by_extension['user']);
+                self::$predefined_constants = array_merge(...array_values($constants_by_extension));
             }
-            $predefined_constants = array_merge(...array_values($predefined_constants));
 
-            return isset($predefined_constants[$function->getArgs()[0]->value->value]);
+            return isset(self::$predefined_constants[$function->getArgs()[0]->value->value]);
         }
 
         return null;
@@ -792,7 +855,6 @@ final class ExpressionResolver
             ? interface_exists($name, false)
             : ($kind === 'enum' ? enum_exists($name, false) : class_exists($name, false))
         ) {
-            /** @var class-string $name */
             $defining_file = (new ReflectionClass($name))->getFileName();
         } else {
             $defining_file = self::getComposerFilePath($codebase, $name);

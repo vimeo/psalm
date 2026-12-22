@@ -224,6 +224,7 @@ trait GenericTrait
 
         $input_object_type_params = [];
         $input_star_offsets = [];
+        $input_offsets = [];
 
         $container_type_params_covariant = [];
         $container_type_params_contravariant = null;
@@ -238,6 +239,7 @@ trait GenericTrait
                 $container_type_params_covariant,
                 $input_star_offsets,
                 $container_type_params_contravariant,
+                input_offsets: $input_offsets,
             );
         }
 
@@ -262,6 +264,10 @@ trait GenericTrait
                 && isset($input_object_type_params[$offset])
             ) {
                 $input_type_param = $input_object_type_params[$offset];
+            }
+
+            if ($input_type_param && $offset === 0 && $this instanceof TArray) {
+                $input_type_param = ArrayAnalyzer::getReadKeyType($input_type_param);
             }
 
             // a contravariant argument holds the types it fits: the input bounds the template from above, as a
@@ -291,6 +297,11 @@ trait GenericTrait
                 $input_type_param = null;
             }
 
+            // the object also is one of any wider argument, so what it holds binds the template as a value does
+            $inferred_input = $input_type instanceof TGenericObject
+                && isset($input_offsets[$offset])
+                && $input_type->getProjection($input_offsets[$offset]) === TypeArgumentProjection::Inferred;
+
             $type_params[$offset] = TemplateStandinTypeReplacer::replace(
                 $type_param,
                 $template_result,
@@ -304,6 +315,7 @@ trait GenericTrait
                 $covariant_input_bound || ($contravariant ? !$add_lower_bound : $add_lower_bound),
                 !$contravariant
                     && !$covariant_input_bound
+                    && !$inferred_input
                     && !($container_type_params_covariant[$offset] ?? true)
                     && $this instanceof TGenericObject
                     ? $this->value

@@ -13,6 +13,8 @@ use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
+use Psalm\Internal\FileManipulation\FileManipulationBuffer;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Scope\LoopScope;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\UndefinedGlobalVariable;
@@ -29,7 +31,6 @@ use function count;
 use function in_array;
 use function is_array;
 use function spl_object_id;
-use function str_starts_with;
 
 /**
  * @internal
@@ -40,13 +41,14 @@ final class DoAnalyzer
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Stmt\Do_ $stmt,
         Context $context,
-    ): ?bool {
+    ): void {
+        $entry_vars_in_scope = $context->vars_in_scope;
         $vars_possibly_in_scope_before_loop = $context->vars_possibly_in_scope;
         $do_context = clone $context;
         $do_context->break_types[] = 'loop';
         $do_context->inside_loop = true;
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if ($codebase->alter_code && $do_context->branch_point === null) {
             $do_context->branch_point = (int) $stmt->getAttribute('startFilePos');
@@ -70,7 +72,7 @@ final class DoAnalyzer
         IssueBuffer::startCollectingRaisedIssues();
 
         try {
-            $loop_result = LoopAnalyzer::analyze(
+            LoopAnalyzer::analyze(
                 $statements_analyzer,
                 $stmt->stmts,
                 WhileAnalyzer::getAndExpressions($stmt->cond),
@@ -94,10 +96,6 @@ final class DoAnalyzer
             $loop_issues,
             $loop_raised_issue_keys,
         );
-
-        if ($loop_result === false) {
-            return false;
-        }
 
         // because it's a do {} while, inner loop vars belong to the main context
         if (!$inner_loop_context) {
@@ -179,7 +177,7 @@ final class DoAnalyzer
                     $statements_analyzer,
                     [],
                     true,
-                    new CodeLocation($statements_analyzer->getSource(), $stmt->cond),
+                    new CodeLocation($statements_analyzer, $stmt->cond),
                 );
         }
 
@@ -203,7 +201,7 @@ final class DoAnalyzer
             foreach ($cond_clause->possibilities as $key => $_) {
                 if (!isset($negated_while_types[$key])
                     && !isset($inner_loop_context->assigned_var_ids[$key])
-                    && self::isItemOfMixedVar($key, $mixed_vars)
+                    && BranchWrites::isItemOfAny($key, $mixed_vars)
                 ) {
                     $context->remove($key);
                 }
@@ -236,26 +234,30 @@ final class DoAnalyzer
             $is_only_left_by_break,
         );
 
+        LoopAnalyzer::addVarsDefinedByTheLoop($context, $entry_vars_in_scope, $stmt);
+
+        $context->mergeVariableChecks($inner_loop_context);
+
+        if ($loop_scope->jumps_skip_variable_checks) {
+            $context->check_variables = false;
+        }
+
+        // nothing after the loop runs if its body, which runs at least once, always returns or throws, or if its
+        // condition is always true and nothing leaves it; a goto may leave it either way
+        if ((ScopeAnalyzer::getControlActions($stmt->stmts, $statements_analyzer->node_data, []) === [
+                    ScopeAnalyzer::ACTION_END,
+                ]
+                || ($is_only_left_by_break
+                    && !in_array(ScopeAnalyzer::ACTION_BREAK, $loop_scope->final_actions, true)
+                    && !self::hasExitToTheLoop($stmt->stmts, 0, leaves_the_loop: true)))
+            && !ScopeAnalyzer::containsGoto($stmt->stmts)
+        ) {
+            $context->has_returned = true;
+        }
+
         if ($context->collect_exceptions) {
             $context->mergeExceptions($inner_loop_context);
         }
-
-        return null;
-    }
-
-    /**
-     * @param array<string, bool> $mixed_vars
-     * @psalm-pure
-     */
-    private static function isItemOfMixedVar(string $key, array $mixed_vars): bool
-    {
-        foreach ($mixed_vars as $mixed_var_id => $_) {
-            if (str_starts_with($key, $mixed_var_id . '[') || str_starts_with($key, $mixed_var_id . '->')) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /**
@@ -289,14 +291,22 @@ final class DoAnalyzer
 
         $bounds_before = $statements_analyzer->type_variable_tracker->snapshotBounds();
 
+        $edits_before = FileManipulationBuffer::getEdits();
+
         IssueBuffer::startRecording();
 
+        if (Perf\Collector::$enabled) {
+            Perf\Collector::work('loop.body_passes');
+        }
         $statements_analyzer->analyze($stmt->stmts, $do_context);
         // the conditions and the next pass don't run right after what the body assigned
         $loop_scope->pass_assigned_types = [];
 
         $issues = IssueBuffer::clearRecordingLevel();
         IssueBuffer::stopRecording();
+
+        // the loop analysis makes the edits again, with the types of all the iterations
+        FileManipulationBuffer::restoreEdits($edits_before);
 
         // the loop analysis records the bounds of the first iteration again, with the types of all of them
         $statements_analyzer->type_variable_tracker->discardBoundsRecordedBetween($bounds_before);
@@ -608,12 +618,22 @@ final class DoAnalyzer
      * @param array<PhpParser\Node> $nodes
      * @param int $depth the loops and switches between the statements and the loop
      * @param bool $to_the_next_iteration only a `continue` to the loop, or a `goto`, which may jump there
+     * @param bool $leaves_the_loop a `continue` of the loop itself goes on to its condition and is no exit: only a
+     *     `break` of more levels than $depth, or a `continue` of more than $depth + 1, is
      */
-    private static function hasExitToTheLoop(array $nodes, int $depth, bool $to_the_next_iteration = false): bool
-    {
+    private static function hasExitToTheLoop(
+        array $nodes,
+        int $depth,
+        bool $to_the_next_iteration = false,
+        bool $leaves_the_loop = false,
+    ): bool {
         foreach ($nodes as $node) {
             if ($node instanceof PhpParser\Node\Stmt\Break_ || $node instanceof PhpParser\Node\Stmt\Continue_) {
                 $levels = $node->num instanceof PhpParser\Node\Scalar\Int_ ? $node->num->value : 1;
+
+                if ($leaves_the_loop && $node instanceof PhpParser\Node\Stmt\Continue_) {
+                    $levels--;
+                }
 
                 if ($levels > $depth && (!$to_the_next_iteration || $node instanceof PhpParser\Node\Stmt\Continue_)) {
                     return true;
@@ -650,7 +670,7 @@ final class DoAnalyzer
                         }
                     }
 
-                    if (self::hasExitToTheLoop($children, $nested_depth, $to_the_next_iteration)) {
+                    if (self::hasExitToTheLoop($children, $nested_depth, $to_the_next_iteration, $leaves_the_loop)) {
                         return true;
                     }
                 }

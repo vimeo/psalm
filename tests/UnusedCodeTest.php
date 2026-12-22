@@ -441,10 +441,17 @@ final class UnusedCodeTest extends TestCase
                     public static function make(): void {}
                 }
 
+                final class F {
+                    public function __construct(int $x) { echo $x; }
+
+                    public static function make(): void {}
+                }
+
                 new A();
                 echo (new C())->used, (new C())->getUsed();
                 new D();
                 E::make();
+                F::make();
             ',
         );
         $this->analyzeFile($file_path, new Context(), false);
@@ -458,6 +465,7 @@ final class UnusedCodeTest extends TestCase
 
         $this->assertSame(
             [
+                'PossiblyUnusedMethod __construct' => false,
                 'PossiblyUnusedMethod publicMethod' => true,
                 'PossiblyUnusedProperty $fetched_property' => false,
                 'PossiblyUnusedProperty $one_line' => false,
@@ -582,7 +590,15 @@ final class UnusedCodeTest extends TestCase
         }
 
         $this->assertSame(
-            ['UndefinedClass 5', 'UnusedParam 11', 'UndefinedClass 18', 'UndefinedClass 29'],
+            [
+                'UndefinedClass 5',
+                'UnanalyzedCode 7',
+                'UnusedParam 11',
+                'UndefinedClass 18',
+                'UnanalyzedCode 21',
+                'UndefinedClass 29',
+                'UnanalyzedCode 32',
+            ],
             $issues,
         );
     }
@@ -1056,6 +1072,38 @@ final class UnusedCodeTest extends TestCase
         );
     }
 
+    public function testNativeEnumMethodCallUsesTheInterfaceMethod(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                interface HasCases {
+                    /** @return list<static> */
+                    public static function cases(): array;
+                }
+
+                interface Finder {
+                    public static function from(int|string $value): static;
+                }
+
+                enum Status: string implements HasCases, Finder {
+                    case Open = "open";
+                    case Closed = "closed";
+                }
+
+                echo count(Status::cases());
+                echo Status::from("open")->name;',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $this->assertSame([], IssueBuffer::getIssuesDataForFile($file_path));
+    }
+
     public function testClassReferencedFromExternalInterfaceOverrideIsUsed(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
@@ -1318,6 +1366,8 @@ final class UnusedCodeTest extends TestCase
                 'MissingDependency',
                 'PossiblyUnusedMethod',
                 'PossiblyUnusedMethod',
+                'UnanalyzedCode',
+                'UnanalyzedCode',
                 'UndefinedClass',
                 'UndefinedClass',
                 'UndefinedClass',
@@ -1495,6 +1545,15 @@ final class UnusedCodeTest extends TestCase
 
                     iterator_to_array(load());',
                 'ignored_issues' => [],
+            ],
+            'unusedDocblockParamSuppressedOnTheFunction' => [
+                'code' => '<?php
+                    /**
+                     * @param string $param
+                     * @psalm-suppress UnusedDocblockParam
+                     */
+                    function f(): void {}
+                    f();',
             ],
             'globalBoundBeforeACallThatWritesItIsUsedByTheReadAfterTheCall' => [
                 'code' => '<?php
@@ -1922,6 +1981,40 @@ final class UnusedCodeTest extends TestCase
                         return $value;
                     }',
             ],
+            'unusedResultOfAPureFunctionOrAnotherCallableIsNotReported' => [
+                'code' => '<?php
+                    function show(string $s): int {
+                        echo $s;
+                        return 1;
+                    }
+
+                    final class A {
+                        public static function show(string $s): void {
+                            echo $s;
+                        }
+                    }
+
+                    function f(bool $b): void {
+                        $function = $b ? "show" : "strlen";
+                        $function("a");
+                        $method = $b ? "A::show" : "strlen";
+                        $method("a");
+                        $closure = $b ? static function (string $s): int { echo $s; return 1; } : "strlen";
+                        $closure("a");
+                    }
+
+                    f(true);',
+            ],
+            'assertInAnotherCaseIsNotUnused' => [
+                'code' => '<?php
+                    function f(?string $s): void {
+                        Assert($s !== null);
+                        echo $s;
+                    }
+
+                    f("a");',
+                'ignored_issues' => ['WrongCaseFunction'],
+            ],
             'pureMethodCallAsTheLeftOperandOfACoalesceThatThrows' => [
                 'code' => '<?php
                     final class A {
@@ -2131,6 +2224,98 @@ final class UnusedCodeTest extends TestCase
                     }
 
                     (new A)->run();',
+            ],
+            'apiClassMakesAPrivateTraitMethodPublic' => [
+                'code' => '<?php
+                    trait T {
+                        private function hidden(): void {}
+                    }
+
+                    /** @api */
+                    final class A {
+                        use T { hidden as public; }
+                    }',
+            ],
+            'apiClassMakesAPrivateTraitMethodPublicByAnotherName' => [
+                'code' => '<?php
+                    final class Helper {
+                        public function help(): void {}
+                    }
+
+                    trait T {
+                        private function hidden(): void {
+                            (new Helper)->help();
+                        }
+                    }
+
+                    /** @api */
+                    final class A {
+                        use T { hidden as public shown; }
+                    }',
+            ],
+            'classUsedByATraitMethodThatAnApiClassKeepsOnlyUnderAnotherName' => [
+                'code' => '<?php
+                    final class Helper {
+                        public function help(): void {}
+                    }
+
+                    trait One {
+                        public function run(): void {}
+                    }
+
+                    trait Two {
+                        public function run(): void {
+                            (new Helper)->help();
+                        }
+                    }
+
+                    /** @api */
+                    final class A {
+                        use One, Two {
+                            One::run insteadof Two;
+                            Two::run as other;
+                        }
+                    }',
+            ],
+            'privateNameOfAPublicTraitMethodOfAnApiClass' => [
+                'code' => '<?php
+                    trait T {
+                        public function shown(): void {}
+                    }
+
+                    /** @api */
+                    final class A {
+                        use T { shown as private hidden; }
+                    }',
+            ],
+            'classUsedByATraitMethodOfAnApiClass' => [
+                'code' => '<?php
+                    final class Helper {
+                        public function help(): void {}
+                    }
+
+                    trait T {
+                        public function run(): void {
+                            (new Helper)->help();
+                        }
+                    }
+
+                    /** @api */
+                    final class A {
+                        use T;
+                    }',
+            ],
+            'privateInstancePropertyOfAClassWithGet' => [
+                'code' => '<?php
+                    /** @api */
+                    final class A {
+                        private int $a = 1;
+                        protected int $b = 1;
+
+                        public function __get(string $name): string {
+                            return $name;
+                        }
+                    }',
             ],
             'usedMethodCalledFromFunction' => [
                 'code' => '<?php
@@ -2403,6 +2588,21 @@ final class UnusedCodeTest extends TestCase
                     }
 
                     takesCallable([C::class, "foo"]);',
+            ],
+            'methodNamedByStringUsedAsCallableWithSignature' => [
+                'code' => '<?php
+                    final class C {
+                        public static function foo(int $i) : int {
+                            return $i;
+                        }
+                    }
+
+                    /** @param callable(int):int $c */
+                    function takesCallable(callable $c) : int {
+                        return $c(1);
+                    }
+
+                    echo takesCallable("C::foo");',
             ],
             'methodUsedAsCallableArrayForArrayOrCallableParam' => [
                 'code' => '<?php
@@ -3000,6 +3200,31 @@ final class UnusedCodeTest extends TestCase
 
                     echo make(A::class);',
             ],
+            'usedConstructorInstantiatedFromAnObjectAndItsGetClass' => [
+                'code' => '<?php
+                    final class A {
+                        public function __construct() { echo "a"; }
+                    }
+                    final class B {
+                        public function __construct() { echo "b"; }
+                    }
+
+                    function f(A $a, B $b): void {
+                        h(new $a(), new (get_class($b))());
+                    }
+
+                    function h(A $a, B $b): void {
+                        echo $a::class, $b::class;
+                    }
+
+                    /** @param array{A, B} $objects */
+                    function g(array $objects): void {
+                        f($objects[0], $objects[1]);
+                    }
+
+                    /** @psalm-suppress MixedArgument */
+                    g($GLOBALS["objects"]);',
+            ],
             'declarationThatNeverRunsReplacedByAClassAlias' => [
                 'code' => '<?php
                     if (false) {
@@ -3247,6 +3472,22 @@ final class UnusedCodeTest extends TestCase
                     {
                         $f = "foo";
                         bar(st: $f, str: $c);
+
+                        return $f;
+                    }',
+            ],
+            'unusedNamedByReferenceVariadicFunctionCall' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function bar(string &...$strings): int
+                    {
+                        return count($strings);
+                    }
+
+                    function baz(): string
+                    {
+                        $f = "foo";
+                        bar(str: $f);
 
                         return $f;
                     }',
@@ -4444,6 +4685,18 @@ final class UnusedCodeTest extends TestCase
                 'error_message' => 'UnusedProperty',
                 'php_version' => '8.0',
             ],
+            'privatePropertyReadByVariableNameHasPotentialReferences' => [
+                'code' => '<?php
+                    final class A {
+                        private int $foo = 1;
+
+                        public function get(string $name): mixed { return $this->$name; }
+                    }
+
+                    echo (string) (new A)->get("foo");',
+                'error_message' => 'Cannot find explicit references to private property A::$foo (but did find some potential references',
+                'php_version' => '8.0',
+            ],
             'protectedPropertyOfAChildReadAsAColumnFromASiblingScopeIsUnused' => [
                 'code' => '<?php
                     class Row {
@@ -4663,6 +4916,26 @@ final class UnusedCodeTest extends TestCase
                         return $a;
                     }',
                 'error_message' => 'UnusedPsalmSuppress',
+            ],
+            'unusedMethodCallAfterArraySplice' => [
+                'code' => '<?php
+                    final class A {
+                        /** @psalm-mutation-free */
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    /** @param list<int> $list */
+                    function f(array $list, A $a): array {
+                        array_splice($list, 1);
+                        $a->get();
+
+                        return $list;
+                    }
+
+                    f([1], new A());',
+                'error_message' => 'UnusedMethodCall',
             ],
             'unusedResultOfAPureStaticMethodCall' => [
                 'code' => '<?php
@@ -4977,6 +5250,55 @@ final class UnusedCodeTest extends TestCase
                         $a = "foo";
                     }',
                 'error_message' => 'UnevaluatedCode',
+            ],
+            'traitMethodMadePrivate' => [
+                'code' => '<?php
+                    trait T {
+                        public function shown(): void {}
+                    }
+
+                    /** @api */
+                    final class A {
+                        use T { shown as private; }
+                    }',
+                'error_message' => 'Cannot find any calls to private method A::shown',
+            ],
+            'privateTraitMethodWithAnotherPrivateName' => [
+                'code' => '<?php
+                    trait T {
+                        private function hidden(): void {}
+                    }
+
+                    /** @api */
+                    final class A {
+                        use T { hidden as private other; }
+                    }',
+                'error_message' => 'Cannot find any calls to private method A::hidden',
+            ],
+            'privateStaticPropertyOfAClassWithGet' => [
+                'code' => '<?php
+                    /** @api */
+                    final class A {
+                        private static int $a = 1;
+
+                        public function __get(string $name): string {
+                            return $name;
+                        }
+                    }',
+                'error_message' => 'UnusedProperty',
+            ],
+            'protectedStaticPropertyOfAClassWithGet' => [
+                'code' => '<?php
+                    final class A {
+                        protected static int $a = 1;
+
+                        public function __get(string $name): string {
+                            return $name;
+                        }
+                    }
+                    echo (new A)->foo;',
+                'error_message' => 'PossiblyUnusedProperty',
+                'error_levels' => ['UndefinedMagicPropertyFetch', 'MixedArgument'],
             ],
             'unusedTraitMethodInParent' => [
                 'code' => '<?php
@@ -5531,6 +5853,44 @@ final class UnusedCodeTest extends TestCase
                     }
                 ',
                 'error_message' => 'UnevaluatedCode',
+            ],
+            'variableMethodIgnoredAroundAnotherIgnoredOne' => [
+                'code' => '<?php
+                    final class A {
+                        private function foo(): void {}
+
+                        public function f(string $m): void {
+                            /** @psalm-ignore-variable-method */
+                            if (rand(0, 1)) {
+                                /** @psalm-ignore-variable-method */
+                                $this->$m();
+                                $this->$m();
+                            }
+                        }
+                    }
+
+                    (new A())->f("foo");',
+                'error_message' => 'Cannot find any calls to private method A::foo',
+                'error_levels' => ['MixedMethodCall'],
+            ],
+            'variablePropertyIgnoredAroundAnotherIgnoredOne' => [
+                'code' => '<?php
+                    final class A {
+                        private int $foo = 1;
+
+                        public function f(string $p): void {
+                            /** @psalm-ignore-variable-property */
+                            if (rand(0, 1)) {
+                                /** @psalm-ignore-variable-property */
+                                echo (string) $this->$p;
+                                echo (string) $this->$p;
+                            }
+                        }
+                    }
+
+                    (new A())->f("foo");',
+                'error_message' => 'Cannot find any references to private property A::$foo',
+                'error_levels' => ['MixedPropertyFetch'],
             ],
             'methodNeverUnevaluatedCode' => [
                 'code' => '<?php

@@ -9,6 +9,7 @@ use PhpParser;
 use PhpParser\ErrorHandler\Collecting;
 use PhpParser\Node;
 use PhpParser\Node\Stmt;
+use PhpParser\NodeVisitor;
 use PhpParser\NodeVisitorAbstract;
 use PhpParser\Parser;
 use PhpParser\PhpVersion;
@@ -19,7 +20,6 @@ use Psalm\Internal\Diff\FileDiffer;
 use Psalm\Internal\Diff\FileStatementsDiffer;
 use Psalm\Internal\Fork\IgbinarySerializer;
 use Psalm\Internal\Perf;
-use Psalm\Internal\PhpTraverser\CustomTraverser;
 use Psalm\Internal\PhpVisitor\CloningVisitor;
 use Psalm\Internal\PhpVisitor\PartialApplicationVisitor;
 use Psalm\Internal\PhpVisitor\PartialParserVisitor;
@@ -52,11 +52,6 @@ use function unserialize;
  */
 final class StatementsProvider
 {
-    /**
-     * @var array<string, array<string, bool>>
-     */
-    private array $unchanged_members = [];
-
     /**
      * @var array<string, array<string, bool>>
      */
@@ -96,7 +91,8 @@ final class StatementsProvider
      */
     private const MAX_KEPT_NESTING = 128;
 
-    private static ?Parser $parser = null;
+    /** @var array<int, Parser> */
+    private static array $parsers = [];
 
     /**
      * @psalm-mutation-free
@@ -145,6 +141,12 @@ final class StatementsProvider
     ): array {
         unset($this->errors[$file_path]);
 
+        $analysed_php_version_id = $analysis_php_version_id;
+
+        if ($is_stub_file) {
+            $analysis_php_version_id = self::getPhpVersionIdOfStubs($analysis_php_version_id);
+        }
+
         if ($progress === null) {
             $progress = new VoidProgress();
         }
@@ -156,6 +158,8 @@ final class StatementsProvider
         // stubs are parsed again on every run, so they go to the parser cache even from a vendor directory
         if (!$this->parser_cache_provider
             || (!$is_stub_file
+                // the shortened name has a vendor directory only if the path has one
+                && str_contains('/' . str_replace('\\', '/', $file_path), '/vendor/')
                 && !$config->isInProjectDirs($file_path)
                 && str_contains('/' . str_replace('\\', '/', $config->shortenFileName($file_path)), '/vendor/'))
         ) {
@@ -181,6 +185,16 @@ final class StatementsProvider
 
             $stmts = self::parseStatements($file_contents, $analysis_php_version_id, $parse_errors);
 
+            if ($is_stub_file) {
+                $stmts = self::parseStubInAnalysedVersion(
+                    $file_contents,
+                    $analysed_php_version_id,
+                    $analysis_php_version_id,
+                    $stmts,
+                    $parse_errors,
+                );
+            }
+
             if (Perf\Collector::$enabled) {
                 Perf\Collector::parsed();
             }
@@ -191,7 +205,7 @@ final class StatementsProvider
             if ($parsed_from !== null && $parse_errors === []) {
                 $this->vendor_statements[$file_path] = [
                     $parsed_from,
-                    $kept_parsed_from === $parsed_from && self::getNesting($stmts) <= self::MAX_KEPT_NESTING
+                    $kept_parsed_from === $parsed_from && !self::isNestedDeeperThan($stmts, self::MAX_KEPT_NESTING)
                         ? self::serializeStatements($stmts)
                         : null,
                 ];
@@ -200,10 +214,7 @@ final class StatementsProvider
             return $stmts;
         }
 
-        $cached = $this->parser_cache_provider->loadStatementsFromCache(
-            $file_path,
-            $file_contents,
-        );
+        $cached = $this->loadCachedStatements($file_path, $file_contents, $analysis_php_version_id);
 
         if ($cached !== null) {
             return $this->useCachedStatements($file_path, $file_contents, ...$cached);
@@ -218,9 +229,10 @@ final class StatementsProvider
         if ($do_diff) {
             $existing_file_contents = $this->parser_cache_provider->getHash($file_path);
 
-            $existing = $this->parser_cache_provider->loadStatementsFromCache(
+            $existing = $this->loadCachedStatements(
                 $file_path,
                 $existing_file_contents,
+                $analysis_php_version_id,
             );
 
             $existing_statements = $existing[0] ?? null;
@@ -230,32 +242,22 @@ final class StatementsProvider
                 return $this->useCachedStatements($file_path, $file_contents, ...$existing);
             }
 
-            $file_changes = null;
-
-            $existing_statements_copy = null;
-
-            if ($existing_statements !== null
-                && $existing_file_contents !== null
-                && abs(strlen($existing_file_contents) - strlen($file_contents)) >= 5_000
-            ) {
-                Perf\Collector::cap('parser.partial_reparse_size');
-            }
-
-            if ($existing_statements !== null
-                && $existing_file_contents  !== null
-                && abs(strlen($existing_file_contents) - strlen($file_contents)) < 5_000
-            ) {
-                $file_changes = FileDiffer::getDiff($existing_file_contents, $file_contents);
-
-                if (count($file_changes) < 10) {
-                    $traverser = new PhpParser\NodeTraverser;
-                    $traverser->addVisitor(new CloningVisitor);
-                    // performs a deep clone
-                    /** @var list<PhpParser\Node\Stmt> */
-                    $existing_statements_copy = $traverser->traverse($existing_statements);
+            if ($existing_statements !== null && $existing_file_contents !== null) {
+                if (abs(strlen($existing_file_contents) - strlen($file_contents)) >= 5_000) {
+                    Perf\Collector::cap('parser.partial_reparse_size');
                 } else {
-                    Perf\Collector::cap('parser.partial_reparse_changes');
-                    $file_changes = null;
+                    $file_changes = FileDiffer::getDiff($existing_file_contents, $file_contents);
+
+                    if ($file_changes !== null && count($file_changes) < 10) {
+                        $traverser = new PhpParser\NodeTraverser;
+                        $traverser->addVisitor(new CloningVisitor);
+                        // performs a deep clone
+                        /** @var list<PhpParser\Node\Stmt> */
+                        $existing_statements_copy = $traverser->traverse($existing_statements);
+                    } else {
+                        Perf\Collector::cap('parser.partial_reparse_changes');
+                        $file_changes = null;
+                    }
                 }
             }
         }
@@ -271,6 +273,16 @@ final class StatementsProvider
             $file_changes,
         );
 
+        if ($is_stub_file) {
+            $stmts = self::parseStubInAnalysedVersion(
+                $file_contents,
+                $analysed_php_version_id,
+                $analysis_php_version_id,
+                $stmts,
+                $parse_errors,
+            );
+        }
+
         if (Perf\Collector::$enabled) {
             Perf\Collector::parsed();
         }
@@ -278,7 +290,7 @@ final class StatementsProvider
         self::reportParseErrors($parse_errors, $file_contents, $file_path);
 
         if ($existing_file_contents !== null && $existing_statements !== null && ($parse_errors === [] || $stmts)) {
-            [$unchanged_members, $unchanged_signature_members, $changed_members, $diff_map, $deletion_ranges]
+            [, $unchanged_signature_members, $changed_members, $diff_map, $deletion_ranges]
                 = FileStatementsDiffer::diff(
                     $existing_statements,
                     $stmts,
@@ -286,7 +298,6 @@ final class StatementsProvider
                     $file_contents,
                 );
 
-            $unchanged_members = array_fill_keys($unchanged_members, true);
             $unchanged_signature_members = array_fill_keys($unchanged_signature_members, true);
 
             $file_path_hash = hash('xxh3', $file_path);
@@ -304,32 +315,14 @@ final class StatementsProvider
 
             $changed_members = array_fill_keys($changed_members, true);
 
-            if (isset($this->unchanged_members[$file_path])) {
-                $this->unchanged_members[$file_path] = array_intersect_key(
-                    $this->unchanged_members[$file_path],
-                    $unchanged_members,
-                );
-            } else {
-                $this->unchanged_members[$file_path] = $unchanged_members;
-            }
+            $this->unchanged_signature_members[$file_path] = isset($this->unchanged_signature_members[$file_path])
+                ? array_intersect_key($this->unchanged_signature_members[$file_path], $unchanged_signature_members)
+                : $unchanged_signature_members;
 
-            if (isset($this->unchanged_signature_members[$file_path])) {
-                $this->unchanged_signature_members[$file_path] = array_intersect_key(
-                    $this->unchanged_signature_members[$file_path],
-                    $unchanged_signature_members,
-                );
-            } else {
-                $this->unchanged_signature_members[$file_path] = $unchanged_signature_members;
-            }
-
-            if (isset($this->changed_members[$file_path])) {
-                $this->changed_members[$file_path] = array_merge(
-                    $this->changed_members[$file_path],
-                    $changed_members,
-                );
-            } else {
-                $this->changed_members[$file_path] = $changed_members;
-            }
+            $this->changed_members[$file_path] = array_merge(
+                $this->changed_members[$file_path] ?? [],
+                $changed_members,
+            );
 
             $this->diff_map[$file_path] = $diff_map;
             $this->deletion_ranges[$file_path] = $deletion_ranges;
@@ -398,13 +391,8 @@ final class StatementsProvider
      */
     public function setUnchangedFile(string $file_path): void
     {
-        if (!isset($this->diff_map[$file_path])) {
-            $this->diff_map[$file_path] = [];
-        }
-
-        if (!isset($this->deletion_ranges[$file_path])) {
-            $this->deletion_ranges[$file_path] = [];
-        }
+        $this->diff_map[$file_path] ??= [];
+        $this->deletion_ranges[$file_path] ??= [];
     }
 
     /**
@@ -447,7 +435,6 @@ final class StatementsProvider
     public function resetDiffs(): void
     {
         $this->changed_members = [];
-        $this->unchanged_members = [];
         $this->unchanged_signature_members = [];
         $this->diff_map = [];
         $this->deletion_ranges = [];
@@ -458,7 +445,7 @@ final class StatementsProvider
      *     and the compile errors found while resolving names (e.g. a duplicate import)
      * @param-out list<PhpParser\Error> $parse_errors
      * @param  list<Stmt> $existing_statements
-     * @param  array<int, array{0: int, 1: int, 2: int, 3: int, 4: int, 5: string}> $file_changes
+     * @param  list<array{int, int, int, int, int}> $file_changes
      * @return list<Stmt>
      */
     public static function parseStatements(
@@ -469,21 +456,23 @@ final class StatementsProvider
         ?array  $existing_statements = null,
         ?array  $file_changes = null,
     ): array {
-        if (!self::$parser) {
+        if (!isset(self::$parsers[$analysis_php_version_id])) {
             $major_version = Codebase::transformPhpVersionId($analysis_php_version_id, 10_000);
             $minor_version = Codebase::transformPhpVersionId($analysis_php_version_id % 10_000, 100);
             $php_version = PhpVersion::fromComponents($major_version, $minor_version);
-            self::$parser = (new PhpParser\ParserFactory())->createForVersion($php_version);
+            self::$parsers[$analysis_php_version_id] = (new PhpParser\ParserFactory())->createForVersion($php_version);
         }
 
-        $used_cached_statements = false;
+        $parser = self::$parsers[$analysis_php_version_id];
+
+        $stmts = null;
 
         $error_handler = new Collecting();
 
         if ($existing_statements && $file_changes && $existing_file_contents) {
-            $clashing_traverser = new CustomTraverser;
+            $clashing_traverser = new PhpParser\NodeTraverser;
             $offset_analyzer = new PartialParserVisitor(
-                self::$parser,
+                $parser,
                 $error_handler,
                 $file_changes,
                 $existing_file_contents,
@@ -493,20 +482,15 @@ final class StatementsProvider
             $clashing_traverser->traverse($existing_statements);
 
             if (!$offset_analyzer->mustRescan()) {
-                $used_cached_statements = true;
                 $stmts = $existing_statements;
-            } else {
-                try {
-                    $stmts = self::$parser->parse($file_contents, $error_handler) ?: [];
-                } catch (Throwable) {
-                    $stmts = [];
-
-                    // hope this got caught below
-                }
             }
-        } else {
+        }
+
+        $used_cached_statements = $stmts !== null;
+
+        if ($stmts === null) {
             try {
-                $stmts = self::$parser->parse($file_contents, $error_handler) ?: [];
+                $stmts = $parser->parse($file_contents, $error_handler) ?: [];
             } catch (Throwable) {
                 $stmts = [];
 
@@ -526,6 +510,35 @@ final class StatementsProvider
         $parse_errors = array_values($error_handler->getErrors());
 
         return $stmts;
+    }
+
+    /**
+     * @return array{list<Stmt>, list<PhpParser\Error>}|null
+     */
+    private function loadCachedStatements(
+        string $file_path,
+        ?string $file_contents,
+        int $analysis_php_version_id,
+    ): ?array {
+        $cached = $this->parser_cache_provider?->loadStatementsFromCache($file_path, $file_contents);
+
+        if ($cached === null) {
+            return null;
+        }
+
+        [$stmts, $parse_errors] = $cached;
+
+        if ($stmts === null) {
+            if ($file_contents === null) {
+                return null;
+            }
+
+            // the cache doesn't keep statements that nest too deep
+            $parse_errors = [];
+            $stmts = self::parseStatements($file_contents, $analysis_php_version_id, $parse_errors);
+        }
+
+        return [$stmts, $parse_errors];
     }
 
     /**
@@ -586,24 +599,37 @@ final class StatementsProvider
     }
 
     /**
-     * @param list<Stmt> $stmts
+     * @param list<Node> $nodes
      */
-    private static function getNesting(array $stmts): int
+    public static function isNestedDeeperThan(array $nodes, int $max_nesting): bool
     {
-        $visitor = new class extends NodeVisitorAbstract {
-            public int $nesting = 0;
+        $visitor = new class($max_nesting) extends NodeVisitorAbstract {
+            public bool $is_deeper = false;
 
             private int $depth = 0;
 
             /**
-             * @psalm-capabilities read-props|write-this-props|write-refs
+             * @psalm-mutation-free
              */
-            #[Override]
-            public function enterNode(Node $node): null
+            public function __construct(private readonly int $max_nesting)
             {
-                $this->nesting = max($this->nesting, ++$this->depth);
+            }
 
-                return null;
+            #[Override]
+            public function enterNode(Node $node): ?int
+            {
+                if (++$this->depth > $this->max_nesting) {
+                    $this->is_deeper = true;
+
+                    return NodeVisitor::STOP_TRAVERSAL;
+                }
+
+                // two nested nodes (an array item and the array in it) take at least one character more than what
+                // they hold, and the innermost one can hold two more (a constant and its name), so most nodes are too
+                // short to nest that deep
+                return 2 * ($node->getEndFilePos() - $node->getStartFilePos()) + 2 < $this->max_nesting - $this->depth
+                    ? NodeVisitor::DONT_TRAVERSE_CHILDREN
+                    : null;
             }
 
             /**
@@ -618,9 +644,9 @@ final class StatementsProvider
             }
         };
 
-        (new PhpParser\NodeTraverser($visitor))->traverse($stmts);
+        (new PhpParser\NodeTraverser($visitor))->traverse($nodes);
 
-        return $visitor->nesting;
+        return $visitor->is_deeper;
     }
 
     /**
@@ -662,6 +688,46 @@ final class StatementsProvider
      */
     public static function clearParser(): void
     {
-        self::$parser = null;
+        self::$parsers = [];
+    }
+
+    /**
+     * A stub written for the newest version may use a name that was valid in an older one (`Match`, `enum`):
+     * where the newest version can't parse it, it is read in the analysed version as before
+     *
+     * @param list<Stmt> $stmts
+     * @param list<PhpParser\Error> $parse_errors
+     * @return list<Stmt>
+     */
+    private static function parseStubInAnalysedVersion(
+        string $file_contents,
+        int $analysed_php_version_id,
+        int $stub_php_version_id,
+        array $stmts,
+        array &$parse_errors,
+    ): array {
+        if ($parse_errors === [] || $analysed_php_version_id === $stub_php_version_id) {
+            return $stmts;
+        }
+
+        $analysed_errors = [];
+        $analysed_stmts = self::parseStatements($file_contents, $analysed_php_version_id, $analysed_errors);
+
+        if ($analysed_errors !== []) {
+            return $stmts;
+        }
+
+        $parse_errors = [];
+
+        return $analysed_stmts;
+    }
+
+    /**
+     * A stub declares code for every PHP version psalm analyses, so it is read in the newest one: its `object` or
+     * `mixed` is the type, not a class of that name
+     */
+    public static function getPhpVersionIdOfStubs(int $analysis_php_version_id): int
+    {
+        return max($analysis_php_version_id, PhpVersion::getNewestSupported()->id);
     }
 }

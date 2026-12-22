@@ -26,7 +26,6 @@ use Psalm\Issue\PossiblyUndefinedVariable;
 use Psalm\Issue\UndefinedGlobalVariable;
 use Psalm\Issue\UndefinedVariable;
 use Psalm\IssueBuffer;
-use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Storage\Capabilities;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
@@ -39,6 +38,7 @@ use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TString;
+use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\Union;
 
 use function in_array;
@@ -51,17 +51,20 @@ use function strpbrk;
  */
 final class VariableFetchAnalyzer
 {
+    /** Declares the aliases of the recursive types of PHP (see stubs/RecursiveTypes.phpstub) */
+    public const RECURSIVE_TYPES = 'Psalm\RecursiveTypes';
+
     private const SUPER_GLOBALS = [
-        '$GLOBALS',
-        '$_SERVER',
-        '$_GET',
-        '$_POST',
-        '$_FILES',
-        '$_COOKIE',
-        '$_SESSION',
-        '$_REQUEST',
-        '$_ENV',
-        '$http_response_header',
+        '$GLOBALS' => true,
+        '$_SERVER' => true,
+        '$_GET' => true,
+        '$_POST' => true,
+        '$_FILES' => true,
+        '$_COOKIE' => true,
+        '$_SESSION' => true,
+        '$_REQUEST' => true,
+        '$_ENV' => true,
+        '$http_response_header' => true,
     ];
 
     /**
@@ -80,28 +83,29 @@ final class VariableFetchAnalyzer
         bool $from_global = false,
         bool $assigned_to_reference = false,
     ): bool {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if ($stmt->name === 'this') {
             if ($statements_analyzer->isStatic()) {
-                return !IssueBuffer::accepts(
+                return !IssueBuffer::acceptsOrRecords(
                     new InvalidScope(
                         'Invalid reference to $this in a static context',
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
-                );
+                ) || $context->inside_isset;
             }
 
             if (!isset($context->vars_in_scope['$this'])) {
-                if (IssueBuffer::accepts(
+                if (IssueBuffer::acceptsOrRecords(
                     new InvalidScope(
                         'Invalid reference to $this in a non-class context',
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 )) {
-                    return false;
+                    // `isset($this)` is a bool whatever the scope is
+                    return $context->inside_isset;
                 }
 
                 $context->vars_in_scope['$this'] = Type::getMixed();
@@ -343,13 +347,13 @@ final class VariableFetchAnalyzer
                     if ($context->is_global || $from_global) {
                         $exception = new UndefinedGlobalVariable(
                             'Cannot find referenced variable ' . $var_name . ' in global scope',
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                            new CodeLocation($statements_analyzer, $stmt),
                             $var_name,
                         );
                     } else {
                         $exception = new UndefinedVariable(
                             'Cannot find referenced variable ' . $var_name,
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                            new CodeLocation($statements_analyzer, $stmt),
                         );
                     }
 
@@ -377,7 +381,7 @@ final class VariableFetchAnalyzer
                     $issue = new PossiblyUndefinedGlobalVariable(
                         'Possibly undefined global variable ' . $var_name . ', first seen on line ' .
                             $first_appearance->getLineNumber(),
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                         $var_name,
                     );
 
@@ -400,7 +404,7 @@ final class VariableFetchAnalyzer
                     $issue = new PossiblyUndefinedVariable(
                         'Possibly undefined variable ' . $var_name . ', first seen on line ' .
                             $first_appearance->getLineNumber(),
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                     );
 
                     if ($codebase->shouldFixIssue($issue, $statements_analyzer->getSuppressedIssues())) {
@@ -517,12 +521,12 @@ final class VariableFetchAnalyzer
                 $issue = $context->is_global
                     ? new PossiblyUndefinedGlobalVariable(
                         'Possibly undefined global variable ' . $var_name . $first_seen,
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                         $var_name,
                     )
                     : new PossiblyUndefinedVariable(
                         'Possibly undefined variable ' . $var_name . $first_seen,
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                     );
 
                 if ($codebase->alter_code) {
@@ -551,7 +555,7 @@ final class VariableFetchAnalyzer
                     IssueBuffer::maybeAdd(
                         new PossiblyUndefinedGlobalVariable(
                             'Possibly undefined global variable ' . $var_name . ' defined in try block',
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                            new CodeLocation($statements_analyzer, $stmt),
                             $var_name,
                         ),
                         $statements_analyzer->getSuppressedIssues(),
@@ -560,7 +564,7 @@ final class VariableFetchAnalyzer
                     IssueBuffer::maybeAdd(
                         new PossiblyUndefinedVariable(
                             'Possibly undefined variable ' . $var_name . ' defined in try block',
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                            new CodeLocation($statements_analyzer, $stmt),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
@@ -575,11 +579,7 @@ final class VariableFetchAnalyzer
                     $stmt,
                     $stmt_type->getId(),
                 );
-            }
 
-            if ($codebase->store_node_types
-                && !$context->collect_initializations
-            ) {
                 $first_appearance = $statements_analyzer->getFirstAppearance($var_name);
 
                 if ($first_appearance) {
@@ -613,7 +613,7 @@ final class VariableFetchAnalyzer
                 || $context->inside_isset)
         ) {
             if (!$stmt_type->parent_nodes) {
-                $assignment_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+                $assignment_location = new CodeLocation($statements_analyzer, $stmt);
                 $assignment_node = DataFlowNode::getForAssignment($var_name, $assignment_location);
 
                 // Analysing taints, the new node hides from the taint graph the parent nodes nested in
@@ -676,8 +676,8 @@ final class VariableFetchAnalyzer
     ): DataFlowNode {
         $taint_source = DataFlowNode::getForTaint(
             '$argv',
-            new CodeLocation($statements_analyzer->getSource(), $stmt),
-            $statements_analyzer->getCodebase()->getInputTaints(),
+            new CodeLocation($statements_analyzer, $stmt),
+            $statements_analyzer->codebase->getInputTaints(),
         );
         $graph->addSource($taint_source);
 
@@ -695,7 +695,7 @@ final class VariableFetchAnalyzer
             return;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         // Add superglobal server taint sources
         if ($var_name === '$_GET'
@@ -709,28 +709,26 @@ final class VariableFetchAnalyzer
             $taints = 0;
         }
 
-        // Trigger event to possibly get more/less taints
-        $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
-
-        $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
-        $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
+        [$added_taints, $removed_taints] = $statements_analyzer->getHandlerTaints($stmt, $context);
         $taints |= $added_taints;
         $taints &= ~$removed_taints;
 
-        $taint_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
-
-        if ($var_name === '$_FILES' && $taints === 0) {
-            $type = self::taintFiles($graph, $taint_location, $type, $codebase->getInputTaints());
-            return;
-        }
-
         if ($taints === 0) {
+            if ($var_name === '$_FILES') {
+                $type = self::taintFiles(
+                    $graph,
+                    new CodeLocation($statements_analyzer, $stmt),
+                    $type,
+                    $codebase->getInputTaints(),
+                );
+            }
+
             return;
         }
 
         $taint_source = DataFlowNode::getForTaint(
             $var_name,
-            $taint_location,
+            new CodeLocation($statements_analyzer, $stmt),
             $taints,
         );
         $graph->addSource($taint_source);
@@ -825,14 +823,10 @@ final class VariableFetchAnalyzer
      */
     public static function isSuperGlobal(string $var_id): bool
     {
-        return in_array(
-            $var_id,
-            self::SUPER_GLOBALS,
-            true,
-        );
+        return isset(self::SUPER_GLOBALS[$var_id]);
     }
 
-    /** @var array<value-of<self::SUPER_GLOBALS>|'$_FILES full path'|'$argv'|'$argc', Union> */
+    /** @var array<key-of<self::SUPER_GLOBALS>|'$_FILES full path'|'$argv'|'$argc', Union> */
     private static array $globalCache = [];
 
     public static function getGlobalType(string $var_id, int $codebase_analysis_php_version_id): Union
@@ -844,7 +838,7 @@ final class VariableFetchAnalyzer
         }
 
         if (!self::$globalCache) {
-            foreach (self::SUPER_GLOBALS as $v) {
+            foreach (self::SUPER_GLOBALS as $v => $_) {
                 self::$globalCache[$v] = self::getGlobalTypeInner($v);
             }
             self::$globalCache['$_FILES full path'] = self::getGlobalTypeInner(
@@ -863,7 +857,20 @@ final class VariableFetchAnalyzer
     }
 
     /**
-     * @param value-of<self::SUPER_GLOBALS>|'$argv'|'$argc' $var_id
+     * A type stubs/RecursiveTypes.phpstub names
+     *
+     * @param 'RequestInput'|'UploadedSizes'|'UploadedErrors' $alias_name
+     * @psalm-pure
+     */
+    private static function getRecursiveType(string $alias_name): Union
+    {
+        return Union::makeRecursive([
+            (new TTypeAlias(self::RECURSIVE_TYPES, $alias_name))->setFromDocblock(false),
+        ]);
+    }
+
+    /**
+     * @param key-of<self::SUPER_GLOBALS>|'$argv'|'$argc' $var_id
      */
     private static function getGlobalTypeInner(string $var_id, bool $files_full_path = false): Union
     {
@@ -910,28 +917,12 @@ final class VariableFetchAnalyzer
         }
 
         if (in_array($var_id, ['$_GET', '$_POST', '$_COOKIE', '$_REQUEST'], true)) {
-            $array_key = new Union([new TNonEmptyString(), new TInt()]);
-            $array = new TNonEmptyArray(
-                [
-                    $array_key,
-                    new Union([
-                        new TString(),
-                        new TArray([
-                            $array_key,
-                            Type::getMixed(),
-                        ]),
-                    ]),
-                ],
-            );
-
-            $type = new TArray(
-                [
-                    $array_key,
-                    new Union([new TString(), $array]),
-                ],
-            );
-
-            return new Union([$type]);
+            return new Union([
+                new TArray([
+                    new Union([new TNonEmptyString(), new TInt()]),
+                    self::getRecursiveType('RequestInput'),
+                ]),
+            ]);
         }
 
         if ($var_id === '$_ENV') {
@@ -1061,21 +1052,22 @@ final class VariableFetchAnalyzer
         }
 
         if ($var_id === '$_FILES') {
-            $str = Type::getString();
+            // each is an array, of the same shape, for a field whose name ends with [] or [key]
+            $strings = self::getRecursiveType('RequestInput');
             $values = [
-                'name' => $str,
-                'type' => $str,
-                'tmp_name' => $str,
-                'size' => Type::getListKey(),
-                'error' => Type::getIntRange(0, 8),
+                'name' => $strings,
+                'type' => $strings,
+                'tmp_name' => $strings,
+                'size' => self::getRecursiveType('UploadedSizes'),
+                'error' => self::getRecursiveType('UploadedErrors'),
             ];
 
             if ($files_full_path) {
-                $values['full_path'] = $str;
+                $values['full_path'] = $strings;
             }
 
             $type = new Union([TKeyedArray::make($values)]);
-            $parent = new TArray([Type::getNonEmptyString(), $type]);
+            $parent = new TArray([Type::getArrayKey(), $type]);
 
             return new Union([$parent]);
         }

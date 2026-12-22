@@ -1002,6 +1002,177 @@ final class ClassLikeStringTest extends TestCase
                         return (!class_exists(First::class) || !class_exists(Second::class)) || First::foo();
                     }',
             ],
+            'classExistsGuardsAPropertyWrittenAfterItWasRead' => [
+                'code' => '<?php
+                    class A {}
+                    function f(object $o): int {
+                        if (class_exists(Missing::class) && $o instanceof Missing && $o->p === "a") {
+                            $o->p = 2;
+                            return $o->p;
+                        }
+                        return 0;
+                    }
+                    function g(A $o): int {
+                        if (class_exists(Missing::class) && $o instanceof Missing && $o->p === "a") {
+                            $o->p = 2;
+                            return $o->p;
+                        }
+                        return 0;
+                    }
+                    function h(Countable $o): int {
+                        if (class_exists(Missing::class) && $o instanceof Missing && $o->p === "a") {
+                            $o->p = 2;
+                            return $o->p;
+                        }
+                        return 0;
+                    }',
+            ],
+            'classExistsGuardsThePropertyOfAnInterfaceAndAClass' => [
+                'code' => '<?php
+                    interface I {}
+                    class A {}
+                    function f(I $o): void {
+                        if (class_exists(Missing::class) && $o instanceof A && $o instanceof Missing) {
+                            if ($o->p) { echo 1; }
+                            $o->q = 2;
+                        }
+                    }',
+            ],
+            'classExistsGuardsThePropertyOfAClassWithMagicMethods' => [
+                'code' => '<?php
+                    class A {
+                        public function __get(string $n): string { return $n; }
+                        /** @param mixed $v */
+                        public function __set(string $n, $v): void { echo $n; }
+                    }
+                    function f(A $o): void {
+                        if (class_exists(Missing::class) && $o instanceof Missing) {
+                            if ($o->p) { echo 1; }
+                            $o->q = 2;
+                        }
+                    }',
+            ],
+            'classExistsKeepsTheTypeOfAPropertyAnotherClassDeclares' => [
+                'code' => '<?php
+                    class A { public int $p = 1; }
+                    function f(object $o): int {
+                        if (class_exists(Missing::class) && $o instanceof Missing && $o instanceof A) {
+                            return $o->p;
+                        }
+                        return 0;
+                    }',
+            ],
+            'classExistsKeepsTheTypeOfThePropertiesOfAnEnum' => [
+                'code' => '<?php
+                    function f(UnitEnum $e): string {
+                        if (class_exists(Missing::class) && $e instanceof Missing) {
+                            return $e->name;
+                        }
+                        return "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'classExistsKeepsTheTypeOfAPseudoProperty' => [
+                'code' => '<?php
+                    interface I {}
+                    /** @property int $p */
+                    class A {
+                        /** @return mixed */
+                        public function __get(string $n) { return $n; }
+                    }
+                    function f(I $o): int {
+                        if (class_exists(Missing::class) && $o instanceof A && $o instanceof Missing) {
+                            return $o->p;
+                        }
+                        return 0;
+                    }
+                    function g(object $o): int {
+                        if (class_exists(Missing::class) && $o instanceof Missing && $o instanceof A) {
+                            return $o->p;
+                        }
+                        return 0;
+                    }',
+            ],
+            'classExistsGuardsAPseudoPropertyWithoutMagicMethods' => [
+                'code' => '<?php
+                    interface I {}
+                    /** @property int $p */
+                    class A {}
+                    function f(object $o): void {
+                        if (class_exists(Missing::class) && $o instanceof Missing && $o instanceof A) {
+                            if ($o->p) { echo 1; }
+                            $o->p = 1;
+                        }
+                    }
+                    function g(I $o): void {
+                        if (class_exists(Missing::class) && $o instanceof A && $o instanceof Missing) {
+                            if ($o->p) { echo 1; }
+                            $o->p = 1;
+                        }
+                    }',
+            ],
+            'classExistsGuardsTheReadOfAProperty' => [
+                'code' => '<?php
+                    function f(object $o): void {
+                        if (class_exists(Missing::class) && $o instanceof Missing) {
+                            if ($o->p) { echo 1; }
+                        }
+                    }',
+            ],
+            'classExistsGuardsTheWriteOfAProperty' => [
+                'code' => '<?php
+                    function f(object $o): void {
+                        if (class_exists(Missing::class) && $o instanceof Missing) {
+                            $o->p = 2;
+                        }
+                    }',
+            ],
+            'classExistsGuardsThePropertyOfAUnion' => [
+                'code' => '<?php
+                    final class A { public int $p = 1; }
+                    function f(object $o): void {
+                        if (class_exists(Missing::class) && ($o instanceof A || $o instanceof Missing)) {
+                            if ($o->p) { echo 1; }
+                            $o->p = 2;
+                        }
+                    }',
+            ],
+            'classExistsGuardsTheReadOfAPropertyOfAnIntersectionWithAnInterface' => [
+                'code' => '<?php
+                    function f(Countable $o): void {
+                        if (class_exists(Missing::class) && $o instanceof Missing) {
+                            if ($o->p) { echo 1; }
+                        }
+                    }',
+            ],
+            'classExistsGuardsTheWriteOfAPropertyOfAnIntersectionWithAnInterface' => [
+                'code' => '<?php
+                    function f(Countable $o): void {
+                        if (class_exists(Missing::class) && $o instanceof Missing) {
+                            $o->p = 2;
+                        }
+                    }',
+            ],
+            'classExistsGuardsTheReadOfAPropertyOfAnIntersectionWithAClass' => [
+                'code' => '<?php
+                    class A {}
+                    function f(A $o): void {
+                        if (class_exists(Missing::class) && $o instanceof Missing) {
+                            if ($o->p) { echo 1; }
+                        }
+                    }',
+            ],
+            'classExistsGuardsTheWriteOfAPropertyOfAnIntersectionWithAClass' => [
+                'code' => '<?php
+                    class A {}
+                    function f(A $o): void {
+                        if (class_exists(Missing::class) && $o instanceof Missing) {
+                            $o->p = 2;
+                        }
+                    }',
+            ],
             'allowClassExistsChecksCombinedWithAnd' => [
                 'code' => '<?php
                     function test(): void {
@@ -1925,6 +2096,17 @@ final class ClassLikeStringTest extends TestCase
                         return is_a($collectionClass, $type, true);
                     }',
             ],
+            'interfaceStringOfACallableObjectTakesAnInvokableInterface' => [
+                'code' => '<?php
+                    interface Handler {
+                        public function __invoke(): void;
+                    }
+
+                    /** @param interface-string<callable-object> $name */
+                    function takes(string $name): void {}
+
+                    takes(Handler::class);',
+            ],
             'interfaceStringStaysWhenInterfaceExistsNegated' => [
                 'code' => '<?php
                     /** @return interface-string */
@@ -1957,6 +2139,26 @@ final class ClassLikeStringTest extends TestCase
                     $result = interface_exists($name) ? $name : null;',
                 'assertions' => [
                     '$result===' => 'interface-string<Countable>|null',
+                ],
+            ],
+            'interfaceStringOfAnInterfaceTakesTheNamesOfItsInterfaces' => [
+                'code' => '<?php
+                    interface Sized extends Countable {}
+
+                    /** @param interface-string<Countable> $name */
+                    function takes(string $name): void {}
+
+                    takes(Countable::class);
+                    takes(Sized::class);
+
+                    /** @return interface-string<Countable> */
+                    function name(): string {
+                        return Sized::class;
+                    }
+
+                    $name = name();',
+                'assertions' => [
+                    '$name===' => 'interface-string<Countable>',
                 ],
             ],
             'literalNameOfAnEnumPassesClassExists' => [
@@ -2568,7 +2770,7 @@ final class ClassLikeStringTest extends TestCase
                 'assertions' => [
                     '$from_both_classes===' => 'list<AA|BB>',
                     '$from_a_string===' => 'list<A|B>',
-                    '$box===' => 'Box<A|B>',
+                    '$box' => 'Box<A|B>',
                     '$from_a_method===' => 'list<A|B>',
                     '$from_a_static_method===' => 'list<A|B>',
                     '$from_a_class===' => 'list<AA>',
@@ -2822,12 +3024,114 @@ final class ClassLikeStringTest extends TestCase
                     }',
                 'error_message' => 'UndefinedClass',
             ],
+            'negatedClassExistsOfAFullyQualifiedStringDoesNotAllowTheClassOnTheRightOfAnAnd' => [
+                'code' => '<?php
+                    function check(): bool {
+                        return !class_exists("\\\\Missing") && Missing::foo();
+                    }',
+                'error_message' => 'UndefinedClass',
+            ],
+            'classExistsOfAFullyQualifiedStringDoesNotAllowTheClassOnTheRightOfAnOr' => [
+                'code' => '<?php
+                    function check(): bool {
+                        return class_exists("\\\\Missing") || Missing::foo();
+                    }',
+                'error_message' => 'UndefinedClass',
+            ],
             'classExistsInAnOrOnTheLeftOfAnAndDoesNotAllowTheClassOnTheRight' => [
                 'code' => '<?php
                     function check(): bool {
                         return (class_exists(Missing::class) || class_exists(Other::class)) && Missing::foo();
                     }',
                 'error_message' => 'UndefinedClass',
+            ],
+            'classExistsDoesNotGuardThePropertyAnotherClassDeclares' => [
+                'code' => '<?php
+                    class A { public int $p = 1; }
+                    function f(object $o): void {
+                        if (class_exists(Missing::class) && $o instanceof Missing && $o instanceof A) {
+                            $o->p = "a";
+                        }
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
+            'classExistsDoesNotGuardThePropertyOfTheOtherTypeOfAUnion' => [
+                'code' => '<?php
+                    /** @param Countable|int $o */
+                    function f($o): void {
+                        if (class_exists(Missing::class) && ($o instanceof Missing || is_int($o))) {
+                            if ($o->p) { echo 1; }
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidPropertyFetch',
+            ],
+            'classExistsDoesNotGuardAPseudoPropertyOfAClassThatAllowsDynamicProperties' => [
+                'code' => '<?php
+                    /** @property int $p */
+                    #[AllowDynamicProperties]
+                    class A {}
+                    function f(A $o): void {
+                        if (class_exists(Missing::class) && $o instanceof Missing) {
+                            $o->p = "a";
+                        }
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
+            'classExistsDoesNotGuardAPseudoPropertyOfAClassWithAMagicSetter' => [
+                'code' => '<?php
+                    /** @property int $p */
+                    class A {
+                        /** @param mixed $v */
+                        public function __set(string $n, $v): void { echo $n; }
+                    }
+                    function f(A $o): void {
+                        if (class_exists(Missing::class) && $o instanceof Missing) {
+                            $o->p = "a";
+                        }
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
+            'classExistsDoesNotGuardAPseudoPropertyOfAClassThatComesAfter' => [
+                'code' => '<?php
+                    /** @property int $p */
+                    class A {
+                        /** @param mixed $v */
+                        public function __set(string $n, $v): void { echo $n; }
+                    }
+                    function f(object $o): void {
+                        if (class_exists(Missing::class) && $o instanceof Missing && $o instanceof A) {
+                            $o->p = "a";
+                        }
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
+            'classExistsOfAnotherClassDoesNotGuardTheReadOfAProperty' => [
+                'code' => '<?php
+                    function f(object $o): void {
+                        if (class_exists(Other::class) && $o instanceof Missing) {
+                            if ($o->p) { echo 1; }
+                        }
+                    }',
+                'error_message' => 'UndefinedClass',
+            ],
+            'classExistsDoesNotGuardThePropertyOfAClassThatLacksIt' => [
+                'code' => '<?php
+                    final class A {}
+                    function f(object $o): void {
+                        if (class_exists(Missing::class) && $o instanceof A) {
+                            if ($o->p) { echo 1; }
+                        }
+                    }',
+                'error_message' => 'UndefinedPropertyFetch',
+            ],
+            'classExistsDoesNotGuardThePropertyOfAnInterfaceAlone' => [
+                'code' => '<?php
+                    function f(Countable $o): void {
+                        if (class_exists(Missing::class)) {
+                            if ($o->p) { echo 1; }
+                        }
+                    }',
+                'error_message' => 'NoInterfaceProperties',
             ],
             'classExistsChecksOfOtherClassesDoNotAllowAnUncheckedOne' => [
                 'code' => '<?php
@@ -2956,6 +3260,48 @@ final class ClassLikeStringTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'classLiteralForInterfaceStringOfItsInterface' => [
+                'code' => <<<'PHP'
+                    <?php
+                    interface Payable {}
+                    final class Invoice implements Payable {}
+
+                    /** @param interface-string<Payable> $name */
+                    function takes(string $name): void {}
+
+                    takes(Invoice::class);
+                    PHP,
+                'error_message' => 'Argument 1 of takes expects interface-string<Payable>, but Invoice::class provided',
+            ],
+            'classLiteralForInterfaceStringIntersectedWithAClassStringOfATemplate' => [
+                'code' => <<<'PHP'
+                    <?php
+                    interface Payable {}
+                    final class Invoice implements Payable {}
+
+                    /**
+                     * @template T of Payable
+                     * @param interface-string&class-string<T> $name
+                     */
+                    function takes(string $name): void {}
+
+                    takes(Invoice::class);
+                    PHP,
+                'error_message' => 'Argument 1 of takes expects interface-string<Payable>, but Invoice::class provided',
+            ],
+            'interfaceStringOfATemplateIntersectedWithAnEnumString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    interface Payable {}
+
+                    /**
+                     * @template T of Payable
+                     * @param interface-string<T>&enum-string<T> $name
+                     */
+                    function takes(string $name): void {}
+                    PHP,
+                'error_message' => 'No value has all the types of the intersection',
+            ],
             'enumLiteralForInterfaceString' => [
                 'code' => <<<'PHP'
                     <?php
@@ -3003,6 +3349,40 @@ final class ClassLikeStringTest extends TestCase
                 'error_message' => 'InvalidArgument',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'classLiteralForInterfaceStringOfACallableObject' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Handler {
+                        public function __invoke(): void {}
+                    }
+
+                    /** @param interface-string<callable-object> $name */
+                    function takes(string $name): void {}
+
+                    takes(Handler::class);
+                    PHP,
+                'error_message' => 'Argument 1 of takes expects interface-string, but Handler::class provided',
+            ],
+            'classLiteralForInterfaceStringOfACallableObjectWithAClassConstant' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Handler {
+                        public function __invoke(): int {
+                            return 1;
+                        }
+                    }
+
+                    final class Registry {
+                        const LIMIT = 1;
+
+                        /** @param interface-string<callable-object():self::LIMIT> $name */
+                        public static function take(string $name): void {}
+                    }
+
+                    Registry::take(Handler::class);
+                    PHP,
+                'error_message' => 'Argument 1 of Registry::take expects interface-string, but Handler::class provided',
             ],
             'classLiteralForEnumStringOfAnInterface' => [
                 'code' => <<<'PHP'

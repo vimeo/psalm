@@ -206,6 +206,27 @@ final class FunctionLikeDocblockParserTest extends BaseTestCase
         );
     }
 
+    public function testTemplateBoundAndDefaultKeepTheSpacesOfAQuotedLiteral(): void
+    {
+        $doc = <<<'DOC'
+            /**
+             * @template T of 'a  b'|'c' = 'a  b'
+             */
+            DOC;
+        $php_parser_doc = new Doc($doc, 20);
+        $function_docblock = FunctionLikeDocblockParser::parse(
+            ProjectAnalyzer::getInstance()->getCodebase(),
+            $php_parser_doc,
+            $this->test_code_location,
+            $this->test_cased_function_id,
+        );
+        $this->assertSame([['T', 'of', '\'a  b\'|\'c\'', false]], $function_docblock->templates);
+        $this->assertSame(
+            ['T' => ['type' => '\'a  b\'', 'line_number' => 21]],
+            $function_docblock->template_defaults,
+        );
+    }
+
     public function testReturnsUnexpectedTags(): void
     {
         $doc = '/**

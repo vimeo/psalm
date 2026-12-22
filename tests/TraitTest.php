@@ -795,6 +795,149 @@ final class TraitTest extends TestCase
                 ],
                 'ignored_issues' => ['InvalidPropertyAssignmentValue'],
             ],
+            'selfOfATraitPropertyIsTheUsingClassInAWriteOnAChild' => [
+                'code' => '<?php
+                    trait Linked {
+                        public ?self $next = null;
+                        /** @var array<self> */
+                        public array $all = [];
+                        public ?parent $origin = null;
+                    }
+                    class Origin {}
+                    class Node extends Origin { use Linked; }
+                    class ChildNode extends Node {
+                        public function add(): void {
+                            $this->next = new Node();
+                            $this->all[] = new Node();
+                        }
+                    }
+                    function attachTo(ChildNode $child): void {
+                        $child->next = new Node();
+                        $child->all = [new Node()];
+                        $child->origin = new Origin();
+                    }',
+            ],
+            'selfOfAStaticTraitPropertyIsTheUsingClassInAWriteOnAChild' => [
+                'code' => '<?php
+                    trait HasInstance {
+                        public static ?self $instance = null;
+                    }
+                    class Node { use HasInstance; }
+                    class ChildNode extends Node {
+                        public static function init(): void {
+                            self::$instance = new Node();
+                            static::$instance = new Node();
+                        }
+                    }
+                    ChildNode::$instance = new Node();',
+            ],
+            'selfOfAHookedTraitPropertyIsTheUsingClassAfterAWriteOnAChild' => [
+                'code' => '<?php
+                    trait Linked {
+                        public ?self $next = null {
+                            get => $this->next;
+                            set(?self $next) { $this->next = $next; }
+                        }
+                    }
+                    class Node { use Linked; }
+                    class ChildNode extends Node {}
+                    $child = new ChildNode();
+                    $child->next = new ChildNode();
+                    $next = $child->next;',
+                'assertions' => [
+                    '$next===' => 'Node|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'selfOfATraitPropertyIsTheUsingClassInAReferenceToThePropertyOfAChild' => [
+                'code' => '<?php
+                    trait Linked {
+                        public ?self $next = null;
+                    }
+                    class Node { use Linked; }
+                    class ChildNode extends Node {}
+                    $child = new ChildNode();
+                    $next = &$child->next;
+                    $next = new Node();',
+            ],
+            'selfOfATraitPropertyIsTheUsingClassInAReadInAChild' => [
+                'code' => '<?php
+                    trait Linked {
+                        public ?self $next = null;
+                        public ?parent $origin = null;
+                    }
+                    class Origin {}
+                    class Node extends Origin { use Linked; }
+                    class ChildNode extends Node {
+                        public function isLinkedToAChild(): bool {
+                            return $this->next instanceof ChildNode;
+                        }
+                        public function mayBeLinkedToAChild(): bool {
+                            return $this->next === null || $this->next instanceof ChildNode;
+                        }
+                        public function mayComeFromANode(): bool {
+                            return $this->origin === null || $this->origin instanceof Node;
+                        }
+                    }',
+            ],
+            'selfConstantInTheTypeOfAPropertyIsTheOneOfTheDeclaringClassInAWriteOnAChild' => [
+                'code' => '<?php
+                    class HasKind {
+                        const KIND = 1;
+                        /** @var self::KIND */
+                        public int $kind = 1;
+                        /** @var self::KIND */
+                        public static int $defaultKind = 1;
+                    }
+                    class OtherKind extends HasKind {
+                        const KIND = 2;
+                    }
+                    $other = new OtherKind();
+                    $other->kind = 1;
+                    OtherKind::$defaultKind = 1;',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidClassConstantType'],
+            ],
+            'parentInTheTypeOfAPropertyIsTheOneOfTheDeclaringClassInAReferenceToThePropertyOfAChild' => [
+                'code' => '<?php
+                    class Origin {}
+                    class Node extends Origin {
+                        public ?parent $origin = null;
+                    }
+                    class ChildNode extends Node {}
+                    $child = new ChildNode();
+                    $origin = &$child->origin;
+                    $origin = new Origin();',
+            ],
+            'docblockTypeWithSelfOfATraitPropertyFitsItsNativeTypeInAGenericChild' => [
+                'code' => '<?php
+                    /** @template T */
+                    trait Linked {
+                        /** @var ?self<T> */
+                        public ?self $next = null;
+                    }
+                    /** @template T */
+                    class Node {
+                        /** @use Linked<T> */
+                        use Linked;
+                    }
+                    /**
+                     * @template U
+                     * @extends Node<list<U>>
+                     */
+                    class ListNode extends Node {}',
+            ],
+            'docblockTypeWithParentFitsItsNativeTypeInAChild' => [
+                'code' => '<?php
+                    interface Named {}
+                    class Origin {}
+                    class Node extends Origin {
+                        /** @var (parent&Named)|null */
+                        public ?parent $origin = null;
+                    }
+                    final class ChildNode extends Node {}',
+            ],
             'constantOfTheFirstTraitDeclaringItWins' => [
                 'code' => '<?php
                     trait HasLimit {
@@ -936,6 +1079,114 @@ final class TraitTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'parentInTheSignatureOfAStaticTraitMethodIsTheParentOfTheClassUsingTheTrait' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class P {}
+
+                    trait T {
+                        public static function make(): parent {
+                            return new parent();
+                        }
+
+                        public static function eat(parent $p): void {
+                            echo $p::class;
+                        }
+                    }
+
+                    class Q extends P {
+                        use T;
+                    }
+
+                    class R extends Q {}
+
+                    /** @param callable(P): void $c */
+                    function feed(callable $c): void {
+                        $c(new P());
+                    }
+
+                    $made = R::make();
+                    $makeClosure = R::make(...);
+                    $madeByClosure = $makeClosure();
+                    feed(R::eat(...));
+                    PHP,
+                'assertions' => [
+                    '$made===' => 'P',
+                    '$madeByClosure===' => 'P',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'parentReturnOfAnInheritedMethodSatisfyingAnAbstractTraitMethodIsTheParentOfTheClassDeclaringIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class P {}
+
+                    class Q extends P {
+                        public function get(): parent {
+                            return new parent();
+                        }
+
+                        public static function make(): parent {
+                            return new parent();
+                        }
+                    }
+
+                    trait T {
+                        abstract public function get(): P;
+
+                        abstract public static function make(): P;
+                    }
+
+                    class R extends Q {
+                        use T;
+                    }
+
+                    class S extends R {}
+
+                    $got = (new R())->get();
+                    $gotFromChild = (new S())->get();
+                    $made = R::make();
+                    $madeByChild = S::make();
+                    PHP,
+                'assertions' => [
+                    '$got===' => 'P',
+                    '$gotFromChild===' => 'P',
+                    '$made===' => 'P',
+                    '$madeByChild===' => 'P',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'parentReturnOfTheCallStaticOfATraitIsTheParentOfTheClassUsingTheTrait' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class P {}
+
+                    trait T {
+                        public static function __callStatic(string $name, array $args): parent {
+                            return new parent();
+                        }
+                    }
+
+                    class Q extends P {
+                        use T;
+
+                        protected static function hidden(): int {
+                            return 1;
+                        }
+                    }
+
+                    class R extends Q {}
+
+                    $made = R::hidden();
+                    PHP,
+                'assertions' => [
+                    '$made===' => 'P',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'nullableStaticReturnOfTraitMethodOverriddenByChild' => [
                 'code' => <<<'PHP'
                     <?php
@@ -1050,6 +1301,94 @@ final class TraitTest extends TestCase
                             $this->content = $text;
                         }
                     }',
+            ],
+            'constructorOfTheTraitListedBeforeTheExcludedOne' => [
+                'code' => '<?php
+                    trait A {
+                        public function __construct() {
+                            $this->x = 1;
+                        }
+                    }
+
+                    trait B {
+                        public function __construct() {}
+                    }
+
+                    class C {
+                        use A, B {
+                            A::__construct insteadof B;
+                        }
+
+                        private int $x;
+
+                        public function getX(): int {
+                            return $this->x;
+                        }
+                    }',
+            ],
+            'constructorOfTheClassBeforeATraitWithAnAbstractOne' => [
+                'code' => '<?php
+                    trait T {
+                        abstract public function __construct();
+                    }
+
+                    class C {
+                        private int $x;
+
+                        public function __construct() {
+                            $this->x = 1;
+                        }
+
+                        use T;
+
+                        public function getX(): int {
+                            return $this->x;
+                        }
+                    }',
+            ],
+            'propertyHookOfAGenericTrait' => [
+                'code' => '<?php
+                    /** @template T */
+                    trait Box {
+                        /** @var T */
+                        private mixed $value;
+
+                        /** @var T */
+                        public mixed $hooked {
+                            get => $this->value;
+                        }
+
+                        /** @param T $value */
+                        public function __construct($value) {
+                            $this->value = $value;
+                        }
+                    }
+
+                    /** @template U */
+                    trait Outer {
+                        /** @use Box<U> */
+                        use Box;
+                    }
+
+                    class_alias(Box::class, BoxAlias::class);
+
+                    final class Direct {
+                        /** @use Box<int> */
+                        use Box;
+                    }
+
+                    final class Nested {
+                        /** @use Outer<int> */
+                        use Outer;
+                    }
+
+                    final class Aliased {
+                        /** @use BoxAlias<int> */
+                        use BoxAlias;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
             ],
             'methodOfTheClassIsNotMadePrivateByTheVisibilityOfANestedTrait' => [
                 'code' => '<?php
@@ -1564,6 +1903,84 @@ final class TraitTest extends TestCase
                             $this->barBar();
                         }
                     }',
+            ],
+            'traitMethodKeptUnderAnAliasBesideARedeclaredMethodIsAnalysedWithItsOwnSignature' => [
+                'code' => '<?php
+                    trait Reads {
+                        protected function read(string $v): string {
+                            return $v;
+                        }
+                    }
+
+                    final class C {
+                        use Reads {
+                            read as baseRead;
+                        }
+
+                        public function read(int $v): int {
+                            return strlen($this->baseRead((string) $v)) + $v;
+                        }
+                    }
+
+                    echo (new C())->read(1);',
+            ],
+            'traitMethodKeptUnderAnAliasBesideARedeclaredMethodDoesNotImplementItsInterfaceMethod' => [
+                'code' => '<?php
+                    interface I {
+                        /** @return array[] */
+                        public function sorted(?array $d = null);
+                    }
+
+                    trait T {
+                        /** @return array */
+                        abstract public function defs();
+
+                        /** {@inheritdoc} */
+                        public function sorted(?array $d = null) {
+                            return $d ?? $this->defs();
+                        }
+                    }
+
+                    final class Aliased implements I {
+                        use T {
+                            sorted as traitSorted;
+                        }
+
+                        public function defs() {
+                            return [];
+                        }
+
+                        public function sorted(?array $d = null) {
+                            return $this->traitSorted($d);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingReturnType', 'MixedReturnStatement'],
+            ],
+            'traitConstructorKeptUnderAnAliasBesideTheConstructorOfTheClass' => [
+                'code' => '<?php
+                    trait Init {
+                        public string $name = "";
+
+                        public function __construct(string $name) {
+                            $this->name = $name;
+                        }
+                    }
+
+                    final class E {
+                        use Init {
+                            __construct as init;
+                        }
+
+                        public int $n;
+
+                        public function __construct(int $n) {
+                            $this->n = $n;
+                            $this->init("x");
+                        }
+                    }
+
+                    echo (new E(1))->name;',
             ],
             'traitSelf' => [
                 'code' => '<?php
@@ -3330,6 +3747,28 @@ final class TraitTest extends TestCase
                 'error_message' => 'ParentNotFound - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:36 - Cannot fetch a class'
                     . ' constant on parent as this class does not extend another',
             ],
+            'methodOfTheUsingClassOnTheParentAStaticTraitMethodReturns' => [
+                'code' => '<?php
+                    class P {}
+
+                    trait T {
+                        public static function make(): parent {
+                            return new parent();
+                        }
+                    }
+
+                    class Q extends P {
+                        use T;
+
+                        public function onQ(): void {}
+                    }
+
+                    class R extends Q {}
+
+                    R::make()->onQ();',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:32 - Method P::onQ'
+                    . ' does not exist',
+            ],
             'parentStaticPropertyOfATraitUsedByAClassWithoutParent' => [
                 'code' => '<?php
                     trait Counts {
@@ -3420,6 +3859,51 @@ final class TraitTest extends TestCase
                         }
                     }',
                 'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29 - An alias was defined for hi but this method does not exist',
+            ],
+            'bodyOfATraitMethodKeptUnderAnAliasBesideARedeclaredMethodIsAnalysed' => [
+                'code' => '<?php
+                    trait Shows {
+                        protected function show(string $v): void {
+                            $this->undefinedMethod($v);
+                        }
+                    }
+
+                    final class A {
+                        use Shows {
+                            show as doShow;
+                        }
+
+                        public function show(string $v): void {
+                            $this->doShow($v);
+                        }
+                    }
+
+                    (new A())->show("a");',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:36 - Method A::undefinedMethod does not exist',
+            ],
+            'bodyOfATraitMethodExcludedWithInsteadofAndKeptUnderAnAliasIsAnalysed' => [
+                'code' => '<?php
+                    trait First {
+                        public function f(): int {
+                            return 1;
+                        }
+                    }
+
+                    trait Second {
+                        public function f(): int {
+                            return $this->undefinedMethod();
+                        }
+                    }
+
+                    final class B {
+                        use First, Second {
+                            First::f insteadof Second;
+                            Second::f as g;
+                        }
+                    }
+
+                    echo (new B())->f() + (new B())->g();',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:43 - Method B::undefinedMethod does not exist',
             ],
             'visibilityChangeOfAMethodTheTraitDoesNotHave' => [
                 'code' => '<?php
@@ -3535,6 +4019,31 @@ final class TraitTest extends TestCase
 
                         public function setContent(string $text): void {
                             echo $text;
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+            ],
+            'constructorOfTheTraitListedBeforeTheExcludedOneDoesNotInitializeProperty' => [
+                'code' => '<?php
+                    trait A {
+                        public function __construct() {}
+                    }
+
+                    trait B {
+                        public function __construct() {
+                            $this->x = 1;
+                        }
+                    }
+
+                    class C {
+                        use A, B {
+                            A::__construct insteadof B;
+                        }
+
+                        private int $x;
+
+                        public function getX(): int {
+                            return $this->x;
                         }
                     }',
                 'error_message' => 'PropertyNotSetInConstructor',
@@ -3674,6 +4183,57 @@ final class TraitTest extends TestCase
                         }
                     }',
                 'error_message' => 'PropertyNotSetInConstructor',
+            ],
+            'selfOfATraitPropertyIsNotAnyClassInAWriteOnAChild' => [
+                'code' => '<?php
+                    trait Linked {
+                        public ?self $next = null;
+                    }
+                    class Origin {}
+                    class Node extends Origin { use Linked; }
+                    class ChildNode extends Node {}
+                    function attachTo(ChildNode $child): void {
+                        $child->next = new Origin();
+                    }',
+                'error_message' => 'PropertyTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:40'
+                    . ' - $child->next expects \'Node|null\',  parent type \'Origin\' provided',
+            ],
+            'selfOfATraitPropertyIsNotTheChildInAReadInTheChild' => [
+                'code' => '<?php
+                    trait Linked {
+                        public ?self $next = null;
+                    }
+                    class Node { use Linked; }
+                    class ChildNode extends Node {
+                        public function next(): ?ChildNode {
+                            return $this->next;
+                        }
+                    }',
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:36',
+            ],
+            'selfOfAStaticTraitPropertyIsNotTheChildInAReadInTheChild' => [
+                'code' => '<?php
+                    trait HasInstance {
+                        public static ?self $instance = null;
+                    }
+                    class Node { use HasInstance; }
+                    class ChildNode extends Node {
+                        public static function instance(): ?ChildNode {
+                            return self::$instance;
+                        }
+                    }',
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:36',
+            ],
+            'docblockTypeOfATraitPropertyDoesNotFitTheUsingClass' => [
+                'code' => '<?php
+                    class Other {}
+                    trait Linked {
+                        /** @var Other|null */
+                        public ?self $next = null;
+                    }
+                    class Node { use Linked; }',
+                'error_message' => 'MismatchingDocblockPropertyType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:34'
+                    . ' - Property Linked::$next has wrong type \'Other|null\', should be \'Node|null',
             ],
             'docblockPropertyTypeNotContainedBySignatureTypeSelf' => [
                 'code' => '<?php
@@ -4099,6 +4659,83 @@ final class TraitTest extends TestCase
                         use T;
                     }',
                 'error_message' => 'MissingPropertyType',
+            ],
+            'missingPropertyTypeInANestedTrait' => [
+                'code' => '<?php
+                    trait Inner {
+                        public $foo = 5;
+                    }
+
+                    trait Middle {
+                        use Inner;
+                    }
+
+                    trait Outer {
+                        use Middle;
+                    }
+
+                    class A {
+                        use Outer;
+                    }',
+                'error_message' => 'MissingPropertyType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32 - Property Inner::$foo',
+            ],
+            'missingPropertyTypeInATraitUsedThroughAClassAlias' => [
+                'code' => '<?php
+                    trait FeatureV1 {
+                        public $foo = 5;
+                    }
+
+                    class_alias(FeatureV1::class, Feature::class);
+
+                    class A {
+                        use Feature;
+                    }',
+                'error_message' => 'MissingPropertyType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32',
+            ],
+            'propertyHookOfANestedTrait' => [
+                'code' => '<?php
+                    trait Inner {
+                        public int $foo {
+                            get => "five";
+                        }
+                    }
+
+                    trait Outer {
+                        use Inner;
+                    }
+
+                    class A {
+                        use Outer;
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:36',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'propertyHookOfAGenericTraitReturnsAnotherType' => [
+                'code' => '<?php
+                    /** @template T */
+                    trait Box {
+                        /** @var T */
+                        private mixed $value;
+
+                        /** @var T */
+                        public mixed $hooked {
+                            get => "five";
+                        }
+
+                        /** @param T $value */
+                        public function __construct($value) {
+                            $this->value = $value;
+                        }
+                    }
+
+                    final class A {
+                        /** @use Box<int> */
+                        use Box;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.4',
             ],
             'nestedTraitWithBadReturnType' => [
                 'code' => '<?php

@@ -872,6 +872,10 @@ final class ClassLikeStorage implements HasAttributesInterface
      */
     public function getMixins(): array
     {
+        if ($this->namedMixins === [] && $this->templatedMixins === []) {
+            return [];
+        }
+
         $current_mixins = [...$this->namedMixins, ...$this->templatedMixins];
         $mixins = [];
 
@@ -888,6 +892,21 @@ final class ClassLikeStorage implements HasAttributesInterface
         }
 
         return $mixins;
+    }
+
+    /**
+     * @internal
+     * @return 'interface'|'trait'|'enum'|'class'
+     * @psalm-mutation-free
+     */
+    public function getKind(): string
+    {
+        return match (true) {
+            $this->is_interface => 'interface',
+            $this->is_trait => 'trait',
+            $this->is_enum => 'enum',
+            default => 'class',
+        };
     }
 
     /**

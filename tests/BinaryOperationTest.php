@@ -6,6 +6,8 @@ namespace Psalm\Tests;
 
 use Override;
 use PhpParser\Node\Expr\BinaryOp;
+use PhpParser\Node\Expr\BooleanNot;
+use PhpParser\Node\Expr\Variable;
 use PhpParser\PrettyPrinter\Standard;
 use Psalm\Config;
 use Psalm\Context;
@@ -870,6 +872,42 @@ final class BinaryOperationTest extends TestCase
         );
     }
 
+    public function testPluginsSeeANegationAfterItsAnalysis(): void
+    {
+        $hook = new class implements AfterExpressionAnalysisInterface {
+            /** @var list<string> */
+            public static array $after = [];
+
+            #[Override]
+            public static function afterExpressionAnalysis(AfterExpressionAnalysisEvent $event): ?bool
+            {
+                $expr = $event->getExpr();
+
+                if ($expr instanceof BooleanNot || $expr instanceof Variable && $expr->name === 'a') {
+                    self::$after[] = (new Standard())->prettyPrintExpr($expr);
+                }
+
+                return null;
+            }
+        };
+
+        $hook::$after = [];
+        $this->testConfig->eventDispatcher->after_expression_checks[] = $hook::class;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                function f(bool $a): void {
+                    $x = !$a;
+                    $y = !!$a;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+
+        $this->assertSame(['$a', '!$a', '$a', '!$a', '!!$a'], $hook::$after);
+    }
+
     public function testArithmeticOnLargeUnionsOfLiteralsCombinesTheResultsOnce(): void
     {
         $this->addFile(
@@ -1250,6 +1288,22 @@ final class BinaryOperationTest extends TestCase
                     '$fromClass===' => 'array{Exception::class: int, ...<string, int>}',
                 ],
             ],
+            'unionOfShapesKeepsTheirClassStringKeys' => [
+                'code' => '<?php
+                    /** @var array{Exception?: int} $optional */
+                    $optional = [];
+
+                    $both = [Exception::class => 1] + [Error::class => 2];
+                    $left = [Exception::class => 1] + ["Exception" => 2, "a" => 3];
+                    $right = ["a" => 3] + [Exception::class => 1];
+                    $string = $optional + [Exception::class => "a"];',
+                'assertions' => [
+                    '$both===' => 'array{Error::class: 2, Exception::class: 1}',
+                    '$left===' => 'array{Exception::class: 1, a: 3}',
+                    '$right===' => 'array{Exception::class: 1, a: 3}',
+                    '$string===' => 'array{Exception: \'a\'|int}',
+                ],
+            ],
             'powOfIntsWithAnExponentThatMayBeNegativeIsAFloatOrInt' => [
                 'code' => '<?php
                     /** @var int $base */
@@ -1264,9 +1318,64 @@ final class BinaryOperationTest extends TestCase
                 'assertions' => [
                     '$variable===' => 'float|int',
                     '$literalBase===' => 'float|int',
-                    '$literalExponent===' => 'int',
+                    '$literalExponent===' => 'int<0, max>',
                     '$negativeExponent===' => 'float',
                 ],
+            ],
+            'operationOfAnIntAndALiteralIsAsPreciseAsThatOfARange' => [
+                'code' => '<?php
+                    /** @var int $int */
+                    $int = 2;
+
+                    $square = $int ** 2;
+                    $cube = $int ** 3;
+                    $one = $int ** 0;
+                    $zero = $int * 0;
+                    $double = $int * 2;
+                    $sum = $int + 1;
+                    $difference = 1 - $int;
+                    $shift = 1 << $int;
+                    $or = $int | 1;',
+                'assertions' => [
+                    '$square===' => 'int<0, max>',
+                    '$cube===' => 'int',
+                    '$one===' => '1',
+                    '$zero===' => 'int<0, 0>',
+                    '$double===' => 'int',
+                    '$sum===' => 'int',
+                    '$difference===' => 'int',
+                    '$shift===' => 'int',
+                    '$or===' => 'int',
+                ],
+            ],
+            'literalsALoopChangesAreNotComputed' => [
+                'code' => '<?php
+                    /** @param list<int> $list */
+                    function f(array $list): void {
+                        $product = $sum = $string = 1;
+                        $shift = 2;
+                        $power = 3;
+                        $difference = 5;
+                        $modulo = 7;
+
+                        foreach ($list as $_) {
+                            $product = $product * 2;
+                            $sum = $sum + $product;
+                            $shift = $shift << 1;
+                            $power = $power ** 2;
+                            $difference = $difference - 1;
+                            $modulo = $modulo % 3;
+                            $string = $string * "2";
+                        }
+
+                        /** @psalm-check-type-exact $product = int<1, max> */;
+                        /** @psalm-check-type-exact $sum = 1|int<3, max> */;
+                        /** @psalm-check-type-exact $shift = int */;
+                        /** @psalm-check-type-exact $power = int<1, max> */;
+                        /** @psalm-check-type-exact $difference = int */;
+                        /** @psalm-check-type-exact $modulo = 7|int<0, 2> */;
+                        /** @psalm-check-type-exact $string = int<1, max> */;
+                    }',
             ],
             'comparisonNarrowsTheBoundOfATemplateInTheTypeOfTheVariable' => [
                 'code' => '<?php
@@ -2445,6 +2554,62 @@ final class BinaryOperationTest extends TestCase
                     '$prefixed_lowercase_numeric===' => 'lowercase-string&non-falsy-string',
                 ],
             ],
+            'concatenationOfAUnionKeepsWhatAllItsTypesHave' => [
+                'code' => '<?php
+                    /**
+                     * @param "a"|int $lower
+                     * @param "A"|int $upper
+                     * @param numeric-string|int $numeric
+                     * @param "5 "|int $spaced
+                     * @param "a"|false $falsy
+                     * @param lowercase-string $suffix
+                     * @param int<0, max> $digits
+                     */
+                    function f(
+                        int|string $lower,
+                        int|string $upper,
+                        int|string $numeric,
+                        int|string $spaced,
+                        false|string $falsy,
+                        string $suffix,
+                        int $digits,
+                    ): void {
+                        $lower_concatenated = $lower . $suffix;
+                        /** @psalm-check-type-exact $lower_concatenated = non-empty-lowercase-string */
+                        $upper_concatenated = $upper . $suffix;
+                        /** @psalm-check-type-exact $upper_concatenated = non-empty-string */
+                        $numeric_concatenated = $numeric . $digits;
+                        /** @psalm-check-type-exact $numeric_concatenated = non-falsy-string&numeric-string */
+                        $spaced_concatenated = $spaced . $digits;
+                        /** @psalm-check-type-exact $spaced_concatenated = lowercase-string&non-falsy-string */
+                        $falsy_concatenated = $falsy . $suffix;
+                        /** @psalm-check-type-exact $falsy_concatenated = string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyFalseOperand'],
+                'php_version' => '8.0',
+            ],
+            'concatenationWithAVariableATryMayLeaveUndefinedIsNotNonFalsy' => [
+                'code' => '<?php
+                    function mayThrow(): void {
+                        if (rand(0, 1)) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function f(string $suffix): void {
+                        try {
+                            mayThrow();
+                            $prefix = "a";
+                        } catch (Exception $_) {
+                        }
+
+                        $concatenated = $prefix . $suffix;
+                        /** @psalm-check-type-exact $concatenated = non-empty-string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyUndefinedVariable'],
+            ],
             'interpolationAndConcatenationGiveTheSameType' => [
                 'code' => '<?php
                     /**
@@ -3014,6 +3179,140 @@ final class BinaryOperationTest extends TestCase
                     '$quiet===' => 'false',
                 ],
             ],
+            'comparisonOfConstantsOfAnotherClassInAConstantExpression' => [
+                'code' => '<?php
+                    final class Levels {
+                        public const CURRENT = 3;
+                        public const NAME = "a";
+                    }
+
+                    final class Settings {
+                        public const IS_VERBOSE = Levels::CURRENT > 2;
+                        public const IS_QUIET = Levels::CURRENT <= 2;
+                        public const IS_A = Levels::NAME === "a";
+                        public const CHAINED = self::IS_VERBOSE === true;
+                    }
+
+                    final class Late {
+                        public const IS_HIGH = Behind::LEVEL >= 10;
+                    }
+
+                    final class Behind {
+                        public const LEVEL = 10;
+                    }
+
+                    $verbose = Settings::IS_VERBOSE;
+                    $quiet = Settings::IS_QUIET;
+                    $is_a = Settings::IS_A;
+                    $chained = Settings::CHAINED;
+                    $high = Late::IS_HIGH;',
+                'assertions' => [
+                    '$verbose===' => 'true',
+                    '$quiet===' => 'false',
+                    '$is_a===' => 'true',
+                    '$chained===' => 'true',
+                    '$high===' => 'true',
+                ],
+            ],
+            'comparisonOfABuiltinConstantOfAnotherClassInAConstantExpression' => [
+                'code' => '<?php
+                    abstract class Levels {
+                        public const CURRENT = PHP_INT_SIZE;
+                        public const LIMIT = 4;
+                    }
+
+                    final class Settings {
+                        public const IS_VERBOSE = Levels::CURRENT > 6;
+                        public const IS_BIG = Levels::LIMIT > 2;
+                    }
+
+                    $verbose = Settings::IS_VERBOSE;
+                    $big = Settings::IS_BIG;',
+                'assertions' => [
+                    '$verbose===' => 'bool',
+                    '$big===' => 'true',
+                ],
+            ],
+            'comparisonOfAConstantOfSeveralValuesIsABool' => [
+                'code' => '<?php
+                    final class Sizes {
+                        public const SIZE = PHP_INT_SIZE;
+                        public const IS_64 = PHP_INT_SIZE === 8;
+                        public const SAME = self::SIZE === 8;
+                        public const WIN = PHP_OS_FAMILY === "Windows";
+                        public const LABEL = "x" . PHP_INT_SIZE;
+                    }
+
+                    final class Other {
+                        public const VIA = Sizes::SIZE === 8;
+                    }
+
+                    $is_64 = Sizes::IS_64;
+                    $same = Sizes::SAME;
+                    $win = Sizes::WIN;
+                    $via = Other::VIA;
+                    $label = Sizes::LABEL;',
+                'assertions' => [
+                    '$is_64===' => 'bool',
+                    '$same===' => 'bool',
+                    '$win===' => 'bool',
+                    '$via===' => 'bool',
+                    '$label===' => "'x4'|'x8'",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'conditionOfAComparisonOfAConstantOfSeveralValuesIsNotRedundant' => [
+                'code' => '<?php
+                    final class Sizes {
+                        public const IS_64 = PHP_INT_SIZE === 8;
+                    }
+
+                    function bits(): int {
+                        if (Sizes::IS_64) {
+                            return 64;
+                        }
+
+                        return 32;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'comparisonOfAStringConstantOfAnotherClassBeforePhp8' => [
+                'code' => '<?php
+                    final class Levels {
+                        public const NAME = "a";
+                    }
+
+                    final class Settings {
+                        public const IS_ZERO = Levels::NAME == 0;
+                    }
+
+                    $is_zero = Settings::IS_ZERO;',
+                'assertions' => [
+                    '$is_zero===' => 'true',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'comparisonOfAStringConstantOfAnotherClassSincePhp8' => [
+                'code' => '<?php
+                    final class Levels {
+                        public const NAME = "a";
+                    }
+
+                    final class Settings {
+                        public const IS_ZERO = Levels::NAME == 0;
+                    }
+
+                    $is_zero = Settings::IS_ZERO;',
+                'assertions' => [
+                    '$is_zero===' => 'false',
+                ],
+                'ignored_issues' => ['TypeDoesNotContainType'],
+                'php_version' => '8.0',
+            ],
             'comparisonOfAValueThatIsNotAlwaysTheLiteralIsABool' => [
                 'code' => '<?php
                     class Base {
@@ -3407,6 +3706,19 @@ final class BinaryOperationTest extends TestCase
                     }
                     PHP,
             ],
+            'bitwiseOperationOnATemplateBoundByAStringTemplateGivesAString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @template T of string
+                     * @template U of T
+                     * @param U $u
+                     */
+                    function f(string $u, string $s): string {
+                        return $u & $s;
+                    }
+                    PHP,
+            ],
             'bitwiseOperationOfAFloatAndAStringThatMayBeNumericMayGiveAnInt' => [
                 'code' => <<<'PHP'
                     <?php
@@ -3502,6 +3814,63 @@ final class BinaryOperationTest extends TestCase
                 ],
                 'ignored_issues' => ['InvalidOperand', 'PossiblyInvalidOperand'],
                 'php_version' => '8.3',
+            ],
+            'literalNumericStringsAreComputedAsNumbers' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $int = '5' + 1;
+                    $float = '12.5' + 1;
+                    $exponent = '1e3' + 1;
+                    $division = '10' / '5';
+                    $modulo = '12.5' % 5;
+                    $power = '5' ** 2;
+                    $overflow = '9223372036854775808' * 1;
+                    PHP,
+                'assertions' => [
+                    '$int===' => '6',
+                    '$float===' => 'float(13.5)',
+                    '$exponent===' => 'float(1001)',
+                    '$division===' => '2',
+                    '$modulo===' => '2',
+                    '$power===' => '25',
+                    '$overflow===' => 'float(9.223372036854776E+18)',
+                ],
+            ],
+            'literalNumericStringsAreNotComputedWhereTheyStayStrings' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $bytes = '12' | '3';
+                    $number = new \BcMath\Number('1') + '1.5';
+                    $increment = '5';
+                    $increment++;
+                    PHP,
+                'assertions' => [
+                    '$bytes===' => 'string',
+                    '$number===' => 'BcMath\Number',
+                    '$increment===' => 'float|int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'numericStringWithAFloatIsAFloat' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @var numeric-string $string */
+                    $string = '5';
+                    /** @var float $float */
+                    $float = 1.5;
+
+                    $product = $string * $float;
+                    $sum = $float + $string;
+                    $sumOfStrings = $string + $string;
+                    $modulo = $string % $float;
+                    PHP,
+                'assertions' => [
+                    '$product===' => 'float',
+                    '$sum===' => 'float',
+                    '$sumOfStrings===' => 'float|int',
+                    '$modulo===' => 'int',
+                ],
             ],
             'bitwiseOperationsOfIntegralFloatsAreNotReported' => [
                 'code' => '<?php
@@ -4218,7 +4587,7 @@ final class BinaryOperationTest extends TestCase
                     '$j===' => '1',
                     '$b===' => 'list{2, 2, 3}',
                     '$k===' => '1',
-                    '$c===' => "list{int, '2', '3'}",
+                    '$c===' => "list{0, '2', '3'}",
                 ],
             ],
             'incrementInLoop' => [
@@ -5806,6 +6175,42 @@ final class BinaryOperationTest extends TestCase
                 'error_message' => 'NoValue',
                 'error_levels' => ['PossiblyInvalidOperand'],
                 'php_version' => '8.0',
+            ],
+            'castOfABitwiseOperationOfIntsIsRedundant' => [
+                'code' => '<?php
+                    function f(int $a, int $b): int {
+                        return (int) ($a | $b);
+                    }',
+                'error_message' => 'RedundantCast',
+            ],
+            'castOfAShiftIsRedundant' => [
+                'code' => '<?php
+                    function f(int $a): int {
+                        return (int) ($a >> 3);
+                    }',
+                'error_message' => 'RedundantCast',
+            ],
+            'castOfAModuloOfIntsIsRedundant' => [
+                'code' => '<?php
+                    function f(int $a, int $b): int {
+                        return (int) ($a % $b);
+                    }',
+                'error_message' => 'RedundantCast',
+            ],
+            'castOfAModuloByAnUnboundedRangeIsRedundant' => [
+                'code' => '<?php
+                    /** @param int<1, max> $b */
+                    function f(int $a, int $b): int {
+                        return (int) ($a % $b);
+                    }',
+                'error_message' => 'RedundantCast',
+            ],
+            'divisionByALiteralZeroStringIsNever' => [
+                'code' => '<?php
+                    function f(int $n): void {
+                        $a = $n / "0";
+                    }',
+                'error_message' => 'NoValue',
             ],
             'moduloOfANumericStringByZeroIsNever' => [
                 'code' => '<?php

@@ -458,6 +458,14 @@ When `true`, Psalm will complain when referencing an explicit string offset on a
 ```
 When `true`, Psalm will complain when referencing an explicit integer offset on an array e.g. `$arr[7]` without a user first asserting that it exists (either via an `isset` check or via an object-like array). Defaults to `false`.
 
+#### ensureStringOffsetsExist
+```xml
+<psalm
+  ensureStringOffsetsExist="[bool]"
+>
+```
+When `true`, Psalm will complain when reading an explicit integer offset of a string that may be empty, e.g. `$str[0]`, without a user first asserting that it is not empty (e.g. `isset($str[0])` or `$str !== ''`). Defaults to `false`.
+
 #### strictOptionalCallableParams
 ```xml
 <psalm
@@ -489,6 +497,14 @@ When `true`, Psalm will report class and interface methods that override a metho
 >
 ```
 When `true`, Psalm will report code that could carry a purity annotation: [MissingPureAnnotation](issues/MissingPureAnnotation.md), [MissingImmutableAnnotation](issues/MissingImmutableAnnotation.md), [MissingAbstractPureAnnotation](issues/MissingAbstractPureAnnotation.md) and [MissingInterfaceImmutableAnnotation](issues/MissingInterfaceImmutableAnnotation.md). Defaults to `false`. Running `psalm --alter --issues=MissingPureAnnotation` or `--issues=MissingImmutableAnnotation` turns it on for that run. Capability checks (`ImpureFunctionCall` and the like) compare a call with what the callee declares, whatever this is set to.
+
+#### reportMissingIterableValueType
+```xml
+<psalm
+  reportMissingIterableValueType="[bool]"
+>
+```
+When `true`, Psalm will report the declared types that have an `array`, a `list` or an `iterable` without the type of its values ([MissingIterableValueType](issues/MissingIterableValueType.md)). Defaults to `false`. How Psalm reads these types does not change.
 
 #### assumeGettersMutationFree
 ```xml
@@ -560,6 +576,13 @@ Set the php version Psalm should assume when checking and/or fixing the project.
 
 This can be overridden on the command-line using the `--php-version=` flag which takes the highest precedence over both the `phpVersion` setting and the version derived from `composer.json`.
 
+Psalm reads the `composer.json` next to the config file, or else the nearest one above it. The plugins and the extensions of the project come from the same file:
+
+```
+composer.json      {"require": {"php": "^8.1"}}
+build/psalm.xml    PHP 8.1
+```
+
 #### skipChecksOnUnresolvableIncludes
 ```xml
 <psalm
@@ -621,6 +644,16 @@ When `false`, Psalm will not consider issue at lower level than `errorLevel` as 
 
 When `false`, Psalm will not report `ParamNameMismatch` issues in your code anymore. This does not replace the use of individual `@no-named-arguments` to prevent external access to a library's method or to reduce the type to a `list` when using variadics
 
+#### allowInternalNamedArgumentCalls
+
+```xml
+<psalm
+  allowInternalNamedArgumentCalls="[bool]"
+>
+```
+
+When `false`, Psalm reports `NamedArgumentNotAllowed` for calls with named arguments to `@internal` functions and methods, and no longer reports `ParamNameMismatch` for them. Defaults to `true`.
+
 #### triggerErrorExits
 
 ```xml
@@ -640,6 +673,22 @@ Describe the behavior of trigger_error. `always` means it always exits, `never` 
 >
 ```
 If your application registers one or more custom autoloaders, and/or declares universal constants/functions, this autoloader script will be executed by Psalm before scanning starts. Psalm always registers composer's autoloader by default.
+
+To find the file of a class only a custom autoloader knows, Psalm runs that autoloader, and so the file. If the file calls `exit()`, Psalm stops with an error. Define what the file checks in the autoloader script:
+
+```php
+<?php
+// lib/Child.php starts with: if (!defined('BASEPATH')) { exit; }
+define('BASEPATH', __DIR__);
+
+spl_autoload_register(static function (string $class): void {
+    if (is_file(__DIR__ . "/lib/$class.php")) {
+        require __DIR__ . "/lib/$class.php";
+    }
+});
+```
+
+A plugin that implements `ClassFilePathProviderInterface` can also give Psalm the path of the file, which is then not run.
 
 #### throwExceptionOnError
 ```xml
@@ -991,6 +1040,15 @@ Optional. Do you use mock classes in your tests? If you want Psalm to ignore the
 #### &lt;universalObjectCrates&gt;
 Optional. Do you have objects with properties that cannot be determined statically? If you want Psalm to treat all properties on a given classlike as mixed, include a fully-qualified path to the class with `<class name="Your\Namespace\ClassName" />`. By default, `stdClass` and `SimpleXMLElement` are configured to be universal object crates.
 
+#### &lt;classesComparedByValue&gt;
+Optional. PHP's `==` compares every pair of objects of the same class by value, where `===` checks whether both are the same object. List the classes and interfaces whose comparison by value is intended: [LooseEqualityComparison](issues/LooseEqualityComparison.md) isn't reported for `==` between two objects of them, their subclasses or their implementations. `DateTimeInterface`, `DateTimeZone`, `GMP` and `BcMath\Number` are always in the list. The classes don't have to be loadable when Psalm reads the config, and a class Psalm doesn't know (of an extension or a library it doesn't scan) counts by its name alone.
+
+```xml
+<classesComparedByValue>
+  <class name="Money\Money" />
+</classesComparedByValue>
+```
+
 #### &lt;stubs&gt;
 Optional. If your codebase uses classes and functions that are not visible to Psalm via reflection
 (e.g. if there are internal packages that your codebase relies on that are not available on the machine running Psalm),
@@ -1039,7 +1097,7 @@ Psalm also ships stubs for some libraries, loaded when your code uses them (see 
 Psalm also ships stubs for some extensions, loaded when your code uses them (see [disableExtensions](#disableextensions)).
 
 #### &lt;ignoreExceptions&gt;
-Optional. A list of exceptions to not report for `checkForThrowsDocblock` or `checkForThrowsInGlobalScope`. The `class` tag will make Psalm ignore only instances of the specified class, while `classAndDescendants` will make Psalm also ignore subclasses. If an exception has `onlyGlobalScope` set to `true`, only `checkForThrowsInGlobalScope` is ignored for that exception, e.g.
+Optional. A list of exceptions to not report for `checkForThrowsDocblock` or `checkForThrowsInGlobalScope`. The `class` tag will make Psalm ignore only instances of the specified class, while `classAndDescendants` will make Psalm also ignore subclasses, and the classes that implement it if it is an interface. If an exception has `onlyGlobalScope` set to `true`, only `checkForThrowsInGlobalScope` is ignored for that exception, e.g.
 ```xml
 <ignoreExceptions>
   <class name="fully\qualified\path\Exc" onlyGlobalScope="true" />
@@ -1085,7 +1143,7 @@ The example above declares global variables as shown below
     - `data` e.g. like `["id" => "123", "title" => "Nice"]`
 
 #### &lt;forbiddenFunctions&gt;
-Optional. Allows you to specify a list of functions and methods that should emit the [`ForbiddenCode`](issues/ForbiddenCode.md) issue type. A method is written `Class::method` and matches calls on that class and on its subclasses that inherit the method, `new` for `Class::__construct`, and first-class callables. A subclass that overrides the method needs its own entry. Calls Psalm cannot resolve to a declared method (`__call`, `[$object, 'method']()`, `call_user_func()`) are not reported. `message` replaces the default issue message.
+Optional. Allows you to specify a list of functions and methods that should emit the [`ForbiddenCode`](issues/ForbiddenCode.md) issue type. A function is reported where it is called or made a first-class callable (`dd(...)`). A method is written `Class::method` and matches calls on that class and on its subclasses that inherit the method, `new` for `Class::__construct`, and first-class callables. A subclass that overrides the method needs its own entry. Calls Psalm cannot resolve to a declared method (`__call`, `[$object, 'method']()`, `call_user_func()`) are not reported. `message` replaces the default issue message.
 
 ```xml
 <forbiddenFunctions>
@@ -1101,6 +1159,7 @@ Optional. Allows you to specify a list of constants that should emit the [`Forbi
 ```xml
 <forbiddenConstants>
   <constant name="FILTER_VALIDATE_URL" />
+  <constant name="Some\Name\Space\LEGACY" />
 </forbiddenConstants>
 ```
 

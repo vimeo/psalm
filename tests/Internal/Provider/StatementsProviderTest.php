@@ -158,7 +158,45 @@ final class StatementsProviderTest extends TestCase
         $this->getStatements();
 
         // assertEquals() takes minutes to compare trees this deep
+        /** @psalm-suppress LooseEqualityComparison compares the trees */
         $this->assertTrue($this->parse() == $this->getStatements());
+    }
+
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testStatementsTooDeepToSerializeComeBackOncePackedInMemory(bool $use_igbinary): void
+    {
+        self::useIgbinary($use_igbinary);
+        $file_path = self::$src_dir_path . 'Acme.php';
+        $this->files->registerFile(
+            $file_path,
+            '<?php $a = ' . str_repeat('array(', 1_500) . '1' . str_repeat(')', 1_500) . ';',
+        );
+        $cache = new ParserCacheProvider($this->testConfig, CacheMode::Memory);
+        $provider = new StatementsProvider($this->files, $cache);
+        $stmts = $provider->getStatementsForFile($file_path, self::PHP_VERSION_ID, false);
+        $provider->packStatements($file_path);
+        $provider->unpackStatements($file_path);
+
+        /** @psalm-suppress LooseEqualityComparison compares the trees */
+        $this->assertTrue($stmts == $provider->getStatementsForFile($file_path, self::PHP_VERSION_ID, false));
+    }
+
+    /**
+     * Each code nests exactly $nesting nodes
+     */
+    #[TestWith(['<?php 1;', 2])]
+    #[TestWith(['<?php - - - - - - - - 1;', 10])]
+    #[TestWith(['<?php [[[[[[[[1]]]]]]]];', 18])]
+    #[TestWith(['<?php f(f(f(f(f(f(f(f(1))))))));', 18])]
+    #[TestWith(['<?php A;[[[[[[[[1]]]]]]]];', 18])]
+    #[TestWith(['<?php f(A);', 5])]
+    public function testNestingIsComparedWithTheMaximum(string $code, int $nesting): void
+    {
+        $stmts = StatementsProvider::parseStatements($code, self::PHP_VERSION_ID);
+
+        $this->assertFalse(StatementsProvider::isNestedDeeperThan($stmts, $nesting));
+        $this->assertTrue(StatementsProvider::isNestedDeeperThan($stmts, $nesting - 1));
     }
 
     #[TestWith(['plain-app', 'lib/Acme.php', true])]

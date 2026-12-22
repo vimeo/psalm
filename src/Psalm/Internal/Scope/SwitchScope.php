@@ -6,6 +6,7 @@ namespace Psalm\Internal\Scope;
 
 use PhpParser;
 use Psalm\Internal\Clause;
+use Psalm\Node\Stmt\VirtualIf;
 use Psalm\Type\Union;
 
 use function array_intersect_key;
@@ -47,14 +48,22 @@ final class SwitchScope
     public ?array $redefined_vars = null;
 
     /**
-     * @var array<string, Union>|null
+     * @var array<string, Union>
      */
-    public ?array $possibly_redefined_vars = null;
+    public array $possibly_redefined_vars = [];
 
     /**
-     * @var array<PhpParser\Node\Stmt>
+     * The last type added to each of $possibly_redefined_vars, where adding it changed nothing: the cases that leave
+     * a variable alone all add the type it had before the switch
+     *
+     * @var array<string, Union>
      */
-    public array $leftover_statements = [];
+    public array $settled_types = [];
+
+    /**
+     * The statements of the cases that fall through to the case being analysed, under the conditions they run in
+     */
+    public ?VirtualIf $fall_through_if = null;
 
     public ?PhpParser\Node\Expr $leftover_case_equality_expr = null;
 
@@ -96,11 +105,6 @@ final class SwitchScope
      * @var list<Clause>
      */
     public array $fall_through_negated_clauses = [];
-
-    /**
-     * @var array<string, bool>|null
-     */
-    public ?array $new_assigned_var_ids = null;
 
     /**
      * The offsets and properties known before the switch that a way out of a case to the code after it forgot (e.g.

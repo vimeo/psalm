@@ -168,6 +168,18 @@ final class UnusedVariableTest extends TestCase
                         return $c();
                     }',
             ],
+            'assignmentAfterAClosureTestingTheVariableByReferenceInACoalescingAssignmentIsUsed' => [
+                'code' => '<?php
+                    function f(): void {
+                        $n = null;
+                        $c = function () use (&$n): void {
+                            $n ??= print("computed");
+                        };
+                        $c();
+                        $n = 3;
+                        $c();
+                    }',
+            ],
             'assignmentAfterAClosureWhoseNestedClosureReadsTheVariableByReferenceIsUsed' => [
                 'code' => '<?php
                     function nestedReadsByReference(): int {
@@ -265,6 +277,16 @@ final class UnusedVariableTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
             ],
+            'keyedDestructuringIntoAReferenceUsesIt' => [
+                'code' => '<?php
+                    /** @param array{b: string} $row */
+                    function f(array $row): void {
+                        $x = 1;
+                        $y = &$x;
+                        ["b" => $y] = $row;
+                        echo $x;
+                    }',
+            ],
             'varAnnotationOnDestructuringForeachNarrowsPreviousDefinition' => [
                 'code' => '<?php
                     /** @param list<iterable<int, array<array-key, string|null>>> $sets */
@@ -319,6 +341,19 @@ final class UnusedVariableTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
+            ],
+            'argumentsOfAMagicStaticMethodAreNotThoseOfThePrivateMethodItHides' => [
+                'code' => '<?php
+                    /** @method static int load(string $id) */
+                    final class Repository {
+                        private static function load(int $a, int $b): int { return $a + $b; }
+
+                        public static function __callStatic(string $name, array $args): int {
+                            return self::load(1, 2);
+                        }
+                    }
+
+                    echo Repository::load("a");',
             ],
             'methodNameOfAStaticCallOnAStringIsUsed' => [
                 'code' => '<?php
@@ -512,6 +547,29 @@ final class UnusedVariableTest extends TestCase
 
                         return $f();
                     }',
+            ],
+            'variablesCapturedThroughAnArrowFunctionAreUsed' => [
+                'code' => '<?php
+                    function f(): Closure {
+                        $a = 1;
+                        $b = 2;
+                        $c = 3;
+                        $x = 4;
+
+                        return fn(): array => [
+                            fn(int $x): int => $x + $a,
+                            function () use ($b): int {
+                                return $b;
+                            },
+                            new class ($c) {
+                                public function __construct(public int $c) {}
+                            },
+                            $x,
+                        ];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'incrementInTheKeyOfAnArrayItemIsReadByTheValue' => [
                 'code' => '<?php
@@ -863,6 +921,23 @@ final class UnusedVariableTest extends TestCase
                             $x = impure($x);
                             echo $x->n;
                         }
+                    }',
+            ],
+            'itemReadTwoIterationsLaterInALoopAssigningTheForeachValue' => [
+                'code' => '<?php
+                    /** @param list<string> $list */
+                    function f(array $list, ?string $s): void {
+                        $a = null;
+                        $b = null;
+                        $items = ["key" => null];
+                        foreach ($list as $value) {
+                            echo $b ?? "none";
+                            $a = $s;
+                            $b = $items["key"];
+                            $value = trim($value);
+                            $items["key"] = $value;
+                        }
+                        echo (string) $a;
                     }',
             ],
             'objectLoopVarCarriedToTheNextIteration' => [
@@ -1457,6 +1532,63 @@ final class UnusedVariableTest extends TestCase
                         global $a;
                         echo $a;
                         $a = "hello";
+                    }
+                    example();',
+            ],
+            'globalAssignedAfterTheFunctionReadingIt' => [
+                'code' => '<?php
+                    function example(bool $b): void {
+                        if ($b) {
+                            global $a;
+                            echo (string) $a;
+                        }
+                    }
+                    $a = "hello";
+                    example(true);',
+            ],
+            'globalReadInAMethodOrAClosure' => [
+                'code' => '<?php
+                    $a = "hello";
+                    $b = "hello";
+                    class A {
+                        public static function example(): void {
+                            /** @var string $a */
+                            global $a;
+                            echo $a;
+                        }
+                    }
+                    $closure = function (): void {
+                        global $b;
+                        echo $b;
+                    };
+                    $b = "bye";
+                    A::example();
+                    $closure();',
+            ],
+            'globalReadThroughGlobals' => [
+                'code' => '<?php
+                    $a = "hello";
+                    function example(): void {
+                        echo (string) $GLOBALS["a"];
+                    }
+                    example();',
+            ],
+            'globalReadThroughGlobalsByAVariableName' => [
+                'code' => '<?php
+                    $a = "hello";
+                    /** @param non-empty-string $name */
+                    function example(string $name): void {
+                        echo (string) $GLOBALS[$name];
+                    }
+                    example("a");',
+            ],
+            'globalReadInAFileWithANamespace' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    $a = "hello";
+                    function example(): void {
+                        echo (string) $GLOBALS["a"];
                     }
                     example();',
             ],
@@ -2945,6 +3077,24 @@ final class UnusedVariableTest extends TestCase
                         return $lines;
                     }',
             ],
+            'varAnnotationOfATemplateBoundByAnUnboundedTemplateIsNotUnnecessary' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @template U of T
+                     * @param T $t
+                     * @param U $u
+                     * @return array{T, U}
+                     */
+                    function f($t, $u): array {
+                        /** @var T $a */
+                        $a = $t;
+                        /** @var U $b */
+                        $b = $u;
+
+                        return [$a, $b];
+                    }',
+            ],
             'necessaryVarAnnotation' => [
                 'code' => '<?php
                     function foo(array $arr) : void {
@@ -3409,6 +3559,43 @@ final class UnusedVariableTest extends TestCase
                     function context(int $page, string $title): array {
                         $limit = 10;
                         return get_defined_vars();
+                    }',
+            ],
+            'compactUsesTheVariablesItMayRead' => [
+                'code' => '<?php
+                    function inAnArray(): array {
+                        $a = 1;
+                        $b = 2;
+                        return compact(["a", ["b"]]);
+                    }
+
+                    function anyName(string $name): array {
+                        $a = 1;
+                        return compact($name);
+                    }
+
+                    function literalAndAnyName(string $name): array {
+                        $a = 1;
+                        $b = 2;
+                        return compact("a", $name);
+                    }
+
+                    function oneOfTwoNames(bool $first): array {
+                        $a = 1;
+                        $b = 2;
+                        return compact($first ? "a" : "b");
+                    }
+
+                    /** @param list<string> $names */
+                    function anyNames(array $names): array {
+                        $a = 1;
+                        return compact($names);
+                    }
+
+                    /** @param list<string> $names */
+                    function unpackedNames(array $names): array {
+                        $a = 1;
+                        return compact(...$names);
                     }',
             ],
             'funcGetArgs' => [
@@ -3975,6 +4162,17 @@ final class UnusedVariableTest extends TestCase
                 'ignored_issues' => ['MixedReturnStatement'],
                 'php_version' => '8.3',
             ],
+            'variableUsedAsDynamicConstantNameOfAMissingClass' => [
+                'code' => '<?php
+                    /** @psalm-suppress UndefinedClass, MixedArgument */
+                    function f(): void {
+                        $name = "NAME";
+                        echo Missing::{$name};
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'pipeUsesItsLeftHandSide' => [
                 'code' => '<?php
                     function f(string $s, string $u): int {
@@ -4001,6 +4199,30 @@ final class UnusedVariableTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.6',
+            ],
+            'pureCallReturningNewObjectCanBeWritten' => [
+                'code' => '<?php
+                    class Counter {
+                        public int $n = 0;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @psalm-return-fresh
+                     */
+                    function make(int $n): Counter {
+                        $c = new Counter();
+                        $c->n = $n;
+
+                        return $c;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function viaMake(): int {
+                        return make(1)->n = 3;
+                    }',
             ],
             'partialApplicationUsesTheArrayOfAnItemBoundByReference' => [
                 'code' => '<?php
@@ -4161,6 +4383,25 @@ final class UnusedVariableTest extends TestCase
                     }',
                 'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25',
             ],
+            'variableThatCompactDoesNotNameInItsArrayIsUnused' => [
+                'code' => '<?php
+                    function f(): array {
+                        $a = 1;
+                        $b = 2;
+                        return compact(["a"]);
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25',
+            ],
+            'variableAssignedAfterCompactOfAnyNameIsUnused' => [
+                'code' => '<?php
+                    function f(string $name): array {
+                        $a = 1;
+                        $vars = compact($name);
+                        $late = $a;
+                        return $vars;
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:25',
+            ],
             'assignmentOverwrittenBeforeAClosureCapturesTheVariableByReferenceIsUnused' => [
                 'code' => '<?php
                     function f(): int {
@@ -4226,6 +4467,63 @@ final class UnusedVariableTest extends TestCase
                     }',
                 'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:25',
             ],
+            'assignmentAfterAClosureOnlyIteratingWithTheVariableByReferenceIsUnused' => [
+                'code' => '<?php
+                    function f(): void {
+                        $n = 0;
+                        $c = function () use (&$n): void {
+                            foreach ([1, 2] as $n) {
+                            }
+                        };
+                        $c();
+                        $n = 3;
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:25',
+            ],
+            'assignmentAfterAClosureOnlyCatchingIntoTheVariableByReferenceIsUnused' => [
+                'code' => '<?php
+                    function f(): void {
+                        $n = null;
+                        $c = function () use (&$n): void {
+                            try {
+                                echo random_int(0, 1);
+                            } catch (Exception $n) {
+                            }
+                        };
+                        $c();
+                        $n = 3;
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:25',
+            ],
+            'assignmentAfterAClosureOnlyIncrementingTheVariableByReferenceIsUnused' => [
+                'code' => '<?php
+                    function f(): void {
+                        $n = 0;
+                        $c = function () use (&$n): void {
+                            $n++;
+                        };
+                        $c();
+                        $n = 3;
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:25',
+            ],
+            'assignmentAfterAClosureWhoseNestedClosureReadsEveryVariableButThisOneIsUnused' => [
+                'code' => '<?php
+                    function f(): void {
+                        $n = 0;
+                        $c = function () use (&$n): void {
+                            $n = 1;
+                            $m = 2;
+                            $nested = function () use ($m): array {
+                                return get_defined_vars();
+                            };
+                            print_r($nested());
+                        };
+                        $c();
+                        $n = 3;
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:25',
+            ],
             'assignmentAfterAClosureWhoseNestedFunctionReadsItsOwnVariableIsUnused' => [
                 'code' => '<?php
                     function f(): void {
@@ -4256,6 +4554,35 @@ final class UnusedVariableTest extends TestCase
                         return $c();
                     }',
                 'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:25',
+            ],
+            'assignmentAfterAClosureReadingAnotherVariableByItsNameInAnArrayIsUnused' => [
+                'code' => '<?php
+                    function f(): array {
+                        $n = 0;
+                        $m = 2;
+                        $c = function () use (&$n, $m): array {
+                            $n = 1;
+                            return compact(["m"]);
+                        };
+                        $n = 5;
+                        return $c();
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:25',
+            ],
+            'assignmentAfterAClosureOnlyMakingAClosureOfCompactIsUnused' => [
+                'code' => '<?php
+                    function f(): void {
+                        $n = 0;
+                        $c = function () use (&$n): void {
+                            $n = 1;
+                            echo get_class(compact(...));
+                        };
+                        $c();
+                        $n = 3;
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:25',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'assignmentBeforeABreakInTheElseNeverReadIsUnused' => [
                 'code' => '<?php
@@ -5222,6 +5549,27 @@ final class UnusedVariableTest extends TestCase
                     }',
                 'error_message' => 'UnnecessaryVarAnnotation',
             ],
+            'unnecessaryVarOnAVariableDestructuredByKey' => [
+                'code' => '<?php
+                    /** @param array{a: string} $row */
+                    function f(array $row): void {
+                        /** @var string $a */
+                        ["a" => $a] = $row;
+                        echo $a;
+                    }',
+                'error_message' => 'UnnecessaryVarAnnotation',
+            ],
+            'unnecessaryVarOnAVariableAForeachDestructuresByKey' => [
+                'code' => '<?php
+                    /** @param list<array{a: string}> $rows */
+                    function f(array $rows): void {
+                        /** @var string $a */
+                        foreach ($rows as ["a" => $a]) {
+                            echo $a;
+                        }
+                    }',
+                'error_message' => 'UnnecessaryVarAnnotation',
+            ],
             'unnecessaryVarOnOtherVariableOfDestructuringAssignment' => [
                 'code' => '<?php
                     /** @param array{a: int} $arr */
@@ -5231,6 +5579,45 @@ final class UnusedVariableTest extends TestCase
                         echo $a . $b;
                     }',
                 'error_message' => 'UnnecessaryVarAnnotation',
+            ],
+            'arrowFunctionUnusedParamAfterExtract' => [
+                'code' => '<?php
+                    function f(array $values): Closure {
+                        extract($values);
+
+                        return fn(int $unused): int => 1;
+                    }',
+                'error_message' => 'UnusedClosureParam',
+            ],
+            'variableHiddenByAParamOfAnArrowFunction' => [
+                'code' => '<?php
+                    function f(): int {
+                        $x = 1;
+                        $f = fn(int $x): int => $x;
+
+                        return $f(2);
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25',
+            ],
+            'variableHiddenByAParamOfAClosureInAnArrowFunction' => [
+                'code' => '<?php
+                    function f(): Closure {
+                        $x = 1;
+
+                        return fn(): Closure => function (int $x): int {
+                            return $x;
+                        };
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25',
+            ],
+            'variableHiddenByAParamOfAnArrowFunctionInAnArrowFunction' => [
+                'code' => '<?php
+                    function f(): Closure {
+                        $x = 1;
+
+                        return fn(): Closure => fn(int $x): int => $x;
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25',
             ],
             'arrowFunctionUnusedVariable' => [
                 'code' => '<?php
@@ -5595,6 +5982,21 @@ final class UnusedVariableTest extends TestCase
                 ',
                 'error_message' => 'UnusedVariable',
             ],
+            'unusedLocalVariableNamedLikeAGlobal' => [
+                'code' => '<?php
+                    $a = "hello";
+                    function example(): void {
+                        global $a;
+                        echo $a;
+                    }
+                    function other(): void {
+                        $a = "hello";
+                    }
+                    example();
+                    other();
+                ',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:25',
+            ],
             'reportWillReportFloatAsItIsAfterRequiredParameterAndUnused' => [
                 'code' => '<?php
 
@@ -5623,6 +6025,131 @@ final class UnusedVariableTest extends TestCase
                 'error_message' => 'UnusedFunctionCall',
                 'error_levels' => [],
                 'php_version' => '8.5',
+            ],
+            'pureCallResultPropertyAssignment' => [
+                'code' => '<?php
+                    class Counter {
+                        public int $n = 0;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function same(Counter $c): Counter {
+                        return $c;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function viaCall(Counter $c): int {
+                        return same($c)->n = 3;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+            ],
+            'pureCallResultPropertyIncrement' => [
+                'code' => '<?php
+                    class Counter {
+                        public int $n = 0;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function same(Counter $c): Counter {
+                        return $c;
+                    }
+
+                    /**
+                     * @psalm-capabilities read-props
+                     */
+                    function viaCall(Counter $c): int {
+                        same($c)->n++;
+
+                        return $c->n;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+            ],
+            'pureCallResultArrayPush' => [
+                'code' => '<?php
+                    class Counter {
+                        /** @var list<int> */
+                        public array $l = [];
+                    }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function same(Counter $c): Counter {
+                        return $c;
+                    }
+
+                    /**
+                     * @psalm-capabilities read-props
+                     */
+                    function viaCall(Counter $c): int {
+                        same($c)->l[] = 3;
+
+                        return 0;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+            ],
+            'pureCallResultExternalMutationFreeMethod' => [
+                'code' => '<?php
+                    class Counter {
+                        public int $n = 0;
+
+                        /**
+                         * @psalm-external-mutation-free
+                         */
+                        public function inc(): void {
+                            $this->n++;
+                        }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function same(Counter $c): Counter {
+                        return $c;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function viaCall(Counter $c): int {
+                        same($c)->inc();
+
+                        return 0;
+                    }',
+                'error_message' => 'ImpureMethodCall',
+            ],
+            'pureCallResultByRefArgument' => [
+                'code' => '<?php
+                    final class Counter {
+                        /** @var list<int> */
+                        public array $l = [];
+                    }
+                    /** @psalm-pure */
+                    function same(Counter $c): Counter { return $c; }
+                    /** @psalm-capabilities read-props */
+                    function viaCall(Counter $c): bool { return sort(same($c)->l); }',
+                'error_message' => 'ImpureFunctionCall',
+            ],
+            'mutationFreeMethodResultExternalMutationFreeMethod' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 0;
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function inc(): void { $this->n++; }
+                    }
+                    final class Helper {
+                        /** @psalm-capabilities read-props */
+                        public function sm(Counter $c): Counter { return $c; }
+                    }
+                    /** @psalm-capabilities read-props */
+                    function viaCall(Helper $f, Counter $c): int { $f->sm($c)->inc(); return 0; }',
+                'error_message' => 'ImpureMethodCall',
             ],
             'unusedVariableInPropertyHook' => [
                 'code' => '<?php

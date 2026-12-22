@@ -9,6 +9,7 @@ use Psalm\Codebase;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\TypeVisitor\ContainsTypeVariableVisitor;
+use Psalm\Internal\TypeVisitor\OwnTemplatesRemover;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\ArgumentTypeCoercion;
 use Psalm\Issue\IncompatibleTypeParameters;
@@ -54,6 +55,10 @@ final class TypeVariableTracker
      * @var array<string, int>
      */
     private array $position_orders = [];
+
+    public function __construct(private readonly Codebase $codebase)
+    {
+    }
 
     /**
      * The type variables of the templates of calls, by the call, the template and the types the arguments gave it
@@ -116,7 +121,7 @@ final class TypeVariableTracker
                 $bound->pos = $pos;
                 $bound->suppressed_issues = $suppressed_issues;
                 $bound->recorded_order = $recorded_order;
-                $this->bounds[$name]->addLowerBound($bound);
+                $this->record($name, $bound, true);
             }
         }
 
@@ -125,9 +130,87 @@ final class TypeVariableTracker
                 $bound->pos = $pos;
                 $bound->suppressed_issues = $suppressed_issues;
                 $bound->recorded_order = $recorded_order;
-                $this->bounds[$name]->upper_bounds[] = $bound;
+                $this->record($name, $bound, false);
             }
         }
+    }
+
+    private function record(string $name, TemplateBound $bound, bool $is_lower): void
+    {
+        if ($is_lower) {
+            $this->bounds[$name]->addLowerBound($bound);
+
+            if ($this->hasTypeVariable($bound)) {
+                foreach ($this->bounds[$name]->upper_bounds as $upper_bound) {
+                    if (!$this->hasTypeVariable($upper_bound)) {
+                        $this->addBoundsBetween($bound, $upper_bound);
+                    }
+                }
+            }
+
+            return;
+        }
+
+        $this->bounds[$name]->upper_bounds[] = $bound;
+
+        if (!$this->hasTypeVariable($bound)) {
+            foreach ($this->bounds[$name]->lower_bounds as $lower_bound) {
+                if ($this->hasTypeVariable($lower_bound)) {
+                    $this->addBoundsBetween($lower_bound, $bound);
+                }
+            }
+        }
+    }
+
+    /**
+     * A type variable stands between what flows into it and what it flows to, so what flows in has to be what it
+     * flows to. When the value has type variables and what it flows to is concrete, its variables are bound now
+     * rather than only once the bounds are reconciled, so that a read before then resolves them (a `new WeakMap()`
+     * stored in a `new WeakMap()` that a typed property holds).
+     *
+     * The bounds are stamped as reconciliation stamps them, with where the value was given, so the one
+     * reconciliation derives again for the same pair is the same bound.
+     */
+    private function addBoundsBetween(TemplateBound $lower, TemplateBound $upper): void
+    {
+        $comparison_result = new TypeComparisonResult();
+
+        if (!UnionTypeComparator::isContainedBy(
+            $this->codebase,
+            $lower->type,
+            $upper->type,
+            false,
+            false,
+            $comparison_result,
+        )) {
+            return;
+        }
+
+        foreach ([
+            [true, $comparison_result->type_variable_lower_bounds],
+            [false, $comparison_result->type_variable_upper_bounds],
+        ] as [$is_lower, $recorded_bounds]) {
+            foreach ($recorded_bounds as [$nested_name, $nested_bound]) {
+                if (!isset($this->bounds[$nested_name])) {
+                    continue;
+                }
+
+                $nested_bound->pos = $lower->pos;
+                $nested_bound->suppressed_issues = $lower->suppressed_issues;
+                $nested_bound->recorded_order = $lower->recorded_order;
+
+                $this->record($nested_name, $nested_bound, $is_lower);
+            }
+        }
+    }
+
+    private function hasTypeVariable(TemplateBound $bound): bool
+    {
+        if ($bound->has_type_variable === null) {
+            $bound->has_type_variable = (new ContainsTypeVariableVisitor())->isIn($bound->type);
+        }
+
+        return $bound->has_type_variable;
     }
 
     /**
@@ -320,10 +403,10 @@ final class TypeVariableTracker
      * @param array<string> $suppressed_issues
      */
     public function reconcile(
-        Codebase $codebase,
         CodeLocation $fallback_location,
         array $suppressed_issues,
     ): void {
+        $codebase = $this->codebase;
         $all_bounds = $this->bounds;
         $this->bounds = [];
         $this->position_orders = [];
@@ -343,10 +426,7 @@ final class TypeVariableTracker
             // a bound that names the variable itself (`T of Comparable<T>`) is checked for what the variable holds
             if ($bounds->lower_bounds) {
                 foreach ($upper_bounds as $i => $upper_bound) {
-                    $visitor = new ContainsTypeVariableVisitor($name);
-                    $visitor->traverseArray([$upper_bound->type]);
-
-                    if ($visitor->matches()) {
+                    if ((new ContainsTypeVariableVisitor($name))->isIn($upper_bound->type)) {
                         $resolved_bound = clone $upper_bound;
                         (new TypeVariableResolver($codebase, false, false, false))->traverse($resolved_bound->type);
                         $upper_bounds[$i] = $resolved_bound;
@@ -691,6 +771,10 @@ final class TypeVariableTracker
                 // whether the key an element is compared from is optional says nothing about the type
                 $requirement_type = $requirement->type->setPossiblyUndefined(false, false);
                 $earlier_type = $earlier_bound->type->setPossiblyUndefined(false, false);
+                // `$this` has the templates of its class in the type of a property, not in a declared return type
+                $own_templates_remover = new OwnTemplatesRemover($codebase);
+                $own_templates_remover->traverse($requirement_type);
+                $own_templates_remover->traverse($earlier_type);
 
                 // as for a declared type, `Box<1|2>` is accepted as a `Box<int>`
                 $is_compatible = $earlier_bound->type->containsAnyLiteral()

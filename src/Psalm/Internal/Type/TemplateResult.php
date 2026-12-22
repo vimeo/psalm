@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Type;
 
 use Psalm\Codebase;
+use Psalm\Internal\Codebase\Methods;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TDependentGetClass;
@@ -53,6 +54,14 @@ final class TemplateResult
 
     /** Declared return type of the callable whose arguments are being inferred. */
     public ?Union $conditional_return_context = null;
+
+    /**
+     * The templates of the called function that are the type of a single parameter, by the template generated for that
+     * parameter: `T` for the `@param T $value` of `($value is null ? never : T)`, if nothing else gives `T` a type
+     *
+     * @var array<string, array<string, string>>
+     */
+    public array $templates_of_one_param = [];
 
     /**
      * The bindings are in the caller's terms (the type arguments of the receiver of a call, or bounds inferred from
@@ -134,6 +143,13 @@ final class TemplateResult
     public bool $static_class_is_final = false;
 
     /**
+     * `static` of a call in a trait on the class using it (see CallAnalyzer::isStaticOfTraitUser()), which is not a
+     * $static_class_type: the arguments are still checked with its type arguments, and the conditional return types
+     * are decided with it, as the closures written in the trait take it for `static`
+     */
+    public ?TNamedObject $trait_user_static_type = null;
+
+    /**
      * The class the called method appears in (the class using it, for a method of a trait): `self` in its template
      * bounds, which is not the class of the caller
      */
@@ -151,6 +167,31 @@ final class TemplateResult
                 $this->lower_bounds[$key1][$key2] = [new TemplateBound($bound)];
             }
         }
+    }
+
+    /**
+     * Binds the templates of the ancestors of a class to what it extends them with, through the classes in between:
+     * the replacement of a template that is intersected with (`Countable&T`) isn't replaced in turn
+     *
+     * @param array<string, array<string, Union>> $extended_params see ClassLikeStorage::$template_extended_params
+     * @psalm-pure
+     */
+    public static function fromExtendedParams(array $extended_params): self
+    {
+        $lower_bounds = [];
+
+        foreach ($extended_params as $template_class => $type_map) {
+            foreach ($type_map as $template_name => $extended_type) {
+                $lower_bounds[$template_name][$template_class] = $extended_type->hasTemplate()
+                    ? new Union(Methods::getExtendedTemplatedTypes(
+                        new TTemplateParam($template_name, Type::getMixed(), $template_class),
+                        $extended_params,
+                    ))
+                    : $extended_type;
+            }
+        }
+
+        return new self([], $lower_bounds);
     }
 
     /**
@@ -376,6 +417,7 @@ final class TemplateResult
 
         $instance->static_class_type = $result->static_class_type;
         $instance->static_class_is_final = $result->static_class_is_final;
+        $instance->trait_user_static_type = $result->trait_user_static_type;
         $instance->self_class = $result->self_class;
 
         return $instance;

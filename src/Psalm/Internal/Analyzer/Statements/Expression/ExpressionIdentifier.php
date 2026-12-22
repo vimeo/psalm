@@ -48,6 +48,11 @@ use function var_export;
  */
 final class ExpressionIdentifier
 {
+    /**
+     * What is before an id inside a key: `$v` is not part of `A::$v[0]`, nor `A::$v` of `BA::$v[0]`
+     */
+    public const ID_START_PATTERN = '(?<![\w\\\\\x80-\xff]|::)';
+
     private const MAX_LITERAL_PROPERTY_NAMES = 8;
 
     private const CONTAINED_PREFIX = '#contained (';
@@ -289,6 +294,26 @@ final class ExpressionIdentifier
         return str_starts_with($comparand, self::CONTAINED_PREFIX) ? $comparand . '(' . $haystack_id . ')' : null;
     }
 
+    /**
+     * The variable that has the value of `$a = $b`, `$a ??= $b`, `$a += $b`, `++$a` or `--$a` afterwards, or the
+     * expression itself
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function getVariableHoldingValue(PhpParser\Node\Expr $expr): PhpParser\Node\Expr
+    {
+        while ($expr instanceof PhpParser\Node\Expr\Assign
+            || $expr instanceof PhpParser\Node\Expr\AssignRef
+            || $expr instanceof PhpParser\Node\Expr\AssignOp
+            || $expr instanceof PhpParser\Node\Expr\PreInc
+            || $expr instanceof PhpParser\Node\Expr\PreDec
+        ) {
+            $expr = $expr->var;
+        }
+
+        return $expr;
+    }
+
     public static function getExtendedVarId(
         PhpParser\Node\Expr $stmt,
         ?string $this_class_name,
@@ -375,7 +400,6 @@ final class ExpressionIdentifier
                 } elseif ($stmt->dim instanceof PhpParser\Node\Expr\ClassConstFetch
                     && $stmt->dim->name instanceof PhpParser\Node\Identifier
                 ) {
-                    /** @var string|null */
                     $resolved_name = $stmt->dim->class->getAttribute('resolvedName');
 
                     if ($resolved_name) {
@@ -395,7 +419,7 @@ final class ExpressionIdentifier
             }
 
             if ($stmt->name instanceof PhpParser\Node\Identifier) {
-                return $object_id . '->' . $stmt->name;
+                return $object_id . '->' . $stmt->name->name;
             }
 
             $stmt_name_type = $source instanceof StatementsAnalyzer
@@ -426,7 +450,6 @@ final class ExpressionIdentifier
         if ($stmt instanceof PhpParser\Node\Expr\ClassConstFetch
             && $stmt->name instanceof PhpParser\Node\Identifier
         ) {
-            /** @var string|null */
             $resolved_name = $stmt->class->getAttribute('resolvedName');
 
             if ($resolved_name) {
@@ -439,7 +462,7 @@ final class ExpressionIdentifier
                     $resolved_name = $this_class_name;
                 }
 
-                return $resolved_name . '::' . $stmt->name;
+                return $resolved_name . '::' . $stmt->name->name;
             }
         }
 
@@ -523,6 +546,33 @@ final class ExpressionIdentifier
     }
 
     /**
+     * Whether $node may write variables of its scope without naming them: `$$name`, `include`, `eval()`, `extract()`,
+     * and before PHP 8 `parse_str()` and `mb_parse_str()` without a result
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function mayWriteAnyVariable(PhpParser\Node $node): bool
+    {
+        if ($node instanceof PhpParser\Node\Expr\Variable) {
+            return !is_string($node->name);
+        }
+
+        if (!$node instanceof PhpParser\Node\Expr\FuncCall) {
+            return $node instanceof PhpParser\Node\Expr\Include_ || $node instanceof PhpParser\Node\Expr\Eval_;
+        }
+
+        // these functions can't be called dynamically
+        if (!$node->name instanceof PhpParser\Node\Name || $node->isFirstClassCallable()) {
+            return false;
+        }
+
+        $function_id = strtolower($node->name->name);
+
+        return $function_id === 'extract'
+            || (($function_id === 'parse_str' || $function_id === 'mb_parse_str') && count($node->getArgs()) < 2);
+    }
+
+    /**
      * Whether a key of the types of a context is an id made by {@see self::getFunctionCallId()}
      *
      * @psalm-pure
@@ -530,6 +580,15 @@ final class ExpressionIdentifier
     public static function isFunctionCallId(string $key): bool
     {
         return preg_match('/^[\w\\\\]+\\(.*\\)$/s', $key) === 1;
+    }
+
+    /**
+     * What stands for the value of an expression without an id, or for a call known by its name: a key starting with
+     * `*` is no variable
+     */
+    public static function getPositionId(PhpParser\Node $node): string
+    {
+        return '*' . (int) $node->getAttribute('startFilePos') . ':' . (int) $node->getAttribute('endFilePos');
     }
 
     /**
@@ -545,7 +604,8 @@ final class ExpressionIdentifier
         // and operators of property/offset access, and the arithmetic operators of an
         // expression offset (`$arr[($i+1)]`, see getArithmeticOffsetKey())
         return str_contains($key, $var_id)
-            && preg_match('/' . preg_quote($var_id, '/') . '[\]\[\-},)+*\/%]/', $key) === 1;
+            && $key !== $var_id
+            && preg_match('/' . self::ID_START_PATTERN . preg_quote($var_id, '/') . '[\]\[\-},)+*\/%]/', $key) === 1;
     }
 
     /**
@@ -687,7 +747,6 @@ final class ExpressionIdentifier
             }
         }
 
-        /** @var string|null $resolved_name */
         $resolved_name = $stmt->name->getAttribute('resolvedName');
 
         return strtolower($resolved_name ?? $stmt->name->toString()) . '(' . implode(', ', $arguments) . ')';

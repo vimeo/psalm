@@ -11,6 +11,7 @@ use Psalm\Type\Atomic\TDecimalIntString;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TLowercaseNumericString;
 use Psalm\Type\Atomic\TLowercaseString;
+use Psalm\Type\Atomic\TNonDecimalIntString;
 use Psalm\Type\Atomic\TNonEmptyLowercaseString;
 use Psalm\Type\Atomic\TNonEmptyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonEmptyString;
@@ -212,9 +213,51 @@ final class StringRefinement
 
         return $refinements !== null
             && ($refinements & (self::LOWERCASE | self::LITERAL)) !== 0
-            && ($refinements & self::NUMERIC) === 0
+            && !self::isNumeric($type_2)
                 ? $type_1
                 : null;
+    }
+
+    /**
+     * A type containing the values that a decimal-int-string or a non-decimal-int-string shares with another string
+     * type when neither contains the other: the decimal-int-string itself (e.g. for a non-falsy-string, still with
+     * "0"), or the other type for a non-decimal-int-string (e.g. a numeric-string, still with "1")
+     *
+     * @psalm-pure
+     */
+    public static function intersectDecimalIntString(Atomic $type_1_atomic, Atomic $type_2_atomic): ?TString
+    {
+        if (!$type_1_atomic instanceof TString
+            || !$type_2_atomic instanceof TString
+            || $type_1_atomic instanceof TLiteralString
+            || $type_2_atomic instanceof TLiteralString
+        ) {
+            return null;
+        }
+
+        if ($type_2_atomic instanceof TDecimalIntString || $type_2_atomic instanceof TNonDecimalIntString) {
+            [$type_1_atomic, $type_2_atomic] = [$type_2_atomic, $type_1_atomic];
+        }
+
+        if ($type_2_atomic instanceof TDecimalIntString || $type_2_atomic instanceof TNonDecimalIntString) {
+            // a decimal-int-string and a non-decimal-int-string share no value
+            return null;
+        }
+
+        if ($type_1_atomic instanceof TNonDecimalIntString) {
+            return $type_2_atomic;
+        }
+
+        if ($type_1_atomic instanceof TDecimalIntString
+            // no class, function or trait name is a decimal int
+            && !$type_2_atomic instanceof TClassString
+            && !$type_2_atomic instanceof TCallableString
+            && !$type_2_atomic instanceof TTraitString
+        ) {
+            return $type_1_atomic;
+        }
+
+        return null;
     }
 
     /**
@@ -237,6 +280,16 @@ final class StringRefinement
             || $type instanceof TNonFalsyNonspecificLiteralString
             || $type instanceof TNonFalsyNumericString
             || $type instanceof TLowercaseNumericString;
+    }
+
+    /**
+     * Whether every string of the type is numeric, which the name of a function, a class or a trait never is
+     *
+     * @psalm-pure
+     */
+    public static function isNumeric(TString $type): bool
+    {
+        return (self::getImplied($type) & self::NUMERIC) !== 0;
     }
 
     /**

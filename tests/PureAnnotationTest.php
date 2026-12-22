@@ -70,6 +70,30 @@ final class PureAnnotationTest extends TestCase
                         }
                     }',
             ],
+            'pureCallReturningNewObjectCanBeWritten' => [
+                'code' => '<?php
+                    class Counter {
+                        public int $n = 0;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @psalm-return-fresh
+                     */
+                    function make(int $n): Counter {
+                        $c = new Counter();
+                        $c->n = $n;
+
+                        return $c;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function viaMake(): int {
+                        return make(1)->n = 3;
+                    }',
+            ],
             'pureFunctionCallingBuiltinFunctions' => [
                 'code' => '<?php
                     namespace Bar;
@@ -468,6 +492,36 @@ final class PureAnnotationTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'gettersOfEachVariadicArgumentAreReadAgainAfterACall' => [
+                'code' => '<?php
+                    interface Mover {
+                        /** @psalm-impure */
+                        public static function move(IntlCalendar ...$calendars): void;
+                    }
+
+                    /** @param class-string<Mover> $mover */
+                    function second(string $mover, IntlCalendar $a, IntlCalendar $b): void {
+                        if ($b->getTime() === 0.0) {
+                            $mover::move($a, $b);
+                            if ($b->getTime() === 1.0) {
+                                echo "moved";
+                            }
+                        }
+                    }
+
+                    /** @param class-string<Mover> $mover */
+                    function named(string $mover, IntlCalendar $b): void {
+                        if ($b->getTime() === 0.0) {
+                            $mover::move(b: $b);
+                            if ($b->getTime() === 1.0) {
+                                echo "moved";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'nativeSetterKeepsThePropertiesOfUserCode' => [
                 'code' => '<?php
@@ -906,6 +960,56 @@ final class PureAnnotationTest extends TestCase
                         return Test::foo();
                     }',
             ],
+            'magicStaticMethodThatRefinesAPureMethodDoesNotRunCallStatic' => [
+                'code' => '<?php
+                    class Base {
+                        /** @psalm-pure */
+                        public static function name(): string { return "a"; }
+
+                        public static function __callStatic(string $name, array $params)
+                        {
+                            echo $name;
+                            return null;
+                        }
+                    }
+
+                    /** @method static non-empty-string name() */
+                    class Child extends Base {}
+
+                    /** @psalm-pure */
+                    function getName(): string
+                    {
+                        return Child::name();
+                    }',
+            ],
+            'magicStaticMethodCostsWhatTheMethodItRefinesDoesWithTheArguments' => [
+                'code' => '<?php
+                    class Base {
+                        /** @psalm-capabilities ($value is scalar|null ? pure : io) */
+                        public static function show(mixed $value): string {
+                            if (is_array($value)) { echo "array"; }
+                            return "a";
+                        }
+
+                        /** @psalm-capabilities write-refs */
+                        public static function set(int &$value): string { $value = 1; return "a"; }
+                    }
+
+                    /**
+                     * @method static non-empty-string show(mixed $value)
+                     * @method static non-empty-string set(int &$value)
+                     */
+                    final class Child extends Base {}
+
+                    /** @psalm-pure */
+                    function show(): string { return Child::show(1); }
+
+                    /** @psalm-pure */
+                    function set(): string { $value = 0; return Child::set($value); }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'pureThroughCallStaticInNestedTrait' => [
                 'code' => '<?php
                     /**
@@ -1063,6 +1167,42 @@ final class PureAnnotationTest extends TestCase
                         return null;
                     }',
                 'error_message' => 'ImpurePropertyAssignment',
+            ],
+            'magicStaticMethodThatRefinesAMethodRunningAnImpureClosure' => [
+                'code' => '<?php
+                    class Base {
+                        /**
+                         * @param Closure[_](): int $f
+                         * @psalm-pure
+                         */
+                        public static function run(Closure $f): int { return $f(); }
+                    }
+
+                    /** @method static positive-int run(Closure $f) */
+                    final class Child extends Base {}
+
+                    /** @psalm-pure */
+                    function run(): int
+                    {
+                        return Child::run(function (): int { echo "a"; return 1; });
+                    }',
+                'error_message' => 'ImpureMethodCall',
+            ],
+            'magicStaticMethodThatRefinesAnImpureMethod' => [
+                'code' => '<?php
+                    class Base {
+                        public static function name(): string { echo "called"; return "a"; }
+                    }
+
+                    /** @method static non-empty-string name() */
+                    class Child extends Base {}
+
+                    /** @psalm-pure */
+                    function getName(): string
+                    {
+                        return Child::name();
+                    }',
+                'error_message' => 'ImpureMethodCall',
             ],
             'conflictingParamTagsBetweenClosureVariableAndClosureAreReported' => [
                 'code' => '<?php

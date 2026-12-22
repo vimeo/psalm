@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Analyzer;
 
+use Closure;
 use InvalidArgumentException;
 use Override;
 use PhpParser;
@@ -30,8 +31,10 @@ use Psalm\Issue\DeprecatedClass;
 use Psalm\Issue\DeprecatedInterface;
 use Psalm\Issue\DeprecatedSyntax;
 use Psalm\Issue\InaccessibleProperty;
+use Psalm\Issue\InheritorViolation;
 use Psalm\Issue\InternalClass;
 use Psalm\Issue\InvalidClass;
+use Psalm\Issue\InvalidDocblock;
 use Psalm\Issue\InvalidTemplateParam;
 use Psalm\Issue\MissingDependency;
 use Psalm\Issue\MissingTemplateParam;
@@ -53,17 +56,20 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function array_diff_key;
 use function array_fill_keys;
 use function array_keys;
 use function array_pop;
 use function array_search;
+use function array_slice;
 use function count;
 use function end;
 use function explode;
 use function gettype;
 use function in_array;
-use function preg_replace;
+use function str_starts_with;
 use function strtolower;
+use function substr;
 
 /**
  * @internal
@@ -162,23 +168,11 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             );
         }
 
-        if (!$codebase->track_unused_suppressions || $suppressed_issues === []) {
-            return;
-        }
-
-        // a lone UnusedPsalmSuppress should still be reported as unused
-        if (count($suppressed_issues) > 1
-            && $codebase->config->suppressesIssueType($suppressed_issues, 'UnusedPsalmSuppress')
-        ) {
-            return;
-        }
-
-        $file_path = $storage->location !== null ? $storage->location->file_path : $file_path;
-        $taint_analysis = $codebase->taint_flow_graph !== null;
-
-        foreach ($suppressed_issues as $offset => $issue_type) {
-            IssueBuffer::addUnusedSuppression($file_path, $offset, $issue_type, $taint_analysis);
-        }
+        IssueBuffer::addUnusedDocblockSuppressions(
+            $codebase,
+            $storage->location !== null ? $storage->location->file_path : $file_path,
+            $suppressed_issues,
+        );
     }
 
     /**
@@ -187,20 +181,12 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
      */
     public function analyzeMethodForInheritingClass(string $method_name, Context $context): void
     {
-        foreach ($this->class->stmts as $stmt) {
-            if ($stmt instanceof PhpParser\Node\Stmt\ClassMethod
-                && strtolower($stmt->name->name) === strtolower($method_name)
-            ) {
-                // the method runs under the strict_types of its own file, the code of the caller under its own
-                $strict_types = $context->strict_types;
+        // the method runs under the strict_types of its own file, the code of the caller under its own
+        $strict_types = $context->strict_types;
 
-                (new MethodAnalyzer($stmt, $this))->analyze($context, new NodeDataProvider(), null, true);
+        $this->getFunctionLikeAnalyzer($method_name)?->analyze($context, new NodeDataProvider(), null, true);
 
-                $context->strict_types = $strict_types;
-
-                return;
-            }
-        }
+        $context->strict_types = $strict_types;
     }
 
     /**
@@ -226,29 +212,25 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         // what the caller established about its own variables says nothing about the method's
         $context->clauses = [];
 
-        foreach ($this->class->stmts as $stmt) {
-            if ($stmt instanceof PhpParser\Node\Stmt\ClassMethod &&
-                strtolower($stmt->name->name) === strtolower($actual_method_name)
-            ) {
-                if ($called_method_id !== null
-                    && strtolower($called_method_id->fq_class_name) !== strtolower($this->fq_class_name)
-                ) {
-                    continue;
+        $is_own_method = $called_method_id !== null
+            && strtolower($called_method_id->fq_class_name) === strtolower($this->fq_class_name);
+
+        if ($called_method_id === null || $is_own_method) {
+            $this->getFunctionLikeAnalyzer($actual_method_name)
+                ?->analyze($context, new NodeDataProvider(), null, true);
+        }
+
+        if (!$is_own_method) {
+            foreach ($this->class->stmts as $stmt) {
+                if ($stmt instanceof PhpParser\Node\Stmt\TraitUse) {
+                    $this->getTraitUseMethodMutations(
+                        $stmt,
+                        $this->source->getAliases(),
+                        $actual_method_name,
+                        $called_method_id,
+                        $context,
+                    );
                 }
-
-                $method_analyzer = new MethodAnalyzer($stmt, $this);
-
-                $method_analyzer->analyze($context, new NodeDataProvider(), null, true);
-
-                $context->clauses = [];
-            } elseif ($stmt instanceof PhpParser\Node\Stmt\TraitUse) {
-                $this->getTraitUseMethodMutations(
-                    $stmt,
-                    $this->source->getAliases(),
-                    $actual_method_name,
-                    $called_method_id,
-                    $context,
-                );
             }
         }
 
@@ -297,7 +279,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             $trait_analyzer = new TraitAnalyzer(
                 $trait_node,
                 $trait_file_analyzer,
-                $fq_trait_name,
+                $trait_storage->name,
                 $trait_aliases,
                 $this->parent_fq_class_name,
                 $this->fq_class_name,
@@ -325,6 +307,13 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                     ) {
                         continue;
                     }
+
+                    ClosureAnalyzer::resetInferredParamTypesInRange(
+                        $codebase,
+                        $trait_analyzer->getFilePath(),
+                        $trait_stmt->getStartFilePos(),
+                        $trait_stmt->getEndFilePos(),
+                    );
 
                     $method_analyzer->analyze(
                         $context,
@@ -401,7 +390,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         if (!$deprecated && $class_node instanceof PhpParser\Node\Name) {
             $written_name = self::getFQCLNFromNameObject($class_node, $statements_analyzer->getAliases());
 
-            if ($statements_analyzer->getCodebase()->classlikes->isDeprecatedAlias($written_name)) {
+            if ($statements_analyzer->codebase->classlikes->isDeprecatedAlias($written_name)) {
                 $deprecated = true;
                 $fq_class_name = $written_name;
             }
@@ -424,22 +413,21 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             );
         }
 
-        $caller_identifier = $statements_analyzer->getFullyQualifiedFunctionMethodOrNamespaceName() ?? '';
-
         // the initializations pass analyzes the code again
-        if ($uses_class
-            && !$context->collect_initializations
-            && !NamespaceAnalyzer::isWithinAny($caller_identifier, $storage->internal)
-        ) {
-            IssueBuffer::maybeAdd(
-                new InternalClass(
-                    $fq_class_name . ' is internal to ' . InternalClass::listToPhrase($storage->internal)
-                        . ' but called from ' . ($caller_identifier ?: 'root namespace'),
-                    $code_location,
-                    $fq_class_name,
-                ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
+        if ($uses_class && !$context->collect_initializations && $storage->internal !== []) {
+            $caller_identifier = $statements_analyzer->getFullyQualifiedFunctionMethodOrNamespaceName() ?? '';
+
+            if (!NamespaceAnalyzer::isWithinAny($caller_identifier, $storage->internal)) {
+                IssueBuffer::maybeAdd(
+                    new InternalClass(
+                        $fq_class_name . ' is internal to ' . InternalClass::listToPhrase($storage->internal)
+                            . ' but called from ' . ($caller_identifier ?: 'root namespace'),
+                        $code_location,
+                        $fq_class_name,
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
+            }
         }
 
         return $deprecated;
@@ -453,7 +441,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         string $fq_class_name,
         PhpParser\Node $class_node,
     ): bool {
-        if (!$statements_analyzer->getCodebase()->classlikes->traitExists($fq_class_name)) {
+        if (!$statements_analyzer->codebase->classlikes->traitExists($fq_class_name)) {
             return false;
         }
 
@@ -585,6 +573,81 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * `Missing&A` as `A&Missing`: what `A` declares is known, whatever the order of the intersection
+     *
+     * @param (Closure(ClassLikeStorage): bool)|null $has_member whether a class has the member used: the missing class
+     *     may have one the others don't
+     */
+    public static function putExistingClassFirst(
+        Codebase $codebase,
+        TNamedObject $type,
+        ?Closure $has_member = null,
+    ): TNamedObject {
+        $intersection_types = $type->getIntersectionTypes();
+
+        if ($intersection_types === []
+            || $type->value === 'static'
+            || $codebase->classOrInterfaceOrEnumExists($type->value)
+        ) {
+            return $type;
+        }
+
+        foreach ($intersection_types as $key => $intersection_type) {
+            if ($intersection_type instanceof TNamedObject
+                && $codebase->classOrInterfaceOrEnumExists($intersection_type->value)
+                && ($has_member === null
+                    || $has_member($codebase->classlike_storage_provider->get(
+                        $codebase->classlikes->getUnAliasedName($intersection_type->value),
+                    )))
+            ) {
+                $missing_type = $type->setIntersectionTypes([]);
+                unset($intersection_types[$key]);
+
+                return $intersection_type->setIntersectionTypes([
+                    ...$intersection_type->getIntersectionTypes(),
+                    $missing_type->getKey() => $missing_type,
+                    ...$intersection_types,
+                ]);
+            }
+        }
+
+        return $type;
+    }
+
+    /**
+     * Whether a class has a method or a `@method`
+     *
+     * @psalm-mutation-free
+     */
+    public static function declaresMethod(ClassLikeStorage $storage, string $method_name): bool
+    {
+        $method_name_lc = strtolower($method_name);
+
+        return isset($storage->declaring_method_ids[$method_name_lc])
+            || isset($storage->pseudo_methods[$method_name_lc])
+            || isset($storage->pseudo_static_methods[$method_name_lc]);
+    }
+
+    /**
+     * Whether the class of an object is missing, which is reported
+     */
+    public static function isOfAMissingClass(
+        StatementsSource $statements_source,
+        Context $context,
+        CodeLocation $location,
+        TNamedObject $type,
+    ): bool {
+        return self::checkFullyQualifiedClassLikeName(
+            $statements_source,
+            $type->value,
+            $location,
+            $context,
+            $statements_source->getSuppressedIssues(),
+            new ClassLikeNameOptions(true, from_docblock: $type->from_docblock),
+        ) === false;
+    }
+
+    /**
      * @param  array<string>    $suppressed_issues
      */
     public static function checkFullyQualifiedClassLikeName(
@@ -616,7 +679,9 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             return null;
         }
 
-        $fq_class_name = (string) preg_replace('/^\\\/', '', $fq_class_name, 1);
+        if (str_starts_with($fq_class_name, '\\')) {
+            $fq_class_name = substr($fq_class_name, 1);
+        }
 
         if (in_array($fq_class_name, ['callable', 'iterable', 'self', 'static', 'parent'], true)) {
             return true;
@@ -638,23 +703,14 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             return null;
         }
 
-        $class_exists = $codebase->classlikes->classExists(
-            $fq_class_name,
-            !$options->inferred ? $code_location : null,
-            $context,
-        );
+        $reference_location = $options->inferred ? null : $code_location;
 
-        $interface_exists = $codebase->classlikes->interfaceExists(
-            $fq_class_name,
-            !$options->inferred ? $code_location : null,
-            $context,
-        );
-
-        $enum_exists = $codebase->classlikes->enumExists(
-            $fq_class_name,
-            !$options->inferred ? $code_location : null,
-            $context,
-        );
+        $class_exists = $codebase->classlikes->classExists($fq_class_name, $reference_location, $context);
+        $interface_exists = !$class_exists
+            && $codebase->classlikes->interfaceExists($fq_class_name, $reference_location, $context);
+        $enum_exists = !$class_exists
+            && !$interface_exists
+            && $codebase->classlikes->enumExists($fq_class_name, $reference_location, $context);
 
         if (!$class_exists
             && !($interface_exists && $options->allow_interface)
@@ -664,50 +720,28 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             if (!$check_classes || $context?->isPhantomClass($fq_class_name)) {
                 return null;
             }
-            if (!$options->allow_trait
-                || !$codebase->classlikes->traitExists(
-                    $fq_class_name,
-                    !$options->inferred ? $code_location : null,
-                    $context,
-                )
+
+            if ($options->allow_trait
+                && $codebase->classlikes->traitExists($fq_class_name, $reference_location, $context)
             ) {
-                if ($options->from_docblock) {
-                    if (IssueBuffer::accepts(
-                        new UndefinedDocblockClass(
-                            'Docblock-defined class, interface or enum named ' . $fq_class_name . ' does not exist',
-                            $code_location,
-                            $fq_class_name,
-                        ),
-                        $suppressed_issues,
-                    )) {
-                        return false;
-                    }
-                } elseif ($options->from_attribute) {
-                    if (IssueBuffer::accepts(
-                        new UndefinedAttributeClass(
-                            'Attribute class ' . $fq_class_name . ' does not exist',
-                            $code_location,
-                            $fq_class_name,
-                        ),
-                        $suppressed_issues,
-                    )) {
-                        return false;
-                    }
-                } else {
-                    if (IssueBuffer::accepts(
-                        new UndefinedClass(
-                            'Class, interface or enum named ' . $fq_class_name . ' does not exist',
-                            $code_location,
-                            $fq_class_name,
-                        ),
-                        $suppressed_issues,
-                    )) {
-                        return false;
-                    }
-                }
+                return null;
             }
 
-            return null;
+            $kind = match (true) {
+                $options->from_docblock => 'Docblock-defined class, interface or enum named ',
+                $options->from_attribute => 'Attribute class ',
+                default => 'Class, interface or enum named ',
+            };
+
+            return IssueBuffer::acceptsOrRecords(
+                self::getUndefinedClassIssue(
+                    $options,
+                    $kind . $fq_class_name . ' does not exist',
+                    $code_location,
+                    $fq_class_name,
+                ),
+                $suppressed_issues,
+            ) ? false : null;
         }
 
         $aliased_name = $codebase->classlikes->getUnAliasedName(
@@ -727,6 +761,8 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             return null;
         }
 
+        $branch_context = $options->context ?? $context;
+
         // The class is known to Psalm (its stubbed definition is always loaded so analysis is
         // unaffected), but a native symbol introduced in a later PHP version is undefined when
         // analysing an older version without a polyfill. The issue is reported without halting
@@ -737,30 +773,21 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         if ($check_classes
             && !$class_storage->user_defined
             && $class_storage->since_php_version_id !== null
-            && ($codebase->getGuardedPhpVersionId($options->context) ?? $codebase->analysis_php_version_id)
+            && ($codebase->getGuardedPhpVersionId($branch_context) ?? $codebase->analysis_php_version_id)
                 < $class_storage->since_php_version_id
             && !($options->from_attribute && $codebase->analysis_php_version_id < 8_00_00)
             && !$codebase->isClassLikePolyfilled($class_storage->name)
         ) {
-            $message = $class_storage->name . ' '
-                . $codebase->getUnavailableSymbolMessageSuffix($class_storage->since_php_version_id);
-
-            if ($options->from_docblock) {
-                IssueBuffer::maybeAdd(
-                    new UndefinedDocblockClass($message, $code_location, $class_storage->name),
-                    $suppressed_issues,
-                );
-            } elseif ($options->from_attribute) {
-                IssueBuffer::maybeAdd(
-                    new UndefinedAttributeClass($message, $code_location, $class_storage->name),
-                    $suppressed_issues,
-                );
-            } else {
-                IssueBuffer::maybeAdd(
-                    new UndefinedClass($message, $code_location, $class_storage->name),
-                    $suppressed_issues,
-                );
-            }
+            IssueBuffer::maybeAdd(
+                self::getUndefinedClassIssue(
+                    $options,
+                    $class_storage->name . ' '
+                        . $codebase->getUnavailableSymbolMessageSuffix($class_storage->since_php_version_id),
+                    $code_location,
+                    $class_storage->name,
+                ),
+                $suppressed_issues,
+            );
         }
 
         if ($check_classes && $options->required_at_runtime && !$class_storage->user_defined) {
@@ -769,7 +796,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                 $class_storage->name,
                 true,
                 $code_location,
-                $options->context ?? $context,
+                $branch_context,
                 $suppressed_issues,
             );
         }
@@ -796,20 +823,20 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         }
 
         // a name with the casing of a `use` statement of the file is reported there
-        if (!$options->inferred && !in_array($fq_class_name, $statements_source->getAliases()->uses, true)) {
-            if (($class_exists && !$codebase->classHasCorrectCasing($fq_class_name))
+        if (!$options->inferred
+            && (($class_exists && !$codebase->classHasCorrectCasing($fq_class_name))
                 || ($interface_exists && !$codebase->interfaceHasCorrectCasing($fq_class_name))
-                || ($enum_exists && !$codebase->classlikes->enumHasCorrectCasing($fq_class_name))
-            ) {
-                IssueBuffer::maybeAdd(
-                    new InvalidClass(
-                        'Class, interface or enum ' . $fq_class_name . ' has wrong casing',
-                        $code_location,
-                        $fq_class_name,
-                    ),
-                    $suppressed_issues,
-                );
-            }
+                || ($enum_exists && !$codebase->classlikes->enumHasCorrectCasing($fq_class_name)))
+            && !in_array($fq_class_name, $statements_source->getAliases()->uses, true)
+        ) {
+            IssueBuffer::maybeAdd(
+                new InvalidClass(
+                    'Class, interface or enum ' . $fq_class_name . ' has wrong casing',
+                    $code_location,
+                    $fq_class_name,
+                ),
+                $suppressed_issues,
+            );
         }
 
         if (!$options->inferred && $codebase->config->eventDispatcher->after_classlike_exists_checks !== []) {
@@ -822,14 +849,28 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             );
 
             $codebase->config->eventDispatcher->dispatchAfterClassLikeExistenceCheck($event);
-
-            $file_manipulations = $event->getFileReplacements();
-            if ($file_manipulations) {
-                FileManipulationBuffer::add($code_location->file_path, $file_manipulations);
-            }
+            FileManipulationBuffer::add($code_location->file_path, $event->getFileReplacements());
         }
 
         return true;
+    }
+
+    /**
+     * The issue for a missing class, by where the code names it
+     *
+     * @psalm-pure
+     */
+    private static function getUndefinedClassIssue(
+        ClassLikeNameOptions $options,
+        string $message,
+        CodeLocation $code_location,
+        string $fq_class_name,
+    ): UndefinedDocblockClass|UndefinedAttributeClass|UndefinedClass {
+        return match (true) {
+            $options->from_docblock => new UndefinedDocblockClass($message, $code_location, $fq_class_name),
+            $options->from_attribute => new UndefinedAttributeClass($message, $code_location, $fq_class_name),
+            default => new UndefinedClass($message, $code_location, $fq_class_name),
+        };
     }
 
     /**
@@ -844,7 +885,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         $fq_class_name = self::getFQCLNFromNameObject($class_name, $statements_analyzer->getAliases());
 
         if ($context->calling_method_id !== null && !$class_name instanceof PhpParser\Node\Name\FullyQualified) {
-            $statements_analyzer->getCodebase()->addReferenceToUseAlias(
+            $statements_analyzer->codebase->addReferenceToUseAlias(
                 $class_name->getFirst(),
                 $statements_analyzer->getFilePath(),
                 $context,
@@ -861,7 +902,6 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         PhpParser\Node\Name $class_name,
         Aliases $aliases,
     ): string {
-        /** @var string|null */
         $resolved_name = $class_name->getAttribute('resolvedName');
 
         if ($resolved_name) {
@@ -999,12 +1039,14 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
 
         $codebase = $source->getCodebase();
 
-        if ($codebase->properties->property_visibility_provider->has($fq_class_name)) {
+        $has_visibility_provider = $codebase->properties->property_visibility_provider->has($fq_class_name);
+
+        if ($has_visibility_provider) {
             $property_visible = $codebase->properties->property_visibility_provider->isPropertyVisible(
                 $source,
                 $fq_class_name,
                 $property_name,
-                true,
+                !$is_write,
                 $context,
                 $code_location,
             );
@@ -1020,6 +1062,15 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         );
         $appearing_property_class = $codebase->properties->getAppearingClassForProperty($property_id);
 
+        // a property only the plugin knows, which didn't say whether it is visible
+        if ($has_visibility_provider
+            && ($declaring_property_class === null
+                || !isset($codebase->classlike_storage_provider->get($declaring_property_class)
+                    ->properties[$property_name]))
+        ) {
+            return true;
+        }
+
         if (!$declaring_property_class || !$appearing_property_class) {
             throw new UnexpectedValueException(
                 'Appearing/Declaring classes are not defined for ' . $property_id,
@@ -1028,105 +1079,76 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
 
         // if the calling class is the same, we know the property exists, so it must be visible
         if ($appearing_property_class === $context->self) {
-            return $emit_issues ? null : true;
+            return true;
         }
 
-        if ($source->getSource() instanceof TraitAnalyzer
-            && strtolower($declaring_property_class) === strtolower((string) $source->getFQCLN())
-        ) {
-            return $emit_issues ? null : true;
-        }
-
-        $class_storage = $codebase->classlike_storage_provider->get($declaring_property_class);
-
-        if (!isset($class_storage->properties[$property_name])) {
-            throw new UnexpectedValueException('$storage should not be null for ' . $property_id);
-        }
-
-        $storage = $class_storage->properties[$property_name];
+        $storage = $codebase->classlike_storage_provider->get($declaring_property_class)->properties[$property_name]
+            ?? throw new UnexpectedValueException('$storage should not be null for ' . $property_id);
 
         // the set visibility is always at least as restrictive as the get visibility,
         // so checking it alone is enough for writes
         $visibility = $is_write ? $storage->set_visibility : $storage->visibility;
 
-        if ($is_write && $storage->hasAsymmetricVisibility()) {
-            $verb = 'modify';
-            $visibility_text = PropertyStorage::getVisibilityText($visibility) . '(set)';
-        } else {
-            $verb = 'access';
-            $visibility_text = PropertyStorage::getVisibilityText($visibility);
+        if ($visibility === self::VISIBILITY_PUBLIC
+            || ($visibility === self::VISIBILITY_PROTECTED
+                && $context->self !== null
+                && self::isProtectedPropertyVisible(
+                    $codebase,
+                    $appearing_property_class,
+                    $property_name,
+                    $context->self,
+                ))
+        ) {
+            return true;
         }
 
-        $from_context = $context->self !== null ? ' from context ' . $context->self : '';
+        if ($emit_issues) {
+            $is_set_visibility = $is_write && $storage->hasAsymmetricVisibility();
 
-        switch ($visibility) {
-            case self::VISIBILITY_PUBLIC:
-                return $emit_issues ? null : true;
-
-            case self::VISIBILITY_PRIVATE:
-                if ($emit_issues) {
-                    IssueBuffer::maybeAdd(
-                        new InaccessibleProperty(
-                            'Cannot ' . $verb . ' ' . $visibility_text . ' property ' . $property_id . $from_context,
-                            $code_location,
-                        ),
-                        $suppressed_issues,
-                    );
-                }
-
-                return null;
-            case self::VISIBILITY_PROTECTED:
-                if (!$context->self) {
-                    if ($emit_issues) {
-                        IssueBuffer::maybeAdd(
-                            new InaccessibleProperty(
-                                'Cannot ' . $verb . ' ' . $visibility_text . ' property ' . $property_id,
-                                $code_location,
-                            ),
-                            $suppressed_issues,
-                        );
-                    }
-
-                    return null;
-                }
-
-                if ($codebase->classExtends($appearing_property_class, $context->self)) {
-                    return $emit_issues ? null : true;
-                }
-
-                // a property redeclared by a subclass or its trait is the one of the class that declared it first
-                $appearing_class_storage = $codebase->classlike_storage_provider->get($appearing_property_class);
-
-                foreach ($appearing_class_storage->parent_classes as $parent_class_name) {
-                    $parent_property = $codebase->classlike_storage_provider->get($parent_class_name)
-                        ->properties[$property_name] ?? null;
-
-                    if ($parent_property !== null
-                        && $parent_property->visibility !== self::VISIBILITY_PRIVATE
-                        && (strtolower($context->self) === strtolower($parent_class_name)
-                            || $codebase->classExtends($context->self, $parent_class_name))
-                    ) {
-                        return $emit_issues ? null : true;
-                    }
-                }
-
-                if (!$codebase->classExtends($context->self, $appearing_property_class)) {
-                    if ($emit_issues) {
-                        IssueBuffer::maybeAdd(
-                            new InaccessibleProperty(
-                                'Cannot ' . $verb . ' ' . $visibility_text . ' property ' . $property_id
-                                    . $from_context,
-                                $code_location,
-                            ),
-                            $suppressed_issues,
-                        );
-                    }
-
-                    return null;
-                }
+            IssueBuffer::maybeAdd(
+                new InaccessibleProperty(
+                    'Cannot ' . ($is_set_visibility ? 'modify ' : 'access ')
+                        . PropertyStorage::getVisibilityText($visibility) . ($is_set_visibility ? '(set)' : '')
+                        . ' property ' . $property_id
+                        . ($context->self !== null ? ' from context ' . $context->self : ''),
+                    $code_location,
+                ),
+                $suppressed_issues,
+            );
         }
 
-        return $emit_issues ? null : true;
+        return null;
+    }
+
+    /**
+     * Whether the code of the class $self sees a protected property that appears in another class
+     *
+     * @psalm-mutation-free
+     */
+    private static function isProtectedPropertyVisible(
+        Codebase $codebase,
+        string $appearing_class,
+        string $property_name,
+        string $self,
+    ): bool {
+        if ($codebase->classExtends($appearing_class, $self) || $codebase->classExtends($self, $appearing_class)) {
+            return true;
+        }
+
+        // a property redeclared by a subclass or its trait is the one of the class that had it first, from a trait or
+        // not
+        foreach ($codebase->classlike_storage_provider->get($appearing_class)->parent_classes as $parent_class) {
+            $parent_property = $codebase->properties->findStorage($parent_class . '::$' . $property_name);
+
+            if ($parent_property !== null
+                && $parent_property->visibility !== self::VISIBILITY_PRIVATE
+                && (strtolower($self) === strtolower($parent_class) || $codebase->classExtends($self, $parent_class))
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -1141,7 +1163,20 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         array $suppressed_issues,
     ): void {
         foreach ($storage->docblock_issues as $docblock_issue) {
-            IssueBuffer::maybeAdd($docblock_issue);
+            IssueBuffer::maybeAdd($docblock_issue, $suppressed_issues);
+        }
+
+        $location = $storage->location;
+
+        foreach ($storage->type_aliases as $alias_name => $_) {
+            $error = TypeExpander::getRecursiveAliasError($source->getCodebase(), $storage->name, $alias_name);
+
+            if ($error !== null && $location !== null) {
+                IssueBuffer::maybeAdd(
+                    new InvalidDocblock('Invalid type alias ' . $alias_name . ' provided: ' . $error, $location),
+                    $suppressed_issues,
+                );
+            }
         }
 
         TemplateDefaults::checkBounds(
@@ -1252,17 +1287,60 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         TNamedObject|TTemplateParam $mixin,
         ClassLikeStorage $trait_storage,
     ): bool {
-        $static_visitor = new ContainsStaticVisitor();
-        $static_visitor->traverse($mixin);
-
-        if ($static_visitor->matches()) {
+        if ((new ContainsStaticVisitor())->isIn($mixin)) {
             return true;
         }
 
-        $self_visitor = new ContainsClassLikeVisitor(strtolower($trait_storage->name));
-        $self_visitor->traverse($mixin);
+        return (new ContainsClassLikeVisitor(strtolower($trait_storage->name)))->isIn($mixin);
+    }
 
-        return $self_visitor->matches();
+    /**
+     * Reports the class-likes it extends or implements whose `@psalm-inheritors` leaves this one out
+     *
+     * @param string $message what the name of such a class-like is added to
+     * @param array<string, string> $parents
+     * @param array<string> $suppressed_issues
+     */
+    protected function checkInheritors(string $message, array $parents, array $suppressed_issues): void
+    {
+        $codebase = $this->getCodebase();
+        $type = new Union([new TNamedObject($this->fq_class_name)]);
+
+        foreach ($parents as $parent) {
+            $inheritors = $codebase->classlikes->getStorageFor($parent)?->inheritors;
+
+            if ($inheritors && !UnionTypeComparator::isContainedBy($codebase, $type, $inheritors)) {
+                IssueBuffer::maybeAdd(
+                    new InheritorViolation($message . $parent, new CodeLocation($this, $this->class)),
+                    $suppressed_issues,
+                );
+            }
+        }
+    }
+
+    /**
+     * Analyses the values of the constants and the properties
+     *
+     * @param array<PhpParser\Node\Stmt> $member_stmts
+     */
+    protected function analyzeMemberStatements(
+        array $member_stmts,
+        Context $context,
+        ?Context $global_context,
+    ): void {
+        $statements_analyzer = new StatementsAnalyzer($this, new NodeDataProvider(), true);
+        $added_suppressions = array_diff_key(
+            $this->storage->suppressed_issues,
+            $statements_analyzer->getSuppressedIssues(),
+        );
+        $statements_analyzer->addSuppressedIssues($added_suppressions);
+
+        // no member depends on the value of another one
+        while ($statements_analyzer->analyze($member_stmts, $context, $global_context) === false) {
+            $member_stmts = array_slice($statements_analyzer->unanalyzed_statements, 1);
+        }
+
+        $statements_analyzer->removeSuppressedIssues($added_suppressions);
     }
 
     protected function renameClassConstant(Codebase $codebase, PhpParser\Node\Const_ $const): void
@@ -1285,17 +1363,132 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     }
 
     protected function checkTemplateParams(
-        Codebase $codebase,
-        ClassLikeStorage $storage,
         ClassLikeStorage $parent_storage,
         CodeLocation $code_location,
         int $given_param_count,
     ): void {
-        $written_type_args = $storage->template_extended_offsets[strtolower($parent_storage->name)] ?? null;
+        $codebase = $this->getCodebase();
+        $storage = $this->storage;
+        $suppressed_issues = $storage->suppressed_issues + $this->getSuppressedIssues();
 
-        $expected_param_count = $parent_storage->template_types === null
-            ? 0
-            : count($parent_storage->template_types);
+        $written_type_args = $storage->template_extended_offsets[strtolower($parent_storage->name)] ?? null;
+        [$type_args, $purity_args] = PurityArguments::split($written_type_args ?? []);
+
+        self::checkTemplateParamCount(
+            $storage,
+            $parent_storage,
+            $code_location,
+            $given_param_count,
+            count($type_args),
+            count($purity_args),
+            $suppressed_issues,
+        );
+
+        $extended_params = $storage->template_extended_params[$parent_storage->name] ?? [];
+
+        if ($parent_storage->template_types === null || $extended_params === []) {
+            return;
+        }
+
+        // the written arguments, but for the purity arguments, which come last
+        $written_type_arg_count = $given_param_count - count($purity_args);
+
+        // a bound may name the template itself (`T of Comparable<T>`) or one after it
+        $extended_types = [];
+
+        foreach ($parent_storage->template_types as $template_name => $type_map) {
+            if (isset($extended_params[$template_name])) {
+                $extended_types[$template_name]
+                    = array_fill_keys(array_keys($type_map), $extended_params[$template_name]);
+            }
+        }
+
+        $i = -1;
+
+        foreach ($parent_storage->template_types as $template_name => $type_map) {
+            $i++;
+
+            if (!isset($extended_params[$template_name])) {
+                continue;
+            }
+
+            $template_type = end($type_map);
+
+            // Resolve `self`/`static` against the implementing class so the bound check
+            // below treats `Holder<self>` and `Holder<ConcreteSelf>` as equivalent.
+            $extended_type = TypeExpander::expandUnion(
+                $codebase,
+                $extended_params[$template_name],
+                $storage->name,
+                $storage->name,
+                $storage->parent_class,
+                final: $storage->final,
+            );
+
+            if (isset($parent_storage->template_covariants[$i])) {
+                self::checkTemplateVariance(
+                    $storage,
+                    $parent_storage->getTemplateVariance($i),
+                    $template_name,
+                    $extended_type,
+                    $code_location,
+                    $suppressed_issues,
+                );
+            }
+
+            if ($parent_storage->enforce_template_inheritance) {
+                self::checkEnforcedTemplate(
+                    $storage,
+                    $template_name,
+                    $template_type,
+                    $extended_type,
+                    $code_location,
+                    $suppressed_issues,
+                );
+            }
+
+            // a parent template left to its default is checked where the default is declared: any of them
+            // when no arguments are written, else a type template past the written type arguments (type
+            // templates come first, so $i is its position among them)
+            if (!$template_type->isMixed()
+                && !TemplateDefaults::isLeftToBound($extended_type, $template_type)
+                && !(isset($parent_storage->template_defaults[$template_name])
+                    && ($given_param_count === 0
+                        || ($i >= $written_type_arg_count
+                            && !isset($parent_storage->purity_templates[$template_name]))))
+            ) {
+                self::checkTemplateBound(
+                    $codebase,
+                    $storage,
+                    $parent_storage,
+                    $template_name,
+                    $template_type,
+                    $extended_type,
+                    $extended_types,
+                    $code_location,
+                    $suppressed_issues,
+                );
+            }
+        }
+    }
+
+    /**
+     * Reports missing or extra template params of a class extending another one
+     *
+     * @param array<string> $suppressed_issues
+     */
+    private static function checkTemplateParamCount(
+        ClassLikeStorage $storage,
+        ClassLikeStorage $parent_storage,
+        CodeLocation $code_location,
+        int $given_param_count,
+        int $type_arg_count,
+        int $purity_arg_count,
+        array $suppressed_issues,
+    ): void {
+        $expected_param_count = count($parent_storage->template_types ?? []);
+        $type_template_count = PurityArguments::countTypeTemplates($parent_storage);
+        $purity_template_count = $expected_param_count - $type_template_count;
 
         if ($parent_storage->getRequiredTemplateParamCount() > $given_param_count) {
             IssueBuffer::maybeAdd(
@@ -1304,228 +1497,192 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                         . ', expecting ' . TemplateDefaults::getExpectedParamCount($parent_storage),
                     $code_location,
                 ),
-                $storage->suppressed_issues + $this->getSuppressedIssues(),
+                $suppressed_issues,
             );
-        } elseif ($expected_param_count < $given_param_count
-            || ($written_type_args !== null && !PurityArguments::fit($written_type_args, $parent_storage))
-        ) {
+        } elseif ($type_arg_count > $type_template_count) {
             IssueBuffer::maybeAdd(
                 new TooManyTemplateParams(
                     $storage->name . ' has too many template params when extending ' . $parent_storage->name
-                        . ', expecting ' . $expected_param_count,
+                        . ', expecting ' . $type_template_count,
                     $code_location,
                 ),
-                $storage->suppressed_issues + $this->getSuppressedIssues(),
+                $suppressed_issues,
+            );
+        } elseif ($purity_arg_count > $purity_template_count) {
+            IssueBuffer::maybeAdd(
+                new TooManyTemplateParams(
+                    $storage->name . ' has too many purity params when extending ' . $parent_storage->name
+                        . ', expecting ' . $purity_template_count,
+                    $code_location,
+                ),
+                $suppressed_issues,
             );
         }
 
-        $storage_param_count = ($storage->template_types ? count($storage->template_types) : 0);
+        $storage_param_count = count($storage->template_types ?? []);
 
-        if ($parent_storage->enforce_template_inheritance
-            && $expected_param_count !== $storage_param_count
-        ) {
-            if ($expected_param_count > $storage_param_count) {
+        if ($parent_storage->enforce_template_inheritance && $expected_param_count !== $storage_param_count) {
+            $message = $storage->name . ' requires the same number of template params as ' . $parent_storage->name
+                . ' but saw ' . $storage_param_count;
+
+            IssueBuffer::maybeAdd(
+                $expected_param_count > $storage_param_count
+                    ? new MissingTemplateParam($message, $code_location)
+                    : new TooManyTemplateParams($message, $code_location),
+                $suppressed_issues,
+            );
+        }
+    }
+
+    /**
+     * Reports a covariant or contravariant template of the class given for a parent template of another variance
+     *
+     * @param array<string> $suppressed_issues
+     */
+    private static function checkTemplateVariance(
+        ClassLikeStorage $storage,
+        TemplateVariance $parent_variance,
+        string $template_name,
+        Union $extended_type,
+        CodeLocation $code_location,
+        array $suppressed_issues,
+    ): void {
+        // an invariant param is invariant at any depth of its type: `list<T>` too, but not in the
+        // bound of a template, which an argument for that template doesn't change
+        if ($parent_variance === TemplateVariance::Invariant) {
+            $template_collector = new TemplateTypeCollector(with_bounds: false);
+            $template_collector->traverseArray($extended_type->getAtomicTypes());
+            $extended_templates = [];
+
+            foreach ($template_collector->getTemplateTypes() as $template) {
+                $extended_templates[$template->param_name . ':' . $template->defining_class] = $template;
+            }
+        } else {
+            $extended_templates = $extended_type->getAtomicTypes();
+        }
+
+        $own_template_names = array_keys($storage->template_types ?? []);
+
+        foreach ($extended_templates as $t) {
+            $local_offset = $t instanceof TTemplateParam
+                ? array_search($t->param_name, $own_template_names, true)
+                : false;
+
+            if ($local_offset === false) {
+                continue;
+            }
+
+            $variance = $storage->getTemplateVariance($local_offset);
+
+            if ($variance !== TemplateVariance::Invariant && $variance !== $parent_variance) {
                 IssueBuffer::maybeAdd(
-                    new MissingTemplateParam(
-                        $storage->name . ' requires the same number of template params as ' . $parent_storage->name
-                            . ' but saw ' . $storage_param_count,
+                    new InvalidTemplateParam(
+                        'Cannot extend '
+                            . match ($parent_variance) {
+                                TemplateVariance::Invariant => 'an invariant',
+                                TemplateVariance::Covariant => 'a covariant',
+                                TemplateVariance::Contravariant => 'a contravariant',
+                            }
+                            . ' template param ' . $template_name . ' into a '
+                            . ($variance === TemplateVariance::Covariant ? 'covariant' : 'contravariant')
+                            . ' context',
                         $code_location,
                     ),
-                    $storage->suppressed_issues + $this->getSuppressedIssues(),
+                    $suppressed_issues,
                 );
+            }
+        }
+    }
+
+    /**
+     * Reports a type given for a template of a parent with `@psalm-consistent-templates`, unless it is a template of
+     * the class with the same bound
+     *
+     * @param array<string> $suppressed_issues
+     */
+    private static function checkEnforcedTemplate(
+        ClassLikeStorage $storage,
+        string $template_name,
+        Union $template_type,
+        Union $extended_type,
+        CodeLocation $code_location,
+        array $suppressed_issues,
+    ): void {
+        foreach ($extended_type->getAtomicTypes() as $t) {
+            if (!$t instanceof TTemplateParam || !isset($storage->template_types[$t->param_name])) {
+                $problem = ' with a non-template type';
             } else {
-                IssueBuffer::maybeAdd(
-                    new TooManyTemplateParams(
-                        $storage->name . ' requires the same number of template params as ' . $parent_storage->name
-                            . ' but saw ' . $storage_param_count,
-                        $code_location,
-                    ),
-                    $storage->suppressed_issues + $this->getSuppressedIssues(),
-                );
-            }
-        }
+                $own_template_id = $storage->template_types[$t->param_name][$storage->name]->getId();
 
-        if ($parent_storage->template_types && $storage->template_extended_params) {
-            $i = 0;
-
-            // the written arguments, but for the purity arguments, which come last
-            $written_type_arg_count = $given_param_count
-                - count(PurityArguments::split($written_type_args ?? [])[1]);
-
-            // a bound may name the template itself (`T of Comparable<T>`) or one after it
-            $extended_types = [];
-
-            foreach ($parent_storage->template_types as $template_name => $type_map) {
-                $extended_type = $storage->template_extended_params[$parent_storage->name][$template_name] ?? null;
-
-                if ($extended_type !== null) {
-                    $extended_types[$template_name] = array_fill_keys(array_keys($type_map), $extended_type);
-                }
-            }
-
-            foreach ($parent_storage->template_types as $template_name => $type_map) {
-                $template_type = end($type_map);
-
-                if (isset($storage->template_extended_params[$parent_storage->name][$template_name])) {
-                    $extended_type = $storage->template_extended_params[$parent_storage->name][$template_name];
-
-                    // Resolve `self`/`static` against the implementing class so the bound check
-                    // below treats `Holder<self>` and `Holder<ConcreteSelf>` as equivalent.
-                    $extended_type = TypeExpander::expandUnion(
-                        $codebase,
-                        $extended_type,
-                        $storage->name,
-                        $storage->name,
-                        $storage->parent_class,
-                        final: $storage->final,
-                    );
-
-                    if (isset($parent_storage->template_covariants[$i])) {
-                        $parent_variance = $parent_storage->getTemplateVariance($i);
-
-                        // an invariant param is invariant at any depth of its type: `list<T>` too, but not in the
-                        // bound of a template, which an argument for that template doesn't change
-                        if ($parent_variance === TemplateVariance::Invariant) {
-                            $template_collector = new TemplateTypeCollector(with_bounds: false);
-                            $template_collector->traverseArray($extended_type->getAtomicTypes());
-                            $extended_templates = [];
-
-                            foreach ($template_collector->getTemplateTypes() as $template) {
-                                $extended_templates[$template->param_name . ':' . $template->defining_class]
-                                    = $template;
-                            }
-                        } else {
-                            $extended_templates = $extended_type->getAtomicTypes();
-                        }
-
-                        foreach ($extended_templates as $t) {
-                            if (!$t instanceof TTemplateParam
-                                || $storage->template_types === null
-                                || ($local_offset
-                                    = array_search($t->param_name, array_keys($storage->template_types), true))
-                                    === false
-                            ) {
-                                continue;
-                            }
-
-                            $variance = $storage->getTemplateVariance($local_offset);
-
-                            if ($variance !== TemplateVariance::Invariant && $variance !== $parent_variance) {
-                                IssueBuffer::maybeAdd(
-                                    new InvalidTemplateParam(
-                                        'Cannot extend '
-                                            . match ($parent_variance) {
-                                                TemplateVariance::Invariant => 'an invariant',
-                                                TemplateVariance::Covariant => 'a covariant',
-                                                TemplateVariance::Contravariant => 'a contravariant',
-                                            }
-                                            . ' template param ' . $template_name . ' into a '
-                                            . ($variance === TemplateVariance::Covariant
-                                                ? 'covariant'
-                                                : 'contravariant')
-                                            . ' context',
-                                        $code_location,
-                                    ),
-                                    $storage->suppressed_issues + $this->getSuppressedIssues(),
-                                );
-                            }
-                        }
-                    }
-
-                    if ($parent_storage->enforce_template_inheritance) {
-                        foreach ($extended_type->getAtomicTypes() as $t) {
-                            if (!$t instanceof TTemplateParam
-                                || !isset($storage->template_types[$t->param_name])
-                            ) {
-                                IssueBuffer::maybeAdd(
-                                    new InvalidTemplateParam(
-                                        'Cannot extend a strictly-enforced parent template param '
-                                            . $template_name
-                                            . ' with a non-template type',
-                                        $code_location,
-                                    ),
-                                    $storage->suppressed_issues + $this->getSuppressedIssues(),
-                                );
-                            } elseif ($storage->template_types[$t->param_name][$storage->name]->getId()
-                                !== $template_type->getId()
-                            ) {
-                                IssueBuffer::maybeAdd(
-                                    new InvalidTemplateParam(
-                                        'Cannot extend a strictly-enforced parent template param '
-                                            . $template_name
-                                            . ' with constraint ' . $template_type->getId()
-                                            . ' with a child template param ' . $t->param_name
-                                            . ' with different constraint '
-                                            . $storage->template_types[$t->param_name][$storage->name]->getId(),
-                                        $code_location,
-                                    ),
-                                    $storage->suppressed_issues + $this->getSuppressedIssues(),
-                                );
-                            }
-                        }
-                    }
-
-                    // a parent template left to its default is checked where the default is declared: any of them
-                    // when no arguments are written, else a type template past the written type arguments (type
-                    // templates come first, so $i is its position among them)
-                    if (!$template_type->isMixed()
-                        && !TemplateDefaults::isLeftToBound($extended_type, $template_type)
-                        && !(isset($parent_storage->template_defaults[$template_name])
-                            && ($given_param_count === 0
-                                || ($i >= $written_type_arg_count
-                                    && !isset($parent_storage->purity_templates[$template_name]))))
-                    ) {
-                        $template_type_copy = TemplateInferredTypeReplacer::replace(
-                            $template_type,
-                            new TemplateResult([], $extended_types),
-                            $codebase,
-                        );
-
-                        // `static` in the bound is the class extending it: exactly that class, when it is final
-                        $template_type_copy = TypeExpander::expandUnion(
-                            $codebase,
-                            $template_type_copy,
-                            $parent_storage->name,
-                            $storage->name,
-                            $parent_storage->parent_class,
-                            true,
-                            false,
-                            $storage->final,
-                        );
-
-                        $lower_bound = $parent_storage->template_lower_bounds[$template_name] ?? null;
-
-                        if (!UnionTypeComparator::isContainedBy($codebase, $extended_type, $template_type_copy)) {
-                            IssueBuffer::maybeAdd(
-                                new InvalidTemplateParam(
-                                    'Extended template param ' . $template_name
-                                        . ' expects type ' . $template_type_copy->getId()
-                                        . ', type ' . $extended_type->getId() . ' given',
-                                    $code_location,
-                                ),
-                                $storage->suppressed_issues + $this->getSuppressedIssues(),
-                            );
-                        } elseif ($lower_bound !== null
-                            && Capabilities::isPurityType($extended_type)
-                            && !Capabilities::allowsAnyOf(Capabilities::fromType($extended_type), $lower_bound)
-                        ) {
-                            // a purity template with a lower bound: the value must require at least that
-                            IssueBuffer::maybeAdd(
-                                new InvalidTemplateParam(
-                                    'Extended template param ' . $template_name
-                                        . ' must include at least ' . Capabilities::toString($lower_bound)
-                                        . ', ' . $extended_type->getId() . ' given',
-                                    $code_location,
-                                ),
-                                $storage->suppressed_issues + $this->getSuppressedIssues(),
-                            );
-                        }
-                    }
+                if ($own_template_id === $template_type->getId()) {
+                    continue;
                 }
 
-                $i++;
+                $problem = ' with constraint ' . $template_type->getId()
+                    . ' with a child template param ' . $t->param_name
+                    . ' with different constraint ' . $own_template_id;
             }
+
+            IssueBuffer::maybeAdd(
+                new InvalidTemplateParam(
+                    'Cannot extend a strictly-enforced parent template param ' . $template_name . $problem,
+                    $code_location,
+                ),
+                $suppressed_issues,
+            );
         }
+    }
+
+    /**
+     * Reports a type given for a parent template outside the bounds of that template
+     *
+     * @param array<string, non-empty-array<string, Union>> $extended_types the types given for all of its templates
+     * @param array<string> $suppressed_issues
+     */
+    private static function checkTemplateBound(
+        Codebase $codebase,
+        ClassLikeStorage $storage,
+        ClassLikeStorage $parent_storage,
+        string $template_name,
+        Union $template_type,
+        Union $extended_type,
+        array $extended_types,
+        CodeLocation $code_location,
+        array $suppressed_issues,
+    ): void {
+        // `static` in the bound is the class extending it: exactly that class, when it is final
+        $bound = TypeExpander::expandUnion(
+            $codebase,
+            TemplateInferredTypeReplacer::replace($template_type, new TemplateResult([], $extended_types), $codebase),
+            $parent_storage->name,
+            $storage->name,
+            $parent_storage->parent_class,
+            true,
+            false,
+            $storage->final,
+        );
+
+        $lower_bound = $parent_storage->template_lower_bounds[$template_name] ?? null;
+
+        if (!UnionTypeComparator::isContainedBy($codebase, $extended_type, $bound)) {
+            $problem = ' expects type ' . $bound->getId() . ', type ';
+        } elseif ($lower_bound !== null
+            && Capabilities::isPurityType($extended_type)
+            && !Capabilities::allowsAnyOf(Capabilities::fromType($extended_type), $lower_bound)
+        ) {
+            // a purity template with a lower bound: the value must require at least that
+            $problem = ' must include at least ' . Capabilities::toString($lower_bound) . ', ';
+        } else {
+            return;
+        }
+
+        IssueBuffer::maybeAdd(
+            new InvalidTemplateParam(
+                'Extended template param ' . $template_name . $problem . $extended_type->getId() . ' given',
+                $code_location,
+            ),
+            $suppressed_issues,
+        );
     }
 
     /**

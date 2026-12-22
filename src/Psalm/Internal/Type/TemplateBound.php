@@ -40,6 +40,21 @@ final class TemplateBound
          */
         public ?CodeLocation $pos = null,
     ) {
+        // an object that holds a number typed `mixed` may be given any other value
+        $this->type = $type->forgetMixedNumber();
+    }
+
+    /**
+     * Whether the bound is a value an argument gave, which leaves the template open to any wider type: an invariant
+     * argument (`Box<T>`) pins it, and one that didn't bind it says nothing about it
+     *
+     * @psalm-mutation-free
+     */
+    public function isFromValue(): bool
+    {
+        return $this->arg_offset !== null
+            && $this->equality_bound_classlike === null
+            && !$this->from_constraint_fallback;
     }
 
     /**
@@ -83,6 +98,11 @@ final class TemplateBound
     public bool $from_argument_value = false;
 
     /**
+     * Whether the type holds a type variable, once it is known
+     */
+    public ?bool $has_type_variable = null;
+
+    /**
      * The id of the property (`Box::$value`) whose assignment recorded this
      * lower bound; null for bounds recorded elsewhere.
      */
@@ -106,7 +126,7 @@ final class TemplateBound
     /**
      * True for a constraint fallback for an argument that only matched parts of the parameter type not naming the
      * template (`null` for `(callable(): T)|null`): it says nothing about the template, unlike a bare `callable` or
-     * generic object, which infers the constraint. A template with a default and only such lower bounds takes it.
+     * generic object, which infers the constraint. A template with only such lower bounds is unbound.
      */
     public bool $from_template_free_argument = false;
 

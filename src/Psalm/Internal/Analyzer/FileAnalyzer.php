@@ -22,6 +22,7 @@ use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileReferenceProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\Issue\InvalidTypeImport;
 use Psalm\Issue\UncaughtThrowInGlobalScope;
@@ -97,14 +98,23 @@ class FileAnalyzer extends SourceAnalyzer
     /**
      * The constants a `const` or define() of the file was analysed for, in any branch
      *
-     * @var array<lowercase-string, true>
+     * @var array<string, true>
      */
     public array $analysed_constants = [];
+
+    /**
+     * The constants the top-level code of the file declares, null until they are needed
+     *
+     * @var array<string, true>|null
+     */
+    public ?array $declared_constants = null;
 
     public Codebase $codebase;
 
     /** Whether the top-level code of the file, and the closures in it, only run from the command line */
     public bool $cli_only = false;
+
+    public bool $analysis_stopped = false;
 
     /**
      * The variable-use graph of the code including this file, whose variables the included code reads and writes
@@ -127,6 +137,7 @@ class FileAnalyzer extends SourceAnalyzer
     ) {
         $this->source = $this;
         $this->codebase = $project_analyzer->getCodebase();
+        $this->refreshAliases();
     }
 
     public function analyze(
@@ -217,11 +228,14 @@ class FileAnalyzer extends SourceAnalyzer
         // if there are any leftover statements, evaluate them,
         // in turn causing the classes/interfaces be evaluated
         if ($leftover_stmts) {
-            $statements_analyzer->analyze($leftover_stmts, $this->context, $global_context);
+            $this->analysis_stopped = $statements_analyzer->analyze(
+                $leftover_stmts,
+                $this->context,
+                $global_context,
+            ) === false;
 
             if ($statements_analyzer->owns_type_variable_tracker) {
                 $statements_analyzer->type_variable_tracker->reconcile(
-                    $this->codebase,
                     new CodeLocation($this, $leftover_stmts[0]),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -335,6 +349,15 @@ class FileAnalyzer extends SourceAnalyzer
                         'Type alias ' . $alias->alias_name
                         . ' imported from ' . $fq_source_classlike
                         . ' is not defined on the source class',
+                        $location,
+                    ),
+                );
+            } elseif (TypeExpander::isCircularTypeAlias($codebase, $source_classlike, $alias->alias_name, true)) {
+                IssueBuffer::maybeAdd(
+                    new InvalidTypeImport(
+                        'Type alias ' . $alias->alias_name
+                        . ' imported from ' . $fq_source_classlike
+                        . ' is circular',
                         $location,
                     ),
                 );
@@ -666,7 +689,7 @@ class FileAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-refs|write-globals
      */
     public static function clearCache(): void
     {

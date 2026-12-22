@@ -7,6 +7,7 @@ namespace Psalm\Internal;
 use Override;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Storage\Assertion;
+use Psalm\Storage\Assertion\Any;
 use Psalm\Storage\Assertion\ArrayKeyExists;
 use Psalm\Storage\Assertion\HasExactCount;
 use Psalm\Storage\Assertion\InArray;
@@ -40,8 +41,6 @@ use function count;
 use function hash;
 use function implode;
 use function ksort;
-use function preg_match;
-use function preg_quote;
 use function reset;
 use function serialize;
 use function str_starts_with;
@@ -173,7 +172,7 @@ final class Clause implements Stringable
      * with, the whole of a long literal string a type is checked against, and the exact type of an equality
      * (`=class-string` for `$x === $cs`)
      *
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     public static function getAssertionDisplayString(Assertion $assertion): string
     {
@@ -243,7 +242,8 @@ final class Clause implements Stringable
                     && ($comparand === $var_id
                         || str_starts_with($comparand, $var_id . '[')
                         || str_starts_with($comparand, $var_id . '->')
-                        || ($comparand[0] === '#' && ExpressionIdentifier::dependsOnVar($comparand, $var_id)))
+                        || (str_starts_with($comparand, '#')
+                            && ExpressionIdentifier::dependsOnVar($comparand, $var_id)))
                 ) {
                     return true;
                 }
@@ -290,7 +290,7 @@ final class Clause implements Stringable
         $clause_strings = [];
 
         foreach ($this->possibilities as $var_id => $values) {
-            if ($var_id[0] === '*') {
+            if (str_starts_with($var_id, '*')) {
                 $var_id = '<expr>';
             }
 
@@ -309,12 +309,12 @@ final class Clause implements Stringable
 
                 $negate = false;
 
-                if ($value[0] === '!') {
+                if (str_starts_with($value, '!')) {
                     $negate = true;
                     $value  = substr($value, 1);
                 }
 
-                if ($value[0] === '=') {
+                if (str_starts_with($value, '=')) {
                     $value = substr($value, 1);
                 }
 
@@ -337,7 +337,7 @@ final class Clause implements Stringable
             return '(' . implode(') || (', $clause_strings) . ')';
         }
 
-        assert(!empty($clause_strings));
+        assert($clause_strings !== []);
 
         return reset($clause_strings);
     }
@@ -368,7 +368,7 @@ final class Clause implements Stringable
             }
 
             foreach ($mixed_vars as $mixed_var_id => $may_be_unset) {
-                if (!preg_match('/^' . preg_quote($mixed_var_id, '/') . '(\[|-)/', $key)) {
+                if (!str_starts_with($key, $mixed_var_id . '[') && !str_starts_with($key, $mixed_var_id . '-')) {
                     continue;
                 }
 
@@ -435,33 +435,41 @@ final class Clause implements Stringable
         );
     }
 
-    public function removePossibilities(string $var_id): ?self
+    /**
+     * The clause as one that isn't redundant with what is already known
+     */
+    public function asGenerated(): self
     {
-        $possibilities = $this->possibilities;
-        unset($possibilities[$var_id]);
-
-        if (!$possibilities) {
-            return null;
-        }
-
         return new self(
-            $possibilities,
+            $this->possibilities,
             $this->creating_conditional_id,
             $this->creating_object_id,
             $this->wedge,
             $this->reconcilable,
-            $this->generated,
+            true,
             $this->redefined_vars,
         );
     }
 
     /**
-     * @param non-empty-array<string, Assertion> $clause_var_possibilities
+     * The clause with other possibilities for a variable, or without the variable if there are none
+     *
+     * @param array<string, Assertion> $var_possibilities
+     * @return self|null null if nothing is left of the clause
      */
-    public function addPossibilities(string $var_id, array $clause_var_possibilities): self
+    public function withVarPossibilities(string $var_id, array $var_possibilities): ?self
     {
         $possibilities = $this->possibilities;
-        $possibilities[$var_id] = $clause_var_possibilities;
+
+        if ($var_possibilities) {
+            $possibilities[$var_id] = $var_possibilities;
+        } else {
+            unset($possibilities[$var_id]);
+        }
+
+        if (!$possibilities) {
+            return null;
+        }
 
         return new self(
             $possibilities,
@@ -487,6 +495,15 @@ final class Clause implements Stringable
             $impossibility = [];
 
             foreach ($possibility as $type) {
+                $negation = $type->getNegation();
+
+                // an assertion that holds one way has no negation
+                if ($negation instanceof Any && !$type instanceof Any) {
+                    $partial_negation = true;
+
+                    continue;
+                }
+
                 // `$a !== $b` being false makes the two identical, so `$a` has the type of `$b`: this is so for a
                 // comparison with an operand, not for `$a === $b` being false, nor for an assertion of a docblock
                 if (!$type->hasEquality()
@@ -506,7 +523,7 @@ final class Clause implements Stringable
                                 && ($type instanceof IsLooselyEqual || $type instanceof IsNotLooselyEqual))
                             || ($inner_type instanceof TNamedObject && $inner_type->is_static)))
                 ) {
-                    $impossibility[] = $type->getNegation();
+                    $impossibility[] = $negation;
                 } else {
                     $partial_negation = true;
                 }

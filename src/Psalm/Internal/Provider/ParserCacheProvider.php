@@ -22,10 +22,16 @@ class ParserCacheProvider
     private const LIBRARY_STUBS_CACHE_DIRECTORY = 'library-stubs';
 
     /**
-     * The statements of a file, and the raw message and attributes of each error the parser recovered from, which
-     * are stored rather than the exceptions, as those carry their stack trace
+     * Statements nesting deeper are not kept: serializing them can exhaust the 2 MiB stack of a fiber, and
+     * unserializing them can exceed unserialize_max_depth (#11967)
+     */
+    private const MAX_CACHED_NESTING = 256;
+
+    /**
+     * The statements of a file (null if they nest too deep to be kept), and the raw message and attributes of each
+     * error the parser recovered from, which are stored rather than the exceptions, as those carry their stack trace
      *
-     * @var Cache<array{list<PhpParser\Node\Stmt>, list<array{string, array<string, mixed>}>}>
+     * @var Cache<array{list<PhpParser\Node\Stmt>|null, list<array{string, array<string, mixed>}>}>
      */
     private readonly Cache $stmtCache;
 
@@ -85,8 +91,15 @@ class ParserCacheProvider
         $this->stmtCache->consolidate();
     }
 
+    /** @see Cache::isCold() */
+    public function isCold(): bool
+    {
+        return $this->stmtCache->isCold();
+    }
+
     /**
-     * @return array{list<PhpParser\Node\Stmt>, list<PhpParser\Error>}|null
+     * @return array{list<PhpParser\Node\Stmt>|null, list<PhpParser\Error>}|null the statements are null if they
+     *     nest too deep for the cache to keep them
      */
     public function loadStatementsFromCache(
         string $file_path,
@@ -176,7 +189,7 @@ class ParserCacheProvider
         $this->stmtCache->saveItem(
             $file_path,
             [
-                $stmts,
+                StatementsProvider::isNestedDeeperThan($stmts, self::MAX_CACHED_NESTING) ? null : $stmts,
                 array_map(
                     static fn(PhpParser\Error $error): array => [$error->getRawMessage(), $error->getAttributes()],
                     $parse_errors,

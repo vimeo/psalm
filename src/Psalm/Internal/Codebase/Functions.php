@@ -8,6 +8,7 @@ use Exception;
 use PhpParser\Node\Arg;
 use PhpParser\Node\Expr\Closure as ClosureNode;
 use PhpParser\Node\Expr\ConstFetch;
+use Psalm\Aliases;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
@@ -83,6 +84,30 @@ final class Functions
         ?string $root_file_path = null,
         ?string $checked_file_path = null,
     ): FunctionStorage {
+        $storage = $this->findStorage($statements_analyzer, $function_id, $root_file_path, $checked_file_path);
+
+        if ($storage === null) {
+            throw new UnexpectedValueException(
+                'Expecting ' . $function_id . ' to have storage in '
+                    . ($statements_analyzer?->getFilePath() ?? $checked_file_path ?? 'an unknown file'),
+            );
+        }
+
+        return $storage;
+    }
+
+    /**
+     * Like getStorage(), but null for a function without storage
+     *
+     * @param non-empty-lowercase-string $function_id
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    public function findStorage(
+        ?StatementsAnalyzer $statements_analyzer,
+        string $function_id,
+        ?string $root_file_path = null,
+        ?string $checked_file_path = null,
+    ): ?FunctionStorage {
         if ($function_id[0] === '\\') {
             $function_id = substr($function_id, 1);
         }
@@ -99,10 +124,10 @@ final class Functions
 
             $file_storage = $this->file_storage_provider->get($root_file_path);
 
-            $function_analyzers = $statements_analyzer->getFunctionAnalyzers();
+            $function_analyzer = $statements_analyzer->getFunctionAnalyzer($function_id);
 
-            if (isset($function_analyzers[$function_id])) {
-                $function_id = $function_analyzers[$function_id]->getFunctionId();
+            if ($function_analyzer !== null) {
+                $function_id = $function_analyzer->getFunctionId();
 
                 if (isset($file_storage->functions[$function_id])) {
                     return $file_storage->functions[$function_id];
@@ -122,9 +147,7 @@ final class Functions
                 return $this->reflection->getFunctionStorage($function_id);
             }
 
-            throw new UnexpectedValueException(
-                'Expecting non-empty $root_file_path and $checked_file_path',
-            );
+            return null;
         }
 
         if ($this->reflection->hasFunction($function_id)) {
@@ -140,22 +163,14 @@ final class Functions
                 }
             }
 
-            throw new UnexpectedValueException(
-                'Expecting ' . $function_id . ' to have storage in ' . $checked_file_path,
-            );
+            return null;
         }
 
         $declaring_file_path = $file_storage->declaring_function_ids[$function_id];
 
         $declaring_file_storage = $this->file_storage_provider->get($declaring_file_path);
 
-        if (!isset($declaring_file_storage->functions[$function_id])) {
-            throw new UnexpectedValueException(
-                'Not expecting ' . $function_id . ' to not have storage in ' . $declaring_file_path,
-            );
-        }
-
-        return $declaring_file_storage->functions[$function_id];
+        return $declaring_file_storage->functions[$function_id] ?? null;
     }
 
     /**
@@ -165,13 +180,15 @@ final class Functions
      *
      * @param non-empty-lowercase-string $function_id
      */
-    public function getStorageForSymbolLookup(string $function_id, string $file_path): FunctionStorage
+    public function getStorageForSymbolLookup(string $function_id, ?string $file_path): FunctionStorage
     {
         try {
             return $this->getStorage(null, $function_id, $file_path, $file_path);
         } catch (UnexpectedValueException $e) {
             // a function declared for the file whose storage is missing is broken, not just unregistered
-            if (isset($this->file_storage_provider->get($file_path)->declaring_function_ids[$function_id])) {
+            if ($file_path !== null
+                && isset($this->file_storage_provider->get($file_path)->declaring_function_ids[$function_id])
+            ) {
                 throw $e;
             }
 
@@ -219,6 +236,27 @@ final class Functions
     public function addGlobalFunction(string $function_id, FunctionStorage $storage): void
     {
         self::$stubbed_functions[strtolower($function_id)] = $storage;
+    }
+
+    /**
+     * Makes a function that scanned code (not a stub) declares known in every file, if the functions of that code are.
+     * A polyfill of a native function must not replace the native signature (and its purity), whether the analysed
+     * version has the function or predates it: PHP skips the polyfill where the function exists. The polyfill is still
+     * known through its file.
+     */
+    public function addGlobalFunctionOfCode(
+        string $function_id,
+        FunctionStorage $storage,
+        string $file_path,
+        Codebase $codebase,
+    ): void {
+        if (($codebase->all_functions_global
+                || ($codebase->register_autoload_files && !$this->hasStubbedFunction($function_id)))
+            && !InternalCallMapHandler::isNativeFunction($function_id)
+            && !$this->isDeclaredInAnotherCodeFile($function_id, $file_path, $codebase->scanner)
+        ) {
+            $this->addGlobalFunction($function_id, $storage);
+        }
     }
 
     /**
@@ -360,11 +398,11 @@ final class Functions
             return true;
         }
 
-        if (isset($statements_analyzer->getFunctionAnalyzers()[$function_id])) {
+        if ($statements_analyzer->getFunctionAnalyzer($function_id) !== null) {
             return true;
         }
 
-        $predefined_functions = $statements_analyzer->getCodebase()->config->getPredefinedFunctions();
+        $predefined_functions = $statements_analyzer->codebase->config->getPredefinedFunctions();
 
         if (isset($predefined_functions[$function_id])) {
             /** @psalm-suppress ArgumentTypeCoercion */
@@ -424,6 +462,25 @@ final class Functions
     }
 
     /**
+     * The aliases of the namespace that an offset of the file is in
+     *
+     * @psalm-mutation-free
+     */
+    public static function getNamespaceAliases(FileStorage $file_storage, int $offset): ?Aliases
+    {
+        $aliases = null;
+
+        // in the order of the file
+        foreach ($file_storage->namespace_aliases as $namespace_start => $namespace_aliases) {
+            if ($namespace_start < $offset) {
+                $aliases = $namespace_aliases;
+            }
+        }
+
+        return $aliases;
+    }
+
+    /**
      * @return array<lowercase-string,FunctionStorage>
      */
     public function getMatchingFunctionNames(
@@ -432,13 +489,13 @@ final class Functions
         string $file_path,
         Codebase $codebase,
     ): array {
-        if ($stub[0] === '*') {
+        if (str_starts_with($stub, '*')) {
             $stub = substr($stub, 1);
         }
 
         $fully_qualified = false;
 
-        if ($stub[0] === '\\') {
+        if (str_starts_with($stub, '\\')) {
             $fully_qualified = true;
             $stub = substr($stub, 1);
             $stub_namespace = '';
@@ -453,13 +510,7 @@ final class Functions
 
         $file_storage = $this->file_storage_provider->get($file_path);
 
-        $current_namespace_aliases = null;
-        foreach ($file_storage->namespace_aliases as $namespace_start => $namespace_aliases) {
-            if ($namespace_start < $offset) {
-                $current_namespace_aliases = $namespace_aliases;
-                break;
-            }
-        }
+        $current_namespace_aliases = self::getNamespaceAliases($file_storage, $offset);
 
         // We will search all functions for several patterns. This will
         // be for all used namespaces, the global namespace and matched
@@ -517,7 +568,7 @@ final class Functions
                     $cased_name_parts = explode('\\', $function->cased_name);
                     $pattern_parts = explode('\\', $pattern);
 
-                    if (end($cased_name_parts)[0] !== end($pattern_parts)[0]) {
+                    if (substr(end($cased_name_parts), 0, 1) !== substr(end($pattern_parts), 0, 1)) {
                         continue;
                     }
                 }
@@ -562,9 +613,10 @@ final class Functions
         ?array $args,
         bool &$must_use = true,
     ): int {
+        $function_id = strtolower($function_id);
         // a builtin whose stub says which templates its purity comes from is taken at its word
         // (calls resolve them, see FunctionCallAnalyzer); without a call, they count for their bounds
-        $stub_storage = self::$stubbed_functions[strtolower($function_id)] ?? null;
+        $stub_storage = self::$stubbed_functions[$function_id] ?? null;
 
         if ($stub_storage !== null && $stub_storage->purity_from_templates !== []) {
             return $stub_storage->getWorstCaseCapabilities();

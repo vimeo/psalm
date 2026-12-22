@@ -11,7 +11,9 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Storage\Assertion;
 use Psalm\Type\Union;
 
+use function array_filter;
 use function array_intersect_key;
+use function array_values;
 
 /**
  * @internal
@@ -22,6 +24,13 @@ final class IfScope
      * @var array<string, Union>|null
      */
     public ?array $new_vars = null;
+
+    /**
+     * Array items a branch reaching the end assigns, directly or through what holds them or part of them
+     *
+     * @var array<string, true>
+     */
+    public array $new_vars_with_assignments = [];
 
     /**
      * Offsets some branches reaching the end know to be set and others not (e.g. by `isset()`): the type of the
@@ -90,6 +99,14 @@ final class IfScope
     public array $elseif_cond_assigned_var_ids = [];
 
     /**
+     * The variables the conditions of the elseifs changed without assigning them (a property a call writes, an
+     * argument that may be passed by reference): the else starts with the type the condition left
+     *
+     * @var array<string, true>
+     */
+    public array $vars_changed_by_elseif_conds = [];
+
+    /**
      * @var array<string, Union>
      */
     public array $possibly_redefined_vars = [];
@@ -118,14 +135,16 @@ final class IfScope
     public array $if_cond_changed_var_ids = [];
 
     /**
-     * @var array<string, string>|null
-     */
-    public ?array $negatable_if_types = null;
-
-    /**
      * @var list<Clause>
      */
     public array $negated_clauses = [];
+
+    /**
+     * The hashes of the clauses from before the condition that name a variable it assigns
+     *
+     * @var array<string, true>
+     */
+    public array $clause_hashes_staled_by_condition = [];
 
     /**
      * The last clauses the negated clauses were added to, and the simplified result
@@ -160,11 +179,6 @@ final class IfScope
      * @var list<Clause>
      */
     public array $reasonable_clauses = [];
-
-    /**
-     * @var string[]
-     */
-    public array $if_actions = [];
 
     /**
      * @var string[]
@@ -225,6 +239,28 @@ final class IfScope
         }
 
         return $this->clauses_with_negated_clauses[1];
+    }
+
+    /**
+     * What the clauses from before the condition said of a variable it assigned is about the value it had before;
+     * the clauses the condition made about the new value stay
+     *
+     * @param list<Clause> $clauses
+     * @return list<Clause>
+     * @psalm-capabilities read-props
+     */
+    public function withoutClausesStaledByTheCondition(array $clauses): array
+    {
+        if ($this->clause_hashes_staled_by_condition === []) {
+            return $clauses;
+        }
+
+        $stale_hashes = $this->clause_hashes_staled_by_condition;
+
+        return array_values(array_filter(
+            $clauses,
+            static fn(Clause $clause): bool => !isset($stale_hashes[$clause->hash]),
+        ));
     }
 
     /**
