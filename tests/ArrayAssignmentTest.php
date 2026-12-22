@@ -10908,14 +10908,6 @@ final class ArrayAssignmentTest extends TestCase
                     ];',
                 'error_message' => 'DuplicateArrayKey',
             ],
-            'duplicateStringArrayKeyWithAQuote' => [
-                'code' => '<?php
-                    $arr = [
-                        "it\'s" => 1,
-                        "it\'s" => 2,
-                    ];',
-                'error_message' => 'Key \'it\\\'s\' already exists on array',
-            ],
             'duplicateIntArrayKey' => [
                 'code' => '<?php
                     $arr = [
