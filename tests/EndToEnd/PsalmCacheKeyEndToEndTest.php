@@ -7,19 +7,28 @@ namespace Psalm\Tests\EndToEnd;
 use Override;
 use PHPUnit\Framework\TestCase;
 use Psalm\Config;
+use Symfony\Component\Process\Process;
 
+use function array_diff;
 use function array_flip;
+use function array_intersect_key;
+use function array_keys;
+use function array_map;
+use function array_values;
 use function basename;
+use function count;
 use function dirname;
 use function file_get_contents;
 use function file_put_contents;
 use function get_extension_funcs;
 use function get_loaded_extensions;
 use function glob;
+use function hash;
 use function json_decode;
 use function ksort;
 use function mkdir;
 use function preg_replace;
+use function realpath;
 use function sort;
 use function str_replace;
 use function strtolower;
@@ -90,6 +99,60 @@ final class PsalmCacheKeyEndToEndTest extends TestCase
             ],
             $this->countKeys(),
         );
+    }
+
+    public function testRunsWithOtherIssueSettingsShareOnlyTheParsedStatements(): void
+    {
+        $this->writeConfig();
+        file_put_contents($this->project . '/src/A.php', "<?php\n\nfinal class A {}\n");
+
+        $this->psalm([]);
+        $this->psalm(['--error-level=3']);
+        $this->writeConfig('<issueHandlers><UnusedClass errorLevel="info"/></issueHandlers>');
+        $this->psalm([]);
+
+        $this->assertSame(
+            [
+                'classlike_cache' => 3,
+                'file_cache' => 3,
+                'file_reference' => 3,
+                'library-stubs' => 1,
+                'php-parser' => 1,
+            ],
+            $this->countKeys(),
+        );
+    }
+
+    public function testEveryEntryPointOpensTheSameCaches(): void
+    {
+        $this->writeConfig('', 'phpVersion="8.1"');
+        file_put_contents(
+            $this->project . '/src/A.php',
+            "<?php\n\nfinal class A\n{\n    public function before(): void\n    {\n    }\n}\n",
+        );
+
+        $this->psalm([]);
+        $keys = $this->getKeys('');
+        $this->assertSame(
+            ['classlike_cache', 'file_cache', 'file_reference', 'library-stubs', 'php-parser'],
+            array_keys($keys),
+        );
+        $this->psalm([]);
+        $this->psalm([$this->project . '/src/A.php']);
+        $this->runScript($this->psalter, ['--dry-run', '--issues=MissingReturnType', '--threads=1']);
+        $this->runScript($this->psalmRefactor, ['--dry-run', '--rename', 'A::before', '--to', 'A::after', '--threads=1']);
+        $this->runScript(dirname($this->psalm) . '/psalm-mcp', []);
+        $this->assertSame($keys, $this->getKeys(''));
+
+        // at the end of its input, once it opened its caches
+        $this->runScript(dirname($this->psalm) . '/psalm-language-server', []);
+        $this->assertSame($keys, $this->getKeys(''));
+        $server_keys = $this->getKeys('-s');
+        $this->assertSame(
+            ['classlike_cache', 'file_cache', 'file_reference', 'php-parser'],
+            array_values(array_diff(array_keys($server_keys), ['library-stubs'])),
+        );
+        $this->assertSame(array_intersect_key($keys, $server_keys), $server_keys);
     }
 
     public function testACacheOfARuntimeWithAnotherExtensionIsNotRead(): void
@@ -205,16 +268,26 @@ final class PsalmCacheKeyEndToEndTest extends TestCase
     /** @return array<string, int> the number of keys of each layer in the cache directory */
     private function countKeys(): array
     {
-        $counts = [];
-        foreach ((array) glob($this->project . '/cache/*/*/*', GLOB_ONLYDIR) as $directory) {
-            $layer = basename(dirname((string) $directory));
-            $counts[$layer] = ($counts[$layer] ?? 0) + 1;
+        return array_map(count(...), $this->getKeys(''));
+    }
+
+    /** @return array<string, list<string>> the keys of each layer in the cache directory with the suffix */
+    private function getKeys(string $suffix): array
+    {
+        $keys = [];
+        foreach ((array) glob($this->getCacheDirectory($suffix) . '/*/*', GLOB_ONLYDIR) as $directory) {
+            $keys[basename(dirname((string) $directory))][] = basename((string) $directory);
         }
         // the compiled code of Psalm, not a layer of the cache
-        unset($counts['opcache']);
-        ksort($counts);
+        unset($keys['opcache']);
+        ksort($keys);
 
-        return $counts;
+        return $keys;
+    }
+
+    private function getCacheDirectory(string $suffix): string
+    {
+        return $this->project . '/cache/' . hash('xxh3', (string) realpath($this->project)) . $suffix;
     }
 
     /** The file of a plugin directory, beside its entry file, that decides what the plugin does */
@@ -295,7 +368,7 @@ final class PsalmCacheKeyEndToEndTest extends TestCase
         return null;
     }
 
-    private function writeConfig(string $elements = ''): void
+    private function writeConfig(string $elements = '', string $attributes = ''): void
     {
         file_put_contents(
             $this->project . '/psalm.xml',
@@ -307,6 +380,7 @@ final class PsalmCacheKeyEndToEndTest extends TestCase
                     cacheDirectory="cache"
                     findUnusedCode="false"
                     runTaintAnalysis="false"
+                    $attributes
                     xmlns="https://getpsalm.org/schema/config"
                 >
                     <projectFiles><directory name="src"/></projectFiles>
@@ -319,25 +393,31 @@ final class PsalmCacheKeyEndToEndTest extends TestCase
     /**
      * @param list<string> $args
      * @param list<string> $php_options
+     */
+    private function runScript(string $script, array $args, array $php_options = []): Process
+    {
+        $process = self::newProcess(
+            [PHP_BINARY, ...$php_options, $script, '-c=' . $this->project . '/psalm.xml', ...$args],
+            $this->project,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        return $process;
+    }
+
+    /**
+     * @param list<string> $args
+     * @param list<string> $php_options
      * @return list<string> the issues, sorted
      */
     private function psalm(array $args, array $php_options = []): array
     {
-        $process = self::newProcess(
-            [
-                PHP_BINARY,
-                ...$php_options,
-                $this->psalm,
-                '-c=' . $this->project . '/psalm.xml',
-                '--no-progress',
-                '--output-format=json',
-                '--threads=1',
-                ...$args,
-            ],
-            null,
-            self::agentEnvVarsToUnset(),
+        $process = $this->runScript(
+            $this->psalm,
+            ['--no-progress', '--output-format=json', '--threads=1', ...$args],
+            $php_options,
         );
-        $process->run();
 
         $output = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         $this->assertIsArray($output, $process->getErrorOutput());

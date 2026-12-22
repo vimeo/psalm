@@ -987,11 +987,6 @@
       <code><![CDATA[$this->fake_this_class]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
-  <file src="src/Psalm/Internal/Cache.php">
-    <MixedAssignment>
-      <code><![CDATA[$dep]]></code>
-    </MixedAssignment>
-  </file>
   <file src="src/Psalm/Internal/Cli/Psalm.php">
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$config->error_baseline]]></code>

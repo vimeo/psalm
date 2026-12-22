@@ -38,9 +38,6 @@ use function fstat;
 use function fwrite;
 use function hash;
 use function hash_file;
-use function hash_final;
-use function hash_init;
-use function hash_update;
 use function intdiv;
 use function is_dir;
 use function is_file;
@@ -66,6 +63,7 @@ use const DIRECTORY_SEPARATOR;
 use const LOCK_EX;
 use const LOCK_SH;
 use const LOCK_UN;
+use const PSALM_VERSION;
 
 /**
  * A key/value store with one file per entry (or, after consolidate(), one data file for all of them).
@@ -140,6 +138,10 @@ final class Cache
 
     private readonly bool $read_only;
 
+    /** @var array<string, string> what names the directory of the entries, empty for a cache in memory */
+    public readonly array $components;
+
+    /** @param array<string, string> $dependencies what the entries depend on, by name (see CacheIdentity) */
     public function __construct(
         Config $config,
         string $subdir,
@@ -155,26 +157,22 @@ final class Cache
         $this->persistent = $mode !== CacheMode::Memory;
         $this->read_only = $mode === CacheMode::ReadOnly;
         if (!$this->persistent) {
+            $this->components = [];
             return;
         }
 
         $dir = $mode->getDirectory($config) . DIRECTORY_SEPARATOR . $subdir;
 
-        $hash = hash_init('xxh128');
-        foreach ($dependencies as $dep) {
-            hash_update($hash, (string) $dep);
-            hash_update($hash, "\0");
-        }
-        hash_update($hash, $config->computeHash());
-        hash_update($hash, "\0");
-        hash_update($hash, $this->serializer->serialize($this->serializer));
-        hash_update($hash, "\0");
-        hash_update($hash, self::LAYOUT_VERSION);
-        hash_update($hash, "\0");
-        // the storages hold taint bits, whose meaning the number of built-in taints sets (see ProjectCacheProvider)
-        hash_update($hash, (string) TaintKind::BUILTIN_TAINT_COUNT);
+        $this->components = [
+            'psalm' => PSALM_VERSION,
+            'serializer' => ($config->use_igbinary ? 'igbinary' : 'php') . ', ' . $config->compressor,
+            'layout' => self::LAYOUT_VERSION,
+            // the storages hold taint bits, whose meaning the number of built-in taints sets (see ProjectCacheProvider)
+            'taints' => (string) TaintKind::BUILTIN_TAINT_COUNT,
+            ...$dependencies,
+        ];
 
-        $dir .= DIRECTORY_SEPARATOR . hash_final($hash);
+        $dir .= DIRECTORY_SEPARATOR . CacheIdentity::digest($this->components);
 
         $this->dir = $dir.DIRECTORY_SEPARATOR;
         if ($this->read_only) {

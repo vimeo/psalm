@@ -34,6 +34,7 @@ use Psalm\Exception\ConfigNotFoundException;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\CacheIdentity;
 use Psalm\Internal\CliUtils;
 use Psalm\Internal\Composer;
 use Psalm\Internal\ErrorHandler;
@@ -176,10 +177,7 @@ use const LIBXML_NONET;
 use const LIBXML_NOWARNING;
 use const LOCK_EX;
 use const PHP_EOL;
-use const PHP_MAJOR_VERSION;
-use const PHP_MINOR_VERSION;
 use const PHP_VERSION_ID;
-use const PSALM_VERSION;
 use const SCANDIR_SORT_NONE;
 
 /**
@@ -1057,7 +1055,6 @@ final class Config
             }
 
             $config = self::loadFromXML($base_dir, $file_contents, $current_dir, $file_path);
-            $config->hash = hash('xxh3', $file_contents . PSALM_VERSION);
         } catch (ConfigException $e) {
             throw new ConfigException(
                 'Problem parsing ' . $file_path . ":\n" . '  ' . $e->getMessage(),
@@ -1070,17 +1067,12 @@ final class Config
     }
 
     /**
-     * Computes the hash to use for a cache folder from CLI flags and from the config file's xml contents
-     *
-     * @psalm-mutation-free
+     * Computes a hash of every setting that changes what Psalm finds: those of the config file, the CLI flags and the
+     * PHP version
      */
     public function computeHash(): string
     {
-        return hash(
-            'xxh3',
-            $this->hash . ':' . $this->level . ':'
-                . ($this->analysis_php_version ?? PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION),
-        );
+        return CacheIdentity::digest(CacheIdentity::ofConfig($this));
     }
 
     /**
@@ -1102,7 +1094,10 @@ final class Config
 
         self::validateXmlConfig($base_dir, $file_contents);
 
-        return self::fromXmlAndPaths($base_dir, $file_contents, $current_dir, $file_path);
+        $config = self::fromXmlAndPaths($base_dir, $file_contents, $current_dir, $file_path);
+        $config->hash = hash('xxh128', $file_contents);
+
+        return $config;
     }
 
     private static function getDefaultCacheDirectory(): string

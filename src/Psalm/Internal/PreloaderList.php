@@ -800,6 +800,7 @@ final class PreloaderList {
         \Psalm\Internal\Analyzer\UnanalyzedCodeReferences::class,
         \Psalm\Internal\BaselineMatcher::class,
         \Psalm\Internal\Cache::class,
+        \Psalm\Internal\CacheIdentity::class,
         \Psalm\Internal\CacheMode::class,
         \Psalm\Internal\Clause::class,
         \Psalm\Internal\CliUtils::class,

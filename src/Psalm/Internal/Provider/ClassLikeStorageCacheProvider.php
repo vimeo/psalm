@@ -6,6 +6,7 @@ namespace Psalm\Internal\Provider;
 
 use Psalm\Config;
 use Psalm\Internal\Cache;
+use Psalm\Internal\CacheIdentity;
 use Psalm\Internal\CacheMode;
 use Psalm\Storage\ClassLikeStorage;
 
@@ -25,7 +26,7 @@ final class ClassLikeStorageCacheProvider
         $this->cache = new Cache(
             $config,
             'classlike_cache',
-            FileStorageCacheProvider::getStorageCacheDependencies($config, $composerLock),
+            $mode === CacheMode::Memory ? [] : CacheIdentity::ofStorages($config, $composerLock),
             $mode,
         );
     }

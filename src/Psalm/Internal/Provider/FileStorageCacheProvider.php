@@ -6,26 +6,12 @@ namespace Psalm\Internal\Provider;
 
 use Psalm\Config;
 use Psalm\Internal\Cache;
+use Psalm\Internal\CacheIdentity;
 use Psalm\Internal\CacheMode;
 use Psalm\Storage\FileStorage;
-use ReflectionClass;
 
-use function array_keys;
-use function array_merge;
-use function array_values;
-use function dirname;
-use function get_declared_classes;
-use function get_declared_interfaces;
-use function get_declared_traits;
-use function get_defined_constants;
-use function get_defined_functions;
 use function hash;
-use function ksort;
-use function serialize;
-use function sort;
 use function strtolower;
-
-use const DIRECTORY_SEPARATOR;
 
 /**
  * @internal
@@ -42,74 +28,9 @@ final class FileStorageCacheProvider
         $this->cache = new Cache(
             $config,
             self::FILE_STORAGE_CACHE_DIRECTORY,
-            self::getStorageCacheDependencies($config, $composerLock),
+            $mode === CacheMode::Memory ? [] : CacheIdentity::ofStorages($config, $composerLock),
             $mode,
         );
-    }
-
-    /**
-     * What the cached file and class-like storages depend on, besides the contents of their file
-     *
-     * @return list<int|string>
-     */
-    public static function getStorageCacheDependencies(Config $config, string $composerLock): array
-    {
-        $storage_dir = dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'Storage' . DIRECTORY_SEPARATOR;
-
-        $dependent_files = [
-            $storage_dir . 'FileStorage.php',
-            $storage_dir . 'FunctionStorage.php',
-            $storage_dir . 'FunctionLikeStorage.php',
-            $storage_dir . 'ClassLikeStorage.php',
-            $storage_dir . 'MethodStorage.php',
-            $storage_dir . 'PropertyStorage.php',
-            $storage_dir . 'PropertyHookStorage.php',
-            $storage_dir . 'ClassConstantStorage.php',
-            $storage_dir . 'EnumCaseStorage.php',
-            $storage_dir . 'FunctionLikeParameter.php',
-            $storage_dir . 'AttributeStorage.php',
-            $storage_dir . 'AttributeArg.php',
-            $storage_dir . 'Possibilities.php',
-            $storage_dir . 'Assertion.php',
-            $storage_dir . 'CustomMetadataTrait.php',
-            $storage_dir . 'UnserializeMemoryUsageSuppressionTrait.php',
-        ];
-
-        // the scan records the string starts of the taint analysis only when it runs
-        return [
-            $composerLock,
-            ...$config->getPluginCacheDependencies(),
-            (int) $config->run_taint_analysis,
-            self::hashNativeSymbols(),
-            ...Cache::hashFiles($dependent_files),
-        ];
-    }
-
-    /**
-     * What function_exists(), defined() and class_exists() find in PHP itself, which decides the branch of a
-     * condition that a scan takes. The constants count by name: Psalm generalises the type of those whose value
-     * depends on the environment.
-     */
-    public static function hashNativeSymbols(): string
-    {
-        $functions = get_defined_functions()['internal'];
-        sort($functions);
-
-        $constants = get_defined_constants(true);
-        unset($constants['user']);
-        $constants = array_keys(array_merge(...array_values($constants)));
-        sort($constants);
-
-        $classlikes = [];
-        foreach ([...get_declared_classes(), ...get_declared_interfaces(), ...get_declared_traits()] as $name) {
-            $class = new ReflectionClass($name);
-            if ($class->isInternal()) {
-                $classlikes[$name] = array_keys($class->getConstants());
-            }
-        }
-        ksort($classlikes);
-
-        return hash('xxh128', serialize([$functions, $constants, $classlikes]));
     }
 
     public function consolidate(): void
