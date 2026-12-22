@@ -1273,9 +1273,20 @@ final class SwitchCaseAnalyzer
     private static function addPossiblyRedefinedVars(SwitchScope $switch_scope, array $vars): void
     {
         foreach ($vars as $var_id => $type) {
-            $switch_scope->possibly_redefined_vars[$var_id] = isset($switch_scope->possibly_redefined_vars[$var_id])
-                ? Type::combineUnionTypes($type, $switch_scope->possibly_redefined_vars[$var_id])
-                : $type;
+            if (($switch_scope->settled_types[$var_id] ?? null) === $type) {
+                continue;
+            }
+
+            $previous_type = $switch_scope->possibly_redefined_vars[$var_id] ?? null;
+            $combined_type = Type::combineUnionTypes($type, $previous_type);
+            $switch_scope->possibly_redefined_vars[$var_id] = $combined_type;
+
+            // combining a type again may still change the result: `(B|C)|B` is not always `B|C` for open array shapes
+            if ($previous_type !== null && $combined_type->equals($previous_type)) {
+                $switch_scope->settled_types[$var_id] = $type;
+            } else {
+                unset($switch_scope->settled_types[$var_id]);
+            }
         }
     }
 
