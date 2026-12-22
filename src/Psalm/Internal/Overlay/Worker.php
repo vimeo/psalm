@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Overlay;
 
 use Closure;
+use Psalm\Internal\Cli\OverlayExitGuard;
 use Psalm\Internal\Cli\OverlayProcess;
 use Throwable;
 
@@ -105,6 +106,9 @@ final class Worker
                     self::stop();
                 }
             };
+
+            // a fatal error, or an exit of the project, ends the process without coming back here
+            OverlayExitGuard::reportTo($send);
 
             try {
                 $work($send);

@@ -1634,6 +1634,56 @@ final class OverlayEndToEndTest extends TestCase
     }
 
     /**
+     * Each pass of the server, and the one with the overlay of the command, runs in a forked process
+     */
+    #[TestWith(['overlay', false])]
+    #[TestWith(['overlay', true])]
+    #[TestWith(['base', true])]
+    public function testAForkedPassThatUsesUpItsMemorySaysSo(string $pass, bool $server): void
+    {
+        $this->skipWithoutServer();
+        file_put_contents($this->project . '/HungryPlugin.php', '<?php
+            use Psalm\Plugin\EventHandler\Event\AfterCodebasePopulatedEvent;
+            final class HungryPlugin implements \Psalm\Plugin\EventHandler\AfterCodebasePopulatedInterface {
+                public static function afterCodebasePopulated(AfterCodebasePopulatedEvent $event): void {
+                    $pass = $event->getCodebase()->methodExists("App\\\\A::added") ? "overlay" : "base";
+                    if (is_file(__DIR__ . "/hungry-" . $pass)) {
+                        ini_set("memory_limit", (string) (memory_get_usage(true) + (1 << 24)));
+                        for ($objects = [];; $objects[] = new stdClass());
+                    }
+                }
+            }');
+        file_put_contents($this->project . '/psalm.xml', str_replace(
+            '</psalm>',
+            '<plugins><plugin filename="HungryPlugin.php" /></plugins></psalm>',
+            self::CONFIG,
+        ));
+        $this->writeFiles(['A.php' => self::A, 'B.php' => self::B]);
+        $this->recordReferences();
+        file_put_contents($this->project . '/hungry-' . $pass, '');
+        $a = str_replace('public function foo', 'public function added(): void {} public function foo', self::A);
+
+        if ($server) {
+            [$process, $input] = $this->startServer([PHP_BINARY, $this->psalm, '--overlay-server']);
+            $error = $this->ask($process, $input, self::analyzeMessage(1, ['src/A.php' => $a]))['error'] ?? null;
+            $this->assertIsArray($error);
+            $failure = [$error['data']['kind'], $error['message']];
+
+            // the server goes on
+            unlink($this->project . '/hungry-' . $pass);
+            $answer = $this->ask($process, $input, self::analyzeMessage(2, ['src/A.php' => $a]));
+            $this->assertSame([], $answer['result']['new_issues'] ?? $answer);
+            $this->stopServer($process, $input);
+        } else {
+            file_put_contents($this->project . '/overlay.txt', $a);
+            $failure = $this->failure(['--overlay=src/A.php=overlay.txt']);
+        }
+
+        $this->assertSame('memory_limit', $failure[0]);
+        $this->assertStringContainsString('Allowed memory size', $failure[1]);
+    }
+
+    /**
      * A process that ended stays a zombie where nothing reaps it, as in a container without an init process
      */
     private function assertEnds(int $pid, float $seconds = 1.5): void

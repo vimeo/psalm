@@ -169,6 +169,9 @@ final class OverlayExitGuard
     /** @var list<int> the processes this one works for: it stops with what it started when one of them is gone */
     private static array $owners = [];
 
+    /** @var (Closure(array<string, mixed>): void)|null see reportTo() */
+    private static ?Closure $send = null;
+
     private static bool $leads_group = false;
 
     /** @var (Closure(): void)|null */
@@ -329,6 +332,21 @@ final class OverlayExitGuard
     public static function setPhase(string $kind): void
     {
         self::$phase = $kind;
+    }
+
+    /**
+     * In a forked process: why it stops goes to the one it was forked from
+     *
+     * @param Closure(array<string, mixed>): void $send
+     */
+    public static function reportTo(Closure $send): void
+    {
+        self::$owners = self::getOwners();
+        self::$pid = (int) getmypid();
+        self::$send = $send;
+        // those of the process it was forked from, which stops this one
+        self::$watchdog = null;
+        self::$teardown = null;
     }
 
     /**
@@ -599,6 +617,12 @@ final class OverlayExitGuard
 
     private static function report(string $kind, string $message): void
     {
+        if (self::$send !== null && getmypid() === self::$pid) {
+            (self::$send)(['error' => $message, 'kind' => $kind]);
+
+            return;
+        }
+
         self::writeWithoutWaiting(STDERR, 'Overlay analysis failed (' . $kind . '): ' . $message . PHP_EOL);
 
         if (getenv(self::PASS_ENV) === '1') {
