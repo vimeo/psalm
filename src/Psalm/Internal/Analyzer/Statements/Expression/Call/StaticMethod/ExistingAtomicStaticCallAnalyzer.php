@@ -477,14 +477,14 @@ final class ExistingAtomicStaticCallAnalyzer
         $context->include_location = $code_location;
         $context->self = $appearing_method_id->fq_class_name;
 
-        $owns_issues = IssueBuffer::setIssueOwner(IssueOwner::of(
-            $codebase,
-            $code_location,
-            $self,
-            $appearing_method_id->fq_class_name,
-            $statements_analyzer->getSuppressedIssues(),
-            'In ' . $codebase->methods->getCasedMethodId($appearing_method_id) . '(), which ' . $self . ' runs',
-        ));
+        $owns_issues = IssueBuffer::getIssueOwner() === null
+            && IssueOwner::isNeeded($codebase, $code_location->file_path, $appearing_method_id->fq_class_name)
+            && IssueBuffer::setIssueOwner(new IssueOwner(
+                $code_location,
+                $self,
+                $statements_analyzer->getSuppressedIssues(),
+                'In ' . $codebase->methods->getCasedMethodId($appearing_method_id) . '(), which ' . $self . ' runs',
+            ));
 
         try {
             $statements_analyzer->getFileAnalyzer()->getMethodMutations($appearing_method_id, $context);

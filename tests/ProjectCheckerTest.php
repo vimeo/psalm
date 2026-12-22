@@ -33,11 +33,14 @@ use Psalm\Tests\LanguageServer\MockProtocolStream;
 use Psalm\Tests\Progress\EchoProgress;
 use Psalm\Type\Union;
 
+use function array_filter;
 use function array_map;
+use function array_values;
 use function explode;
 use function file_put_contents;
 use function get_class;
 use function getcwd;
+use function in_array;
 use function ksort;
 use function microtime;
 use function mkdir;
@@ -1146,8 +1149,8 @@ final class Bat
         $this->assertSame(
             ['check' => $expected, 'checkPaths' => $expected],
             [
-                'check' => $this->getIssuesOfTheOwnerLocationFixture(true),
-                'checkPaths' => $this->getIssuesOfTheOwnerLocationFixture(false),
+                'check' => $this->getIssuesOfTheOwnerLocationFixture(null),
+                'checkPaths' => $this->getIssuesOfTheOwnerLocationFixture(['src']),
             ],
         );
     }
@@ -1166,14 +1169,14 @@ final class Bat
                 'UninitializedProperty src/Greet.php:5:27'
                     . ' (In OwnerLocation\Command::__construct(), which OwnerLocation\Greet runs: lib/Command.php:12)',
             ]),
-            $this->getIssuesOfTheOwnerLocationFixture(true, '<ignoreFiles><directory name="lib" /></ignoreFiles>'),
+            $this->getIssuesOfTheOwnerLocationFixture(null, '<ignoreFiles><directory name="lib" /></ignoreFiles>'),
         );
     }
 
     public function testTheIssueHandlerOfTheDirectoryOfAProjectClassAppliesToTheIssuesReportedAtIt(): void
     {
         $issues = $this->getIssuesOfTheOwnerLocationFixture(
-            true,
+            null,
             '',
             '<issueHandlers>
                 <MissingConstructor>
@@ -1189,18 +1192,114 @@ final class Bat
         );
     }
 
+    public function testIssuesAboutTheCodeOutsideTheProjectItselfStayWhereTheyAreFound(): void
+    {
+        $this->assertSame(
+            self::withSeparators([
+                'InvalidPropertyAssignmentValue lib/OwnTypes.php:16:20',
+                'PossiblyNullPropertyAssignmentValue lib/OwnTypes.php:27:20',
+                'PropertyTypeCoercion lib/OwnTypes.php:22:23',
+                // the property of an object the trait creates, not of the class using the trait
+                'PropertyNotSetInConstructor lib/MakesAnonymous.php:10:24',
+                'UninitializedProperty lib/MakesAnonymous.php:14:22',
+            ]),
+            self::issuesOfFiles(
+                $this->getIssuesOfTheOwnerLocationFixture(null, fixture: 'OwnerLocationEdges'),
+                ['lib/OwnTypes.php', 'lib/MakesAnonymous.php', 'src/Owner.php'],
+            ),
+        );
+    }
+
+    public function testAnIssueFoundInATraitThatAProjectTraitUsesIsReportedAtTheUseOfTheClass(): void
+    {
+        $unsuppressed = self::withSeparators([
+            'UndefinedMethod src/Unsuppressed.php:10:9'
+                . ' (In trait Edges\HasHostMethod, which Edges\Unsuppressed uses: lib/HasHostMethod.php:9)',
+        ]);
+
+        $this->assertSame(
+            ['full run' => $unsuppressed, 'the file of the class only' => $unsuppressed],
+            [
+                // no UnusedPsalmSuppress for the suppression of Wrapped
+                'full run' => self::issuesOfFiles(
+                    $this->getIssuesOfTheOwnerLocationFixture(null, fixture: 'OwnerLocationEdges'),
+                    ['src/Wrapped.php', 'src/Wrapper.php', 'src/Unsuppressed.php', 'lib/HasHostMethod.php'],
+                ),
+                'the file of the class only' => $this->getIssuesOfTheOwnerLocationFixture(
+                    ['src/Unsuppressed.php'],
+                    fixture: 'OwnerLocationEdges',
+                    attributes: 'hideAllErrorsExceptPassedFiles="true"',
+                ),
+            ],
+        );
+    }
+
+    public function testAnIssueOfATraitAnalysedAgainForTheConstructorIsReportedOnceAtTheClass(): void
+    {
+        $this->assertSame(
+            self::withSeparators([
+                'PropertyNotSetInConstructor src/Reader.php:9:16',
+                'UndefinedConstant src/Inits.php:7:9'
+                    . ' (In trait Edges\InitHelper, which Edges\Inits uses: lib/InitHelper.php:9)',
+                'UninitializedProperty src/Reader.php:7:9'
+                    . ' (In trait Edges\ReadsInConstructor, which Edges\Reader uses: lib/ReadsInConstructor.php:9)',
+            ]),
+            self::issuesOfFiles(
+                $this->getIssuesOfTheOwnerLocationFixture(
+                    null,
+                    '<ignoreFiles><directory name="lib" /></ignoreFiles>',
+                    fixture: 'OwnerLocationEdges',
+                ),
+                ['src/Inits.php', 'src/Reader.php', 'lib/InitHelper.php', 'lib/ReadsInConstructor.php'],
+            ),
+        );
+        $this->assertSame(
+            self::withSeparators([
+                'MixedAssignment lib/InitHelper.php:9:9',
+                'PropertyNotSetInConstructor src/Reader.php:9:16',
+                'UndefinedConstant src/Inits.php:7:9'
+                    . ' (In trait Edges\InitHelper, which Edges\Inits uses: lib/InitHelper.php:9)',
+                'UninitializedProperty src/Reader.php:7:9'
+                    . ' (In trait Edges\ReadsInConstructor, which Edges\Reader uses: lib/ReadsInConstructor.php:9)',
+            ]),
+            self::issuesOfFiles(
+                $this->getIssuesOfTheOwnerLocationFixture(null, fixture: 'OwnerLocationEdges'),
+                ['src/Inits.php', 'src/Reader.php', 'lib/InitHelper.php', 'lib/ReadsInConstructor.php'],
+            ),
+        );
+    }
+
     /**
-     * The issues of tests/fixtures/OwnerLocation, whose lib/ is not part of the project, as type, location and
+     * @param list<string> $issues
+     * @param list<string> $file_names
+     * @return list<string> those of $issues located in one of $file_names
+     * @psalm-pure
+     */
+    private static function issuesOfFiles(array $issues, array $file_names): array
+    {
+        $file_names = self::withSeparators($file_names);
+
+        return array_values(array_filter(
+            $issues,
+            static fn(string $issue): bool => in_array(explode(':', explode(' ', $issue)[1])[0], $file_names, true),
+        ));
+    }
+
+    /**
+     * The issues of a fixture in tests/fixtures, whose lib/ is not part of the project, as type, location and
      * references, relative to the fixture
      *
+     * @param ?list<string> $paths the paths to pass, relative to the fixture: a full run without
      * @return list<string>
      */
     private function getIssuesOfTheOwnerLocationFixture(
-        bool $full_run,
+        ?array $paths,
         string $ignore_files = '',
         string $issue_handlers = '',
+        string $fixture = 'OwnerLocation',
+        string $attributes = '',
     ): array {
-        $fixture = (string) realpath((string) getcwd() . '/tests/fixtures/OwnerLocation');
+        $fixture = (string) realpath((string) getcwd() . '/tests/fixtures/' . $fixture);
 
         RuntimeCaches::clearAll();
 
@@ -1208,7 +1307,7 @@ final class Bat
             Config::loadFromXML(
                 $fixture,
                 '<?xml version="1.0"?>
-                <psalm errorLevel="1" findUnusedPsalmSuppress="true" findUnusedCode="false">
+                <psalm errorLevel="1" findUnusedPsalmSuppress="true" findUnusedCode="false" ' . $attributes . '>
                     <projectFiles>
                         <directory name="src" />
                         ' . $ignore_files . '
@@ -1224,10 +1323,14 @@ final class Bat
         $this->project_analyzer->trackUnusedSuppressions();
 
         ob_start();
-        if ($full_run) {
+        if ($paths === null) {
             $this->project_analyzer->check($fixture);
         } else {
-            $this->project_analyzer->checkPaths([$fixture . DIRECTORY_SEPARATOR . 'src']);
+            $this->project_analyzer->checkPaths(array_map(
+                static fn(string $path): string => $fixture . DIRECTORY_SEPARATOR
+                    . str_replace('/', DIRECTORY_SEPARATOR, $path),
+                $paths,
+            ));
         }
         ob_end_clean();
 

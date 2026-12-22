@@ -200,6 +200,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
      */
     private bool $uses_missing_trait = false;
 
+    /** The owner of the issues of the constructor of a trait the class uses, if it has one (see IssueOwner) */
+    private ?IssueOwner $trait_constructor_issue_owner = null;
+
     /**
      * @var array<string, Union>
      */
@@ -2364,6 +2367,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             );
 
             $constructor_source = $constructor_analyzer->getSource();
+            $owns_issues = false;
             if ($constructor_source instanceof TraitAnalyzer) {
                 $constructor_node = $constructor_analyzer->getFunctionLikeNode();
                 ClosureAnalyzer::resetInferredParamTypesInRange(
@@ -2372,14 +2376,22 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     $constructor_node->getStartFilePos(),
                     $constructor_node->getEndFilePos(),
                 );
+
+                $owns_issues = IssueBuffer::setIssueOwner($this->trait_constructor_issue_owner);
             }
 
-            $constructor_analyzer->analyze(
-                $method_context,
-                new NodeDataProvider(),
-                $global_context,
-                true,
-            );
+            try {
+                $constructor_analyzer->analyze(
+                    $method_context,
+                    new NodeDataProvider(),
+                    $global_context,
+                    true,
+                );
+            } finally {
+                if ($owns_issues) {
+                    IssueBuffer::unsetIssueOwner();
+                }
+            }
 
             // what the statements that weren't analysed assign isn't known
             if ($method_context->constructor_exits->analysis_stopped) {
@@ -2827,6 +2839,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         ?MethodAnalyzer &$constructor_analyzer = null,
         ?TraitAnalyzer $previous_trait_analyzer = null,
         array $using_traits = [],
+        ?CodeLocation $class_use_location = null,
     ): void {
         $codebase = $this->getCodebase();
 
@@ -2989,14 +3002,12 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 );
             }
 
-            $owns_issues = IssueBuffer::setIssueOwner(IssueOwner::of(
+            $owns_issues = $this->ownIssuesOfTrait(
                 $codebase,
-                new CodeLocation($previous_trait_analyzer ?? $this, $trait_name, null, true),
-                $this->fq_class_name,
                 $fq_trait_name_resolved,
-                $storage->suppressed_issues + $this->getSuppressedIssues(),
-                'In trait ' . $fq_trait_name_resolved . ', which ' . $this->fq_class_name . ' uses',
-            ));
+                $trait_name,
+                $class_use_location,
+            );
 
             try {
                 foreach ($trait_node->stmts as $trait_stmt) {
@@ -3026,6 +3037,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                             // has under an alias is not its constructor
                             if ($trait_method_analyzer !== null && $trait_method_analyzer->name_in_class === null) {
                                 $constructor_analyzer = $trait_method_analyzer;
+                                // the initialisation pass analyses it again
+                                $this->trait_constructor_issue_owner = IssueBuffer::getIssueOwner();
                             }
                         }
                     } elseif ($trait_stmt instanceof PhpParser\Node\Stmt\TraitUse) {
@@ -3039,6 +3052,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                             $constructor_analyzer,
                             $trait_analyzer,
                             $using_traits + [$fq_trait_name_lc => true],
+                            $class_use_location ?? new CodeLocation($this, $trait_name, null, true),
                         );
                     }
                 }
@@ -3466,7 +3480,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         if ($codebase->diff_methods
             && $method_already_analyzed
             && !$class_context->collect_initializations
-            && !IssueBuffer::hasIssueOwner()
+            && IssueBuffer::getIssueOwner() === null
         ) {
             $project_analyzer = $source->getProjectAnalyzer();
 

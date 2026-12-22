@@ -708,9 +708,9 @@ final class IssueBuffer
      * @internal
      * @psalm-capabilities read-globals
      */
-    public static function hasIssueOwner(): bool
+    public static function getIssueOwner(): ?IssueOwner
     {
-        return self::$issue_owner !== null;
+        return self::$issue_owner;
     }
 
     /**
