@@ -19489,6 +19489,145 @@ final class TaintTest extends TestCase
 
                     (new Commands())->skip((string) $_GET["x"]);',
             ],
+            'dontTaintTheManyClosuresKeptUnderOtherKeysThanTheOneCalled' => [
+                'code' => '<?php
+                    final class Commands {
+                        /** @var array<string, Closure(string): void> */
+                        private array $commands = [];
+
+                        public function register(): void {
+                            $this->commands["run1"] = function (string $data): void {
+                                exec($data);
+                            };
+                            $this->commands["run2"] = function (string $data): void {
+                                exec($data);
+                            };
+                            $this->commands["run3"] = function (string $data): void {
+                                exec($data);
+                            };
+                            $this->commands["run4"] = function (string $data): void {
+                                exec($data);
+                            };
+                            $this->commands["run5"] = function (string $data): void {
+                                exec($data);
+                            };
+                            $this->commands["run6"] = function (string $data): void {
+                                exec($data);
+                            };
+                            $this->commands["run7"] = function (string $data): void {
+                                exec($data);
+                            };
+                            $this->commands["run8"] = function (string $data): void {
+                                exec($data);
+                            };
+                            $this->commands["run9"] = function (string $data): void {
+                                exec($data);
+                            };
+                            $this->commands["run10"] = function (string $data): void {
+                                exec($data);
+                            };
+                            $this->commands["run11"] = function (string $data): void {
+                                exec($data);
+                            };
+                            $this->commands["run12"] = function (string $data): void {
+                                exec($data);
+                            };
+                            $this->commands["run13"] = function (string $data): void {
+                                exec($data);
+                            };
+                            $this->commands["run14"] = function (string $data): void {
+                                exec($data);
+                            };
+                            $this->commands["run15"] = function (string $data): void {
+                                exec($data);
+                            };
+                            $this->commands["run16"] = function (string $data): void {
+                                exec($data);
+                            };
+                            $this->commands["run17"] = function (string $data): void {
+                                exec($data);
+                            };
+                            $this->commands["run18"] = function (string $data): void {
+                                exec($data);
+                            };
+                            $this->commands["run19"] = function (string $data): void {
+                                exec($data);
+                            };
+                            $this->commands["run20"] = function (string $data): void {
+                                exec($data);
+                            };
+                            $this->commands["run21"] = function (string $data): void {
+                                exec($data);
+                            };
+                            $this->commands["run22"] = function (string $data): void {
+                                exec($data);
+                            };
+                            $this->commands["run23"] = function (string $data): void {
+                                exec($data);
+                            };
+                            $this->commands["run24"] = function (string $data): void {
+                                exec($data);
+                            };
+                            $this->commands["run25"] = function (string $data): void {
+                                exec($data);
+                            };
+                            $this->commands["run26"] = function (string $data): void {
+                                exec($data);
+                            };
+                            $this->commands["run27"] = function (string $data): void {
+                                exec($data);
+                            };
+                            $this->commands["run28"] = function (string $data): void {
+                                exec($data);
+                            };
+                            $this->commands["run29"] = function (string $data): void {
+                                exec($data);
+                            };
+                            $this->commands["run30"] = function (string $data): void {
+                                exec($data);
+                            };
+                            $this->commands["run31"] = function (string $data): void {
+                                exec($data);
+                            };
+                            $this->commands["run32"] = function (string $data): void {
+                                exec($data);
+                            };
+                            $this->commands["run33"] = function (string $data): void {
+                                exec($data);
+                            };
+                            $this->commands["run34"] = function (string $data): void {
+                                exec($data);
+                            };
+                            $this->commands["run35"] = function (string $data): void {
+                                exec($data);
+                            };
+                            $this->commands["run36"] = function (string $data): void {
+                                exec($data);
+                            };
+                            $this->commands["run37"] = function (string $data): void {
+                                exec($data);
+                            };
+                            $this->commands["run38"] = function (string $data): void {
+                                exec($data);
+                            };
+                            $this->commands["run39"] = function (string $data): void {
+                                exec($data);
+                            };
+                            $this->commands["run40"] = function (string $data): void {
+                                exec($data);
+                            };
+                            $this->commands["skip"] = function (string $_data): void {};
+                        }
+
+                        public function skip(string $data): void {
+                            ($this->commands["skip"])($data);
+                        }
+                    }
+
+                    $commands = new Commands();
+                    $commands->register();
+                    $commands->skip((string) $_GET["x"]);',
+            ],
             'dontTaintTheClosureKeptUnderAKeyStartingUnlikeTheOneCalled' => [
                 'code' => '<?php
                     final class Commands {
