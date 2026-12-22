@@ -1916,6 +1916,60 @@ final class FunctionClassStringTemplateTest extends TestCase
                         public function takesSB(string $x): void { echo $x; }
                     }',
             ],
+            'unionBoundedTemplateClassStringArrayCallable' => [
+                'code' => '<?php
+                    class A {
+                        public static function make(): int { return 1; }
+                        public static function twice(int $i): int { return $i * 2; }
+                    }
+                    class B {
+                        public static function make(): int { return 2; }
+                        public static function twice(int $i): int { return $i * 2; }
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     * @return list<int>
+                     */
+                    function mapped(string $c): array {
+                        return array_map([$c, \'twice\'], [1, 2]);
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function called(string $c): int {
+                        return call_user_func([$c, \'make\']);
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function invoked(string $c): int {
+                        return [$c, \'make\']();
+                    }',
+            ],
+            'unionBoundedTemplateClassStringNestedTemplateStaticCall' => [
+                'code' => '<?php
+                    class A {
+                        public static function make(): int { return 1; }
+                    }
+                    class B {
+                        public static function make(): int { return 2; }
+                    }
+
+                    /**
+                     * @template V of A
+                     * @template T of V|B
+                     * @param class-string<T> $c
+                     */
+                    function nested(string $c): int {
+                        return $c::make();
+                    }',
+            ],
         ];
     }
 
@@ -2684,6 +2738,58 @@ final class FunctionClassStringTemplateTest extends TestCase
                         return new $c();
                     }',
                 'error_message' => 'UnsafeInstantiation',
+            ],
+            'unionBoundedTemplateClassStringArrayCallableMissingMethod' => [
+                'code' => '<?php
+                    class A {
+                        public static function twice(int $i): int { return $i * 2; }
+                    }
+                    class B {}
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function mapped(string $c): void {
+                        array_map([$c, \'twice\'], [1, 2]);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'unionBoundedTemplateClassStringArrayCallableDifferentReturnType' => [
+                'code' => '<?php
+                    class A {
+                        public static function make(): int { return 1; }
+                    }
+                    class B {
+                        public static function make(): string { return \'x\'; }
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function called(string $c): int {
+                        return call_user_func([$c, \'make\']);
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'unionBoundedTemplateClassStringArrayCallableNonStaticSecondMember' => [
+                'code' => '<?php
+                    class A {
+                        public static function twice(int $i): int { return $i * 2; }
+                    }
+                    class B {
+                        public function twice(int $i): int { return $i * 2; }
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function asCallable(string $c): callable {
+                        return [$c, \'twice\'];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
             ],
         ];
     }
