@@ -23,13 +23,20 @@ use Psalm\Internal\Clause;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Scope\IfConditionalScope;
 use Psalm\Internal\Scope\IfScope;
+use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Issue\DocblockTypeContradiction;
 use Psalm\Issue\RedundantCondition;
 use Psalm\Issue\RedundantConditionGivenDocblockType;
 use Psalm\Issue\TypeDoesNotContainType;
 use Psalm\IssueBuffer;
+use Psalm\Storage\Assertion;
+use Psalm\Storage\Assertion\Falsy;
+use Psalm\Storage\Assertion\IsNotType;
+use Psalm\Storage\Assertion\IsType;
+use Psalm\Storage\Assertion\Truthy;
 use Psalm\Type;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
@@ -132,7 +139,6 @@ final class IfConditionalAnalyzer
 
         $pre_assigned_var_ids = $outer_context->assigned_var_ids;
         $outer_context->assigned_var_ids = [];
-
 
         $pre_remove_vars = $outer_context->parent_remove_vars;
 
@@ -251,6 +257,15 @@ final class IfConditionalAnalyzer
             );
         }
 
+        // the analysis of a negated `&&` tells the body nothing of what the operands wrote (0 marks what isn't written)
+        foreach (array_filter($assigned_in_conditional_var_ids) as $var_id => $_) {
+            if (isset($if_context->vars_in_scope[$var_id], $post_if_context->vars_in_scope[$var_id])
+                && $if_context->vars_in_scope[$var_id] === ($pre_condition_vars_in_scope[$var_id] ?? null)
+            ) {
+                $if_context->vars_in_scope[$var_id] = $post_if_context->vars_in_scope[$var_id];
+            }
+        }
+
         // an assignment the condition may skip (the right of an `&&`) leaves the earlier type possible
         $assigns_by_var_id = [];
         $assignments = self::getAssignmentsInCondition($cond);
@@ -278,7 +293,7 @@ final class IfConditionalAnalyzer
                 $cond,
                 $assigned_var_id,
                 $outer_context->self,
-                ['earlier' => [0, false]],
+                ['earlier' => [0, null]],
             );
 
             if (isset($true_states['earlier']) || isset($false_states['earlier'])) {
@@ -304,17 +319,11 @@ final class IfConditionalAnalyzer
                     $true_states,
                     $pre_condition_vars_in_scope[$assigned_var_id] ?? null,
                     $assigned_types,
+                    $outer_context->inside_loop,
                 )
                 : null;
 
-            // the analysis of a negated `&&` leaves nothing for the body
-            if (isset($true_states['earlier'], $if_context->vars_in_scope[$assigned_var_id])
-                && $if_context->vars_in_scope[$assigned_var_id]
-                    === ($pre_condition_vars_in_scope[$assigned_var_id] ?? null)
-            ) {
-                $if_context->vars_in_scope[$assigned_var_id] = $body_type
-                    ?? $post_if_context->vars_in_scope[$assigned_var_id];
-            } elseif ($body_type !== null
+            if ($body_type !== null
                 && isset($if_context->vars_in_scope[$assigned_var_id])
                 && UnionTypeComparator::isContainedBy(
                     $statements_analyzer->codebase,
@@ -845,36 +854,33 @@ final class IfConditionalAnalyzer
 
     /**
      * The type a variable the condition may assign has where the whole condition is true: the earlier type where
-     * the assignment is skipped, the assigned type where it runs and nothing after it tests the variable, its
-     * truthy part where the assignment is itself what the condition needs.
+     * the assignment is skipped, the assigned type where it runs and nothing after it tests the variable, the part
+     * the condition needs where it tests the assignment itself.
      *
-     * @param array<string, array{int, bool}> $true_states see getAssignmentStates()
+     * @param array<string, array{int, ?Assertion}> $true_states see getAssignmentStates()
      * @param array<int, Union> $assigned_types the type of each assignment, by the id of its node
      * @return ?Union null when the paths can't be told
-     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function getTypeWhereConditionIsTrue(
         StatementsAnalyzer $statements_analyzer,
         array $true_states,
         ?Union $earlier_type,
         array $assigned_types,
+        bool $inside_loop,
     ): ?Union {
         $types = [];
 
-        foreach ($true_states as $state => [$assign_id, $is_truthy]) {
+        foreach ($true_states as $state => [$assign_id, $assertion]) {
             $type = $state === 'earlier' ? $earlier_type : $assigned_types[$assign_id] ?? null;
 
             if ($type === null) {
                 return null;
             }
 
-            if ($is_truthy) {
-                $truthy_builder = $type->getBuilder();
-                $truthy_builder->removeType('null');
-                $truthy_builder->removeType('false');
-                $type = $truthy_builder->freeze();
+            if ($assertion !== null) {
+                $type = AssertionReconciler::reconcile($assertion, $type, null, $statements_analyzer, $inside_loop, []);
 
-                if ($type->isUnionEmpty()) {
+                if ($type->isNever()) {
                     continue;
                 }
             }
@@ -887,10 +893,10 @@ final class IfConditionalAnalyzer
 
     /**
      * What the variable is after the expression, where it is true and where it is false: `earlier` when it is not
-     * assigned yet, else the id of the assignment that gave it its value and whether that is known to be truthy.
+     * assigned yet, else the id of the assignment that gave it its value and what is known of that value.
      *
-     * @param array<string, array{int, bool}> $incoming
-     * @return array{array<string, array{int, bool}>, array<string, array{int, bool}>}
+     * @param array<string, array{int, ?Assertion}> $incoming
+     * @return array{array<string, array{int, ?Assertion}>, array<string, array{int, ?Assertion}>}
      */
     private static function getAssignmentStates(
         StatementsAnalyzer $statements_analyzer,
@@ -905,9 +911,31 @@ final class IfConditionalAnalyzer
         ) {
             $assign_id = spl_object_id($expr);
 
-            return [["truthy#$assign_id" => [$assign_id, true]], ["full#$assign_id" => [$assign_id, false]]];
+            return [
+                ["truthy#$assign_id" => [$assign_id, new Truthy()]],
+                ["falsy#$assign_id" => [$assign_id, new Falsy()]],
+            ];
         }
 
+        $assign = $expr instanceof PhpParser\Node\Expr\BinaryOp\Identical
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical
+                ? FormulaGenerator::getOperandComparedWithNull($expr)
+                : null;
+
+        if (($assign instanceof PhpParser\Node\Expr\Assign || $assign instanceof PhpParser\Node\Expr\AssignOp\Coalesce)
+            && ExpressionIdentifier::getExtendedVarId($assign->var, $self, $statements_analyzer) === $var_id
+        ) {
+            $assign_id = spl_object_id($assign);
+            $null = ["null#$assign_id" => [$assign_id, new IsType(new TNull())]];
+            $not_null = ["not-null#$assign_id" => [$assign_id, new IsNotType(new TNull())]];
+
+            return $expr instanceof PhpParser\Node\Expr\BinaryOp\Identical ? [$null, $not_null] : [$not_null, $null];
+        }
+
+        /**
+         * @param array<string, array{int, ?Assertion}> $states
+         * @return array{array<string, array{int, ?Assertion}>, array<string, array{int, ?Assertion}>}
+         */
         $states_of = static fn(PhpParser\Node\Expr $operand, array $states): array => self::getAssignmentStates(
             $statements_analyzer,
             $operand,
@@ -966,7 +994,7 @@ final class IfConditionalAnalyzer
         foreach (self::getAssignmentsInCondition($expr) as $assign) {
             if (ExpressionIdentifier::getExtendedVarId($assign->var, $self, $statements_analyzer) === $var_id) {
                 $assign_id = spl_object_id($assign);
-                $full_states["full#$assign_id"] = [$assign_id, false];
+                $full_states["full#$assign_id"] = [$assign_id, null];
                 $unconditional_assignments ??= self::getAssignmentsInCondition($expr, true);
 
                 if (!in_array($assign, $unconditional_assignments, true)

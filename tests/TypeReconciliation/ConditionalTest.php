@@ -10328,6 +10328,43 @@ final class ConditionalTest extends TestCase
                         }
                     }',
             ],
+            'ifBodyKnowsNegatedAndConditionMayHaveWrittenAVarByReference' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $x
+                     * @param-out int $x
+                     */
+                    function init(&$x): bool { $x = 3; return true; }
+                    function run(bool $c): void {
+                        $b = null;
+                        if (!($c && init($b))) {
+                            /** @psalm-check-type-exact $b = int|null */
+                            echo $b === null ? "skipped" : "written";
+                        }
+                    }',
+            ],
+            'ifBodyKnowsAVarAssignedAndComparedWithNullInAnOrIsNull' => [
+                'code' => '<?php
+                    function find(int $id): ?string { return $id > 5 ? "x" : null; }
+                    function run(?int $a): ?int {
+                        $b = null;
+                        if ($a === null || ($b = find($a)) === null) {
+                            return $b;
+                        }
+                        return 1;
+                    }',
+            ],
+            'ifBodyKnowsAVarAssignedAndComparedWithNullInANegatedAndIsNull' => [
+                'code' => '<?php
+                    function find(int $id): ?string { return $id > 5 ? "x" : null; }
+                    function run(?int $a): ?int {
+                        $b = null;
+                        if (!($a !== null && ($b = find($a)) !== null)) {
+                            return $b;
+                        }
+                        return 1;
+                    }',
+            ],
             'ternaryElseKnowsPropertyAssignedInOrCondition' => [
                 'code' => '<?php
                     /** @return string[] */
@@ -14067,6 +14104,32 @@ final class ConditionalTest extends TestCase
                         }
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'mixedAssignmentCheckedInAnAndWithANegatedOrIsStillReported' => [
+                'code' => '<?php
+                    /** @return mixed */
+                    function anything() { return 1; }
+                    /** @return mixed */
+                    function run(bool $x, bool $y) {
+                        $a = anything();
+                        if (is_int($a) && !($x || $y)) {
+                            return 1;
+                        }
+                        return $a;
+                    }',
+                'error_message' => 'MixedAssignment',
+            ],
+            'mixedAssignmentOfAConditionCheckedByItsLastOperandIsStillReported' => [
+                'code' => '<?php
+                    /** @return mixed */
+                    function anything() { return 1; }
+                    function run(bool $c): bool {
+                        if ($c && ($a = anything()) && is_int($a)) {
+                            return true;
+                        }
+                        return false;
+                    }',
+                'error_message' => 'MixedAssignment',
             ],
             'orWhoseLeftSideIsAConjunctionAndRightSideReassignsAVariableKeepsTheLeftNullable' => [
                 'code' => '<?php
