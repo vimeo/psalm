@@ -1063,6 +1063,13 @@ final class AssignmentInConditionalTest extends TestCase
                         echo 1;
                     }
 
+                    function unknownKey(bool $b, int $k): void {
+                        $a = [1, 2];
+                        $_ok = $b && set($a[$k + 1]);
+                        /** @psalm-check-type-exact $a = list{1|string, 2|string} */
+                        echo 1;
+                    }
+
                     function h(bool $b): void {
                         $a = ["k" => 1];
                         if ($b || set($a["k"])) {
