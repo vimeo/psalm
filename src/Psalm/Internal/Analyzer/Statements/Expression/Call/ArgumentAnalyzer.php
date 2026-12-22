@@ -2528,7 +2528,6 @@ final class ArgumentAnalyzer
                 $input_type,
                 $expr,
                 false,
-                false,
             );
 
             // a string parameter takes the whole value as a string; any other only converts its objects, and what
@@ -2555,7 +2554,6 @@ final class ArgumentAnalyzer
                     $context,
                     $value_type,
                     $expr,
-                    false,
                     false,
                 );
 

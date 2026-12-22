@@ -951,11 +951,12 @@ final class StaticCallAnalyzer extends CallAnalyzer
             && (!$stmt->class instanceof PhpParser\Node\Name || $stmt->class->toLowerString() === 'static')
         ) {
             $dispatch_node = MethodCallReturnTypeFetcher::getReturnDispatchNode(
-                $codebase,
+                $statements_analyzer,
                 $taint_flow_graph,
                 $method_id,
                 $method_storage,
                 $node_location,
+                $stmt->isFirstClassCallable() ? [] : $stmt->getArgs(),
             );
 
             if ($dispatch_node) {

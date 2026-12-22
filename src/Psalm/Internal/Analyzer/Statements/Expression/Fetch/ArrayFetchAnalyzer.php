@@ -127,6 +127,7 @@ use function count;
 use function implode;
 use function in_array;
 use function is_int;
+use function max;
 use function preg_match;
 use function reset;
 use function spl_object_id;
@@ -2003,12 +2004,9 @@ final class ArrayFetchAnalyzer
                         $from_empty_array ? null : $type->type_params,
                     );
                 } elseif (!$stmt->dim && $from_empty_array && $replacement_type) {
-                    $type = TKeyedArray::make(
-                        [$replacement_type],
-                        null,
-                        null,
-                        true,
-                    );
+                    $type = $type->next_key === null
+                        ? TKeyedArray::make([$replacement_type], null, null, true)
+                        : new TNonEmptyArray([Type::getListKey(), $replacement_type]);
                     return;
                 }
             } elseif ($type instanceof TKeyedArray
@@ -2449,25 +2447,37 @@ final class ArrayFetchAnalyzer
             return null;
         }
 
+        $last_int_key = null;
+
         // an append is under the int key after the largest one, none of which is negative unless one is
         if ($appends) {
             $key_type = Type::getListKey();
 
-            foreach ($type->properties as $key => $_) {
+            foreach ($type->properties as $key => $property) {
                 if (is_int($key) && $key < 0) {
                     $key_type = Type::getInt();
+                }
+
+                if (is_int($key) && !$property->possibly_undefined) {
+                    $last_int_key = max($last_int_key ?? $key, $key);
                 }
             }
         }
 
-        [$can_be_int, $can_be_string] = $appends ? [false, false] : self::getKindsOfAWrittenKey($key_type);
+        [$can_be_int, $can_be_string] = self::getKindsOfAWrittenKey($key_type);
 
         $properties = $type->properties;
 
         foreach ($properties as $key => $property) {
-            $may_be_written = $existing_keys !== null
-                ? in_array($key, $existing_keys, true)
-                : (is_int($key) ? $can_be_int : $can_be_string);
+            $may_be_written = match (true) {
+                // an append may fill a missing item after the last int key, if the key before it can be the last one
+                $appends => is_int($key)
+                    && $property->possibly_undefined
+                    && ($last_int_key === null || $key > $last_int_key)
+                    && ($key === 0 || isset($type->properties[$key - 1])),
+                $existing_keys !== null => in_array($key, $existing_keys, true),
+                default => is_int($key) ? $can_be_int : $can_be_string,
+            };
 
             if ($may_be_written && (!$holds_nested_write || self::canHoldANestedWrite($property))) {
                 // an item the write may not have reached may still be missing
@@ -2711,6 +2721,18 @@ final class ArrayFetchAnalyzer
             $type = $written_type;
 
             return;
+        }
+
+        // unset() removed the last items: the item may be under a key after the next one, which makes it no list
+        if (!$stmt->dim && $type->next_key !== null) {
+            $type = TKeyedArray::make(
+                $type->properties,
+                $type->class_strings,
+                $type->fallback_params,
+                false,
+                $type->from_docblock,
+            );
+            assert($type instanceof TKeyedArray);
         }
 
         if (!$stmt->dim && $type->fallback_params === null && $type->is_list) {
@@ -3737,7 +3759,7 @@ final class ArrayFetchAnalyzer
      *
      * @param array<Atomic> $offset_types
      */
-    private static function canBeAnArrayKey(array $offset_types, Codebase $codebase): bool
+    public static function canBeAnArrayKey(array $offset_types, Codebase $codebase): bool
     {
         foreach ($offset_types as $offset_type) {
             if ($offset_type instanceof TString
@@ -3750,18 +3772,25 @@ final class ArrayFetchAnalyzer
             }
 
             if ($offset_type instanceof TClassConstant) {
-                $held_types = TypeExpander::expandAtomic(
-                    $codebase,
-                    $offset_type,
-                    $offset_type->fq_classlike_name,
-                    $offset_type->fq_classlike_name,
-                    null,
-                    true,
-                    true,
+                // a constant that doesn't exist is left as it is
+                $held_types = array_filter(
+                    TypeExpander::expandAtomic(
+                        $codebase,
+                        $offset_type,
+                        $offset_type->fq_classlike_name,
+                        $offset_type->fq_classlike_name,
+                        null,
+                        true,
+                        true,
+                    ),
+                    static fn(Atomic $held_type): bool => !$held_type instanceof TClassConstant,
                 );
             } elseif ($offset_type instanceof TTemplateParam) {
                 $held_types = $offset_type->as->getAtomicTypes();
-            } elseif ($offset_type instanceof TTemplateKeyOf || $offset_type instanceof TTemplateValueOf) {
+            } elseif ($offset_type instanceof TTemplateKeyOf
+                || $offset_type instanceof TTemplateValueOf
+                || $offset_type instanceof TTemplateIndexedAccess
+            ) {
                 $offset_union = new Union([$offset_type]);
                 $expanded_offset_type = TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $offset_union);
 
@@ -3827,6 +3856,7 @@ final class ArrayFetchAnalyzer
                 && !$atomic_key_type instanceof TTemplateParam
                 && !$atomic_key_type instanceof TTemplateKeyOf
                 && !$atomic_key_type instanceof TTemplateValueOf
+                && !$atomic_key_type instanceof TTemplateIndexedAccess
                 && !(
                     $atomic_key_type instanceof TObjectWithProperties
                     && isset($atomic_key_type->methods['__tostring'])

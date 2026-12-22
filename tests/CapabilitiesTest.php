@@ -14085,6 +14085,24 @@ final class CapabilitiesTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.4',
             ],
+            'constructorAssigningAnInterpolatedStringIsNotTrivial' => [
+                'code' => '<?php
+                    final class A {
+                        public string $label;
+
+                        public function __construct(Stringable $value) {
+                            $this->label = "{$value}";
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function makeA(Stringable $value): A {
+                        return new A($value);
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:32',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'newStaticOfAnExtendableClassIsNotFresh' => [
                 'code' => '<?php
                     /** @psalm-consistent-constructor */
@@ -14445,6 +14463,23 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'ImpurePropertyAssignment',
                 'error_levels' => ['InaccessibleProperty'],
+                'php_version' => '8.0',
+            ],
+            'externalMutationFreeAttributeOfAFunction' => [
+                'code' => '<?php
+                    namespace Psalm {
+                        #[\\Attribute]
+                        final class ExternalMutationFree {}
+                    }
+
+                    namespace {
+                        #[\\Psalm\\ExternalMutationFree]
+                        function run(): void {
+                            echo 1;
+                        }
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+                'error_levels' => [],
                 'php_version' => '8.0',
             ],
             'psalmAttributeBeforePhpStormPureStillNarrows' => [
