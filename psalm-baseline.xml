@@ -1830,15 +1830,11 @@
       <code><![CDATA[$combination->array_type_params[1]]]></code>
     </PossiblyUndefinedIntArrayOffset>
     <RiskyTruthyFalsyComparison>
-      <code><![CDATA[!$combination->class_string_types]]></code>
       <code><![CDATA[!$combination->floats]]></code>
       <code><![CDATA[!$combination->ints]]></code>
       <code><![CDATA[!$combination->named_object_types]]></code>
       <code><![CDATA[!$combination->strings]]></code>
-      <code><![CDATA[$combination->array_counts]]></code>
       <code><![CDATA[$combination->array_min_counts]]></code>
-      <code><![CDATA[$combination->array_min_counts]]></code>
-      <code><![CDATA[$combination->class_string_types]]></code>
       <code><![CDATA[$combination->floats]]></code>
       <code><![CDATA[$combination->ints]]></code>
       <code><![CDATA[$combination->ints]]></code>
@@ -1846,8 +1842,6 @@
       <code><![CDATA[$combination->named_object_types]]></code>
       <code><![CDATA[$combination->strings]]></code>
       <code><![CDATA[$combination->strings]]></code>
-      <code><![CDATA[$combination->strings]]></code>
-      <code><![CDATA[$shared_classlikes]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Type/TypeExpander.php">
