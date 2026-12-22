@@ -13,126 +13,50 @@ use function strtolower;
 
 /**
  * @internal
- * @psalm-capabilities read-props|write-this-props|write-refs
  */
 final class AssertionsFromInheritanceResolver
 {
     /**
-     * Ancestor methods, by called class and method name
+     * The assertions of a method, those that hold when it returns true and those that hold when it returns false, with
+     * the ones inherited from the methods it overrides: those of parent classes first
      *
-     * @var array<string, list<MethodStorage>>
-     */
-    private array $ancestor_methods = [];
-
-    /**
-     * @psalm-mutation-free
-     */
-    public function __construct(
-        private readonly Codebase $codebase,
-    ) {
-    }
-
-    /**
-     * @return array<int,Possibilities>
+     * @return array{array<int, Possibilities>, array<int, Possibilities>, array<int, Possibilities>}
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    public function resolve(
+    public static function resolve(
+        Codebase $codebase,
         MethodStorage $method_storage,
         ClassLikeStorage $called_class,
     ): array {
-        return $this->resolveKind($method_storage, $called_class, 'assertions');
-    }
+        $assertions = $method_storage->assertions;
+        $if_true_assertions = $method_storage->if_true_assertions;
+        $if_false_assertions = $method_storage->if_false_assertions;
 
-    /**
-     * @return array<int,Possibilities>
-     * @psalm-capabilities read-props|write-this-props|write-refs
-     */
-    public function resolveIfTrue(
-        MethodStorage $method_storage,
-        ClassLikeStorage $called_class,
-    ): array {
-        return $this->resolveKind($method_storage, $called_class, 'if_true_assertions');
-    }
-
-    /**
-     * @return array<int,Possibilities>
-     * @psalm-capabilities read-props|write-this-props|write-refs
-     */
-    public function resolveIfFalse(
-        MethodStorage $method_storage,
-        ClassLikeStorage $called_class,
-    ): array {
-        return $this->resolveKind($method_storage, $called_class, 'if_false_assertions');
-    }
-
-    /**
-     * @psalm-capabilities read-props|write-this-props|write-refs
-     */
-    public function hasAny(
-        MethodStorage $method_storage,
-        ClassLikeStorage $called_class,
-    ): bool {
-        return $this->resolve($method_storage, $called_class)
-            || $this->resolveIfTrue($method_storage, $called_class)
-            || $this->resolveIfFalse($method_storage, $called_class);
-    }
-
-    /**
-     * @param 'assertions'|'if_true_assertions'|'if_false_assertions' $kind
-     * @return array<int,Possibilities>
-     * @psalm-capabilities read-props|write-this-props|write-refs
-     */
-    private function resolveKind(
-        MethodStorage $method_storage,
-        ClassLikeStorage $called_class,
-        string $kind,
-    ): array {
         $method_name_lc = strtolower($method_storage->cased_name ?? '');
 
-        $pick = static fn(MethodStorage $storage): array => match ($kind) {
-            'assertions' => $storage->assertions,
-            'if_true_assertions' => $storage->if_true_assertions,
-            'if_false_assertions' => $storage->if_false_assertions,
-        };
-
-        $assertions = $pick($method_storage);
-
-        /**
-         * Since the inheritance does not provide its own assertions, we have to detect those
-         * from inherited classes
-         */
-        foreach ($this->getAncestorMethods($called_class, $method_name_lc) as $ancestor_method_storage) {
-            $assertions += $pick($ancestor_method_storage);
-        }
-
-        return $assertions;
-    }
-
-    /**
-     * The methods the method of the class overrides, those of parent classes first
-     *
-     * @return list<MethodStorage>
-     * @psalm-capabilities read-props|write-this-props|write-refs
-     */
-    private function getAncestorMethods(ClassLikeStorage $called_class, string $method_name_lc): array
-    {
-        $key = $called_class->name . '::' . $method_name_lc;
-
-        if (isset($this->ancestor_methods[$key])) {
-            return $this->ancestor_methods[$key];
-        }
-
-        $ancestor_methods = [];
-
         foreach ($called_class->overridden_method_ids[$method_name_lc] ?? [] as $ancestor_method_id) {
-            $ancestor_storage = $this->codebase->classlike_storage_provider->get($ancestor_method_id->fq_class_name);
-
+            $ancestor_storage = $codebase->classlike_storage_provider->get($ancestor_method_id->fq_class_name);
             // it may be a `@method`
-            if (isset($ancestor_storage->methods[$ancestor_method_id->method_name])) {
-                $ancestor_methods[] = $ancestor_storage->methods[$ancestor_method_id->method_name];
+            $ancestor_method_storage = $ancestor_storage->methods[$ancestor_method_id->method_name] ?? null;
+
+            if ($ancestor_method_storage !== null) {
+                $assertions += $ancestor_method_storage->assertions;
+                $if_true_assertions += $ancestor_method_storage->if_true_assertions;
+                $if_false_assertions += $ancestor_method_storage->if_false_assertions;
             }
         }
 
-        return $this->ancestor_methods[$key] = $ancestor_methods;
+        return [$assertions, $if_true_assertions, $if_false_assertions];
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public static function hasAny(
+        Codebase $codebase,
+        MethodStorage $method_storage,
+        ClassLikeStorage $called_class,
+    ): bool {
+        return self::resolve($codebase, $method_storage, $called_class) !== [[], [], []];
     }
 }

@@ -10059,6 +10059,20 @@ final class CallableTest extends TestCase
                     foo(A::class . "::barr");',
                 'error_message' => 'UndefinedMethod',
             ],
+            'undefinedCallableMethodWithAnUnderscoreClassConcat' => [
+                'code' => '<?php
+                    class A {
+                        public static function foo_bar(string $a): string {
+                            return $a . "b";
+                        }
+                    }
+
+                    function foo(callable $c): void {}
+
+                    foo(A::class . "::foo_bar");
+                    foo(A::class . "::foo_barr");',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:25',
+            ],
             'privateStaticCallbackByClassStringToAFunctionOutsideTheClass' => [
                 'code' => '<?php
                     /** @param callable(int, int): int $callback */
