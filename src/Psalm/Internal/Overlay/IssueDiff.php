@@ -268,7 +268,7 @@ final class IssueDiff
         [$anonymous_classes, $closures] = $generated;
 
         if ($anonymous_classes && preg_match('/_\d+_\d+/', $value)) {
-            $value = (string) preg_replace_callback(
+            $value = preg_replace_callback(
                 '/(?<![A-Za-z0-9_])([A-Za-z0-9_]+)_\d+_\d+(?![A-Za-z0-9_])/',
                 static function (array $match) use ($anonymous_classes): string {
                     $name = $match[1] ?? '';
@@ -276,17 +276,17 @@ final class IssueDiff
                     return isset($anonymous_classes[strtolower($name)]) ? $name . '_#_#' : ($match[0] ?? '');
                 },
                 $value,
-            );
+            ) ?? $value;
         }
 
         if (str_contains($value, ':-:closure')) {
             foreach ($closures as $closure) {
                 if (str_contains($value, $closure)) {
-                    $value = (string) preg_replace(
+                    $value = preg_replace(
                         '/' . preg_quote($closure, '/') . ':\d+:\d+:-:closure/',
                         $closure . ':#:#:-:closure',
                         $value,
-                    );
+                    ) ?? $value;
                 }
             }
         }
