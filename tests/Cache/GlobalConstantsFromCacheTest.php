@@ -248,6 +248,115 @@ final class GlobalConstantsFromCacheTest extends TestCase
     }
 
     /**
+     * The scan makes the last definition known, wherever it is
+     *
+     * @param list<string> $expected
+     */
+    #[DataProvider('provideDefinitionsOfOneConstant')]
+    public function testConstantDefinedTwice(string $contents, array $expected): void
+    {
+        self::defineMask();
+
+        $this->assertWarmScanMatchesColdScan(
+            [
+                'a.php' => '<?php ' . $contents,
+                'b.php' => '<?php final class B {
+                    /** @return 2 */
+                    public function f(): int { return PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER; }
+                }',
+            ],
+            $expected,
+        );
+    }
+
+    /**
+     * @return iterable<string, array{string, list<string>}>
+     * @psalm-pure
+     */
+    public static function provideDefinitionsOfOneConstant(): iterable
+    {
+        $one = 'define("PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER", 1);';
+        $two = 'define("PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER", 2);';
+
+        yield 'function last' => [$one . ' function f(): void { ' . $two . ' }', []];
+        yield 'only in a method' => ['final class A { public static function f(): void { ' . $two . ' } }', []];
+        yield 'type the scan does not know last' => [
+            'if (PHP_SAPI === "cli") { ' . $one . ' } else {
+                define("PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER", unknown()); }
+                /** @return int */ function unknown() { return 1; }',
+            ['b.php:InvalidReturnStatement', 'b.php:InvalidReturnType'],
+        ];
+        yield 'deprecated one whose type the scan does not know first' => [
+            '/** @return int */ function unknown() { return 1; }
+                /** @deprecated */
+                define("PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER", unknown());
+                function f(): void { ' . $two . ' }',
+            [],
+        ];
+    }
+
+    /**
+     * The scan of an autoloaded file scans the files of the classes it names without their methods
+     */
+    public function testShallowScanDoesNotRegisterWhatAMethodDefines(): void
+    {
+        $config = self::createConfig(false);
+        $providers = self::createProviders(
+            $config,
+            ['a.php' => '<?php final class A { public static function f(): void { define("ONLY_IN_A_METHOD", 1); } }'],
+        );
+        $this->analyze($config, $providers);
+        RuntimeCaches::clearAll();
+
+        $codebase = (new ProjectAnalyzer($config, $providers))->getCodebase();
+        $codebase->register_autoload_files = true;
+        $codebase->scanner->addFileToShallowScan(
+            $config->base_dir . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'a.php',
+        );
+        $codebase->scanFiles();
+
+        self::assertTrue($codebase->classlike_storage_provider->has('A'));
+        self::assertNull($codebase->getStubbedConstantType('ONLY_IN_A_METHOD'));
+    }
+
+    /**
+     * Not known in other files after a fresh scan either
+     */
+    public function testNamespacedConstantThatOnlyAFunctionDefines(): void
+    {
+        $this->assertWarmScanMatchesColdScan(
+            [
+                'a.php' => '<?php function f(): void { define("Lib\\ONLY_IN_A_FUNCTION", 2); }',
+                'b.php' => '<?php function g(): int { return \Lib\ONLY_IN_A_FUNCTION; }',
+            ],
+            ['b.php:UndefinedConstant', 'b.php:MixedReturnStatement'],
+            all_constants_global: false,
+        );
+    }
+
+    /**
+     * b.php is scanned again in each run, with the constants a.php has in the cache
+     */
+    public function testConstantOfAConstantThatAFunctionDefines(): void
+    {
+        $this->assertWarmScanMatchesColdScan(
+            [
+                'a.php' => '<?php function f(): void { define("SOURCE", 2); }',
+                'b.php' => '<?php const COPY = SOURCE;',
+                'c.php' => '<?php final class C { /** @return 2 */ public function f(): int { return COPY; } }',
+            ],
+            [],
+        );
+    }
+
+    private static function defineMask(): void
+    {
+        if (!defined('PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER')) {
+            define('PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER', 1);
+        }
+    }
+
+    /**
      * The scan can't tell the value, which is 1 in this process
      */
     public function testIntMaskOfAConstantDefinedAtRuntimeHasItsValue(): void
@@ -266,62 +375,6 @@ final class GlobalConstantsFromCacheTest extends TestCase
             ],
             ['b.php:InvalidArgument'],
         );
-    }
-
-    /**
-     * The scan makes the last definition known, wherever it is
-     *
-     * @param list<string> $expected
-     */
-    #[DataProvider('provideDefinitionsOfOneConstant')]
-    public function testConstantDefinedTwice(
-        string $contents,
-        array $expected,
-        string $constant = 'PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER',
-    ): void {
-        self::defineMask();
-
-        $this->assertWarmScanMatchesColdScan(
-            [
-                'a.php' => '<?php ' . $contents,
-                'b.php' => '<?php final class B {
-                    /** @return 2 */
-                    public function f(): int { return ' . $constant . '; }
-                }',
-            ],
-            $expected,
-        );
-    }
-
-    /**
-     * @return iterable<string, array{0: string, 1: list<string>, 2?: string}>
-     * @psalm-pure
-     */
-    public static function provideDefinitionsOfOneConstant(): iterable
-    {
-        $one = 'define("PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER", 1);';
-        $two = 'define("PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER", 2);';
-
-        yield 'function first' => ['function f(): void { ' . $one . ' } ' . $two, []];
-        yield 'function last' => [$one . ' function f(): void { ' . $two . ' }', []];
-        yield 'only in a method' => ['final class A { public static function f(): void { ' . $two . ' } }', []];
-        yield 'type the scan does not know last, in a process without the constant' => [
-            'if (PHP_SAPI === "cli") { define("PSALM_TEST_UNDEFINED", 2); }
-                else { define("PSALM_TEST_UNDEFINED", getenv("PSALM_TEST_UNDEFINED")); }',
-            ['b.php:MixedReturnStatement', 'b.php:MixedReturnStatement'],
-            'PSALM_TEST_UNDEFINED',
-        ];
-        yield 'function last, whose type the scan does not know' => [
-            $one . ' function f(int $i): void { define("PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER", $i); }',
-            ['b.php:InvalidReturnStatement', 'b.php:InvalidReturnType'],
-        ];
-    }
-
-    private static function defineMask(): void
-    {
-        if (!defined('PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER')) {
-            define('PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER', 1);
-        }
     }
 
     /**
@@ -346,25 +399,43 @@ final class GlobalConstantsFromCacheTest extends TestCase
     }
 
     /**
-     * The value of RUNTIME_CONSTANT comes from this process, which another file can change: the storage that has it
-     * is not cached, while the one that only declares the constant is.
+     * The value of a constant comes from this process, which another file can change: the storage that has it is not
+     * cached, while the one that reads only its own constants is.
      */
-    public function testConstantOfAConstantDefinedAtRuntimeIsNotCached(): void
+    #[DataProvider('provideReadsOfAConstantDefinedAtRuntime')]
+    public function testValueOfThisProcessIsNotCached(string $declares, string $reads): void
     {
+        self::defineMask();
         if (!defined(self::RUNTIME_CONSTANT)) {
             define(self::RUNTIME_CONSTANT, '/app');
         }
 
-        $reads = self::RUNTIME_CONSTANT_TYPE_UNKNOWN . "\nconst COPY = " . self::RUNTIME_CONSTANT . ';';
         $config = self::createConfig(true);
-        $providers = self::createProviders($config, ['a.php' => self::RUNTIME_CONSTANT_TYPE_UNKNOWN, 'b.php' => $reads]);
+        $providers = self::createProviders($config, ['a.php' => $declares, 'b.php' => $reads]);
         $this->analyze($config, $providers);
 
         $src_dir = $config->base_dir . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR;
         $cache = $providers->file_storage_provider->cache;
         self::assertNotNull($cache);
-        self::assertNotNull($cache->getLatestFromCache($src_dir . 'a.php', self::RUNTIME_CONSTANT_TYPE_UNKNOWN));
+        self::assertNotNull($cache->getLatestFromCache($src_dir . 'a.php', $declares));
         self::assertNull($cache->getLatestFromCache($src_dir . 'b.php', $reads));
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function provideReadsOfAConstantDefinedAtRuntime(): iterable
+    {
+        yield 'constant declared in the file too' => [
+            self::RUNTIME_CONSTANT_TYPE_UNKNOWN,
+            self::RUNTIME_CONSTANT_TYPE_UNKNOWN . "\nconst COPY = " . self::RUNTIME_CONSTANT . ';',
+        ];
+        yield 'constant in an int-mask' => [
+            '<?php const PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER = 1;
+                const COPY = PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER;',
+            '<?php /** @return int-mask<PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER, 4> */ function f(): int { return 4; }',
+        ];
     }
 
     /**

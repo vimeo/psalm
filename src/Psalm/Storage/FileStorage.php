@@ -74,8 +74,8 @@ final class FileStorage
     public array $declaring_constants = [];
 
     /**
-     * The types with which a scan of the file makes the constants known everywhere if it is autoloaded: also those its
-     * functions and methods define, and the last type of a constant that is defined more than once
+     * The types with which a deep scan of the file makes the constants known everywhere if it is autoloaded: also those
+     * its functions and methods define, and the last type of a constant that is defined more than once
      *
      * @internal
      * @var array<string, Union>

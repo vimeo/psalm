@@ -6,10 +6,10 @@ namespace Psalm\Internal\Type;
 
 use InvalidArgumentException;
 use Psalm\Codebase;
-use Psalm\Config;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\ParseTree\CallableParamTree;
@@ -167,6 +167,23 @@ final class TypeParser
      */
     private const NAME_PATTERN = '@^(\$this|\\\\?[a-zA-Z_\x7f-\xff][\-0-9a-zA-Z_\x7f-\xff]*'
         . '(?:\\\\[\-0-9a-zA-Z_\x7f-\xff]+)*)$@';
+
+    /**
+     * Parses the id of a type, as the type map of a file has it, to look up the members of its values: a template
+     * (`T:App\Repository as App\Model`) is read as its bound and an enum case (`enum(App\Suit::Hearts)`) as its enum
+     *
+     * @throws TypeParseTreeException
+     */
+    public static function parseTypeId(string $type_id): Union
+    {
+        return Type::parseString((string) preg_replace(
+            // what a quoted literal holds is skipped
+            '/(?:\'(?:[^\'\\\\]|\\\\.)*+\'|"(?:[^"\\\\]|\\\\.)*+")(*SKIP)(*FAIL)'
+                . '|[^\s,<>(){}|&:]+:[^\s,<>(){}|&]+ as |\benum\(([^():]+)::[^()]+\)/s',
+            '$1',
+            $type_id,
+        ));
+    }
 
     /**
      * Parses a string type representation
@@ -1700,8 +1717,6 @@ final class TypeParser
     /**
      * The atomic type of an `int-mask` member, with the name of a global constant resolved to the constant.
      * Null for a defined global constant that is not an int.
-     *
-     * @psalm-capabilities read-props|write-props
      */
     private static function getIntMaskMember(
         Atomic $atomic_type,
@@ -1715,14 +1730,15 @@ final class TypeParser
         }
 
         $name = ltrim($atomic_type->value, '\\');
-        if (Config::isUserConstant($name)) {
-            $codebase->scanner->addNameLookedUp($name);
-        }
 
-        if (defined($atomic_type->value) && !isset($codebase->config->outdated_constants[$name])) {
+        if (defined($name) && !isset($codebase->config->outdated_constants[$name])) {
+            if (!ConstFetchAnalyzer::isNative($name)) {
+                $codebase->scanner->addNameLookedUp($name);
+            }
+
             // silenced, as reading a deprecated constant (ASSERT_ACTIVE) emits E_DEPRECATED
             /** @var mixed */
-            $constant_value = @constant($atomic_type->value);
+            $constant_value = @constant($name);
 
             return is_int($constant_value) ? new TLiteralInt($constant_value, $from_docblock) : null;
         }

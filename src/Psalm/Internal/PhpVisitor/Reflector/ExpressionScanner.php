@@ -45,6 +45,7 @@ use function array_unshift;
 use function array_values;
 use function assert;
 use function count;
+use function defined;
 use function dirname;
 use function explode;
 use function implode;
@@ -1071,7 +1072,7 @@ final class ExpressionScanner
                         $functionlike_storage->defined_constants[$const_name] = $stored_const_type;
                     }
 
-                    $is_known = $codebase->scanner->registerConstant(
+                    $codebase->scanner->registerConstant(
                         $file_storage,
                         $const_name,
                         $const_type,
@@ -1079,10 +1080,11 @@ final class ExpressionScanner
                     );
 
                     // the constants of a namespace are known in every file, like its classes
-                    if ($is_known && ($codebase->register_stub_files
+                    if (($codebase->register_stub_files
                         || $codebase->register_autoload_files
                         || $codebase->all_constants_global
-                        || ($defined_in_file && str_contains($const_name, '\\')))
+                        || ($defined_in_file && str_contains($const_name, '\\'))
+                        ) && (!defined($const_name) || !$const_type->isMixed())
                     ) {
                         $codebase->addGlobalConstantType($const_name, $stored_const_type);
 

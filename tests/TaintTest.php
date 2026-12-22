@@ -5853,6 +5853,42 @@ final class TaintTest extends TestCase
                 $deep = ["a" => ["b" => ["mac" => hash_hmac("sha256", "a", "key"), "id" => stored()]]];
                 if ($deep["a"]["b"]["mac"] === $given) {} // TaintedTimingComparison
                 if ($deep["a"]["b"]["id"] === $given) {}',
+            'macsUnderKeysKnownInPart' => '
+                $given = stored();
+                $name = stored();
+                $mac = hash_hmac("sha256", "a", "key");
+                $prefixed = [];
+                $prefixed["sig_" . $name] = $mac;
+                if ($prefixed["sig_v1"] === $given) {} // TaintedTimingComparison
+                if (($prefixed["id"] ?? "") === $given) {}
+                $either = ["a" => $mac, "b" => $mac, "c" => stored(), "d" => stored()];
+                $key = rand(0, 1) ? "a" : "b";
+                if ($either[$key] === $given) {} // TaintedTimingComparison
+                $other_key = rand(0, 1) ? "c" : "d";
+                if ($either[$other_key] === $given) {}
+                /** @param array<string, string> $names */
+                function byName(array $names, string $given): bool {
+                    $macs = [];
+                    foreach ($names as $name => $value) {
+                        $macs[$name] = hash_hmac("sha256", $value, "key");
+                    }
+                    return $macs["a"] === $given; // TaintedTimingComparison
+                }',
+            'macsReplacedUnderTheirKey' => '
+                $given = stored();
+                $row = ["mac" => hash_hmac("sha256", "a", "key"), "old" => hash_hmac("sha256", "b", "key")];
+                $row["mac"] = "public";
+                $copy = $row;
+                if ($copy["mac"] === $given) {}
+                if ($copy["old"] === $given) {} // TaintedTimingComparison',
+            'macsThroughVariadicArguments' => '
+                /** @psalm-pure */
+                function first(string ...$values): string { return $values[0] ?? ""; }
+                /** @psalm-pure */
+                function second(string ...$values): string { return $values[1] ?? ""; }
+                $mac = hash_hmac("sha256", "a", "key");
+                if (first($mac, "a") === stored()) {} // TaintedTimingComparison
+                if (second("a", $mac) === stored()) {} // TaintedTimingComparison',
             // a plain hash in nested arrays is hardly one to verify
             'plainHashesInNestedArrays' => '
                 $given = (string) $_GET["t"];
@@ -14042,6 +14078,36 @@ final class TaintTest extends TestCase
                     $data = ["address" => ["city" => (string) $_GET["city"], "zip" => "000"]];
                     $data["address"]["city"] = "msk";
                     echo $data["address"]["city"];',
+            ],
+            'dontTaintTheKeyAssignedInAnItemOfADeclaredArray' => [
+                'code' => '<?php
+                    /** @param array<string, array<string, string>> $data */
+                    function show(array $data): void {
+                        $data["address"]["zip"] = "0";
+                        echo $data["address"]["zip"];
+                    }
+
+                    show(["address" => ["zip" => (string) $_GET["zip"]]]);',
+            ],
+            'dontTaintTheOtherItemsOfADeclaredArrayAfterAKeyOfAnItemIsAssigned' => [
+                'code' => '<?php
+                    /** @param array<string, array<string, string>> $data */
+                    function show(array $data): void {
+                        $data["address"]["city"] = "spb";
+                        echo $data["names"]["zip"];
+                    }
+
+                    show(["address" => ["zip" => (string) $_GET["zip"]]]);',
+            ],
+            'dontTaintTheOtherValuesOfAnItemOfADeclaredArrayAfterAKeyIsAssigned' => [
+                'code' => '<?php
+                    /** @param array<string, array<string, string>> $data */
+                    function show(array $data): void {
+                        $data["address"]["city"] = "spb";
+                        echo $data["address"]["street"];
+                    }
+
+                    show(["address" => ["zip" => (string) $_GET["zip"]]]);',
             ],
             'dontTaintTheValueAWholeArrayHeldUnderAKeyAssignedSinceThen' => [
                 'code' => '<?php // --taint-analysis
@@ -37350,6 +37416,108 @@ final class TaintTest extends TestCase
                     $data = ["address" => ["city" => "msk", "zip" => (string) $_GET["zip"]]];
                     $data["address"]["city"] = "spb";
                     echo $data["address"]["zip"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheOtherValuesOfAnItemOfADeclaredArrayAfterAKeyIsAssigned' => [
+                'code' => '<?php
+                    /** @param array<string, array<string, string>> $data */
+                    function show(array $data): void {
+                        $data["address"]["city"] = "spb";
+                        echo $data["address"]["zip"];
+                    }
+
+                    show(["address" => ["zip" => (string) $_GET["zip"]]]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheOtherValuesOfAnItemOfADeclaredArrayAfterAnAppend' => [
+                'code' => '<?php
+                    /** @param array<string, list<string>> $data */
+                    function show(array $data): void {
+                        $data["zips"][] = "0";
+                        echo $data["zips"][0];
+                    }
+
+                    show(["zips" => [(string) $_GET["zip"]]]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheOtherValuesOfAnItemOfADeclaredArrayAfterAnUnknownKeyIsAssigned' => [
+                'code' => '<?php
+                    /** @param array<string, array<string, string>> $data */
+                    function show(array $data, string $key): void {
+                        $data["address"][$key] = "spb";
+                        echo $data["address"]["zip"];
+                    }
+
+                    show(["address" => ["zip" => (string) $_GET["zip"]]], "city");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheOtherValuesOfADeeperItemOfADeclaredArrayAfterAKeyIsAssigned' => [
+                'code' => '<?php
+                    /** @param array<string, array<string, array<string, string>>> $data */
+                    function show(array $data): void {
+                        $data["user"]["address"]["city"] = "spb";
+                        echo $data["user"]["address"]["zip"];
+                    }
+
+                    show(["user" => ["address" => ["zip" => (string) $_GET["zip"]]]]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheOtherItemsOfAnItemOfADeclaredArrayAfterADeeperKeyIsAssigned' => [
+                'code' => '<?php
+                    /** @param array<string, array<string, array<string, string>>> $data */
+                    function show(array $data): void {
+                        $data["user"]["address"]["city"] = "spb";
+                        echo $data["user"]["names"]["first"];
+                    }
+
+                    show(["user" => ["names" => ["first" => (string) $_GET["name"]]]]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheOtherValuesOfAnItemOfADeclaredShapeAfterAKeyIsAssigned' => [
+                'code' => '<?php
+                    /** @param array{address: array{city: string, zip: string}} $data */
+                    function show(array $data): void {
+                        $data["address"]["city"] = "spb";
+                        echo $data["address"]["zip"];
+                    }
+
+                    show(["address" => ["city" => "", "zip" => (string) $_GET["zip"]]]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheOtherValuesOfAnItemOfADeclaredArrayAfterAKeyIsAssignedIfNotSet' => [
+                'code' => '<?php
+                    /** @param array<string, array<string, string>> $data */
+                    function show(array $data): void {
+                        $data["address"]["city"] ??= "spb";
+                        echo $data["address"]["zip"];
+                    }
+
+                    show(["address" => ["zip" => (string) $_GET["zip"]]]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheOtherValuesOfAMixedItemAfterAKeyIsAssigned' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $data */
+                    function show(array $data): void {
+                        $data["address"]["city"] = "spb";
+                        echo (string) $data["address"]["zip"];
+                    }
+
+                    show(["address" => ["zip" => (string) $_GET["zip"]]]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheOtherValuesOfAnItemAnArrayMayHaveFromElsewhereAfterAKeyIsAssigned' => [
+                'code' => '<?php
+                    /** @param array<string, array<string, string>> $data */
+                    function show(array $data, bool $reset): void {
+                        if ($reset) {
+                            $data["address"] = ["zip" => "0"];
+                        }
+                        $data["address"]["city"] = "spb";
+                        echo $data["address"]["zip"];
+                    }
+
+                    show(["address" => ["zip" => (string) $_GET["zip"]]], false);',
                 'error_message' => 'TaintedHtml',
             ],
             'taintTheOtherValuesOfAnArrayIteratedOverAfterAKeyIsAssigned' => [

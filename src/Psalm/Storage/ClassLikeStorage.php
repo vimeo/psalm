@@ -848,6 +848,21 @@ final class ClassLikeStorage implements HasAttributesInterface
     }
 
     /**
+     * @internal
+     * @return 'interface'|'trait'|'enum'|'class'
+     * @psalm-mutation-free
+     */
+    public function getKind(): string
+    {
+        return match (true) {
+            $this->is_interface => 'interface',
+            $this->is_trait => 'trait',
+            $this->is_enum => 'enum',
+            default => 'class',
+        };
+    }
+
+    /**
      * @psalm-mutation-free
      */
     public function hasSealedProperties(Config $config): bool

@@ -189,7 +189,7 @@ final class Scanner
      */
     private array $names_looked_up = [];
 
-    /** Whether what the current file registers would differ if this process had, or had not, one of its constants */
+    /** Whether the current file gives a constant another type if this process has the constant than if it does not */
     private bool $depends_on_process = false;
 
     /**
@@ -994,7 +994,10 @@ final class Scanner
             $all_constants_global = $this->codebase->register_autoload_files
                 || $this->codebase->all_constants_global;
 
-            $constants = $all_constants_global ? $file_storage->registered_constants : $file_storage->constants;
+            // a shallow scan does not visit the functions
+            $constants = $all_constants_global && $will_analyze
+                ? $file_storage->registered_constants
+                : $file_storage->constants;
             foreach ($constants as $name => $type) {
                 // like on a fresh scan (see ReflectorVisitor, ExpressionScanner): the constants of a namespace are
                 // known in every file, and a declaration that doesn't tell its type doesn't replace the constant
@@ -1042,26 +1045,23 @@ final class Scanner
      *
      * @param Union $type of the definition
      * @param Union $registered_type also of the earlier definitions in the same scope
-     * @return bool whether the scan makes it known: this process has the value of one whose type the scan can't tell
      */
     public function registerConstant(
         FileStorage $file_storage,
         string $name,
         Union $type,
         Union $registered_type,
-    ): bool {
-        $is_known = !$type->isMixed() || !defined($name);
+    ): void {
         $earlier_type = $file_storage->registered_constants[$name] ?? null;
 
-        if ($type->isMixed() ? $earlier_type?->isMixed() === false : $registered_type->isMixed()) {
+        // a definition whose type the scan can't tell counts only if this process does not have the constant
+        if ($earlier_type !== null && $earlier_type->isMixed() !== $type->isMixed()) {
             $this->depends_on_process = true;
         }
 
-        if ($is_known || $earlier_type === null) {
+        if ($earlier_type === null || !$type->isMixed() || !defined($name)) {
             $file_storage->registered_constants[$name] = $registered_type;
         }
-
-        return $is_known;
     }
 
     /**

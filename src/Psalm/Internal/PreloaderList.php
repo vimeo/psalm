@@ -704,6 +704,7 @@ final class PreloaderList {
         \Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer::class,
         \Psalm\Internal\Analyzer\Statements\Expression\Call\ArrayFunctionArgumentsAnalyzer::class,
         \Psalm\Internal\Analyzer\Statements\Expression\Call\BuiltinCallArguments::class,
+        \Psalm\Internal\Analyzer\Statements\Expression\Call\BuiltinStringConversionAnalyzer::class,
         \Psalm\Internal\Analyzer\Statements\Expression\Call\ByRefArgumentAnalyzer::class,
         \Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver::class,
         \Psalm\Internal\Analyzer\Statements\Expression\Call\CallTargetsVars::class,

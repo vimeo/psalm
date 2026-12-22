@@ -52,6 +52,7 @@ use function array_pop;
 use function array_slice;
 use function array_unshift;
 use function count;
+use function defined;
 use function end;
 use function explode;
 use function implode;
@@ -592,18 +593,12 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
 
                 $fq_const_name = Type::getFQCLNFromString($const->name->name, $this->aliases);
 
-                $is_known = $this->codebase->scanner->registerConstant(
-                    $this->file_storage,
-                    $fq_const_name,
-                    $const_type,
-                    $const_type,
-                );
-
                 // the constants of a namespace are known in every file, like its classes
-                if ($is_known && ($this->codebase->register_stub_files
+                if (($this->codebase->register_stub_files
                     || $this->codebase->register_autoload_files
                     || $this->codebase->all_constants_global
-                    || str_contains($fq_const_name, '\\'))
+                    || str_contains($fq_const_name, '\\')
+                    ) && (!defined($fq_const_name) || !$const_type->isMixed())
                 ) {
                     $this->codebase->addGlobalConstantType($fq_const_name, $const_type);
 
@@ -616,6 +611,12 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
                     }
                 }
 
+                $this->codebase->scanner->registerConstant(
+                    $this->file_storage,
+                    $fq_const_name,
+                    $const_type,
+                    $const_type,
+                );
                 $this->file_storage->constants[$fq_const_name] = $const_type;
                 $this->file_storage->declaring_constants[$fq_const_name] = $this->file_path;
 
