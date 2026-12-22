@@ -2118,6 +2118,125 @@ final class ArrayFunctionCallTest extends TestCase
                     '$e' => 'array<string, int<0, 10>|null>',
                 ],
             ],
+            'arrayFilterWithoutACallbackKeepsLiteralKeys' => [
+                'code' => '<?php
+                    /**
+                     * @param array<"a"|"b", ?int> $strings
+                     * @param array<1|2, ?int> $ints
+                     */
+                    function f(array $strings, array $ints): void {
+                        $byString = array_filter($strings);
+                        /** @psalm-check-type-exact $byString = array<"a"|"b", int> */;
+                        $byInt = array_filter($ints);
+                        /** @psalm-check-type-exact $byInt = array<1|2, int> */;
+                    }',
+            ],
+            'arrayFilterWithoutACallbackKeepsTheKnownKeysOfAnUnsealedShape' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a: ?int, b: 5, c: null, ...<string, ?string>} $shape
+                     * @param array{a: ?int, ...<string, null>} $onlyKnown
+                     * @param array{a: null, ...<string, ?string>} $onlyOthers
+                     * @param non-empty-list<?int> $list
+                     */
+                    function f(array $shape, array $onlyKnown, array $onlyOthers, array $list): void {
+                        $filtered = array_filter($shape);
+                        /** @psalm-check-type-exact $filtered = array{a?: int, b: 5, ...<string, non-falsy-string>} */;
+                        $known = array_filter($onlyKnown);
+                        /** @psalm-check-type-exact $known = array{a?: int} */;
+                        $others = array_filter($onlyOthers);
+                        /** @psalm-check-type-exact $others = array<string, non-falsy-string> */;
+                        $ofList = array_filter($list);
+                        /** @psalm-check-type-exact $ofList = array<int<0, max>, int> */;
+                    }',
+            ],
+            'arrayFilterThatKeepsNoValueIsEmpty' => [
+                'code' => '<?php
+                    /** @var array<string, null> $nulls */
+                    $nulls = [];
+                    $filtered = array_filter($nulls);',
+                'assertions' => [
+                    '$filtered===' => 'array<never, never>',
+                ],
+            ],
+            'arrayFilterOfATemplateKeepsWhatItsBoundHolds' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, ?int>
+                     * @param T $map
+                     */
+                    function f(array $map): void {
+                        $filtered = array_filter($map);
+                        /** @psalm-check-type-exact $filtered = array<string, int> */;
+                        $ints = array_filter($map, "is_int");
+                        /** @psalm-check-type-exact $ints = array<string, int> */;
+                    }',
+            ],
+            'arrayFilterWithANullCallbackKeepsTheTruthyValues' => [
+                'code' => '<?php
+                    /** @param array<string, ?int> $map */
+                    function f(array $map): void {
+                        $filtered = array_filter($map, null);
+                        /** @psalm-check-type-exact $filtered = array<string, int> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['NullArgument'],
+                'php_version' => '8.0',
+            ],
+            'arrayFilterWithAModeOf0NarrowsTheValues' => [
+                'code' => '<?php
+                    /** @param array<string, int|string|null> $map */
+                    function f(array $map, int $mode): void {
+                        $named = array_filter($map, "is_int", 0);
+                        /** @psalm-check-type-exact $named = array<string, int> */;
+                        $arrow = array_filter($map, fn($value) => $value !== null, 0);
+                        /** @psalm-check-type-exact $arrow = array<string, int|string> */;
+                        $unknown = array_filter($map, "is_int", $mode);
+                        /** @psalm-check-type-exact $unknown = array<string, int|string|null> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArgument'],
+            ],
+            'arrayFilterDoesNotTakeAnotherArgumentForTheArray' => [
+                'code' => '<?php
+                    final class C {
+                        /** @var list<int|string> */
+                        public array $values = [];
+
+                        public static function accepts(mixed $value): bool {
+                            return $value !== 1;
+                        }
+
+                        /** @return "accepts" */
+                        public function getMethod(): string {
+                            $this->values[] = 1;
+                            return "accepts";
+                        }
+
+                        public function filter(): void {
+                            $named = array_filter(
+                                callback: [self::class, $this->getMethod()],
+                                array: $this->values,
+                            );
+                            /** @psalm-check-type-exact $named = array<int<0, max>, int|string> */;
+                        }
+                    }
+
+                    /**
+                     * @param list<mixed> $args
+                     * @param array<string, ?int> $map
+                     * @param list<callable(?int):bool> $callbacks
+                     */
+                    function f(array $args, array $map, array $callbacks): void {
+                        $unpacked = array_filter(...$args);
+                        /** @psalm-check-type-exact $unpacked = array<array-key, mixed> */;
+                        $callback = array_filter($map, ...$callbacks);
+                        /** @psalm-check-type-exact $callback = array<string, int|null> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument', 'InvalidArgument'],
+                'php_version' => '8.0',
+            ],
             'arrayFilterObject' => [
                 'code' => '<?php
                     $e = array_filter(
@@ -2868,6 +2987,40 @@ final class ArrayFunctionCallTest extends TestCase
                     '$a===' => 'array<\'a\'|5, int|string>',
                     '$b===' => 'array<5, string>',
                 ],
+            ],
+            'arrayFilterUseKeyKeepsTheClassNamesOfAShape' => [
+                'code' => '<?php
+                    class Foo {}
+                    class Bar {}
+
+                    $map = [Foo::class => 1, Bar::class => "x"];
+                    $a = array_filter($map, fn(string $k): bool => $k !== Bar::class, ARRAY_FILTER_USE_KEY);
+                    $b = array_filter($map, fn(string $k): bool => rand(0, 1) === 1, ARRAY_FILTER_USE_KEY);
+                    $c = array_filter($map);',
+                'assertions' => [
+                    '$a===' => 'array<Foo::class, 1>',
+                    '$b===' => 'array<Bar::class|Foo::class, \'x\'|1>',
+                    '$c===' => 'array{Bar::class: \'x\', Foo::class: 1}',
+                ],
+            ],
+            'arrayFilterKeepsTheTypeOfAParameterTheCallbackWritesAnItemOf' => [
+                'code' => '<?php
+                    /** @param list<array{a: int}|null> $list */
+                    function f(array $list): void {
+                        /** @psalm-suppress RedundantConditionGivenDocblockType */
+                        $filtered = array_filter($list, fn(?array $x): bool => ($x["a"] = 5) && $x !== null);
+                        /** @psalm-check-type-exact $filtered = array<int<0, max>, array{a: int}|null> */;
+                    }',
+            ],
+            'arrayFilterKeepsTheShapesBesideAnEmptyArrayApart' => [
+                'code' => '<?php
+                    /** @param array{a: 5, b: 1}|array{c: 5, d: 1}|array{} $shape */
+                    function f(array $shape): void {
+                        $filtered = array_filter($shape);
+                        if (isset($filtered["a"])) {
+                            /** @psalm-check-type-exact $filtered = array{a: 5, b: 1} */;
+                        }
+                    }',
             ],
             'arrayKeysNonEmpty' => [
                 'code' => '<?php
@@ -4347,7 +4500,7 @@ final class ArrayFunctionCallTest extends TestCase
                         $found = in_array($needle, $a, true);
                         /** @psalm-check-type-exact $found = bool */;
                         $filtered = array_filter($a);
-                        /** @psalm-check-type-exact $filtered = array<array-key, non-empty-mixed> */;
+                        /** @psalm-check-type-exact $filtered = array<int<0, max>|string, int|non-falsy-string> */;
                         /** @psalm-suppress MixedAssignment */
                         $key = array_rand($a);
                         /** @psalm-check-type-exact $key = mixed */;
