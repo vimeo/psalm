@@ -26,8 +26,9 @@ use function stream_set_blocking;
 use const SIGKILL;
 
 /**
- * One request answered by passes in processes forked from the snapshot. The overlay pass decides which files both
- * passes analyse and says so first, so the pass without the overlays starts while the overlay pass runs.
+ * One request answered by two passes over the snapshot. The overlay pass runs in a forked process, decides which files
+ * both passes analyse and says so first, so the pass without the overlays starts while the overlay pass runs: in
+ * another forked process, unless $memo_get has its issues.
  *
  * @psalm-import-type IssueArray from IssueDiff
  * @psalm-import-type Removed from RuntimeDeclarations
@@ -66,7 +67,8 @@ final class Job
     private string $fresh_output = '';
 
     /**
-     * @param Closure(list<string>, bool): (list<IssueArray>|null) $memo_get
+     * @param Closure(list<string>, bool): (list<IssueArray>|null) $memo_get the issues of the pass without the
+     *      overlays, from an earlier request or by running it: null to run it in a worker
      * @param Closure(list<string>, bool, list<IssueArray>): void $memo_set
      * @param Closure(Request, ?float, Removed): array{resource, resource} $start_fresh a fresh process and its
      *      STDOUT, given the deadline and what the overlays no longer declare

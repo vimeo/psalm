@@ -20,6 +20,7 @@ use Psalm\Internal\Overlay\ReferenceIndex;
 use Psalm\Internal\Overlay\Request;
 use Psalm\Internal\Overlay\RuntimeDeclarations;
 use Psalm\Internal\Overlay\Strategy;
+use Psalm\Internal\Overlay\Worker;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\IssueBuffer;
 use Psalm\Report;
@@ -43,6 +44,8 @@ use function is_string;
 use function json_decode;
 use function max;
 use function microtime;
+use function posix_kill;
+use function posix_setpgid;
 use function proc_open;
 use function sort;
 use function str_replace;
@@ -57,6 +60,7 @@ use const DIRECTORY_SEPARATOR;
 use const JSON_THROW_ON_ERROR;
 use const PHP_BINARY;
 use const PHP_EOL;
+use const SIGKILL;
 use const STDERR;
 use const STDIN;
 use const STDOUT;
@@ -66,6 +70,11 @@ use const STDOUT;
  *
  * @psalm-import-type IssueArray from IssueDiff
  * @psalm-import-type Removed from RuntimeDeclarations
+ * @psalm-type Answer = array{
+ *     Strategy::*|null,
+ *     array{protocol: int, new_issues: list<IssueArray>, analyzed_files: list<string>, not_checked: list<string>,
+ *         not_modelled: list<string>},
+ * }
  * @internal
  */
 final class OverlayCommand
@@ -102,29 +111,21 @@ final class OverlayCommand
                 OverlayExitGuard::setDeadline($deadline);
             }
 
-            $engine = self::createEngine($project_analyzer, $rebootstrap, $include_collector, $baseline, $request);
-            $engine->validate($request);
-
-            OverlayExitGuard::setPhase(OverlayFailure::WORKER_FAILED);
-
             $fork = getenv(self::FRESH_ENV) !== '1' && getenv(self::NO_FORK_ENV) !== '1' && self::canFork();
-            if (!$fork) {
-                [$strategy, $files, $base_issues, $overlay_issues]
-                    = $engine->runWithoutFork($request, getenv(self::FRESH_ENV) === '1');
-                $envelope = $engine->buildEnvelope($request, $files, $base_issues, $overlay_issues);
-            } else {
-                $job = self::runJob($engine, $request, $deadline, $argv, $cwd);
-                $strategy = $job->strategy;
-                $envelope = $job->envelope;
+            /** @param Closure(): void $on_scanned */
+            $answer = static fn(Closure $on_scanned): array => self::answer(
+                self::createEngine($project_analyzer, $rebootstrap, $include_collector, $baseline, $request),
+                $request,
+                $deadline,
+                $argv,
+                $cwd,
+                $fork,
+                $on_scanned,
+            );
 
-                if ($envelope === null) {
-                    throw $job->failure ?? new OverlayFailure(OverlayFailure::WORKER_FAILED, 'No answer');
-                }
-            }
-
-            if ($strategy === Strategy::VISIBILITY && getenv(Strategy::VERIFY_ENV) === '1') {
-                self::verify($engine, $request, $envelope, $argv, $cwd, $fork);
-            }
+            [$strategy, $envelope] = $fork
+                ? self::runInSnapshotProcess($answer)
+                : $answer(static fn() => OverlayExitGuard::setPhase(OverlayFailure::WORKER_FAILED));
         } catch (OverlayFailure $failure) {
             OverlayExitGuard::fail($failure->kind, $failure->getMessage());
         }
@@ -309,6 +310,100 @@ final class OverlayCommand
     /**
      * @param array<int, string> $argv
      * @param string $cwd see startFreshProcess()
+     * @param bool $fork whether the passes run in processes of their own, or in this one
+     * @param Closure(): void $on_scanned called when the project is scanned and the request valid
+     * @return Answer
+     */
+    private static function answer(
+        Engine $engine,
+        Request $request,
+        ?float $deadline,
+        array $argv,
+        string $cwd,
+        bool $fork,
+        Closure $on_scanned,
+    ): array {
+        $engine->validate($request);
+        $on_scanned();
+
+        if (!$fork) {
+            [$strategy, $files, $base_issues, $overlay_issues]
+                = $engine->runWithoutFork($request, getenv(self::FRESH_ENV) === '1');
+            $envelope = $engine->buildEnvelope($request, $files, $base_issues, $overlay_issues);
+        } else {
+            $job = self::runJob($engine, $request, $deadline, $argv, $cwd);
+            $strategy = $job->strategy;
+            $envelope = $job->envelope;
+
+            if ($envelope === null) {
+                throw $job->failure ?? new OverlayFailure(OverlayFailure::WORKER_FAILED, 'No answer');
+            }
+        }
+
+        if ($strategy === Strategy::VISIBILITY && getenv(Strategy::VERIFY_ENV) === '1') {
+            self::verify($engine, $request, $envelope, $argv, $cwd, $fork);
+        }
+
+        return [$strategy, $envelope];
+    }
+
+    /**
+     * Scans the project in a process of its own, which runs the pass without the overlays too: this one, which writes
+     * the answer, holds no project, and answers for a pass that ends its process.
+     *
+     * @param Closure(Closure(): void): Answer $answer
+     * @return Answer
+     */
+    private static function runInSnapshotProcess(Closure $answer): array
+    {
+        $process = Worker::fork(static function (Closure $send) use ($answer): void {
+            // a group with the workers it forks, which are stopped with it
+            posix_setpgid(0, 0);
+
+            try {
+                $send(['answer' => $answer(static fn() => $send(['scanned' => true]))]);
+            } catch (OverlayFailure $failure) {
+                $send(['error' => $failure->getMessage(), 'kind' => $failure->kind]);
+            }
+        });
+        $stop = static function () use ($process): void {
+            posix_kill(-$process->pid, SIGKILL);
+            $process->kill();
+        };
+
+        OverlayExitGuard::setTeardown($stop);
+
+        // a failure of the scan is one of the project, whatever the request
+        $scanned = false;
+        while (!isset($process->frames[(int) $scanned]) && !$process->closed) {
+            $read = [$process->socket];
+            $write = null;
+            $except = null;
+            @stream_select($read, $write, $except, 1);
+            $process->read();
+
+            if (!$scanned && isset($process->frames[0]['scanned'])) {
+                $scanned = true;
+                OverlayExitGuard::setPhase(OverlayFailure::WORKER_FAILED);
+            }
+        }
+
+        OverlayExitGuard::setTeardown(null);
+        $stop();
+
+        /** @var array{answer: Answer}|array{error: string, kind?: value-of<OverlayFailure::KINDS>} $frame */
+        $frame = $process->frames[(int) $scanned]
+            ?? ['error' => 'The analysis stopped without an answer (crash or out of memory, see STDERR)'];
+
+        return $frame['answer'] ?? throw new OverlayFailure(
+            $frame['kind'] ?? ($scanned ? OverlayFailure::WORKER_FAILED : OverlayFailure::CONFIG),
+            $frame['error'],
+        );
+    }
+
+    /**
+     * @param array<int, string> $argv
+     * @param string $cwd see startFreshProcess()
      */
     private static function runJob(Engine $engine, Request $request, ?float $deadline, array $argv, string $cwd): Job
     {
@@ -316,17 +411,20 @@ final class OverlayCommand
             $engine,
             $request,
             $deadline,
-            static fn(): ?array => null,
+            // the snapshot serves this request only: the pass runs on it here, while the worker runs the other one
+            static function (array $files, bool $whole_project) use ($engine): ?array {
+                // verify() needs the snapshot for a second answer
+                if (getenv(Strategy::VERIFY_ENV) === '1') {
+                    return null;
+                }
+
+                return $engine->analyze($engine->project_analyzer, $files, $whole_project);
+            },
             static function (): void {
             },
             static fn(Request $request, ?float $deadline, array $removed): array
                 => self::startFreshProcess($request, $argv, $cwd, $deadline, $removed),
         );
-
-        // the deadline of the process stops what the job started
-        OverlayExitGuard::setTeardown(static function () use ($job): void {
-            $job->fail(new OverlayFailure(OverlayFailure::TIMEOUT, 'The request did not finish in time'));
-        });
 
         $job->start();
 
@@ -344,8 +442,6 @@ final class OverlayCommand
 
             $job->poll();
         }
-
-        OverlayExitGuard::setTeardown(null);
 
         return $job;
     }
@@ -375,9 +471,10 @@ final class OverlayCommand
             // from its start, as long as it takes to start
             $env[OverlayExitGuard::DEADLINE_ENV] = (string) $deadline;
         }
-        // stopped at once with what it starts, by this process or, once this process is gone, by its watchdog
+        // stopped at once with what it starts, by this process or, once this one or the one that answers is gone, by
+        // its watchdog. It follows both: either can stay a zombie, which looks alive
         $env[OverlayExitGuard::GROUP_ENV] = '1';
-        $env[OverlayExitGuard::OWNER_ENV] = (string) getmypid();
+        $env[OverlayExitGuard::OWNER_ENV] = OverlayExitGuard::getAnsweringProcess() . ',' . (string) getmypid();
         // it scans the overlays only: what they no longer declare comes from the overlay pass
         $env[RuntimeDeclarations::REMOVED_ENV] = RuntimeDeclarations::encode($removed);
 

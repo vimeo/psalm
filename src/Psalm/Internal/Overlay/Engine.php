@@ -23,8 +23,9 @@ use function sort;
 use const STDERR;
 
 /**
- * Answers requests against a project scanned once and never populated (the snapshot): every pass runs in a process
- * forked from it, or, where nothing can fork, in this process after the snapshot is built again.
+ * Answers requests against a project scanned once and never populated (the snapshot). A pass uses it up, so it runs in
+ * a process forked from this one, or in this one if no other pass needs the snapshot. Where nothing can fork, this
+ * process builds the snapshot again for the next pass.
  *
  * @psalm-import-type IssueArray from IssueDiff
  * @psalm-import-type Removed from RuntimeDeclarations
@@ -70,6 +71,8 @@ final class Engine
         $taint = $codebase->taint_flow_graph !== null;
         $codebase->taint_flow_graph = null;
         $codebase->code_use_graph->record_edges = false;
+        // sharing equal types would take about a tenth of the time of a run, to use a fifth less memory in each pass
+        $codebase->populator->may_share_equal_values = false;
 
         foreach ($overlays as $path => $contents) {
             $codebase->addTemporaryFileChanges($path, $contents);

@@ -19,6 +19,7 @@ use function assert;
 use function dirname;
 use function explode;
 use function fclose;
+use function file_exists;
 use function file_get_contents;
 use function file_put_contents;
 use function function_exists;
@@ -47,6 +48,7 @@ use function sys_get_temp_dir;
 use function tempnam;
 use function time;
 use function touch;
+use function trim;
 use function unlink;
 use function usleep;
 use function var_export;
@@ -447,6 +449,227 @@ final class OverlayEndToEndTest extends TestCase
         return function_exists('pcntl_fork') && function_exists('pcntl_async_signals') && function_exists('posix_kill');
     }
 
+    /**
+     * @param list<string> $options
+     */
+    #[DataProvider('provideFailingPasses')]
+    public function testAPassWithoutTheOverlaysThatFailsIsNoAnswer(
+        string $failure,
+        string $kind,
+        string $message,
+        array $options = [],
+    ): void {
+        if (!self::hasWatchdog() || getenv('PSALM_OVERLAY_NO_FORK') === '1') {
+            $this->markTestSkipped('Where Psalm does not fork, the passes run one after the other');
+        }
+
+        file_put_contents($this->project . '/psalm.xml', str_replace(
+            '</psalm>',
+            '<plugins><plugin filename="Plugin.php" /></plugins></psalm>',
+            self::CONFIG,
+        ));
+        // the pass with the overlay is not done when the other one fails
+        file_put_contents($this->project . '/Plugin.php', <<<'PHP'
+            <?php
+            use Psalm\Plugin\EventHandler\AfterCodebasePopulatedInterface;
+            use Psalm\Plugin\EventHandler\Event\AfterCodebasePopulatedEvent;
+
+            final class Plugin implements AfterCodebasePopulatedInterface
+            {
+                public static function afterCodebasePopulated(AfterCodebasePopulatedEvent $event): void
+                {
+                    $failure = getenv('PSALM_TEST_FAILURE');
+                    if ($failure === false) {
+                        return;
+                    }
+
+                    if ($event->getCodebase()->methodExists('App\A::added')) {
+                        // it does not look whether its parent is gone: the run has to stop it
+                        pcntl_alarm(0);
+                        file_put_contents(__DIR__ . '/worker.tmp', getmypid());
+                        rename(__DIR__ . '/worker.tmp', __DIR__ . '/worker');
+                        self::wait();
+
+                        return;
+                    }
+
+                    while (!file_exists(__DIR__ . '/worker')) {
+                        usleep(10_000);
+                    }
+                    if ($failure === 'kill') {
+                        posix_kill(getmypid(), SIGKILL);
+                    }
+                    if ($failure === 'throw') {
+                        throw new RuntimeException('the plugin fails');
+                    }
+                    if ($failure === 'exit') {
+                        exit(0);
+                    }
+                    if ($failure === 'memory') {
+                        ini_set('memory_limit', (string) (memory_get_usage(true) + (1 << 24)));
+                        for ($objects = [];; $objects[] = new stdClass());
+                    }
+                    self::wait();
+                }
+
+                // the signal that a worker gets every second ends a sleep()
+                private static function wait(): void
+                {
+                    for ($end = microtime(true) + 90.0; microtime(true) < $end; usleep(10_000));
+                }
+            }
+            PHP);
+        $this->writeFiles(['A.php' => self::A]);
+        $this->recordReferences();
+        file_put_contents(
+            $this->project . '/overlay.php',
+            str_replace('public function foo', 'public function added(): void {} public function foo', self::A),
+        );
+
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalm, '--overlay=src/A.php=overlay.php', '--output-format=json', '--no-progress',
+                '--threads=1', ...$options],
+            $this->project,
+            // no restart: no other process answers for one that is killed
+            [...self::agentEnvVarsToUnset(), 'PSALM_ALLOW_XDEBUG' => '1', 'PSALM_TEST_FAILURE' => $failure],
+        );
+        // less than the passes wait: the end of one must not depend on the other
+        $process->setTimeout(60.0);
+        $process->run();
+
+        $this->assertSame(255, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertSame($kind, self::decodeError($process->getOutput()), $process->getOutput());
+        $this->assertStringContainsString($message, $process->getOutput());
+        // on a slow machine, the deadline may come before the worker starts
+        if ($kind !== 'timeout' || file_exists($this->project . '/worker')) {
+            $this->assertEnds((int) file_get_contents($this->project . '/worker'));
+        }
+    }
+
+    /**
+     * @return iterable<string, array{0: string, 1: string, 2: string, 3?: list<string>}>
+     * @psalm-pure
+     */
+    public static function provideFailingPasses(): iterable
+    {
+        yield 'an exception' => ['throw', 'worker_failed', 'the plugin fails'];
+        yield 'a signal' => ['kill', 'worker_failed', 'stopped'];
+        yield 'an exit' => ['exit', 'worker_failed', 'stopped'];
+        yield 'a fatal error' => ['memory', 'worker_failed', 'memory'];
+        yield 'the deadline' => ['sleep', 'timeout', 'in time', ['--overlay-timeout=4']];
+    }
+
+    #[DataProvider('provideFailingScans')]
+    public function testAFailureWhileTheProjectIsScannedIsAConfigFailure(string $failure): void
+    {
+        if ($failure === 'kill' && (!self::hasWatchdog() || getenv('PSALM_OVERLAY_NO_FORK') === '1')) {
+            $this->markTestSkipped('Where Psalm does not fork, no process is left to answer');
+        }
+
+        file_put_contents($this->project . '/psalm.xml', str_replace(
+            '</psalm>',
+            '<plugins><plugin filename="Plugin.php" /></plugins></psalm>',
+            self::CONFIG,
+        ));
+        file_put_contents($this->project . '/Plugin.php', <<<'PHP'
+            <?php
+            use Psalm\Plugin\EventHandler\AfterClassLikeVisitInterface;
+            use Psalm\Plugin\EventHandler\Event\AfterClassLikeVisitEvent;
+
+            final class Plugin implements AfterClassLikeVisitInterface
+            {
+                public static function afterClassLikeVisit(AfterClassLikeVisitEvent $event): void
+                {
+                    $failure = getenv('PSALM_TEST_FAILURE');
+                    if ($failure === false || $event->getStorage()->name !== 'App\A') {
+                        return;
+                    }
+
+                    if ($failure === 'kill') {
+                        posix_kill(getmypid(), SIGKILL);
+                    }
+                    if ($failure === 'exit') {
+                        exit(3);
+                    }
+                    throw new RuntimeException('the plugin fails');
+                }
+            }
+            PHP);
+        $this->writeFiles(['A.php' => self::A]);
+        // the overlay run visits the classes again
+        $options = ['--no-reflection-cache'];
+        $this->recordReferences($options);
+
+        [$kind] = $this->failure(
+            ['--overlay=src/A.php=src/A.php', ...$options],
+            // no restart: no other process answers for one that is killed
+            ['PSALM_ALLOW_XDEBUG' => '1', 'PSALM_TEST_FAILURE' => $failure],
+        );
+
+        $this->assertSame('config', $kind);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function provideFailingScans(): iterable
+    {
+        yield 'an exception in the scan' => ['throw'];
+        yield 'an exit in the scan' => ['exit'];
+        yield 'a signal in the scan' => ['kill'];
+    }
+
+    public function testWhatAHookRegistersForTheEndOfTheProcessIsNotPartOfTheAnswer(): void
+    {
+        if (!self::hasWatchdog() || getenv('PSALM_OVERLAY_NO_FORK') === '1') {
+            $this->markTestSkipped('Where Psalm does not fork, the hook runs in the process that answers');
+        }
+
+        file_put_contents($this->project . '/psalm.xml', str_replace(
+            '</psalm>',
+            '<plugins><plugin filename="Plugin.php" /></plugins></psalm>',
+            self::CONFIG,
+        ));
+        file_put_contents($this->project . '/Plugin.php', <<<'PHP'
+            <?php
+            use Psalm\Plugin\EventHandler\AfterCodebasePopulatedInterface;
+            use Psalm\Plugin\EventHandler\Event\AfterCodebasePopulatedEvent;
+
+            final class Plugin implements AfterCodebasePopulatedInterface
+            {
+                public static function afterCodebasePopulated(AfterCodebasePopulatedEvent $event): void
+                {
+                    register_shutdown_function(static function (): void {
+                        fwrite(STDOUT, "shutdown\n");
+                    });
+                }
+            }
+            PHP);
+        $this->writeFiles(['A.php' => self::A]);
+        $this->recordReferences();
+
+        // decodes the whole output
+        [$code] = $this->overlay(['src/A.php' => str_replace('return 1', 'return 2', self::A)]);
+
+        $this->assertSame(0, $code);
+    }
+
+    /**
+     * A process that ended stays a zombie where nothing reaps it, as in a container without an init process
+     */
+    private function assertEnds(int $pid): void
+    {
+        $give_up = microtime(true) + 1.5;
+        do {
+            $ps = self::newProcess(['ps', '-o', 'stat=', '-p', (string) $pid], $this->project);
+            $ps->run();
+            $state = trim($ps->getOutput());
+        } while ($state !== '' && $state[0] !== 'Z' && microtime(true) < $give_up);
+
+        $this->assertMatchesRegularExpression('/^(Z.*)?$/', $state);
+    }
+
     public function testNotCheckedListsWhatTheConfigRuns(): void
     {
         file_put_contents($this->project . '/psalm.xml', str_replace(
@@ -559,9 +782,12 @@ final class OverlayEndToEndTest extends TestCase
         $this->assertJson($process->getOutput(), $process->getOutput() . $process->getErrorOutput());
         $this->assertSame('timeout', self::decodeError($process->getOutput()));
         $this->assertLessThan(1.5 + 0.5, microtime(true) - $start);
-        // nothing it started outlives it
-        $ps = self::newProcess(['ps', '-axww', '-o', 'command='], $this->project);
-        $ps->mustRun();
+        // nothing it started outlives it, but for the moment a fresh process takes to find that its owner is gone
+        $give_up = microtime(true) + 1.0;
+        do {
+            $ps = self::newProcess(['ps', '-axww', '-o', 'command='], $this->project);
+            $ps->mustRun();
+        } while (str_contains($ps->getOutput(), $config) && microtime(true) < $give_up);
         $this->assertStringNotContainsString($config, $ps->getOutput());
     }
 
@@ -801,14 +1027,15 @@ final class OverlayEndToEndTest extends TestCase
 
     /**
      * @param list<string> $arguments
+     * @param array<string, string> $env
      * @return array{string, string} the kind and the message of the error the command answers with exit code 255
      */
-    private function failure(array $arguments): array
+    private function failure(array $arguments, array $env = []): array
     {
         $process = self::newProcess(
             [PHP_BINARY, $this->psalm, '--output-format=json', '--no-progress', '--threads=1', ...$arguments],
             $this->project,
-            self::agentEnvVarsToUnset(),
+            [...self::agentEnvVarsToUnset(), ...$env],
         );
         $process->run();
 
