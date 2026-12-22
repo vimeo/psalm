@@ -268,10 +268,13 @@ final class AndAnalyzer
 
         $right_removed_vars = array_diff_assoc($right_context->parent_remove_vars, $pre_right_remove_vars);
 
-        $statements_analyzer->node_data->setVarIdsWrittenByCall(
-            $stmt->right,
-            self::getPropertiesForgottenByRight($right_removed_vars, $pre_right_vars_in_scope, $right_context),
+        $right_forgotten_properties = self::getPropertiesForgottenByRight(
+            $right_removed_vars,
+            $pre_right_vars_in_scope,
+            $right_context,
         );
+
+        $statements_analyzer->node_data->setVarIdsWrittenByCall($stmt->right, $right_forgotten_properties);
 
         $context->intersectNullArrayOffsets($right_context);
         $context->intersectReleasedReferences($right_context);
@@ -292,10 +295,17 @@ final class AndAnalyzer
             $left_context->vars_possibly_in_scope,
         );
 
-        // the file checked before may not be the one a variable the right side assigns names now
-        $outdated_phantom_files = array_intersect_key(
+        // the file checked before may not be the one a variable the right side writes names now
+        $outdated_phantom_files = array_diff_key(
             $pre_right_phantom_files,
-            array_diff_assoc($right_context->assigned_var_ids, $pre_right_assigned_var_ids),
+            self::removeAssignedVarIds($pre_right_phantom_files, [
+                ...array_filter(
+                    array_diff_assoc($right_context->assigned_var_ids, $pre_right_assigned_var_ids),
+                    // an argument converted to the type of its parameter
+                    static fn(int $offset): bool => $offset !== 0,
+                ),
+                ...$right_forgotten_properties,
+            ]),
         );
 
         foreach ([$left_context, $right_context] as $operand_context) {
@@ -303,6 +313,11 @@ final class AndAnalyzer
                 $operand_context->phantom_files,
                 $outdated_phantom_files,
             );
+        }
+
+        if ($context->inside_logical_operand) {
+            // an enclosing `&&` leaves out those that don't hold (see GuardedClasses)
+            $context->phantom_classes += $right_context->phantom_classes;
         }
 
         if ($context->inside_conditional) {
@@ -433,6 +448,10 @@ final class AndAnalyzer
      */
     private static function holdsOnlyWithItsChecks(PhpParser\Node\Expr $operand): bool
     {
+        if ($operand instanceof PhpParser\Node\Expr\ErrorSuppress) {
+            $operand = $operand->expr;
+        }
+
         return $operand instanceof PhpParser\Node\Expr\FuncCall || self::isAnd($operand);
     }
 

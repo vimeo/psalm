@@ -1807,6 +1807,18 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => ['RedundantCast'],
                 'php_version' => '8.1',
             ],
+            'classExistsInAFormTheOperandsDoNotFollowGuardsALaterOperandOfAnd' => [
+                'code' => '<?php
+                    function castInTheMiddle(bool $b): bool {
+                        return $b && (bool) class_exists("Missing\\Klass") && \Missing\Klass::run();
+                    }
+
+                    function castFirst(bool $b): bool {
+                        return (bool) class_exists("Missing\\Klass") && $b && \Missing\Klass::run();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantCast'],
+            ],
             'negatedClassExistsInAFormTheOperandsDoNotFollowGuardsTheRightOperandOfOrInAnIf' => [
                 'code' => '<?php
                     function check(bool $a, bool $b, bool $c, bool $d): void {
