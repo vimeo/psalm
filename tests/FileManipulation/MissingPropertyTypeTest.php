@@ -227,6 +227,34 @@ final class MissingPropertyTypeTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingPropertyType'],
                 'safe_types' => false,
             ],
+            'addMissingTypeShortensMoreThanThreeLiterals' => [
+                'input' => '<?php
+                    class A {
+                        public $options;
+
+                        /** @param "a"|"b"|"c"|"d" $mode */
+                        public function __construct(string $mode) {
+                            $this->options = ["mode" => $mode];
+                        }
+                    }',
+                'output' => '<?php
+                    class A {
+                        /**
+                         * @var string[]
+                         *
+                         * @psalm-var array{mode: string}
+                         */
+                        public array $options;
+
+                        /** @param "a"|"b"|"c"|"d" $mode */
+                        public function __construct(string $mode) {
+                            $this->options = ["mode" => $mode];
+                        }
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
             'addMissingNullableType56' => [
                 'input' => '<?php
                     class A {
