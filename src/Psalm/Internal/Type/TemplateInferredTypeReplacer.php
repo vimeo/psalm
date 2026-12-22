@@ -440,11 +440,7 @@ final class TemplateInferredTypeReplacer
             // an intersection with anything else than an object is empty
             $members = array_filter(
                 TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds($lower_bounds, $codebase)->getAtomicTypes(),
-                static fn(Atomic $member): bool => $member instanceof TNamedObject
-                    || $member instanceof TTemplateParam
-                    || $member instanceof TIterable
-                    || $member instanceof TObjectWithProperties
-                    || $member instanceof TCallableObject,
+                Type::isIntersectionType(...),
             );
 
             if (count($members) < 2) {

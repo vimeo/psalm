@@ -393,6 +393,18 @@ final class TypeCombinationTest extends TestCase
         }
     }
 
+    public function testTwoMixedTypesKeepTheFlagsOfEach(): void
+    {
+        $flags = Type::getMixed()->setProperties(['from_global_state' => true, 'allow_mutations' => false]);
+
+        foreach ([[$flags, Type::getMixed()], [Type::getMixed(), $flags]] as [$type_1, $type_2]) {
+            $combined = Type::combineUnionTypes($type_1, $type_2);
+            $this->assertSame('mixed', $combined->getId());
+            $this->assertTrue($combined->from_global_state);
+            $this->assertFalse($combined->allow_mutations);
+        }
+    }
+
     public function testTheSameTypesOfAUnionThatWasNotCombinedAreCombined(): void
     {
         $union = static fn(): Union => new Union([new TLiteralString(''), new TString()]);
