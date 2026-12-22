@@ -27,7 +27,6 @@ use Psalm\Internal\Scope\IfScope;
 use Psalm\Type\Reconciler;
 
 use function array_diff_assoc;
-use function array_diff_key;
 use function array_filter;
 use function array_merge;
 use function array_values;
@@ -304,9 +303,6 @@ final class ElseIfAnalyzer
             $has_ending_statements,
         );
 
-        $has_break_statement = $final_actions === [ScopeAnalyzer::ACTION_BREAK];
-        $has_continue_statement = $final_actions === [ScopeAnalyzer::ACTION_CONTINUE];
-
         $if_scope->final_actions = array_merge($final_actions, $if_scope->final_actions);
 
         if (in_array(ScopeAnalyzer::ACTION_NONE, $final_actions, true)) {
@@ -315,6 +311,10 @@ final class ElseIfAnalyzer
 
         // update the parent context as necessary
         if (!$has_leaving_statements) {
+            $branch_nodes = [$elseif->cond, ...$elseif->stmts];
+
+            $outer_context->detachReferencesReboundIn($elseif_context, $statements_analyzer, $branch_nodes);
+
             IfAnalyzer::updateIfScope(
                 $statements_analyzer,
                 $if_scope,
@@ -324,7 +324,7 @@ final class ElseIfAnalyzer
                 $new_stmts_possibly_assigned_var_ids,
                 $newly_reconciled_var_ids,
                 assigned_in_conditional_var_ids: $assigned_in_conditional_var_ids,
-                branch_nodes: [$elseif->cond, ...$elseif->stmts],
+                branch_nodes: $branch_nodes,
             );
 
             // the clauses of the condition about what the elseif body assigned don't hold after it
@@ -358,14 +358,7 @@ final class ElseIfAnalyzer
         }
 
         if (!$has_ending_statements) {
-            self::recordVarsPossiblyInScope(
-                $if_scope,
-                $outer_context,
-                $elseif_context,
-                $new_stmts_possibly_assigned_var_ids,
-                $has_leaving_statements,
-                $has_continue_statement || $has_break_statement,
-            );
+            $if_scope->recordVarsPossiblyInScope($elseif_context, $outer_context, $has_leaving_statements);
         }
 
         if (!$has_leaving_statements) {
@@ -436,41 +429,6 @@ final class ElseIfAnalyzer
         }
 
         return $changed_var_ids;
-    }
-
-    /**
-     * @param array<string, bool> $new_stmts_possibly_assigned_var_ids
-     */
-    private static function recordVarsPossiblyInScope(
-        IfScope $if_scope,
-        Context $outer_context,
-        Context $elseif_context,
-        array $new_stmts_possibly_assigned_var_ids,
-        bool $has_leaving_statements,
-        bool $leaves_by_break_or_continue,
-    ): void {
-        $vars_possibly_in_scope = array_diff_key(
-            $elseif_context->vars_possibly_in_scope,
-            $outer_context->vars_possibly_in_scope,
-        );
-
-        if ($has_leaving_statements && $elseif_context->loop_scope) {
-            if (!$leaves_by_break_or_continue) {
-                $if_scope->new_vars_possibly_in_scope = [
-                    ...$vars_possibly_in_scope,
-                    ...$if_scope->new_vars_possibly_in_scope,
-                ];
-                $if_scope->possibly_assigned_var_ids += $new_stmts_possibly_assigned_var_ids;
-            }
-
-            $elseif_context->loop_scope->vars_possibly_in_scope += $vars_possibly_in_scope;
-        } elseif (!$has_leaving_statements) {
-            // updateIfScope() recorded what the branch possibly assigned
-            $if_scope->new_vars_possibly_in_scope = [
-                ...$vars_possibly_in_scope,
-                ...$if_scope->new_vars_possibly_in_scope,
-            ];
-        }
     }
 
     /**
