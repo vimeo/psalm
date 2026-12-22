@@ -1254,10 +1254,7 @@ final class Codebase
         );
 
         if ($autoloaded_files_to_scan !== [] || $this->invalidated_autoloaded_constants !== null) {
-            // the scan reads the constants the autoloader defined, like the first one
-            $this->config->restorePredefinedConstants();
-            $this->scanAutoloadedFiles($autoloaded_files_to_scan);
-            $this->restoreAutoloadedSymbols($autoloaded_files_to_scan);
+            $this->rescanAutoloadedFiles($autoloaded_files_to_scan);
         }
 
         $this->scanner->addFilesToDeepScan($referenced_files);
@@ -1318,6 +1315,20 @@ final class Codebase
     }
 
     /**
+     * Scans changed autoloaded files whose information was removed, as if all of them were scanned
+     *
+     * @internal
+     * @param array<string, string> $file_paths
+     */
+    public function rescanAutoloadedFiles(array $file_paths): void
+    {
+        // the scan reads the constants the autoloader defined, like the first one
+        $this->config->restorePredefinedConstants();
+        $this->scanAutoloadedFiles($file_paths);
+        $this->restoreAutoloadedSymbols($file_paths);
+    }
+
+    /**
      * @internal
      * @return array<string, string>
      * @psalm-mutation-free
@@ -1373,7 +1384,9 @@ final class Codebase
             $file_storages[] = $file_storage;
 
             if (isset($scanned_files[$file_path])) {
-                $changed_constants += $file_storage->constants;
+                foreach ($this->getConstantsOfFile($file_storage) as $const_id => $type) {
+                    $changed_constants[$const_id] = $type;
+                }
             }
 
             foreach ($file_storage->functions as $function_id => $storage) {

@@ -66,7 +66,7 @@ final class Pass
         }
 
         if ($autoloaded_files) {
-            $codebase->scanAutoloadedFiles($autoloaded_files);
+            $codebase->rescanAutoloadedFiles($autoloaded_files);
         }
         $codebase->scanFilesWithoutPopulating();
 
