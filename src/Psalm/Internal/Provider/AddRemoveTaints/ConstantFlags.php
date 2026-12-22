@@ -790,6 +790,8 @@ final class ConstantFlags
 
     /**
      * Whether the class or interface is one of PHP, which no code can declare again
+     *
+     * @psalm-pure
      */
     private static function isBuiltinClass(string $name): bool
     {

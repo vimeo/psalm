@@ -9,7 +9,6 @@ use Psalm\Aliases;
 use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\DocComment;
-use Psalm\Exception\DocblockParseException;
 use Psalm\Exception\FileIncludeException;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
@@ -1044,12 +1043,14 @@ final class ExpressionScanner
         $doc_comment = $value->getDocComment();
 
         if ($doc_comment) {
-            try {
-                $var_comments = CommentAnalyzer::getTypeFromComment($codebase, $doc_comment, $file_scanner, $aliases);
-                $const_type = $var_comments[0]->type ?? $const_type;
-            } catch (DocblockParseException) {
-                // do nothing
-            }
+            $var_comments = CommentAnalyzer::getTypeFromComment(
+                $codebase,
+                $doc_comment,
+                $file_scanner,
+                $aliases,
+                on_error: CommentAnalyzer::ignoreError(...),
+            );
+            $const_type = $var_comments[0]->type ?? $const_type;
         }
 
         $const_type ??= Type::getMixed();
