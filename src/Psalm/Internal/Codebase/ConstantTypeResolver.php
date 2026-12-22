@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace Psalm\Internal\Codebase;
 
 use InvalidArgumentException;
+use PhpParser\Node\Expr\BinaryOp;
+use PhpParser\Node\Expr\ConstFetch;
+use PhpParser\Node\Name;
 use Psalm\Exception\CircularReferenceException;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayCreationInfo;
@@ -14,6 +17,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Provider\FileStorageProvider;
+use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scanner\UnresolvedConstant\ArrayOffsetFetch;
 use Psalm\Internal\Scanner\UnresolvedConstant\ArraySpread;
 use Psalm\Internal\Scanner\UnresolvedConstant\ArrayValue;
@@ -22,29 +26,19 @@ use Psalm\Internal\Scanner\UnresolvedConstant\Constant;
 use Psalm\Internal\Scanner\UnresolvedConstant\EnumNameFetch;
 use Psalm\Internal\Scanner\UnresolvedConstant\EnumPropertyFetch;
 use Psalm\Internal\Scanner\UnresolvedConstant\EnumValueFetch;
+use Psalm\Internal\Scanner\UnresolvedConstant\InferredType;
 use Psalm\Internal\Scanner\UnresolvedConstant\ScalarValue;
-use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedAdditionOp;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedBinaryOp;
-use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedBitwiseAnd;
-use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedBitwiseOr;
-use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedBitwiseXor;
-use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedComparison;
-use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedConcatOp;
-use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedDivisionOp;
-use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedMultiplicationOp;
-use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedShift;
-use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedShiftLeft;
-use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedSubtractionOp;
+use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedBitwiseNot;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedTernary;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
 use Psalm\Internal\Type\LiteralCast;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Type;
 use Psalm\Type\Atomic;
-use Psalm\Type\Atomic\TArray;
-use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFalse;
+use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
@@ -52,7 +46,6 @@ use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
-use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TString;
@@ -244,74 +237,49 @@ final class ConstantTypeResolver
         return $array_creation_info->getConstantArrayType();
     }
 
-    private static function resolveArithmeticOp(UnresolvedBinaryOp $c, Atomic $left, Atomic $right): Atomic
-    {
-        if (($left instanceof TLiteralFloat || $left instanceof TLiteralInt)
-            && ($right instanceof TLiteralFloat || $right instanceof TLiteralInt)
-        ) {
-            if ($c instanceof UnresolvedAdditionOp) {
-                return self::getLiteralTypeFromScalarValue($left->value + $right->value);
-            }
-
-            if ($c instanceof UnresolvedSubtractionOp) {
-                return self::getLiteralTypeFromScalarValue($left->value - $right->value);
-            }
-
-            if ($c instanceof UnresolvedDivisionOp) {
-                // a division by zero throws, so the constant has no value
-                if ((float) $right->value === 0.0) {
-                    return new TNever();
-                }
-
-                return self::getLiteralTypeFromScalarValue($left->value / $right->value);
-            }
-
-            return self::getLiteralTypeFromScalarValue($left->value * $right->value);
-        }
-
-        if ($c instanceof UnresolvedAdditionOp
-            && ($left instanceof TArray || $left instanceof TKeyedArray)
-            && ($right instanceof TArray || $right instanceof TKeyedArray)
-        ) {
-            return self::toAtomic(ArithmeticOpAnalyzer::addArrays(
-                ProjectAnalyzer::getInstance()->getCodebase(),
-                $left,
-                $right,
-            ));
-        }
-
-        return new TMixed;
-    }
-
     /**
-     * @psalm-capabilities read-props
+     * What the analysis of the operation gives, without its issues
      */
-    private static function resolveComparison(UnresolvedComparison $c, Atomic $left, Atomic $right): Atomic
+    private static function resolveArithmeticOp(string $operator, Union $left_type, Union $right_type): Union
     {
-        $type = BinaryOpAnalyzer::getComparisonType(
-            $c->operator,
-            $left instanceof TMixed ? null : new Union([$left]),
-            $right instanceof TMixed ? null : new Union([$right]),
-            ProjectAnalyzer::getInstance()->getCodebase()->analysis_php_version_id,
+        $left = new ConstFetch(new Name('left'));
+        $right = new ConstFetch(new Name('right'));
+
+        $operation = match ($operator) {
+            BinaryOp\Plus::class => new BinaryOp\Plus($left, $right),
+            BinaryOp\Minus::class => new BinaryOp\Minus($left, $right),
+            BinaryOp\Mul::class => new BinaryOp\Mul($left, $right),
+            BinaryOp\Div::class => new BinaryOp\Div($left, $right),
+            BinaryOp\Mod::class => new BinaryOp\Mod($left, $right),
+            BinaryOp\Pow::class => new BinaryOp\Pow($left, $right),
+            BinaryOp\BitwiseOr::class => new BinaryOp\BitwiseOr($left, $right),
+            BinaryOp\BitwiseXor::class => new BinaryOp\BitwiseXor($left, $right),
+            BinaryOp\BitwiseAnd::class => new BinaryOp\BitwiseAnd($left, $right),
+            BinaryOp\ShiftLeft::class => new BinaryOp\ShiftLeft($left, $right),
+            BinaryOp\ShiftRight::class => new BinaryOp\ShiftRight($left, $right),
+            default => null,
+        };
+
+        if ($operation === null) {
+            return Type::getMixed();
+        }
+
+        $nodes = new NodeDataProvider();
+        $nodes->setType($left, $left_type);
+        $nodes->setType($right, $right_type);
+
+        ArithmeticOpAnalyzer::analyze(
+            null,
+            $nodes,
+            $left,
+            $right,
+            $operation,
+            $result_type,
+            null,
+            ProjectAnalyzer::getInstance()->getCodebase(),
         );
 
-        return $type->isSingleAtomic() ? $type->getSingleAtomic() : new TBool();
-    }
-
-    private static function resolveShift(UnresolvedShift $c, Atomic $left, Atomic $right): Atomic
-    {
-        if ($left instanceof TLiteralInt && $right instanceof TLiteralInt) {
-            // a negative shift throws, as it does in ArithmeticOpAnalyzer
-            if ($right->value < 0) {
-                return new TNever();
-            }
-
-            return self::getLiteralTypeFromScalarValue(
-                $c instanceof UnresolvedShiftLeft ? $left->value << $right->value : $left->value >> $right->value,
-            );
-        }
-
-        return new TInt();
+        return $result_type ?? Type::getMixed();
     }
 
     /**
@@ -353,30 +321,18 @@ final class ConstantTypeResolver
             return new Union([self::getLiteralTypeFromScalarValue($c->value)]);
         }
 
+        if ($c instanceof InferredType) {
+            return $c->type;
+        }
+
         if ($c instanceof UnresolvedBinaryOp) {
-            $left_type = self::resolveUnion(
-                $classlikes,
-                $c->left,
-                $statements_analyzer,
-                $visited_constant_ids,
+            return self::resolveBinaryOp($classlikes, $c, $statements_analyzer, $visited_constant_ids);
+        }
+
+        if ($c instanceof UnresolvedBitwiseNot) {
+            return self::resolveBitwiseNot(
+                self::resolveUnion($classlikes, $c->operand, $statements_analyzer, $visited_constant_ids),
             );
-            $right_type = self::resolveUnion(
-                $classlikes,
-                $c->right,
-                $statements_analyzer,
-                $visited_constant_ids,
-            );
-
-            // an operand of a union type gives the result of each of its types
-            $result_types = [];
-
-            foreach ($left_type->getAtomicTypes() as $left) {
-                foreach ($right_type->getAtomicTypes() as $right) {
-                    $result_types[] = self::resolveBinaryOp($c, $left, $right);
-                }
-            }
-
-            return TypeCombiner::combine($result_types);
         }
 
         if ($c instanceof UnresolvedTernary) {
@@ -465,40 +421,96 @@ final class ConstantTypeResolver
         return Type::getMixed();
     }
 
-    private static function resolveBinaryOp(UnresolvedBinaryOp $c, Atomic $left, Atomic $right): Atomic
+    private static function resolveBinaryOp(
+        ClassLikes $classlikes,
+        UnresolvedBinaryOp $c,
+        ?StatementsAnalyzer $statements_analyzer,
+        array $visited_constant_ids,
+    ): Union {
+        $left_type = self::resolveUnion($classlikes, $c->left, $statements_analyzer, $visited_constant_ids);
+
+        // as in PHP, the right operand is not evaluated unless the left one is null: it may refer back to the constant
+        if ($left_type->isNever() || ($c->operator === BinaryOp\Coalesce::class && !$left_type->isNullable())) {
+            return $left_type;
+        }
+
+        $right_type = self::resolveUnion($classlikes, $c->right, $statements_analyzer, $visited_constant_ids);
+
+        if ($c->operator !== BinaryOp\Coalesce::class && $right_type->isNever()) {
+            return $right_type;
+        }
+
+        switch ($c->operator) {
+            case BinaryOp\Coalesce::class:
+                if ($left_type->isNull()) {
+                    return $right_type;
+                }
+
+                $left_builder = $left_type->getBuilder();
+                $left_builder->removeType('null');
+
+                return Type::combineUnionTypes($left_builder->freeze(), $right_type);
+
+            case BinaryOp\Concat::class:
+                // an operand of a union type gives the result of each of its types
+                $result_types = [];
+
+                foreach ($left_type->getAtomicTypes() as $left) {
+                    foreach ($right_type->getAtomicTypes() as $right) {
+                        $result_types[] = self::resolveConcat($left, $right);
+                    }
+                }
+
+                return TypeCombiner::combine($result_types);
+
+            case BinaryOp\Equal::class:
+            case BinaryOp\NotEqual::class:
+            case BinaryOp\Identical::class:
+            case BinaryOp\NotIdentical::class:
+            case BinaryOp\Greater::class:
+            case BinaryOp\GreaterOrEqual::class:
+            case BinaryOp\Smaller::class:
+            case BinaryOp\SmallerOrEqual::class:
+            case BinaryOp\Spaceship::class:
+                return BinaryOpAnalyzer::getComparisonType(
+                    $c->operator,
+                    $left_type,
+                    $right_type,
+                    ProjectAnalyzer::getInstance()->getCodebase()->analysis_php_version_id,
+                );
+
+            case BinaryOp\LogicalXor::class:
+                return Type::getBool();
+        }
+
+        return self::resolveArithmeticOp($c->operator, $left_type, $right_type);
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function resolveBitwiseNot(Union $operand_type): Union
     {
-        if ($c instanceof UnresolvedConcatOp) {
-            return self::resolveConcat($left, $right);
+        if ($operand_type->isNever()) {
+            return $operand_type;
         }
 
-        if ($c instanceof UnresolvedComparison) {
-            return self::resolveComparison($c, $left, $right);
+        $result_types = [];
+
+        foreach ($operand_type->getAtomicTypes() as $operand) {
+            if ($operand instanceof TString) {
+                $result_types[] = new TString();
+            } elseif ($operand instanceof TLiteralInt || $operand instanceof TLiteralFloat) {
+                $int = LiteralCast::toInt($operand->value);
+                $result_types[] = $int === null ? new TInt() : new TLiteralInt(~$int);
+            } elseif ($operand instanceof TInt || $operand instanceof TFloat) {
+                $result_types[] = new TInt();
+            } else {
+                return Type::getMixed();
+            }
         }
 
-        if ($left instanceof TMixed || $right instanceof TMixed) {
-            return new TMixed;
-        }
-
-        if ($c instanceof UnresolvedBitwiseOr
-            || $c instanceof UnresolvedBitwiseXor
-            || $c instanceof UnresolvedBitwiseAnd
-        ) {
-            return self::resolveBitwiseOp($c, $left, $right);
-        }
-
-        if ($c instanceof UnresolvedShift) {
-            return self::resolveShift($c, $left, $right);
-        }
-
-        if ($c instanceof UnresolvedAdditionOp
-            || $c instanceof UnresolvedSubtractionOp
-            || $c instanceof UnresolvedDivisionOp
-            || $c instanceof UnresolvedMultiplicationOp
-        ) {
-            return self::resolveArithmeticOp($c, $left, $right);
-        }
-
-        return new TMixed;
+        return TypeCombiner::combine($result_types);
     }
 
     private static function resolveTernary(
@@ -508,24 +520,19 @@ final class ConstantTypeResolver
         array $visited_constant_ids,
     ): Union {
         $cond_type = self::resolveUnion($classlikes, $c->cond, $statements_analyzer, $visited_constant_ids);
-        $cond = self::toAtomic($cond_type);
+
+        if ($cond_type->isNever()) {
+            return $cond_type;
+        }
 
         // as in PHP, only the branch taken is evaluated: the other one may refer back to the constant
-        if ($cond instanceof TTrue
-            || $cond instanceof TFalse
-            || $cond instanceof TNull
-            || $cond instanceof TLiteralFloat
-            || $cond instanceof TLiteralInt
-            || $cond instanceof TLiteralString
-        ) {
-            if ($cond instanceof TTrue
-                || (!$cond instanceof TFalse && !$cond instanceof TNull && LiteralCast::toBool($cond->value))
-            ) {
-                return $c->if
-                    ? self::resolveUnion($classlikes, $c->if, $statements_analyzer, $visited_constant_ids)
-                    : new Union([$cond]);
-            }
+        if ($cond_type->isAlwaysTruthy()) {
+            return $c->if
+                ? self::resolveUnion($classlikes, $c->if, $statements_analyzer, $visited_constant_ids)
+                : $cond_type;
+        }
 
+        if ($cond_type->isAlwaysFalsy()) {
             return self::resolveUnion($classlikes, $c->else, $statements_analyzer, $visited_constant_ids);
         }
 
@@ -537,37 +544,6 @@ final class ConstantTypeResolver
         $else = self::resolveUnion($classlikes, $c->else, $statements_analyzer, $visited_constant_ids);
 
         return $if === null ? $else : Type::combineUnionTypes($if, $else);
-    }
-
-    /**
-     * @psalm-pure
-     */
-    private static function resolveBitwiseOp(UnresolvedBinaryOp $c, Atomic $left, Atomic $right): Atomic
-    {
-        if (!($left instanceof TInt || $left instanceof TLiteralFloat)
-            || !($right instanceof TInt || $right instanceof TLiteralFloat)
-        ) {
-            return new TMixed;
-        }
-
-        if (!($left instanceof TLiteralInt || $left instanceof TLiteralFloat)
-            || !($right instanceof TLiteralInt || $right instanceof TLiteralFloat)
-        ) {
-            return new TInt();
-        }
-
-        $left_int = LiteralCast::toInt($left->value);
-        $right_int = LiteralCast::toInt($right->value);
-
-        if ($left_int === null || $right_int === null) {
-            return new TInt();
-        }
-
-        return new TLiteralInt(match (true) {
-            $c instanceof UnresolvedBitwiseOr => $left_int | $right_int,
-            $c instanceof UnresolvedBitwiseXor => $left_int ^ $right_int,
-            default => $left_int & $right_int,
-        });
     }
 
     /**
