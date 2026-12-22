@@ -87,6 +87,7 @@ use function sprintf;
 use function str_repeat;
 use function str_replace;
 use function str_starts_with;
+use function strcmp;
 use function strlen;
 use function usort;
 
@@ -123,6 +124,13 @@ final class IssueBuffer
      * @var array<string, bool>
      */
     private static array $emitted = [];
+
+    /**
+     * The issue kept for each emitted key made of a dupe_key, whose message can depend on the class using a trait
+     *
+     * @var array<string, IssueData>
+     */
+    private static array $issues_by_dupe_key = [];
 
     private static int $recording_level = 0;
 
@@ -530,27 +538,27 @@ final class IssueBuffer
             );
         }
 
-        $is_new = str_starts_with($issue_type, 'Tainted')
-            || !self::alreadyEmitted(self::getEmittedKey(
-                $issue_type,
-                $e->code_location->file_name,
-                $e->code_location->getLineNumber(),
-                $e->code_location->getColumn(),
-                $e->dupe_key ?? $e->message,
-            ));
+        $emitted_key = self::getEmittedKey(
+            $issue_type,
+            $e->code_location->file_name,
+            $e->code_location->getLineNumber(),
+            $e->code_location->getColumn(),
+            $e->dupe_key ?? $e->message,
+        );
+        $is_new = str_starts_with($issue_type, 'Tainted') || !self::alreadyEmitted($emitted_key);
 
-        if ($is_new
-            && self::addIssueData(
-                $e->getFilePath(),
-                self::toIssueData(
-                    $e,
-                    $is_error ? IssueData::SEVERITY_ERROR : IssueData::SEVERITY_INFO,
-                    $is_fixable,
-                ),
-            )
-            && $is_error
-        ) {
-            ++self::$error_count;
+        if ($is_new || self::comesBeforeKeptIssue($emitted_key, $e->message)) {
+            $issue_data = self::toIssueData(
+                $e,
+                $is_error ? IssueData::SEVERITY_ERROR : IssueData::SEVERITY_INFO,
+                $is_fixable,
+            );
+
+            if (!$is_new) {
+                self::replaceKeptIssue($emitted_key, $issue_data);
+            } elseif (self::addNewIssueData($e->getFilePath(), $issue_data, $emitted_key) && $is_error) {
+                ++self::$error_count;
+            }
         }
 
         return $is_error;
@@ -593,6 +601,48 @@ final class IssueBuffer
         [$issue_data->headline, $issue_data->headline_outline] = self::$headlines[$e] ?? [null, null];
 
         return $issue_data;
+    }
+
+    /**
+     * Whether an issue already emitted with this key has a message that sorts after this one. Of the issues with the
+     * same dupe_key, the first message in alphabetical order is kept, whichever order the files are analysed in.
+     *
+     * @psalm-capabilities read-props|read-globals
+     */
+    private static function comesBeforeKeptIssue(string $emitted_key, string $message): bool
+    {
+        $kept = self::$issues_by_dupe_key[$emitted_key] ?? null;
+
+        return $kept !== null && strcmp($message, $kept->message) < 0;
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-props|read-globals|write-globals
+     */
+    private static function replaceKeptIssue(string $emitted_key, IssueData $issue): void
+    {
+        $kept = self::$issues_by_dupe_key[$emitted_key];
+        $position = array_search($kept, self::$issues_data[$kept->file_path] ?? [], true);
+
+        // false when the issue was removed since
+        if ($position !== false && $issue->severity === $kept->severity) {
+            $issue->is_fixable = $issue->is_fixable || $kept->is_fixable;
+            self::$issues_data[$kept->file_path][$position] = $issue;
+            self::$issues_by_dupe_key[$emitted_key] = $issue;
+        }
+    }
+
+    /**
+     * @return bool see addIssueData()
+     * @psalm-capabilities read-props|read-globals|write-globals
+     */
+    private static function addNewIssueData(string $file_path, IssueData $issue, string $emitted_key): bool
+    {
+        if ($issue->dupe_key !== null) {
+            self::$issues_by_dupe_key[$emitted_key] = $issue;
+        }
+
+        return self::addIssueData($file_path, $issue);
     }
 
     /**
@@ -1139,7 +1189,9 @@ final class IssueBuffer
                 );
 
                 if (!self::alreadyEmitted($emitted_key)) {
-                    self::addIssueData($file_path, $issue);
+                    self::addNewIssueData($file_path, $issue, $emitted_key);
+                } elseif (self::comesBeforeKeptIssue($emitted_key, $issue->message)) {
+                    self::replaceKeptIssue($emitted_key, $issue);
                 }
             }
         }
@@ -1792,6 +1844,7 @@ final class IssueBuffer
         self::$grouped_issues = [];
         self::$held_back_issues = [];
         self::$emitted = [];
+        self::$issues_by_dupe_key = [];
         self::$added_fixable_issue_counts = [];
         self::$error_count = 0;
         self::endRecordings();
@@ -1811,6 +1864,7 @@ final class IssueBuffer
         self::$grouped_issues = [];
         self::$held_back_issues = [];
         self::$emitted = [];
+        self::$issues_by_dupe_key = [];
 
         return $current_data;
     }
