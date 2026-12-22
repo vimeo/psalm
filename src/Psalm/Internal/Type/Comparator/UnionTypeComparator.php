@@ -145,27 +145,45 @@ final class UnionTypeComparator
     }
 
     /**
-     * Which of every int, string, numeric string and float a union takes: the class must match exactly, as int ranges
-     * and literals have other keys, but non-empty-string, lowercase-string… share the `string` key
+     * Whether a union takes every int and every string: the class must match exactly, as int ranges and literals have
+     * other keys, but non-empty-string, lowercase-string… share the `string` key
      *
-     * @return array{int: bool, string: bool, numeric-string: bool, float: bool}
      * @psalm-pure
      */
-    private static function getWholeScalarTypes(Union $union): array
+    private static function takesEveryArrayKey(Union $union): bool
     {
         $types = $union->getAtomicTypes();
-        $array_key = isset($types['array-key']) && $types['array-key']::class === TArrayKey::class;
-        $string = $array_key || (isset($types['string']) && $types['string']::class === TString::class);
 
-        return [
-            'int' => $array_key || (isset($types['int']) && $types['int']::class === TInt::class),
-            'string' => $string,
+        return (isset($types['array-key']) && $types['array-key']::class === TArrayKey::class)
+            || (isset($types['int'], $types['string'])
+                && $types['int']::class === TInt::class
+                && $types['string']::class === TString::class);
+    }
+
+    /**
+     * Whether a union takes every int, float and numeric string, see takesEveryArrayKey()
+     *
+     * @psalm-pure
+     */
+    private static function takesEveryNumeric(Union $union): bool
+    {
+        $types = $union->getAtomicTypes();
+
+        if (!isset($types['float']) || $types['float']::class !== TFloat::class) {
+            return false;
+        }
+
+        if (isset($types['array-key']) && $types['array-key']::class === TArrayKey::class) {
+            return true;
+        }
+
+        return isset($types['int'])
+            && $types['int']::class === TInt::class
             // numeric strings are never empty
-            'numeric-string' => $string
-                || (isset($types['string']) && $types['string']::class === TNonEmptyString::class)
-                || (isset($types['numeric-string']) && $types['numeric-string']::class === TNumericString::class),
-            'float' => isset($types['float']) && $types['float']::class === TFloat::class,
-        ];
+            && ((isset($types['string'])
+                    && ($types['string']::class === TString::class
+                        || $types['string']::class === TNonEmptyString::class))
+                || (isset($types['numeric-string']) && $types['numeric-string']::class === TNumericString::class));
     }
 
     private static function isRecursiveContainedBy(
@@ -352,8 +370,6 @@ final class UnionTypeComparator
         $skip_null = $ignore_null && !$has_type_variable_part && $input_type->isNullable();
         $skip_false = $ignore_false && !$has_type_variable_part && $input_type->isFalsable();
 
-        $container_whole_types = null;
-
         foreach ($input_atomic_types as $input_type_part) {
             if ($input_type_part instanceof TNull && $skip_null) {
                 continue;
@@ -417,12 +433,8 @@ final class UnionTypeComparator
             // gave none or there are several such parts
             $part_reasons = [];
 
-            if ($input_type_part instanceof TArrayKey) {
-                $container_whole_types ??= self::getWholeScalarTypes($container_type);
-
-                if ($container_whole_types['int'] && $container_whole_types['string']) {
-                    continue;
-                }
+            if ($input_type_part instanceof TArrayKey && self::takesEveryArrayKey($container_type)) {
+                continue;
             }
 
             if ($input_type_part instanceof TIntRange && $container_type->hasInt()) {
@@ -557,16 +569,9 @@ final class UnionTypeComparator
                     }
                 }
 
-                if ($input_type_part instanceof TNumeric) {
-                    $container_whole_types ??= self::getWholeScalarTypes($container_type);
-
-                    if ($container_whole_types['numeric-string']
-                        && $container_whole_types['int']
-                        && $container_whole_types['float']
-                    ) {
-                        $scalar_type_match_found = false;
-                        $is_atomic_contained_by = true;
-                    }
+                if ($input_type_part instanceof TNumeric && self::takesEveryNumeric($container_type)) {
+                    $scalar_type_match_found = false;
+                    $is_atomic_contained_by = true;
                 }
 
                 if ($atomic_comparison_result) {
