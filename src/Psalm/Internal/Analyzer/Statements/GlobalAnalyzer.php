@@ -19,6 +19,7 @@ use Psalm\Internal\ReferenceConstraint;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\ImpureGlobalVariable;
 use Psalm\Issue\InvalidGlobal;
+use Psalm\Issue\InvalidScope;
 use Psalm\IssueBuffer;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeStorage;
@@ -106,6 +107,16 @@ final class GlobalAnalyzer
 
             $var_name = $var->name;
             $var_id = '$' . $var_name;
+
+            if ($var_id === '$this' && IssueBuffer::acceptsOrRecords(
+                new InvalidScope(
+                    'Cannot use ' . $var_id . ' as global variable',
+                    new CodeLocation($statements_analyzer, $var),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            )) {
+                continue;
+            }
 
             FunctionLikeAnalyzer::unbindByRefParam($codebase, $context, $var_id);
 

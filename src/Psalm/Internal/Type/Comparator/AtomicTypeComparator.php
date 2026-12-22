@@ -1600,14 +1600,14 @@ final class AtomicTypeComparator
             return $other instanceof TNull;
         }
 
-        // a value of a template is a value of its bound: `T of numeric` can be a numeric string
-        foreach ($template->as->getAtomicTypes() as $bound_part) {
-            if (self::canBeIdentical($codebase, $bound_part, $other, $allow_interface_equality)) {
-                return true;
-            }
-        }
-
-        return false;
+        // a value of a template is a value of its bound: `T of numeric` can be a numeric string, and `T of key-of<U>`
+        // a key of U's bound
+        return UnionTypeComparator::canExpressionTypesBeIdentical(
+            $codebase,
+            $template->as,
+            new Union([$other]),
+            $allow_interface_equality,
+        );
     }
 
     /**
