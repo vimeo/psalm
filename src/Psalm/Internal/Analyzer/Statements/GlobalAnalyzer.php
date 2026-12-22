@@ -288,7 +288,7 @@ final class GlobalAnalyzer
             $global_node = self::getGlobalNode($taint_flow_graph, $name);
 
             foreach ($parent_nodes as $parent_node) {
-                $taint_flow_graph->addPath($parent_node, $global_node, '=');
+                $taint_flow_graph->addPathToGlobal($parent_node, $global_node);
             }
         }
     }

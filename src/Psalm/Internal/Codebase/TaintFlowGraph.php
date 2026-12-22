@@ -529,6 +529,14 @@ final class TaintFlowGraph extends DataFlowGraph
     private array $variadic_overrides = [];
 
     /**
+     * The paths `=` without taints that the analysis of the current file added into the global variables (see
+     * hasPlainPaths()): from node id => to node id => true
+     *
+     * @var array<string, array<string, true>>
+     */
+    private array $global_paths_of_file = [];
+
+    /**
      * The ids of the nodes of the streams that hold what is written to them (see MemoryStreamTaints), by the path of
      * the file opening them. Only used while analysing, so never serialized nor merged by addGraph().
      *
@@ -887,8 +895,18 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
-     * Whether adding a path `=` without taints from each of $from_nodes to $to, a node without location, would
-     * change nothing: another path may have replaced one added before
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    public function addPathToGlobal(DataFlowNode $from, DataFlowNode $global): void
+    {
+        $this->global_paths_of_file[$from->id][$global->id] = true;
+        $this->addPath($from, $global, '=');
+    }
+
+    /**
+     * Whether adding a path `=` without taints from each of $from_nodes to the global variable $to would change
+     * nothing: another path may have replaced one added before. A path only another file added doesn't count, as what
+     * a file adds must not depend on the files analysed before
      *
      * @param array<string, DataFlowNode> $from_nodes
      * @psalm-external-mutation-free
@@ -899,7 +917,8 @@ final class TaintFlowGraph extends DataFlowGraph
 
         foreach ($from_nodes as $from_node) {
             if ($from_node->id !== $to->id
-                && ($this->forward_edges[$from_node->id][$to->id] ?? null) !== $path
+                && (($this->forward_edges[$from_node->id][$to->id] ?? null) !== $path
+                    || !isset($this->global_paths_of_file[$from_node->id][$to->id]))
             ) {
                 return false;
             }
@@ -2118,6 +2137,7 @@ final class TaintFlowGraph extends DataFlowGraph
         $this->call_specialized_dispatches = [];
         $this->override_array_sinks = [];
         $this->variadic_overrides = [];
+        $this->global_paths_of_file = [];
     }
 
     /**
@@ -2377,6 +2397,7 @@ final class TaintFlowGraph extends DataFlowGraph
             $data['call_specialized_dispatches'],
             $data['override_array_sinks'],
             $data['variadic_overrides'],
+            $data['global_paths_of_file'],
             $data['memory_streams'],
             $data['keep_edges'],
             $data['object_parameters'],
