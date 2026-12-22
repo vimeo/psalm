@@ -65,6 +65,7 @@ use function strlen;
 use function strrpos;
 use function strtr;
 use function substr;
+use function substr_count;
 use function sys_get_temp_dir;
 use function time;
 use function touch;
@@ -1746,6 +1747,264 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         file_put_contents($dir . '/src/FileWithErrors.php', '<?php function nowFixed(): int { return 1; }');
         $this->assertStringStartsWith('0 issues of type InvalidReturnType', $this->callTool('psalm_check', $filtered));
         $this->assertCount(4, self::readLines($dir . '/analyses.txt'));
+    }
+
+    public function testTheIssuesFoundWhileScanningAreReportedByEveryCheck(): void
+    {
+        $class = "<?php\nnamespace Acme\\SampleProject;\n\nfinal class Copy {}\n";
+        file_put_contents(self::$tmpDir . '/src/Copy.php', $class);
+        file_put_contents(self::$tmpDir . '/src/CopyAgain.php', $class);
+        $this->initPsalm();
+        $this->startServer();
+
+        $this->assertStringContainsString('DuplicateClass - src/CopyAgain.php:4:', $this->callTool('psalm_check', []));
+        $this->assertStringContainsString('DuplicateClass - src/CopyAgain.php:4:', $this->callTool('psalm_check', []));
+
+        $output = $this->callTool('psalm_check', ['paths' => ['src/CopyAgain.php']]);
+        $this->assertStringContainsString('DuplicateClass - src/CopyAgain.php:4:', $output);
+
+        $output = $this->callTool('psalm_check', ['paths' => ['src/FileWithErrors.php']]);
+        $this->assertStringNotContainsString('DuplicateClass', $output);
+
+        file_put_contents(self::$tmpDir . '/src/CopyAgain.php', str_replace('Copy', 'Other', $class));
+
+        $this->assertStringNotContainsString('DuplicateClass', $this->callTool('psalm_check', []));
+    }
+
+    public function testAnIssueFoundWhileScanningIsGoneOnceTheFileItDependsOnChanges(): void
+    {
+        $class = "<?php\nnamespace Acme\\SampleProject;\n\nfinal class Copy {}\n";
+        file_put_contents(self::$tmpDir . '/src/Copy.php', $class);
+        file_put_contents(self::$tmpDir . '/src/CopyAgain.php', $class);
+        $this->initPsalm();
+        $this->startServer();
+
+        $this->assertStringContainsString('DuplicateClass - src/CopyAgain.php:4:', $this->callTool('psalm_check', []));
+
+        file_put_contents(self::$tmpDir . '/src/Copy.php', str_replace('Copy', 'Other', $class));
+
+        foreach ([1, 2] as $_) {
+            $this->assertStringNotContainsString('DuplicateClass', $this->callTool('psalm_check', []));
+        }
+
+        file_put_contents(self::$tmpDir . '/src/Copy.php', $class);
+        $this->assertStringContainsString('DuplicateClass', $this->callTool('psalm_check', []));
+
+        unlink(self::$tmpDir . '/src/Copy.php');
+
+        foreach ([1, 2] as $_) {
+            $this->assertStringNotContainsString('DuplicateClass', $this->callTool('psalm_check', []));
+        }
+    }
+
+    public function testTheIssuesFoundWhileScanningAgainAFileInheritingFromAChangedOneReplaceThoseFoundBefore(): void
+    {
+        $class = "<?php\nnamespace Acme\\SampleProject;\n\nclass %s extends %s {}\n";
+        file_put_contents(self::$tmpDir . '/src/Base.php', sprintf($class, 'Base', 'Child'));
+        file_put_contents(self::$tmpDir . '/src/Child.php', sprintf($class, 'Child', 'Base'));
+        $this->initPsalm();
+        $this->startServer();
+
+        $this->assertStringContainsString('CircularReference - src/Base.php:4:', $this->callTool('psalm_check', []));
+
+        file_put_contents(self::$tmpDir . '/src/Child.php', "<?php\nnamespace Acme\\SampleProject;\n\nclass Child {}\n");
+
+        $this->assertStringNotContainsString('CircularReference', $this->callTool('psalm_check', []));
+
+        file_put_contents(self::$tmpDir . '/src/Child.php', sprintf($class, 'Child', 'Base'));
+
+        foreach ([1, 2] as $_) {
+            $this->assertStringContainsString('CircularReference', $this->callTool('psalm_check', []));
+        }
+    }
+
+    public function testAnIssueFoundWhileScanningIsGoneOnceTheFileItInheritsFromIsDeleted(): void
+    {
+        $class = "<?php\nnamespace Acme\\SampleProject;\n\nclass %s extends %s {}\n";
+        file_put_contents(self::$tmpDir . '/src/Base.php', sprintf($class, 'Base', 'Child'));
+        file_put_contents(self::$tmpDir . '/src/Child.php', sprintf($class, 'Child', 'Base'));
+        $this->initPsalm();
+        $this->startServer();
+
+        $this->assertStringContainsString('CircularReference - src/Base.php:4:', $this->callTool('psalm_check', []));
+
+        unlink(self::$tmpDir . '/src/Child.php');
+
+        foreach ([1, 2] as $_) {
+            $this->assertStringNotContainsString('CircularReference', $this->callTool('psalm_check', []));
+        }
+    }
+
+    public function testAnIssueHandlerThatSuppressesAnIssueFoundWhileScanningIsUsed(): void
+    {
+        $class = "<?php\nnamespace Acme\\SampleProject;\n\nfinal class Copy {}\n";
+        file_put_contents(self::$tmpDir . '/src/Copy.php', $class);
+        file_put_contents(self::$tmpDir . '/src/CopyAgain.php', $class);
+        file_put_contents(self::$tmpDir . '/src/Third.php', str_replace('Copy', 'Third', $class));
+        $this->initPsalm();
+        $config = (string) file_get_contents(self::$tmpDir . '/psalm.xml');
+        file_put_contents(self::$tmpDir . '/psalm.xml', str_replace(
+            '</projectFiles>',
+            '</projectFiles><issueHandlers><DuplicateClass>'
+                . '<errorLevel type="suppress"><file name="src/CopyAgain.php"/></errorLevel>'
+                . '<errorLevel type="suppress"><file name="src/Third.php"/></errorLevel>'
+                . '</DuplicateClass></issueHandlers>',
+            $config,
+        ));
+        $this->startServer();
+
+        foreach ([1, 2] as $_) {
+            $output = $this->callTool('psalm_check', []);
+            $this->assertStringContainsString('InvalidReturnType', $output);
+            $this->assertStringNotContainsString('DuplicateClass -', $output);
+            $this->assertSame(1, substr_count($output, 'UnusedIssueHandlerSuppression'));
+            $this->assertStringContainsString('Third.php was not thrown', $output);
+        }
+
+        file_put_contents(self::$tmpDir . '/src/Third.php', $class);
+
+        $output = $this->callTool('psalm_check', []);
+        $this->assertStringNotContainsString('DuplicateClass -', $output);
+        $this->assertStringNotContainsString('UnusedIssueHandlerSuppression', $output);
+    }
+
+    public function testAnIssueHandlerThatSuppressedAnIssueFoundWhileScanningIsUnusedOnceTheIssueIsGone(): void
+    {
+        $class = "<?php\nnamespace Acme\\SampleProject;\n\nfinal class Copy {}\n";
+        file_put_contents(self::$tmpDir . '/src/Copy.php', $class);
+        file_put_contents(self::$tmpDir . '/src/CopyAgain.php', $class);
+        $this->initPsalm();
+        $config = (string) file_get_contents(self::$tmpDir . '/psalm.xml');
+        file_put_contents(self::$tmpDir . '/psalm.xml', str_replace(
+            '</projectFiles>',
+            '</projectFiles><issueHandlers><DuplicateClass>'
+                . '<errorLevel type="suppress"><file name="src/CopyAgain.php"/></errorLevel>'
+                . '</DuplicateClass></issueHandlers>',
+            $config,
+        ));
+        $this->startServer();
+
+        $this->assertStringNotContainsString('UnusedIssueHandlerSuppression', $this->callTool('psalm_check', []));
+
+        file_put_contents(self::$tmpDir . '/src/CopyAgain.php', str_replace('Copy', 'Other', $class));
+
+        foreach ([1, 2] as $_) {
+            $output = $this->callTool('psalm_check', []);
+            $this->assertStringNotContainsString('DuplicateClass -', $output);
+            $this->assertStringContainsString('CopyAgain.php was not thrown', $output);
+        }
+    }
+
+    public function testTheIssuesOfTheStubsAreReportedByEveryCheck(): void
+    {
+        $this->initPsalmWithAStubWithAnIssue('');
+        $this->startServer();
+
+        $this->assertStringContainsString('Unrecognised annotation @psalm-supress', $this->callTool('psalm_check', []));
+
+        file_put_contents(self::$tmpDir . '/src/Added.php', "<?php\nnamespace Acme\\SampleProject;\n\nfinal class Added {}\n");
+
+        foreach ([1, 2] as $_) {
+            $this->assertStringContainsString(
+                'Unrecognised annotation @psalm-supress',
+                $this->callTool('psalm_check', []),
+            );
+        }
+    }
+
+    public function testAnIssueHandlerThatSuppressesAnIssueOfAStubIsUsedByEveryCheck(): void
+    {
+        $this->initPsalmWithAStubWithAnIssue(
+            '<issueHandlers><InvalidDocblock>'
+                . '<errorLevel type="suppress"><file name="stub.phpstub"/></errorLevel>'
+                . '</InvalidDocblock></issueHandlers>',
+        );
+        $this->startServer();
+
+        $output = $this->callTool('psalm_check', []);
+        $this->assertStringNotContainsString('@psalm-supress', $output);
+        $this->assertStringNotContainsString('UnusedIssueHandlerSuppression', $output);
+
+        file_put_contents(self::$tmpDir . '/src/Added.php', "<?php\nnamespace Acme\\SampleProject;\n\nfinal class Added {}\n");
+
+        foreach ([1, 2] as $_) {
+            $output = $this->callTool('psalm_check', []);
+            $this->assertStringNotContainsString('@psalm-supress', $output);
+            $this->assertStringNotContainsString('UnusedIssueHandlerSuppression', $output);
+        }
+    }
+
+    private function initPsalmWithAStubWithAnIssue(string $issue_handlers): void
+    {
+        $this->initPsalm();
+        file_put_contents(self::$tmpDir . '/stub.phpstub', <<<'PHP'
+            <?php
+            final class StubbedThing
+            {
+                /**
+                 * @psalm-supress MixedReturnStatement
+                 */
+                public function get(): string {}
+            }
+            PHP);
+        // a server loads the project again if it was written in the second it started
+        touch(self::$tmpDir . '/stub.phpstub', time() - 60);
+        $config = (string) file_get_contents(self::$tmpDir . '/psalm.xml');
+        file_put_contents(self::$tmpDir . '/psalm.xml', str_replace(
+            '</projectFiles>',
+            '</projectFiles><stubs><file name="stub.phpstub"/></stubs>' . $issue_handlers,
+            $config,
+        ));
+    }
+
+    public function testTheIssuesOfThePluginsThatHandleTheCodebaseBeingPopulatedAreReportedByEveryCheck(): void
+    {
+        $this->initPsalm();
+        $dir = self::$tmpDir;
+        file_put_contents($dir . '/PopulatedPlugin.php', <<<'PHP'
+            <?php
+            use Psalm\Issue\PluginIssue;
+            use Psalm\IssueBuffer;
+            use Psalm\Plugin\EventHandler\AfterCodebasePopulatedInterface;
+            use Psalm\Plugin\EventHandler\Event\AfterCodebasePopulatedEvent;
+
+            final class PopulatedIssue extends PluginIssue
+            {
+            }
+
+            final class PopulatedPlugin implements AfterCodebasePopulatedInterface
+            {
+                public static function afterCodebasePopulated(AfterCodebasePopulatedEvent $event): void
+                {
+                    $storage = $event->getCodebase()->classlike_storage_provider->get('acme\sampleproject\populated');
+                    if ($storage->location !== null) {
+                        IssueBuffer::maybeAdd(new PopulatedIssue('populated', $storage->location));
+                    }
+                }
+            }
+            PHP);
+        // a server loads the project again if one of these was written in the second it started
+        touch($dir . '/PopulatedPlugin.php', time() - 60);
+        file_put_contents($dir . '/src/Populated.php', "<?php\nnamespace Acme\\SampleProject;\n\nfinal class Populated {}\n");
+        $config = (string) file_get_contents($dir . '/psalm.xml');
+        file_put_contents($dir . '/psalm.xml', str_replace(
+            '</psalm>',
+            '<plugins>' . FileHooksPlugin::getDeclaration('PopulatedPlugin', $dir . '/PopulatedPlugin.php') . '</plugins></psalm>',
+            $config,
+        ));
+        $this->startServer();
+
+        $this->assertStringContainsString('PopulatedIssue - src/Populated.php:4:', $this->callTool('psalm_check', []));
+        $this->assertStringContainsString('PopulatedIssue - src/Populated.php:4:', $this->callTool('psalm_check', []));
+
+        $output = $this->callTool('psalm_check', ['paths' => ['src/Populated.php']]);
+        $this->assertStringContainsString('PopulatedIssue - src/Populated.php:4:', $output);
+
+        file_put_contents($dir . '/src/Populated.php', "<?php\nnamespace Acme\\SampleProject;\n\n\nfinal class Populated {}\n");
+
+        foreach ([1, 2] as $_) {
+            $this->assertStringContainsString('PopulatedIssue - src/Populated.php:5:', $this->callTool('psalm_check', []));
+        }
     }
 
     public function testTheUnusedCodeAndSuppressionsOfTheWholeProjectAreCheckedAgainAfterAChange(): void
