@@ -854,7 +854,6 @@ final class CallableTypeComparator
                         $function_id,
                         $container_type_part,
                         $statements_analyzer,
-                        $context,
                     );
                 }
 
@@ -863,7 +862,6 @@ final class CallableTypeComparator
                 $purity = InternalCallMapHandler::inCallMap($function_id)
                     ? $codebase->functions->getCallMapFunctionCapabilities(
                         $statements_analyzer,
-                        $context,
                         $codebase,
                         $function_id,
                         null,
@@ -904,7 +902,6 @@ final class CallableTypeComparator
                         $function_id,
                         $container_type_part,
                         $statements_analyzer,
-                        $context,
                     );
                 }
             }
@@ -1400,7 +1397,6 @@ final class CallableTypeComparator
         string $function_id,
         ?TCallable $container_type_part,
         ?StatementsAnalyzer $statements_analyzer,
-        ?Context $context,
     ): TCallable {
         $args = [];
 
@@ -1430,7 +1426,6 @@ final class CallableTypeComparator
             $matching_callable->return_type,
             $codebase->functions->getCallMapFunctionCapabilities(
                 $statements_analyzer,
-                $context,
                 $codebase,
                 $function_id,
                 null,
