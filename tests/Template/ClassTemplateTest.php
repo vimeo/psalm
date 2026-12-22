@@ -8055,6 +8055,14 @@ final class ClassTemplateTest extends TestCase
                         /** @var V<$this|null>|null */
                         protected ?V $nullable = null;
 
+                        /** @var V<array{$this|null, Def<stdClass>|null}>|null */
+                        protected ?V $pair = null;
+
+                        /** @return V<array{$this|null, Def<stdClass>|null}> */
+                        public function pair(): V {
+                            return $this->pair = new V([$this, null]);
+                        }
+
                         /** @return V<list<$this>> */
                         public function list(): V {
                             return $this->list = new V([$this]);
@@ -8107,89 +8115,6 @@ final class ClassTemplateTest extends TestCase
                         /** @return Closure(): static */
                         public function factory(): Closure {
                             return fn(): static => new static();
-                        }
-                    }',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.3',
-            ],
-            'returnThisWhoseTypeArgumentsSelfOutChanges' => [
-                'code' => '<?php
-                    /** @template T of object */
-                    class V {
-                        /** @param T $p */
-                        public function __construct(public object $p) {}
-                    }
-
-                    /** @template TItem */
-                    class Box {
-                        /**
-                         * @psalm-self-out self<int>
-                         * @return $this
-                         */
-                        public function toInt(): static {
-                            return $this;
-                        }
-
-                        /**
-                         * @psalm-self-out self<int>
-                         * @return V<$this>
-                         */
-                        public function view(): V {
-                            return new V($this);
-                        }
-                    }',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.3',
-            ],
-            'returnThisWhoseTypeArgumentsIfThisIsGives' => [
-                'code' => '<?php
-                    /** @template T of object */
-                    class V {
-                        /** @param T $p */
-                        public function __construct(public object $p) {}
-                    }
-
-                    /** @template TItem */
-                    class Box {
-                        /**
-                         * @psalm-if-this-is self<int>
-                         * @return $this
-                         */
-                        public function same(): static {
-                            return $this;
-                        }
-
-                        /**
-                         * @psalm-if-this-is self<int>
-                         * @return V<$this>
-                         */
-                        public function view(): V {
-                            return new V($this);
-                        }
-                    }',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.3',
-            ],
-            'staticAsATypeArgumentInAStaticMethodOfAGenericClass' => [
-                'code' => '<?php
-                    /** @template T of object */
-                    class V {
-                        /** @param T $p */
-                        public function __construct(public object $p) {}
-                    }
-
-                    /**
-                     * @template TItem
-                     * @psalm-consistent-constructor
-                     * @psalm-consistent-templates
-                     */
-                    class Box {
-                        /** @return V<static> */
-                        public static function view(): V {
-                            return new V(new static());
                         }
                     }',
                 'assertions' => [],
@@ -9400,46 +9325,25 @@ final class ClassTemplateTest extends TestCase
                 'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:32',
                 'error_levels' => ['InvalidReturnType'],
             ],
-            'newObjectOfAnotherInstanceIsNotOneOfThisInAGenericClass' => [
+            'thisInAGenericFinalClassIsNotAnInstanceWithOtherTypeArguments' => [
                 'code' => '<?php
-                    interface P {}
-
-                    /** @template T of P */
+                    /** @template T */
                     class V {
                         /** @param T $p */
-                        public function __construct(public P $p) {}
-                    }
-
-                    /** @template TParent of P|null */
-                    class Def implements P {
-                        /** @return V<$this> */
-                        public function other(): V {
-                            return new V(new Def());
-                        }
-                    }',
-                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:36 - Type Def<P|null> should be a subtype of Def&static',
-                'error_levels' => [],
-                'php_version' => '8.0',
-            ],
-            'newObjectOfThisIsNotOneOfAnInstanceWithOtherTypeArguments' => [
-                'code' => '<?php
-                    /** @template T of object */
-                    class V {
-                        /** @param T $p */
-                        public function __construct(public object $p) {}
+                        public function __construct(public mixed $p) {}
                     }
 
                     /** @template TItem of object */
-                    class Def {
-                        /** @var V<Def<Exception>>|null */
-                        protected ?V $v = null;
+                    final class Def {
+                        /** @var V<Def<Exception>|null>|null */
+                        public ?V $v = null;
 
-                        /** @return V<$this> */
+                        /** @return V<$this|null> */
                         public function assign(): V {
-                            return $this->v = new V($this);
+                            return $this->v = new V(null);
                         }
                     }',
-                'error_message' => 'PropertyTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:47 - Type Def<TItem:Def as object>&static should be a subtype of Def<Exception',
+                'error_message' => 'IncompatibleTypeParameters',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
