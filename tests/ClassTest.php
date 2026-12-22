@@ -678,6 +678,37 @@ final class ClassTest extends TestCase
                         }
                     }',
             ],
+            'parentConstructorOfAClassDeclaredAgainAfterTheIfInANamespaceIsTheOneOfTheIf' => [
+                'code' => '<?php
+                    namespace N {
+                        if (PHP_VERSION_ID >= 70000) {
+                            abstract class P {
+                                protected int $x;
+
+                                public function __construct() {
+                                    $this->x = 1;
+                                }
+                            }
+
+                            return;
+                        }
+
+                        abstract class P {
+                            protected int $x;
+
+                            public function __construct() {}
+                        }
+                    }
+
+                    namespace {
+                        final class C extends \N\P {
+                            public function __construct() {
+                                parent::__construct();
+                                echo $this->x;
+                            }
+                        }
+                    }',
+            ],
             'classDeclaredInAnIfOfANamespaceThatIsNotTakenIsNotAnalysed' => [
                 'code' => '<?php
                     namespace Foo;
