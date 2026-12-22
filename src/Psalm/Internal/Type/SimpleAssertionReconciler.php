@@ -16,6 +16,7 @@ use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
+use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\Any;
 use Psalm\Storage\Assertion\ArrayKeyExists;
@@ -3017,18 +3018,12 @@ final class SimpleAssertionReconciler extends Reconciler
                 : Type::getNonEmptyString();
 
             // a template is narrowed by what it is bounded by only when it does not intersect as it is
-            $item = Type::intersectUnionTypes($value, $property, $codebase)
-                // e.g. a literal-string, which may be the name of a class though Psalm has no type for both
-                ?? Type::intersectUnionTypes($value, $name_property, $codebase)
-                ?? Type::intersectUnionTypes(
+            $item = self::intersectCallableItem($codebase, $value, $property, $name_property)
+                ?? self::intersectCallableItem(
+                    $codebase,
                     self::withTemplatesAsTheirBounds($value),
                     $property,
-                    $codebase,
-                )
-                ?? Type::intersectUnionTypes(
-                    self::withTemplatesAsTheirBounds($value),
                     $name_property,
-                    $codebase,
                 );
 
             if ($item === null || $item->isNever()) {
@@ -3039,6 +3034,20 @@ final class SimpleAssertionReconciler extends Reconciler
         }
 
         return TKeyedArray::makeCallable($properties);
+    }
+
+    private static function intersectCallableItem(
+        Codebase $codebase,
+        Union $value,
+        Union $property,
+        Union $name_property,
+    ): ?Union {
+        $item = Type::intersectUnionTypes($value, $property, $codebase);
+
+        // a literal-string may be the name of a class, but Psalm has no type for both: it stays a literal-string
+        return $item === null || !UnionTypeComparator::isContainedBy($codebase, $item, $value)
+            ? Type::intersectUnionTypes($value, $name_property, $codebase) ?? $item
+            : $item;
     }
 
     /**

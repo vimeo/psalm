@@ -1268,6 +1268,25 @@ final class MagicMethodAnnotationTest extends TestCase
                     '$url===' => 'string',
                 ],
             ],
+            'callableParamWithTrailingComma' => [
+                'code' => '<?php
+                    /**
+                     * @method bool each(callable(int, string,): bool $callback, callable(int,) $other)
+                     */
+                    final class Items {
+                        public function __call(string $name, array $args) {
+                            return true;
+                        }
+                    }
+
+                    $result = (new Items())->each(
+                        fn($a, $b) => $a > 0 && $b !== "",
+                        fn($c) => $c + 1,
+                    );',
+                'assertions' => [
+                    '$result===' => 'bool',
+                ],
+            ],
             'emptyReturnTypeAfterParamsWithTrailingSemicolon' => [
                 'code' => '<?php
                     /**
