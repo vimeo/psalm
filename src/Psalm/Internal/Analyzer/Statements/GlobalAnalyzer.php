@@ -118,7 +118,25 @@ final class GlobalAnalyzer
                 continue;
             }
 
+            if ($codebase->store_node_types) {
+                $codebase->analyzer->addNodeReference(
+                    $statements_analyzer->getFilePath(),
+                    $var,
+                    $var_id,
+                );
+            }
+
             $comment_type = $var_types[$var_id] ?? null;
+
+            // a second `global` changes nothing
+            if ($comment_type === null
+                && isset($context->bound_globals[$var_id], $context->vars_in_scope[$var_id])
+                && !$context->vars_in_scope[$var_id]->possibly_undefined
+                && !$context->vars_in_scope[$var_id]->possibly_undefined_from_try
+            ) {
+                continue;
+            }
+
             $declared_type = $comment_type
                 ?? self::getDeclaredType($statements_analyzer, $context, $function_storage, $var_id);
 
@@ -177,13 +195,6 @@ final class GlobalAnalyzer
                 new CodeLocation($statements_analyzer, $var),
                 $context->branch_point,
             );
-            if ($codebase->store_node_types) {
-                $codebase->analyzer->addNodeReference(
-                    $statements_analyzer->getFilePath(),
-                    $var,
-                    $var_id,
-                );
-            }
 
             if ($global_context !== null && $global_context->hasVariable($var_id)) {
                 $global_context->referenced_globals[$var_id] = true;
@@ -236,7 +247,7 @@ final class GlobalAnalyzer
 
     /**
      * What a call may leave in a global without a declared type. In a function, a value of the type the file scope
-     * holds, $held_type: null and an empty array only are what the global is initialized to.
+     * holds, $held_type: null, false and an empty array only are what the global is initialized to.
      */
     private static function getTypeWritableByCalls(
         Codebase $codebase,
@@ -244,7 +255,7 @@ final class GlobalAnalyzer
         string $var_id,
         Union $held_type,
     ): Union {
-        return $context->is_global || $held_type->isNull() || $held_type->isEmptyArray()
+        return $context->is_global || $held_type->isNull() || $held_type->isFalse() || $held_type->isEmptyArray()
             ? VariableFetchAnalyzer::getGlobalType($var_id, $codebase->analysis_php_version_id)
             : ClosureAnalyzer::widenLiterals($held_type);
     }
@@ -265,9 +276,11 @@ final class GlobalAnalyzer
         $var_ids = $context->is_global ? $context->vars_in_scope : $context->by_ref_param_out_nodes;
 
         foreach ($var_ids as $var_id => $_) {
-            $parent_nodes = ($context->vars_in_scope[$var_id] ?? null)?->parent_nodes;
+            $parent_nodes = isset($context->vars_in_scope[$var_id])
+                ? $context->vars_in_scope[$var_id]->parent_nodes
+                : [];
 
-            if (!$parent_nodes || !self::isBoundToGlobal($context, $var_id)) {
+            if ($parent_nodes === [] || !self::isBoundToGlobal($context, $var_id)) {
                 continue;
             }
 
