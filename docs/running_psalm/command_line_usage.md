@@ -106,7 +106,16 @@ See [Finding out why Psalm is slow](performance.md) for how to read the profile.
 
 To run Psalm up to 50% faster, use the [official docker image](https://psalm.dev/docs/running_psalm/installation/#docker-image).  
 
-Use `--threads=[n|auto]` to run Psalm’s analysis in a number of threads (`auto`, the default, uses one per CPU core).
+Use `--threads` to set the number of threads Psalm scans and analyses with:
+
+```bash
+./vendor/bin/psalm --threads=4    # 4 threads
+./vendor/bin/psalm --threads=auto # the threads setting of the config, or else one per CPU Psalm may use, within a CPU limit of the container (the default)
+./vendor/bin/psalm --threads=-2   # two fewer than the CPUs Psalm may use, at least 1
+./vendor/bin/psalm --threads=50%  # half of the CPUs Psalm may use, rounded down, at least 1
+```
+
+`--scan-threads` takes the same values for the scan phase only.
 
 Every run checks all files. Diff mode, which checked only the files changed since the last run, is disabled, so `--diff` and `--no-diff` are accepted but have no effect.
 
@@ -130,6 +139,18 @@ A run reads the index of a consolidated cache and then only the entries it needs
 Entries written by later runs are stored as separate files again, so consolidate after the last run before saving the cache.
 With `ext-zstd` the consolidated cache is compressed with a dictionary made from its entries, which makes it about a third smaller than the separate entries.
 With another compressor it takes more disk space than the separate files, because each entry stays compressed on its own.
+
+### Reading the cache without writing to it
+
+`--read-only-cache` reads the cache of an earlier run and writes nothing to the cache directory, for example in CI jobs that restore a cache they must not change:
+
+```bash
+vendor/bin/psalm                                      # writes the cache
+vendor/bin/psalm --read-only-cache                    # reads it
+vendor/bin/psalm --read-only-cache --error-level=3    # has no cache with this error level: scans every file, and says so
+```
+
+Under `--read-only-cache`, `Config::getCacheDirectory()` returns `null`, so plugins have no directory to write to.
 
 ## Reviewing issues in your IDE of choice
 

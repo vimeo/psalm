@@ -117,7 +117,6 @@ final class ExpressionAnalyzer
         PhpParser\Node\Expr $stmt,
         Context $context,
         bool $array_assignment = false,
-        ?Context $global_context = null,
         ?PhpParser\Node\Stmt $from_stmt = null,
         ?TemplateResult $template_result = null,
         bool $assigned_to_reference = false,
@@ -172,7 +171,6 @@ final class ExpressionAnalyzer
             $stmt,
             $context,
             $array_assignment,
-            $global_context,
             $from_stmt,
             $template_result,
             $assigned_to_reference,
@@ -430,7 +428,6 @@ final class ExpressionAnalyzer
         PhpParser\Node\Expr $stmt,
         Context $context,
         bool $array_assignment,
-        ?Context $global_context,
         ?PhpParser\Node\Stmt $from_stmt,
         ?TemplateResult $template_result,
         bool $assigned_to_reference,
@@ -453,9 +450,8 @@ final class ExpressionAnalyzer
             return AssignmentAnalyzer::analyzeAssignmentOperation($statements_analyzer, $stmt, $context);
         }
 
-        if (($stmt instanceof PhpParser\Node\Expr\MethodCall || $stmt instanceof PhpParser\Node\Expr\NullsafeMethodCall)
-            && $statements_analyzer->codebase->analysis_php_version_id >= 8_00_00
-            && ($short_circuited = NullsafeAnalyzer::analyzeShortCircuitedCall($statements_analyzer, $stmt, $context))
+        if ($statements_analyzer->codebase->analysis_php_version_id >= 8_00_00
+            && ($short_circuited = NullsafeAnalyzer::analyzeShortCircuitedLink($statements_analyzer, $stmt, $context))
                 !== null
         ) {
             return $short_circuited;
@@ -641,7 +637,7 @@ final class ExpressionAnalyzer
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\Include_) {
-            return IncludeAnalyzer::analyze($statements_analyzer, $stmt, $context, $global_context);
+            return IncludeAnalyzer::analyze($statements_analyzer, $stmt, $context);
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\Eval_) {

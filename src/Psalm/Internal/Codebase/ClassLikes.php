@@ -1965,10 +1965,7 @@ final class ClassLikes
 
             if ($alias !== null) {
                 unset($uses_flipped[$old_fq_class_name]);
-                $uses_flipped[strtolower($new_fq_class_name)]
-                    = self::getShortName($old_fq_class_name) === strtolower($alias)
-                        ? self::getShortName($new_fq_class_name)
-                        : $alias;
+                $uses_flipped[strtolower($new_fq_class_name)] = $alias;
             }
         }
 
@@ -1978,7 +1975,7 @@ final class ClassLikes
     /**
      * @psalm-pure
      */
-    private static function getShortName(string $fq_class_name): string
+    public static function getShortName(string $fq_class_name): string
     {
         return substr($fq_class_name, (int) strrpos('\\' . $fq_class_name, '\\'));
     }
@@ -2095,7 +2092,7 @@ final class ClassLikes
             return;
         }
 
-        $tags = DocComment::parsePreservingLength($docblock)->combined_tags;
+        $tags = DocComment::parsePreservingLength($docblock, true)->combined_tags;
 
         foreach (['template', 'template-covariant', 'template-contravariant'] as $tag) {
             foreach ($tags[$tag] ?? [] as $offset => $_) {

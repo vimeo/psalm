@@ -744,6 +744,8 @@ Whether or not to ignore side effects of includes.
 
 Ignoring include side effects can significantly speed up scans on legacy codebases, but changes to variables or variables defined inside of included files will not be visible to Psalm (functions, constants and classes will still be visible anyway, especially if the hoistConstants, allConstantsGlobal, allFunctionsGlobal configuration parameters are set to true).  
 
+The variables that are set before the include count as used, and an empty array may have been filled by the included file.
+
 Defaults to `false`.
 
 #### respectIncludeOnce
@@ -779,18 +781,18 @@ Caches are stored per compressor, so to restore a cache built on another machine
 #### threads
 ```xml
 <psalm
-        threads="[int]"
+        threads="[int|auto|-int|int%]"
 >
 ```
-Allows you to hard-code the number of threads Psalm will use (similar to `--threads` on the command line). This value will be used in place of detecting threads from the host machine, but will be overridden by using `--threads` or `--debug` (which sets threads to 1) on the command line
+The number of threads Psalm will use, with the values of `--threads` on the command line: a number, `auto` (one per CPU Psalm may use, within a CPU limit of the container: the default), `-2` (two fewer than `auto`) or `50%` (half of `auto`). `-N` and `N%` keep a committed config right on every machine. It is overridden by `--threads` (except `--threads=auto`, which uses it) or `--debug` (which sets threads to 1) on the command line.
 
 #### scanThreads
 ```xml
 <psalm
-        scanThreads="[int]"
+        scanThreads="[int|auto|-int|int%]"
 >
 ```
-Allows you to hard-code the number of threads Psalm will use during the scan phase (as opposed to the analysis phase, controlled by the `threads` field) (similar to `--scan-threads` on the command line). This value will be used in place of detecting threads from the host machine, but will be overridden by using `--scan-threads`, `--threads` or `--debug` (which sets threads to 1) on the command line.
+The number of threads Psalm will use during the scan phase (as opposed to the analysis phase, controlled by `threads`), with the same values as `threads`. It is overridden by `--scan-threads` or `--threads` (except `auto`, which uses it) or `--debug` (which sets threads to 1) on the command line.
 
 #### maxStringLength
 ```xml
