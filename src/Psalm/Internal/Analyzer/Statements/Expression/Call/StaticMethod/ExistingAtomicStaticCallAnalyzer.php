@@ -738,7 +738,7 @@ final class ExistingAtomicStaticCallAnalyzer
         $declared_return_type = $method_storage->return_type;
         $signature_return_type = $method_storage->signature_return_type;
 
-        return $codebase->find_unused_variables
+        return $codebase->reportsUselessCode()
             && !$context->inside_conditional
             && !$context->inside_general_use
             && !$context->inside_throw
