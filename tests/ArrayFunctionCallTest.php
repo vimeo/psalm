@@ -5335,6 +5335,14 @@ final class ArrayFunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $d = \'ab\' */;
                     }',
             ],
+            'implodeOfAShapeWithAClassString' => [
+                'code' => '<?php
+                    /** @param class-string $class */
+                    function f(string $class, string $suffix): void {
+                        $name = implode("", [$class, $suffix]);
+                        /** @psalm-check-type-exact $name = non-empty-string */
+                    }',
+            ],
             'implodeArrayOfNonEmptyStringAndEmptyString' => [
                 'code' => '<?php
                     class Foo {
