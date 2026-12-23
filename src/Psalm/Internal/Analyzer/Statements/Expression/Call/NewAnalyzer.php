@@ -87,11 +87,13 @@ use UnexpectedValueException;
 
 use function array_all;
 use function array_any;
+use function array_find_key;
 use function array_key_first;
 use function array_keys;
 use function array_merge;
 use function array_pop;
 use function array_push;
+use function array_unique;
 use function array_values;
 use function count;
 use function in_array;
@@ -1306,8 +1308,23 @@ final class NewAnalyzer extends CallAnalyzer
         }
 
         $args = $stmt->getArgs();
+        $first_unpacked_index = array_find_key($args, static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack);
+        $has_several_path_types = count(array_unique($method_storage->return_source_params)) > 1;
 
         foreach ($method_storage->return_source_params as $param_offset => $path_type) {
+            $flow_node = $method_source;
+
+            // two nodes have one path, and the same value may be given to parameters with other paths
+            if ($has_several_path_types) {
+                $flow_node = DataFlowNode::getForAssignment(
+                    '$' . $method_storage->params[$param_offset]->name,
+                    new CodeLocation($statements_analyzer, $stmt),
+                );
+                $graph->addNode($flow_node);
+                $graph->addPath($flow_node, $method_source, $path_type);
+                $path_type = '=';
+            }
+
             $arg_indices = FunctionCallReturnTypeFetcher::callableArgIndices(
                 $method_storage->params,
                 $args,
@@ -1318,7 +1335,8 @@ final class NewAnalyzer extends CallAnalyzer
                 $arg = $args[$arg_index];
                 $arg_type = $statements_analyzer->node_data->getType($arg->value);
 
-                if ($arg_type && $arg->unpack) {
+                // how many parameters an argument unpacked before it fills isn't known
+                if ($arg_type && $arg_index === $first_unpacked_index) {
                     $arg_type = ArgumentAnalyzer::getUnpackedArgumentElement(
                         $statements_analyzer,
                         $arg->value,
@@ -1336,7 +1354,7 @@ final class NewAnalyzer extends CallAnalyzer
                 foreach ($arg_type->parent_nodes as $parent_node) {
                     $graph->addPath(
                         $parent_node,
-                        $method_source,
+                        $flow_node,
                         $path_type,
                         $method_storage->added_taints,
                         $method_storage->removed_taints,
