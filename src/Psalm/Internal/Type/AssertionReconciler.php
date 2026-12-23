@@ -2989,7 +2989,9 @@ final class AssertionReconciler extends Reconciler
             return $existing_part;
         }
 
-        return self::narrowsTypeArguments($codebase, $existing_part, $new_part) ? $new_part : null;
+        return self::narrowsTypeArguments($codebase, $existing_part, $new_part)
+            ? $new_part
+            : self::narrowTypeArgumentsOfSubclass($codebase, $existing_part, $new_part);
     }
 
     /**
@@ -3017,6 +3019,83 @@ final class AssertionReconciler extends Reconciler
     }
 
     /**
+     * A generic object of a class that is one of a generic class it extends (`Pair<int|float, string|bool>` that is a
+     * `Base<string, int>`, where `Pair<A, B>` extends `Base<B, A>`), with each type argument narrowed to what the
+     * argument of the other class it is passed as allows (`Pair<int, string>`), or null when that isn't one type
+     */
+    private static function narrowTypeArgumentsOfSubclass(
+        Codebase $codebase,
+        Atomic $child,
+        Atomic $parent,
+    ): ?TGenericObject {
+        if (!$child instanceof TGenericObject
+            || !$parent instanceof TGenericObject
+            || strtolower($child->value) === strtolower($parent->value)
+            || $child->extra_types
+            || $parent->extra_types
+            || $child->hasUnknownArgument()
+            || $parent->hasUnknownArgument()
+            || !$codebase->classOrInterfaceExists($child->value)
+            || !$codebase->classOrInterfaceExists($parent->value)
+            || !($codebase->classExtendsOrImplements($child->value, $parent->value)
+                || ($codebase->interfaceExists($child->value)
+                    && $codebase->interfaceExtends($child->value, $parent->value)))
+        ) {
+            return null;
+        }
+
+        $covariant_offsets = null;
+        $star_offsets = null;
+        $contravariant_offsets = null;
+        $unbound_offsets = null;
+        $child_offsets = null;
+
+        $passed_params = TemplateStandinTypeReplacer::getMappedGenericTypeParams(
+            $codebase,
+            $child,
+            $parent,
+            $covariant_offsets,
+            $star_offsets,
+            $contravariant_offsets,
+            $unbound_offsets,
+            $child_offsets,
+        );
+
+        $type_params = $child->type_params;
+
+        foreach ($passed_params as $offset => $passed_param) {
+            $parent_param = $parent->type_params[$offset] ?? null;
+
+            if ($parent_param === null) {
+                return null;
+            }
+
+            $child_offset = $child_offsets[$offset] ?? null;
+
+            // an argument passed in another type (`Base<list<A>>`) is not narrowed, and has to fit already
+            if ($child_offset === null) {
+                if (!UnionTypeComparator::isContainedBy($codebase, $passed_param, $parent_param)) {
+                    return null;
+                }
+
+                continue;
+            }
+
+            $narrowed_param = Type::intersectUnionTypes($type_params[$child_offset], $parent_param, $codebase);
+
+            if ($narrowed_param === null || $narrowed_param->isNever()) {
+                return null;
+            }
+
+            $type_params[$child_offset] = $narrowed_param;
+        }
+
+        $narrowed = $child->setTypeParams($type_params);
+
+        return AtomicTypeComparator::isContainedBy($codebase, $narrowed, $parent) ? $narrowed : null;
+    }
+
+    /**
      * The intersection of objects neither of which contains the other: an interface and a class that can implement
      * it, or a subclass, which narrows the class part of an intersection and keeps the interfaces already known
      */
@@ -3027,6 +3106,13 @@ final class AssertionReconciler extends Reconciler
     ): ?TNamedObject {
         if (!$type_1_atomic instanceof TNamedObject || !$type_2_atomic instanceof TNamedObject) {
             return null;
+        }
+
+        $narrowed_child = self::narrowTypeArgumentsOfSubclass($codebase, $type_1_atomic, $type_2_atomic)
+            ?? self::narrowTypeArgumentsOfSubclass($codebase, $type_2_atomic, $type_1_atomic);
+
+        if ($narrowed_child !== null) {
+            return $narrowed_child;
         }
 
         // a subclass of a generic class is the subclass with the type arguments the class has
