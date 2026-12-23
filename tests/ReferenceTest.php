@@ -1221,6 +1221,17 @@ final class ReferenceTest extends TestCase
                         }
                     };',
             ],
+            'globalReplacesAReferenceBoundInABranch' => [
+                'code' => '<?php
+                    function f(bool $b, int $i): int {
+                        if ($b) {
+                            $v = &$i;
+                        }
+                        global $v;
+                        $v = 1;
+                        return $i;
+                    }',
+            ],
             'globalDetachesVariableFromTheReferencesBoundToIt' => [
                 'code' => '<?php
                     function assignReferencedAfterGlobal(int|string $v): int|string {

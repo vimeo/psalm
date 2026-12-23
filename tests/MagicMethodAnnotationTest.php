@@ -660,6 +660,37 @@ final class MagicMethodAnnotationTest extends TestCase
                     '$level===' => '1|2|3|4',
                 ],
             ],
+            'returnTypeAfterTheParamsKeepsANonEmptyArrayAndTheTypesOfAnIntersection' => [
+                'code' => '<?php
+                    /**
+                     * @method nonEmpty(): non-empty-array<int, string>
+                     * @method nonEmptyValues(): non-empty-array<string>
+                     * @method nonEmptyMixed(): non-empty-array
+                     * @method countableIterable(): iterable<int, string>&Countable
+                     * @method countableObject(): ArrayObject<int, string>&Countable
+                     */
+                    class A {
+                        public function __call(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    $a = new A();
+                    $nonEmpty = $a->nonEmpty();
+                    $nonEmptyValues = $a->nonEmptyValues();
+                    $nonEmptyMixed = $a->nonEmptyMixed();
+                    $countableIterable = $a->countableIterable();
+                    $countableObject = $a->countableObject();',
+                'assertions' => [
+                    '$nonEmpty===' => 'non-empty-array<int, string>',
+                    '$nonEmptyValues===' => 'non-empty-array<array-key, string>',
+                    '$nonEmptyMixed===' => 'non-empty-array<array-key, mixed>',
+                    '$countableIterable===' => 'iterable<int, string>&Countable',
+                    '$countableObject===' => 'ArrayObject<int, string>&Countable',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'returnTypeAfterTheParamsNamesAClassInANamespaceNamedLikeATemplateAnImportShadows' => [
                 'code' => '<?php
                     namespace Vendor\\Package\\Item {
@@ -2158,6 +2189,124 @@ final class MagicMethodAnnotationTest extends TestCase
 
                     $child->setArray(["boo"]);
                     $child->setArray(["boo"]);',
+            ],
+            'defaultsAreAnyConstantExpression' => [
+                'code' => '<?php
+                    /**
+                     * @method int url(string $url = "https://example.com", int $b = 1)
+                     * @method int commentMarker(string $a = "//") // a comment that isn\'t a default
+                     * @method int escaped(string $a = "\")", string $b = \'it\\\'s)\', int $c = 1)
+                     * @method int constants(array $a = [self::A, \'b\', C::B], int $b = 1)
+                     * @method int oldArray(array $a = array("a" => 1, "b" => array(self::A)), int $b = 1)
+                     * @method int nested(array $a = [[1, 2], [3.5, -4]], int $b = 1)
+                     * @method int object(?C $a = new C(1, 2), int $b = 1)
+                     * @method int comparison(bool $a = 1 > 2, int $b = 1)
+                     * @method returnTypeAfter(array $a = ["a" => 1], bool $b = 1 > 2, int $c = 1): int
+                     */
+                    final class C {
+                        public const A = 1;
+                        public const B = 2;
+
+                        public function __call(string $name, array $args) {
+                            return null;
+                        }
+                    }
+
+                    $c = new C();
+                    $url = $c->url("a", 2);
+                    $comment_marker = $c->commentMarker();
+                    $escaped = $c->escaped("a", "b", 2);
+                    $constants = $c->constants([], 2);
+                    $old_array = $c->oldArray([], 2);
+                    $nested = $c->nested([], 2);
+                    $object = $c->object(null, 2);
+                    $comparison = $c->comparison(true, 2);
+                    $return_type_after = $c->returnTypeAfter([], true, 2);',
+                'assertions' => [
+                    '$url' => 'int',
+                    '$comment_marker' => 'int',
+                    '$escaped' => 'int',
+                    '$constants' => 'int',
+                    '$old_array' => 'int',
+                    '$nested' => 'int',
+                    '$object' => 'int',
+                    '$comparison' => 'int',
+                    '$return_type_after' => 'int',
+                ],
+            ],
+            'methodOverSeveralLines' => [
+                'code' => '<?php
+                    /**
+                     * @method static
+                     *     int typeOnTheNextLine(int $a)
+                     * @method static | null union(int $a)
+                     * @method static
+                     *     | null unionOnTheNextLine(int $a)
+                     * @method returnTypeOnTheNextLine(int $a)
+                     *     : int
+                     * @method shape(): array{
+                     *     a: int,
+                     *     // a comment
+                     *     b: string,
+                     * }
+                     */
+                    final class C {
+                        public function __call(string $name, array $args) {
+                            return null;
+                        }
+
+                        public static function __callStatic(string $name, array $args) {
+                            return null;
+                        }
+                    }
+
+                    $a = C::typeOnTheNextLine(1);
+                    $b = (new C())->union(1);
+                    $c = (new C())->unionOnTheNextLine(1);
+                    $d = (new C())->returnTypeOnTheNextLine(1);
+                    $e = (new C())->shape();',
+                'assertions' => [
+                    '$a' => 'int',
+                    '$b' => 'C|null',
+                    '$c' => 'C|null',
+                    '$d' => 'int',
+                    '$e' => 'array{a: int, b: string}',
+                ],
+            ],
+            'literalsKeepTheirSpaces' => [
+                'code' => '<?php
+                    /**
+                     * @method status(\'in progress\'|\'a, b\'|\'(\' $status): \'not done\'|array{\'a key\': int}
+                     * @method int twoSpaces(\'a  b\' $x)
+                     */
+                    final class C {
+                        public function __call(string $name, array $args) {
+                            return null;
+                        }
+                    }
+
+                    $a = (new C())->status(\'in progress\');
+                    (new C())->status(\'a, b\');
+                    (new C())->status(\'(\');
+                    (new C())->twoSpaces(\'a  b\');',
+                'assertions' => [
+                    '$a===' => "'not done'|array{'a key': int}",
+                ],
+            ],
+            'methodWithAOneLetterOrNonAsciiName' => [
+                'code' => '<?php
+                    /**
+                     * @method t(string $text) translates the text
+                     * @method été(string $text) is a season
+                     */
+                    final class C {
+                        public function __call(string $name, array $args) {
+                            return null;
+                        }
+                    }
+
+                    (new C())->t("a");
+                    (new C())->été("a");',
             ],
             'validStaticAnnotationWithDefault' => [
                 'code' => '<?php
@@ -4480,6 +4629,75 @@ final class MagicMethodAnnotationTest extends TestCase
                     (new C())->m([], "s");',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:38 - Argument 2 of m expects int, but \'s\' provided',
             ],
+            'methodParamAfterACommentIsEnforced' => [
+                'code' => '<?php
+                    /**
+                     * @method int m(
+                     *     int $a = 5, // it\'s the first
+                     *     // the second
+                     *
+                     *     array $b = [
+                     *         1, // one
+                     *     ],
+                     *     int $c = 6
+                     * )
+                     */
+                    final class C {
+                        public function __call(string $name, array $args) {
+                            return null;
+                        }
+                    }
+
+                    (new C())->m(1, [], "s");',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:41 - Argument 3 of m expects int, but \'s\' provided',
+            ],
+            'defaultOfACallableTemplateIsNotTheOneOfTheMethodParam' => [
+                'code' => '<?php
+                    /** @method int m(callable<T = int>(T): T $a, int $b = 1) */
+                    final class C {
+                        public function __call(string $name, array $args) {
+                            return null;
+                        }
+                    }
+
+                    (new C())->m(1, 2);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:34 - Argument 1 of m expects callable[impure]<T = int>(T):T, but 1 provided',
+            ],
+            'unclosedMethodParamsAfterADefault' => [
+                'code' => '<?php
+                    /** @method int m(int $a = 5, int */
+                    final class C {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:33 - m(int $a=5,int is not a valid method: Unterminated method',
+            ],
+            'methodParamAfterADefaultWithConstantsIsEnforced' => [
+                'code' => '<?php
+                    /**
+                     * @method void m(array $x = [self::A, "b"], int $y = 5)
+                     */
+                    final class C {
+                        public const A = 1;
+
+                        public function __call(string $name, array $args) {
+                            return null;
+                        }
+                    }
+
+                    (new C())->m([], "s");',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38 - Argument 2 of m expects int, but \'s\' provided',
+            ],
+            'duplicateMethodParamIsReportedOnTheTag' => [
+                'code' => '<?php
+                    /**
+                     * @method int first()
+                     * @method void m(int $a, int $a)
+                     */
+                    final class C {
+                        public function __call(string $name, array $args) {
+                            return null;
+                        }
+                    }',
+                'error_message' => 'DuplicateParam - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:',
+            ],
             'methodParamWithMoreThanThreeStringLiteralsIsEnforced' => [
                 'code' => '<?php
                     /**
@@ -4650,6 +4868,33 @@ final class MagicMethodAnnotationTest extends TestCase
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:15',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'methodParamOfANonEmptyArrayRejectsAnEmptyOne' => [
+                'code' => '<?php
+                    /**
+                     * @method void takes(non-empty-array<string, int> $values)
+                     */
+                    class A {
+                        public function __call(string $name, array $args) {}
+                    }
+
+                    (new A())->takes([]);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'methodParamOfAnIterableIntersectionRejectsAnIterableAlone' => [
+                'code' => '<?php
+                    /**
+                     * @method void takes(iterable<string, int>&Countable $values)
+                     */
+                    class A {
+                        public function __call(string $name, array $args) {}
+                    }
+
+                    /** @param Generator<string, int> $values */
+                    function f(Generator $values): void {
+                        (new A())->takes($values);
+                    }',
+                'error_message' => 'InvalidArgument',
             ],
             'methodParamOfAnUnsealedShapeChecksItsFallbackTypes' => [
                 'code' => <<<'PHP'
