@@ -16,6 +16,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAss
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\UnionReceiverAssertions;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
@@ -2754,6 +2755,13 @@ final class Context
                     $property_name,
                     $codebase->classlike_storage_provider->get($class_name),
                 );
+
+                if ($declared_type !== null) {
+                    $declared_type = AtomicPropertyFetchAnalyzer::evaluateUndecidedConditionals(
+                        $codebase,
+                        $declared_type,
+                    );
+                }
 
                 $existing_type = $this->vars_in_scope[$var_id] ?? null;
 
