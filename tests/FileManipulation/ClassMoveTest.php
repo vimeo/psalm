@@ -1513,6 +1513,11 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
 
                         /** @throws A */
                         public function b(): void {}
+                    }
+
+                    class D extends \Exception {
+                        /** @throws self|A */
+                        public function c(): void {}
                     }',
                 'output' => '<?php
                     namespace Ns;
@@ -1526,6 +1531,11 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
 
                         /** @throws B */
                         public function b(): void {}
+                    }
+
+                    class D extends \Exception {
+                        /** @throws self|A */
+                        public function c(): void {}
                     }',
                 'migrations' => [
                     'Ns\A' => 'Ns\B',

@@ -274,6 +274,78 @@ final class ThrowsAnnotationTest extends TestCase
         );
     }
 
+    public function testUnionInAnIntersectionAsThrowsIsIntersectedAsAWhole(): void
+    {
+        $this->assertSame(
+            [],
+            $this->analyzeThrows('<?php
+                interface MarkerA {}
+                interface MarkerB {}
+                class MarkedError extends Exception implements MarkerA {}
+
+                /** @psalm-type Marker = MarkerA|MarkerB */
+                final class A {
+                    /** @throws Marker&Throwable */
+                    public function alias(): void {
+                        throw new MarkedError();
+                    }
+
+                    /** @throws (MarkerA|MarkerB)&Throwable */
+                    public function written(): void {
+                        throw new MarkedError();
+                    }
+                }'),
+        );
+    }
+
+    public function testRelativeClassInAnyCaseAndClassWithParenthesesAsThrows(): void
+    {
+        $this->assertSame(
+            [],
+            $this->analyzeThrows('<?php
+                namespace Ns;
+
+                class ParentError extends \Exception {}
+
+                class Error extends ParentError {
+                    /** @throws Self */
+                    public static function a(): void {
+                        throw new self();
+                    }
+
+                    /** @throws STATIC */
+                    public static function b(): void {
+                        throw new self();
+                    }
+
+                    /** @throws Parent */
+                    public static function c(): void {
+                        throw new ParentError();
+                    }
+                }
+
+                /** @throws Error() */
+                function d(): void {
+                    throw new Error();
+                }
+
+                /** @throws (Error */
+                function e(): void {
+                    throw new Error();
+                }'),
+        );
+    }
+
+    public function testNullAloneAsThrowsIsReported(): void
+    {
+        $this->assertSame(
+            ['ReservedWord 2: null is a reserved word'],
+            $this->analyzeThrows('<?php
+                /** @throws null */
+                function foo(): void {}'),
+        );
+    }
+
     public function testNullableAsThrowsIsTheClass(): void
     {
         $this->assertSame(
