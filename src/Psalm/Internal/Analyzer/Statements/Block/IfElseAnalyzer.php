@@ -526,7 +526,7 @@ final class IfElseAnalyzer
      * @param array<string, bool> $vars_possibly_in_scope_before_if
      * @param array<string, int> $assigned_in_conditional_var_ids
      */
-    private static function addNewVars(
+    public static function addNewVars(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         IfScope $if_scope,
@@ -873,7 +873,7 @@ final class IfElseAnalyzer
      * @param list<Context> $end_contexts
      * @param list<Clause> $pre_cond_clauses
      */
-    private static function addClausesOfEveryBranch(
+    public static function addClausesOfEveryBranch(
         Context $context,
         array $end_contexts,
         array $pre_cond_clauses,
@@ -916,7 +916,7 @@ final class IfElseAnalyzer
      * @param list<Context> $end_contexts
      * @return list<Clause>
      */
-    private static function withoutClausesChangedInOtherBranches(
+    public static function withoutClausesChangedInOtherBranches(
         array $negated_clauses,
         Context $if_context,
         Context $post_if_context,
@@ -944,7 +944,7 @@ final class IfElseAnalyzer
      * @param list<Clause> $negated_clauses
      * @param array<string, Union> $pre_if_vars
      */
-    private static function addConditionallyDefinedVarClauses(
+    public static function addConditionallyDefinedVarClauses(
         Context $context,
         Context $if_context,
         array $negated_clauses,
