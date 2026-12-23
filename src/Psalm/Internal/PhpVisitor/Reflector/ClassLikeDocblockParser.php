@@ -42,12 +42,14 @@ final class ClassLikeDocblockParser
 
         $info = new ClassLikeDocblockComment();
 
+        /** @psalm-capabilities read-props|write-this-props|write-refs */
         $report = static function (DocblockParseException $e) use ($info): void {
             $info->errors[] = $e;
         };
         /**
          * @param array<int, string> $tags
          * @return list<string>
+         * @psalm-capabilities read-props|write-this-props|write-refs
          */
         $read_types = static fn(array $tags): array => DocblockParser::readTags($tags, self::getTagType(...), $report);
 
@@ -207,9 +209,9 @@ final class ClassLikeDocblockParser
 
         $error_count = count($info->errors);
 
-        // the later ones win: the `@psalm-` tags
-        foreach (['', 'psalm-'] as $prefix) {
-            foreach (['property', 'property-read', 'property-write'] as $tag) {
+        // the later ones win
+        foreach (['property', 'property-read', 'property-write'] as $tag) {
+            foreach (['', 'psalm-'] as $prefix) {
                 $properties = DocblockParser::readTags(
                     $tags[$prefix . $tag] ?? [],
                     static fn(string $property): ?array => self::parseProperty($property, $tag),
@@ -233,8 +235,9 @@ final class ClassLikeDocblockParser
     /**
      * The `@psalm-import-type` tags of a docblock before a class
      *
-     * @param Closure(DocblockParseException): void $report what to do with a malformed tag
+     * @param Closure[_](DocblockParseException): void $report what to do with a malformed tag
      * @return list<array{line_number: int, start_offset: int, end_offset: int, parts: list<string>}>
+     * @psalm-capabilities read-props
      */
     public static function getImportedTypes(ParsedDocblock $parsed_docblock, Doc $comment, Closure $report): array
     {

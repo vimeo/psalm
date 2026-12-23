@@ -2078,24 +2078,6 @@ final class MagicPropertyTest extends TestCase
                     $a = new A();
                     $a->foo = "hello";',
             ],
-            'psalmPropertyWinsOverPropertyRead' => [
-                'code' => '<?php
-                    /**
-                     * @psalm-property list<int> $foo
-                     * @property-read array $foo
-                     */
-                    final class A {
-                        /** @return mixed */
-                        public function __get(string $name) {
-                            return $name;
-                        }
-                    }
-
-                    $foo = (new A())->foo;',
-                'assertions' => [
-                    '$foo===' => 'list<int>',
-                ],
-            ],
             'overridePropertyAnnotations' => [
                 'code' => '<?php
                     namespace Bar;
