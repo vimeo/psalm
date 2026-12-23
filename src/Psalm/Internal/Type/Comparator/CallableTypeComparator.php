@@ -36,6 +36,7 @@ use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralString;
@@ -806,6 +807,27 @@ final class CallableTypeComparator
         return self::replaceTemplates($codebase, $callable, $template_result);
     }
 
+    /**
+     * The type an object shape or an iterable is called as, among those it is intersected with: a callable with a
+     * signature, else a class with __invoke(), else a callable without a signature
+     */
+    public static function getCalledMember(
+        Codebase $codebase,
+        TObjectWithProperties|TIterable $type,
+    ): TNamedObject|TCallableObject|null {
+        $callable = $type->getCallableMember();
+
+        if ($callable instanceof TClosure || $callable?->callable !== null) {
+            return $callable;
+        }
+
+        return array_find(
+            $type->extra_types,
+            static fn(Atomic $extra_type): bool => $extra_type instanceof TNamedObject
+                && self::getInvokeMember($codebase, $extra_type) !== null,
+        ) ?? $callable;
+    }
+
     public static function getCallableFromAtomic(
         Codebase $codebase,
         Atomic $input_type_part,
@@ -814,6 +836,10 @@ final class CallableTypeComparator
         ?Context $context = null,
         bool $expand_callable = false,
     ): TCallable|TClosure|null {
+        if ($input_type_part instanceof TObjectWithProperties) {
+            $input_type_part = self::getCalledMember($codebase, $input_type_part) ?? $input_type_part;
+        }
+
         if ($input_type_part instanceof TCallable || $input_type_part instanceof TClosure) {
             return $input_type_part;
         }
