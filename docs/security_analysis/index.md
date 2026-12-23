@@ -704,7 +704,11 @@ Keep three rules in mind:
   sink (SQL, shell, files, etc.).
 - Psalm treats a private method as CLI-only when only CLI-only methods call it. A call from other code or from a
   closure, or a callable naming the method (`$this->show(...)`, `[$this, 'show']`, `'ImportCommand::show'`), keeps
-  the HTML taint check enabled. Annotate other helpers that only run from the command line `@psalm-cli-only`.
+  the HTML taint check enabled. Annotate other helpers that only run from the command line `@psalm-cli-only`. A
+  closure, an arrow function or a first-class callable given directly to a parameter that calls it before the call
+  returns (the callback of `array_map()`, `usort()` and other such native functions, or a parameter with
+  [`@param-immediately-invoked-callable`](../annotating_code/supported_annotations.md#param-immediately-invoked-callable-param-later-invoked-callable))
+  runs in the method making it, so the calls in it count as that method's own.
 
 ```php
 final class ImportCommand
@@ -724,6 +728,20 @@ final class ImportCommand
     private function log(): void
     {
         echo (string) $_GET['file']; // TaintedHtml: the closure may run anywhere
+    }
+
+    /**
+     * @psalm-cli-only
+     * @param list<string> $files
+     */
+    public function list(array $files): void
+    {
+        array_map(fn (string $file) => $this->showFile($file), $files); // array_map() calls it before it returns
+    }
+
+    private function showFile(string $file): void
+    {
+        echo $file . (string) $_GET['file']; // no issue
     }
 }
 ```

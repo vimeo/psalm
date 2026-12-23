@@ -133,7 +133,7 @@ Psalm reads these tags as the `@psalm-*` equivalents, so a library that already 
 
 `@phpstan-param`, `@phpstan-return`, `@phpstan-var`, `@phpstan-template`, `@phpstan-template-covariant`, `@phpstan-template-contravariant`, `@phpstan-extends`, `@phpstan-implements`, `@phpstan-assert`, `@phpstan-assert-if-true`, `@phpstan-assert-if-false`, `@phpstan-param-out`, `@phpstan-pure`, `@phpstan-type`, `@phpstan-import-type`.
 
-[Supported annotations](supported_annotations.md) names a few more (`@phpstan-this-out`, `@phpstan-self-out`, `@phpstan-param-closure-this`, `@phpstan-require-extends`, `@phpstan-require-implements`).
+[Supported annotations](supported_annotations.md) names a few more (`@phpstan-this-out`, `@phpstan-self-out`, `@phpstan-param-closure-this`, `@phpstan-param-immediately-invoked-callable`, `@phpstan-param-later-invoked-callable`, `@phpstan-require-extends`, `@phpstan-require-implements`).
 
 Psalm does not read `@phpstan-method` and `@phpstan-property`, so use `@method` or `@psalm-method` and `@property` or `@psalm-property`:
 

@@ -113,6 +113,13 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
     public const LAZY_GHOST_INITIALIZER_ATTRIBUTE = 'psalm-lazy-ghost-initializer';
 
     /**
+     * Set to true on a closure, an arrow function or a first-class callable given directly to a parameter that calls
+     * it before the call returns (see ArgumentsAnalyzer::isImmediatelyInvokedCallable()): its code runs in the code
+     * making it, rather than wherever it ends up (see CodeUseGraph::EDGE_ESCAPE)
+     */
+    public const IMMEDIATELY_INVOKED_ATTRIBUTE = 'psalm-immediately-invoked';
+
+    /**
      * The parameter of a lazy ghost initializer that holds the object it initializes, whose
      * constructor the initializer may call
      */
@@ -1009,11 +1016,17 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
 
         $byref_vars = [];
         $code_use_graph = $statements_analyzer->codebase->code_use_graph;
-        $code_use_graph->enterEscapingCode();
+        $escapes = $stmt->getAttribute(self::IMMEDIATELY_INVOKED_ATTRIBUTE) !== true;
+        if ($escapes) {
+            $code_use_graph->enterEscapingCode();
+        }
+
         try {
             $closure_analyzer->analyze($use_context, $statements_analyzer->node_data, $context, false, $byref_vars);
         } finally {
-            $code_use_graph->leaveEscapingCode();
+            if ($escapes) {
+                $code_use_graph->leaveEscapingCode();
+            }
         }
 
         $storage = $closure_analyzer->getFunctionLikeStorage($statements_analyzer);

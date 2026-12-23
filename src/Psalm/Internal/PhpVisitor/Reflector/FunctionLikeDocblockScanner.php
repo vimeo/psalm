@@ -80,6 +80,7 @@ use function array_column;
 use function array_diff;
 use function array_diff_key;
 use function array_fill_keys;
+use function array_find;
 use function array_map;
 use function array_merge;
 use function array_values;
@@ -494,6 +495,8 @@ final class FunctionLikeDocblockScanner
             $classlike_storage,
         );
 
+        self::addImmediatelyInvokedParams($docblock_info, $storage, $location, $cased_function_id);
+
         self::addTaintAnnotations(
             $codebase,
             $file_storage,
@@ -565,6 +568,33 @@ final class FunctionLikeDocblockScanner
                 && !isset($storage->template_types[$purity_template])
             ) {
                 $storage->capabilities |= $classlike_storage->template_lower_bounds[$purity_template];
+            }
+        }
+    }
+
+    /**
+     * Handles `@param-immediately-invoked-callable` and `@param-later-invoked-callable`
+     */
+    private static function addImmediatelyInvokedParams(
+        FunctionDocblockComment $docblock_info,
+        FunctionLikeStorage $storage,
+        CodeLocation $location,
+        string $cased_function_id,
+    ): void {
+        foreach ($docblock_info->immediately_invoked_params as $name => $immediately_invoked) {
+            $param_storage = array_find(
+                $storage->params,
+                static fn(FunctionLikeParameter $param): bool => '$' . $param->name === $name,
+            );
+
+            if ($param_storage === null) {
+                $storage->docblock_issues[] = new InvalidDocblock(
+                    '@param-' . ($immediately_invoked ? 'immediately' : 'later') . '-invoked-callable names ' . $name
+                        . ', which is not a parameter, in docblock for ' . $cased_function_id,
+                    $location,
+                );
+            } else {
+                $param_storage->immediately_invoked = $immediately_invoked;
             }
         }
     }

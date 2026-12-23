@@ -109,6 +109,13 @@ final class FunctionLikeParameter implements HasAttributesInterface, TypeNode
     public ?Union $closure_this_type = null;
 
     /**
+     * Whether the function-like calls the callable given to the parameter only before it returns
+     * (`@param-immediately-invoked-callable`), or may keep it to call it later (`@param-later-invoked-callable`); null
+     * if its docblock doesn't tell, which is taken as later
+     */
+    public ?bool $immediately_invoked = null;
+
+    /**
      * @param string $name parameter name, without the "$" prefix
      * @psalm-mutation-free
      */

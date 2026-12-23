@@ -213,6 +213,38 @@ Inside the callback, class scope follows the bound type: `self::` refers to that
 
 The tag is ignored when it cannot name one known class to bind to (a union such as `A|B`, or a class Psalm has not seen), and when the argument is a static closure, since PHP cannot rebind one.
 
+### `@param-immediately-invoked-callable`, `@param-later-invoked-callable`
+
+These say whether a function or method calls the callable given to a parameter only before it returns
+(`@param-immediately-invoked-callable $callback`), or may keep it to call it later
+(`@param-later-invoked-callable $callback`). Psalm reads `@psalm-param-immediately-invoked-callable`,
+`@psalm-param-later-invoked-callable` and their `@phpstan-` counterparts too.
+
+Unlike PHPStan, which takes the callables given to functions as called immediately and those given to methods as
+called later, Psalm takes a callable as called immediately only when it is known to be: the parameter has
+`@param-immediately-invoked-callable`, or it is the callback of a native function calling it before it returns, like
+`array_map()`, `array_filter()`, `array_walk()`, `array_reduce()`, `usort()`, `preg_replace_callback()` or
+`call_user_func()` (but not `register_shutdown_function()`, `set_error_handler()`, `spl_autoload_register()` or
+`ob_start()`). Any other callable may be called later.
+
+A closure, an arrow function or a first-class callable given directly to such a parameter runs in the code calling the
+function, which tells what a [private method only command-line code calls](../security_analysis/index.md#command-line-code)
+prints:
+
+```php
+<?php
+/**
+ * @param callable(): void $action
+ * @param-immediately-invoked-callable $action
+ */
+function retry(callable $action): void {
+    $action();
+}
+```
+
+The annotation is a promise Psalm doesn't check: a function keeping the callable to call it later has to say so with
+`@param-later-invoked-callable`, or nothing.
+
 ### `@psalm-var`, `@psalm-param`, `@psalm-return`, `@psalm-property`, `@psalm-property-read`, `@psalm-property-write`, `@psalm-method`
 
 When specifying types in a format not supported by phpDocumentor ([but supported by Psalm](#type-syntax)) you may wish to prepend `@psalm-` to the PHPDoc tag, so as to avoid confusing your IDE. If a `@psalm`-prefixed tag is given, Psalm will use it in place of its non-prefixed counterpart.

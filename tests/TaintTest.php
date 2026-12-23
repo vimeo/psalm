@@ -21161,6 +21161,74 @@ final class TaintTest extends TestCase
                         private static function show(): void { echo (string) $_GET["file"]; }
                     }',
             ],
+            'privateCliHelperCalledFromImmediatelyInvokedNativeCallbacksPrintsToATerminal' => [
+                'code' => '<?php
+                    final class Command {
+                        /**
+                         * @psalm-cli-only
+                         * @param list<string> $files
+                         */
+                        public function run(array $files): void {
+                            array_map(fn (string $file): string => $this->show($file), $files);
+                            usort($files, function (string $a, string $b): int {
+                                $this->show($a);
+                                return $a <=> $b;
+                            });
+                            array_udiff($files, $files, fn (string $a, string $b): int => strcmp($this->show($a), $b));
+                            array_walk($files, $this->log(...));
+                        }
+
+                        private function show(string $file): string {
+                            echo (string) $_GET["file"];
+                            return $file;
+                        }
+
+                        private function log(string $file): void {
+                            echo (string) $_GET["file"];
+                        }
+                    }',
+            ],
+            'privateCliHelperCalledFromAnImmediatelyInvokedCallbackPrintsToATerminal' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $items
+                     * @param callable(string): void $callback
+                     * @param-immediately-invoked-callable $callback
+                     */
+                    function each(array $items, callable $callback): void {
+                        foreach ($items as $item) {
+                            $callback($item);
+                        }
+                    }
+
+                    final class Retry {
+                        /** @phpstan-param-immediately-invoked-callable $action */
+                        public static function run(Closure $action): void {
+                            $action();
+                        }
+                    }
+
+                    final class Command {
+                        /**
+                         * @psalm-cli-only
+                         * @param list<string> $files
+                         */
+                        public function run(array $files): void {
+                            each($files, function (string $file): void {
+                                $this->show($file);
+                            });
+                            Retry::run(fn () => $this->log());
+                        }
+
+                        private function show(string $file): void {
+                            echo $file . (string) $_GET["file"];
+                        }
+
+                        private function log(): void {
+                            echo (string) $_GET["file"];
+                        }
+                    }',
+            ],
             'traitMethodOfACliOnlyClassPrintsToATerminal' => [
                 'code' => '<?php
                     trait Imports {
@@ -37276,6 +37344,86 @@ final class TaintTest extends TestCase
                         /** @psalm-cli-only */
                         public static function makeCallback(): Closure {
                             return static fn () => self::show();
+                        }
+
+                        private static function show(): void {
+                            echo (string) $_GET["file"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'privateCliHelperCalledFromALaterInvokedNativeCallback' => [
+                'code' => '<?php
+                    final class Command {
+                        /** @psalm-cli-only */
+                        public static function run(): void {
+                            register_shutdown_function(static fn () => self::show());
+                        }
+
+                        private static function show(): void {
+                            echo (string) $_GET["file"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'privateCliHelperCalledFromACallbackNotKnownToBeImmediatelyInvoked' => [
+                'code' => '<?php
+                    /** @param callable(): void $callback */
+                    function later(callable $callback): void {
+                        $callback();
+                    }
+
+                    final class Command {
+                        /** @psalm-cli-only */
+                        public static function run(): void {
+                            later(static fn () => self::show());
+                        }
+
+                        private static function show(): void {
+                            echo (string) $_GET["file"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'privateCliHelperCalledFromALaterInvokedCallback' => [
+                'code' => '<?php
+                    final class Queue {
+                        /** @var list<Closure> */
+                        private array $jobs = [];
+
+                        /** @param-later-invoked-callable $job */
+                        public function push(Closure $job): void {
+                            $this->jobs[] = $job;
+                        }
+
+                        public function run(): void {
+                            foreach ($this->jobs as $job) {
+                                $job();
+                            }
+                        }
+                    }
+
+                    final class Command {
+                        /** @psalm-cli-only */
+                        public function run(Queue $queue): void {
+                            $queue->push($this->show(...));
+                        }
+
+                        private function show(): void {
+                            echo (string) $_GET["file"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'privateCliHelperCalledFromAClosureReturnedByAnImmediatelyInvokedCallback' => [
+                'code' => '<?php
+                    final class Command {
+                        /**
+                         * @psalm-cli-only
+                         * @return list<Closure(): void>
+                         */
+                        public static function run(): array {
+                            return array_map(static fn (int $i): Closure => static fn () => self::show(), [1, 2]);
                         }
 
                         private static function show(): void {

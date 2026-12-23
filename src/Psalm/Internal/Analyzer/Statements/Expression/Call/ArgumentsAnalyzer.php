@@ -218,6 +218,36 @@ final class ArgumentsAnalyzer
     ];
 
     /**
+     * The native functions that call the callable given to the parameter only before they return, like the
+     * ARRAY_USER_COMPARE ones: what each other function does with it is unknown, it may be called later (see
+     * isImmediatelyInvokedCallable())
+     */
+    private const IMMEDIATELY_INVOKING_FUNCTIONS = [
+        'array_all' => 'callback',
+        'array_any' => 'callback',
+        'array_filter' => 'callback',
+        'array_find' => 'callback',
+        'array_find_key' => 'callback',
+        'array_map' => 'callback',
+        'array_reduce' => 'callback',
+        'array_walk' => 'callback',
+        'array_walk_recursive' => 'callback',
+        'call_user_func' => 'callback',
+        'call_user_func_array' => 'callback',
+        'forward_static_call' => 'callback',
+        'forward_static_call_array' => 'callback',
+        'iterator_apply' => 'callback',
+        'mb_ereg_replace_callback' => 'callback',
+        'preg_replace_callback' => 'callback',
+        'uasort' => 'callback',
+        'uksort' => 'callback',
+        'usort' => 'callback',
+    ];
+
+    /** The parameters ArrayUArrayParamsProvider gives the ARRAY_USER_COMPARE functions for their callbacks */
+    private const ARRAY_USER_COMPARE_CALLBACKS = ['value_compare_func', 'key_compare_func'];
+
+    /**
      * Since PHP 8.1 `$GLOBALS` is read-only as a whole: passing it by reference throws an Error, and appending to it
      * doesn't compile
      */
@@ -382,6 +412,19 @@ final class ArgumentsAnalyzer
             ) {
                 $arg->value->setAttribute(ClosureAnalyzer::LAZY_GHOST_INITIALIZER_ATTRIBUTE, true);
             }
+        }
+
+        if ($arg->value instanceof PhpParser\Node\Expr\Closure
+            || $arg->value instanceof PhpParser\Node\Expr\ArrowFunction
+            || (($arg->value instanceof PhpParser\Node\Expr\MethodCall
+                    || $arg->value instanceof PhpParser\Node\Expr\StaticCall)
+                && $arg->value->isFirstClassCallable())
+        ) {
+            // the node may be analyzed again for another callee
+            $arg->value->setAttribute(
+                ClosureAnalyzer::IMMEDIATELY_INVOKED_ATTRIBUTE,
+                !$arg->unpack && $param !== null && self::isImmediatelyInvokedCallable($method_id, $param),
+            );
         }
 
         if (($arg->value instanceof PhpParser\Node\Expr\MethodCall
@@ -963,6 +1006,31 @@ final class ArgumentsAnalyzer
         // what `call_user_func()` gives the callable it calls is `mixed` too
         return strtolower($method_id) === 'is_callable'
             || (!$param->type->hasMixed() && !$param->type->hasCallableType());
+    }
+
+    /**
+     * Whether the callee calls the callable given to the parameter only before it returns
+     * (`@param-immediately-invoked-callable`, or a native function doing so): the callable then runs in the code
+     * calling it, and in no other. Any other callable parameter may keep it to call it later.
+     *
+     * @psalm-mutation-free
+     */
+    public static function isImmediatelyInvokedCallable(?string $function_id, FunctionLikeParameter $param): bool
+    {
+        if ($param->immediately_invoked !== null) {
+            return $param->immediately_invoked;
+        }
+
+        if ($function_id === null) {
+            return false;
+        }
+
+        // no other function can have the name of a native one: that of a namespaced one has its namespace
+        $function_id = strtolower($function_id);
+
+        return (self::IMMEDIATELY_INVOKING_FUNCTIONS[$function_id] ?? null) === $param->name
+            || (in_array($function_id, self::ARRAY_USER_COMPARE, true)
+                && in_array($param->name, self::ARRAY_USER_COMPARE_CALLBACKS, true));
     }
 
     /**
