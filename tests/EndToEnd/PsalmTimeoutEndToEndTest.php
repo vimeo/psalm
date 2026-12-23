@@ -20,8 +20,10 @@ use function mkdir;
 use function rmdir;
 use function unlink;
 
+use const DIRECTORY_SEPARATOR;
 use const JSON_THROW_ON_ERROR;
 use const PHP_BINARY;
+use const PHP_EOL;
 
 /**
  * Runs psalm with --timeout on a project whose plugin makes the analysis of some files wait for the deadline or hang
@@ -68,12 +70,12 @@ final class PsalmTimeoutEndToEndTest extends TestCase
 
         $this->assertSame(124, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
         $this->assertSame(
-            "ERROR src/a.php:2:28 InvalidReturnStatement: The inferred type ''a'' does not match the declared"
-                . " return type 'int' for a\n",
+            self::getIssueLine('a') . PHP_EOL,
             $process->getOutput(),
+            $process->getErrorOutput(),
         );
         $this->assertSame(
-            "Analysis stopped after 5s (timeout) during ANALYSIS: 1/4 files analyzed\n",
+            'Analysis stopped after 20s (timeout) during ANALYSIS: 1/4 files analyzed' . PHP_EOL,
             $process->getErrorOutput(),
         );
     }
@@ -89,14 +91,13 @@ final class PsalmTimeoutEndToEndTest extends TestCase
 
         $this->assertSame(124, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
         $this->assertSame(
-            "ERROR src/a.php:2:28 InvalidReturnStatement: The inferred type ''a'' does not match the declared"
-                . " return type 'int' for a\n"
-                . "ERROR src/b.php:2:28 InvalidReturnStatement: The inferred type ''b'' does not match the declared"
-                . " return type 'int' for b\n",
+            self::getIssueLine('a') . PHP_EOL . self::getIssueLine('b') . PHP_EOL,
             $process->getOutput(),
+            $process->getErrorOutput(),
         );
         $this->assertSame(
-            "Analysis stopped after 5s (timeout) during ANALYSIS: 2/4 files analyzed; in flight: src/c.php\n",
+            'Analysis stopped after 20s (timeout) during ANALYSIS: 2/4 files analyzed; in flight: src'
+                . DIRECTORY_SEPARATOR . 'c.php' . PHP_EOL,
             $process->getErrorOutput(),
         );
     }
@@ -134,9 +135,9 @@ final class PsalmTimeoutEndToEndTest extends TestCase
         }
 
         $this->assertSame(124, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
-        $this->assertSame('[]' . "\n", $process->getOutput());
+        $this->assertSame('[]' . PHP_EOL, $process->getOutput());
         $this->assertSame(
-            "Analysis stopped after 5s (timeout) during SCAN: no files analyzed\n",
+            'Analysis stopped after 5s (timeout) during SCAN: no files analyzed' . PHP_EOL,
             $process->getErrorOutput(),
         );
         $this->assertSame(
@@ -180,7 +181,7 @@ final class PsalmTimeoutEndToEndTest extends TestCase
 
         $this->assertSame(124, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
         $this->assertMatchesRegularExpression(
-            '/Analyzing files\.\.\.\n+Analysis took [0-9.]+ seconds\.\n/',
+            '/Analyzing files\.\.\.\R+Analysis took [0-9.]+ seconds\.\R/',
             $process->getErrorOutput(),
         );
     }
@@ -205,7 +206,7 @@ final class PsalmTimeoutEndToEndTest extends TestCase
         }
 
         $this->assertSame(1, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
-        $this->assertSame($expected . "\n", $process->getErrorOutput());
+        $this->assertSame($expected . PHP_EOL, $process->getErrorOutput());
     }
 
     /**
@@ -237,7 +238,8 @@ final class PsalmTimeoutEndToEndTest extends TestCase
                     $this->psalm,
                     '--no-cache',
                     '--no-progress',
-                    '--timeout=5',
+                    // the run reaches the analysis well within it, JIT compilation and preloading included
+                    '--timeout=20',
                     '--output-format=compact',
                     '--monochrome',
                     '--no-suggestions',
@@ -253,6 +255,12 @@ final class PsalmTimeoutEndToEndTest extends TestCase
         }
 
         return $process;
+    }
+
+    private static function getIssueLine(string $name): string
+    {
+        return 'ERROR src' . DIRECTORY_SEPARATOR . "$name.php:2:28 InvalidReturnStatement: The inferred type '"
+            . "'$name'' does not match the declared return type 'int' for $name";
     }
 
     private function createProject(): string
