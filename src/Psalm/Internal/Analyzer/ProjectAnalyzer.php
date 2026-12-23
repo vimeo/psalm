@@ -933,6 +933,11 @@ final class ProjectAnalyzer
         } else {
             foreach ($this->getMethodsToRenameWith($source_method_id, $destination_name) as $method_id) {
                 $method_id_lc = strtolower((string) $method_id);
+                self::requireSameNewName(
+                    (string) $method_id,
+                    $destination_name,
+                    $this->codebase->methods_to_rename[$method_id_lc] ?? null,
+                );
                 $this->codebase->methods_to_rename[$method_id_lc] = $destination_name;
                 $this->codebase->call_transforms[$method_id_lc . '\((.*\))']
                     = $method_id->fq_class_name . '::' . $destination_name . '($1)';
@@ -978,13 +983,13 @@ final class ProjectAnalyzer
             );
         }
 
-        if (!$this->codebase->classlikes->classExists($destination_class)) {
-            throw new RefactorException(
-                'Destination class ' . $destination_class . ' doesn’t exist',
-            );
-        }
-
         if (strtolower($source_class) !== strtolower($destination_class)) {
+            if (!$this->codebase->classlikes->classExists($destination_class)) {
+                throw new RefactorException(
+                    'Destination class ' . $destination_class . ' doesn’t exist',
+                );
+            }
+
             if (!$this->codebase->properties->getStorage($source)->is_static) {
                 throw new RefactorException(
                     'Cannot move non-static property ' . $source,
@@ -997,13 +1002,27 @@ final class ProjectAnalyzer
         } else {
             $property_name = substr($source_name, 1);
             $new_property_name = substr($destination_name, 1);
+            $class_storages = $this->getClassesToRenamePropertyIn($source_class, $property_name);
 
-            foreach ($this->getClassesToRenamePropertyIn($source_class, $property_name) as $class_storage) {
+            foreach ($this->codebase->classlike_storage_provider->getAll() as $class_storage) {
+                $declaring_class = $class_storage->declaring_property_ids[$property_name] ?? null;
+
+                if ($declaring_class !== null
+                    && isset($class_storages[strtolower($declaring_class)])
+                    && isset($class_storage->declaring_property_ids[$new_property_name])
+                ) {
+                    throw new RefactorException(
+                        'Destination property ' . $class_storage->name . '::' . $destination_name . ' already exists',
+                    );
+                }
+            }
+
+            foreach ($class_storages as $class_name_lc => $class_storage) {
                 $property_id = $class_storage->name . '::' . $source_name;
 
                 if ($class_storage->is_trait) {
                     throw new RefactorException(
-                        'Cannot rename ' . $source . ': the trait ' . $class_storage->name . ' declares it too',
+                        'Cannot rename ' . $source . ': the trait ' . $class_storage->name . ' declares it',
                     );
                 }
 
@@ -1014,15 +1033,14 @@ final class ProjectAnalyzer
                     );
                 }
 
-                if (isset($class_storage->declaring_property_ids[$new_property_name])) {
-                    throw new RefactorException(
-                        'Destination property ' . $class_storage->name . '::' . $destination_name . ' already exists',
-                    );
-                }
-
-                $class_name_lc = strtolower($class_storage->name);
-                $this->codebase->properties_to_rename[$class_name_lc . '::' . $source_name] = $new_property_name;
-                $this->codebase->property_transforms[$class_name_lc . '::' . $source_name]
+                $property_id_lc = $class_name_lc . '::' . $source_name;
+                self::requireSameNewName(
+                    $property_id,
+                    $new_property_name,
+                    $this->codebase->properties_to_rename[$property_id_lc] ?? null,
+                );
+                $this->codebase->properties_to_rename[$property_id_lc] = $new_property_name;
+                $this->codebase->property_transforms[$property_id_lc]
                     = $class_storage->name . '::' . $destination_name;
             }
         }
@@ -1079,20 +1097,47 @@ final class ProjectAnalyzer
             $this->codebase->class_constants_to_move[$source_id] = $destination;
             $this->codebase->class_constant_transforms[$source_id] = $destination;
         } else {
-            foreach ($this->getClassesToRenameConstantIn($source_class, $source_name) as $class_storage) {
-                if ($class_storage->is_trait) {
+            $class_storages = $this->getClassesToRenameConstantIn($source_class, $source_name);
+
+            foreach ($this->codebase->classlike_storage_provider->getAll() as $class_storage) {
+                if (!isset($class_storage->constants[$source_name])) {
+                    continue;
+                }
+
+                $declaring_class = $this->getClassDeclaringConstant($class_storage, $source_name)->name;
+
+                if (!isset($class_storages[strtolower($declaring_class)])) {
+                    continue;
+                }
+
+                if (isset($class_storage->enum_cases[$source_name])) {
                     throw new RefactorException(
-                        'Cannot rename ' . $source . ': the trait ' . $class_storage->name . ' declares it too',
+                        'Cannot rename ' . $source . ': the enum ' . $class_storage->name . ' has a case of that name',
                     );
                 }
 
-                if (isset($class_storage->constants[$destination_name])) {
+                if (isset($class_storage->constants[$destination_name])
+                    || isset($class_storage->enum_cases[$destination_name])
+                ) {
                     throw new RefactorException(
                         'Destination constant ' . $class_storage->name . '::' . $destination_name . ' already exists',
                     );
                 }
+            }
 
-                $constant_id = strtolower($class_storage->name) . '::' . $source_name;
+            foreach ($class_storages as $class_name_lc => $class_storage) {
+                if ($class_storage->is_trait) {
+                    throw new RefactorException(
+                        'Cannot rename ' . $source . ': the trait ' . $class_storage->name . ' declares it',
+                    );
+                }
+
+                $constant_id = $class_name_lc . '::' . $source_name;
+                self::requireSameNewName(
+                    $class_storage->name . '::' . $source_name,
+                    $destination_name,
+                    $this->codebase->class_constants_to_rename[$constant_id] ?? null,
+                );
                 $this->codebase->class_constants_to_rename[$constant_id] = $destination_name;
                 $this->codebase->class_constant_transforms[$constant_id]
                     = $class_storage->name . '::' . $destination_name;
@@ -1133,8 +1178,10 @@ final class ProjectAnalyzer
     /** @psalm-capabilities read-props */
     private function isProjectClass(ClassLikeStorage $class_storage): bool
     {
-        return $class_storage->location !== null
-            && $this->config->isInProjectDirs($class_storage->location->file_path);
+        // an anonymous class has no location of its name
+        $location = $class_storage->location ?? $class_storage->stmt_location;
+
+        return $location !== null && $this->config->isInProjectDirs($location->file_path);
     }
 
     /**
@@ -1164,6 +1211,19 @@ final class ProjectAnalyzer
     }
 
     /**
+     * @throws RefactorException when another refactoring of the same run gives the member another name
+     * @psalm-pure
+     */
+    private static function requireSameNewName(string $member_id, string $new_name, ?string $other_new_name): void
+    {
+        if ($other_new_name !== null && $other_new_name !== $new_name) {
+            throw new RefactorException(
+                'Cannot rename ' . $member_id . ' to both ' . $other_new_name . ' and ' . $new_name,
+            );
+        }
+    }
+
+    /**
      * The methods that the method overrides, and those that override one of them: renaming only one would leave
      * methods that no longer override or implement it
      *
@@ -1186,25 +1246,35 @@ final class ProjectAnalyzer
             }
         }
 
-        $method_ids = [];
+        $class_storages = $this->getRelatedClasses($method_id->fq_class_name, $method_name, $related);
 
-        foreach ($this->getRelatedClasses($method_id->fq_class_name, $method_name, $related) as $class_storage) {
-            if (isset($class_storage->methods[strtolower($new_name)])) {
-                throw new RefactorException(
-                    'Destination method ' . $class_storage->name . '::' . $new_name . ' already exists',
-                );
+        // a subclass may have its own method of the new name of a private one
+        if ($this->codebase->methods->getStorage($method_id)->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE) {
+            foreach ($this->codebase->classlike_storage_provider->getAll() as $class_storage) {
+                $declaring_method_id = $class_storage->declaring_method_ids[$method_name] ?? null;
+
+                if ($declaring_method_id !== null
+                    && isset($class_storages[strtolower($declaring_method_id->fq_class_name)])
+                    && isset($class_storage->methods[strtolower($new_name)])
+                ) {
+                    throw new RefactorException(
+                        'Destination method ' . $class_storage->name . '::' . $new_name . ' already exists',
+                    );
+                }
             }
-
-            $method_ids[] = new MethodIdentifier($class_storage->name, $method_name);
         }
 
-        return $method_ids;
+        return array_values(array_map(
+            static fn(ClassLikeStorage $class_storage): MethodIdentifier
+                => new MethodIdentifier($class_storage->name, $method_name),
+            $class_storages,
+        ));
     }
 
     /**
      * The class and those whose declaration of the property overrides its own, or is overridden by it
      *
-     * @return list<ClassLikeStorage>
+     * @return array<lowercase-string, ClassLikeStorage>
      */
     private function getClassesToRenamePropertyIn(string $fq_class_name, string $property_name): array
     {
@@ -1225,7 +1295,7 @@ final class ProjectAnalyzer
                 }
 
                 $property_storage = $this->codebase->classlikes->getStorageFor($inherited_class)
-                    ?->properties[$property_name] ?? null;
+                    ->properties[$property_name] ?? null;
 
                 if ($inherited_storage->is_trait
                     || $property_storage?->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE
@@ -1241,7 +1311,7 @@ final class ProjectAnalyzer
     /**
      * The class and those whose declaration of the constant overrides its own, or is overridden by it
      *
-     * @return list<ClassLikeStorage>
+     * @return array<lowercase-string, ClassLikeStorage>
      */
     private function getClassesToRenameConstantIn(string $fq_class_name, string $constant_name): array
     {
@@ -1313,8 +1383,9 @@ final class ProjectAnalyzer
      *
      * @param list<array{string, string}> $related the pairs of classes whose declarations of the member have the same
      *                                             name because one overrides the other
-     * @return list<ClassLikeStorage>
+     * @return array<lowercase-string, ClassLikeStorage>
      * @throws RefactorException
+     * @psalm-capabilities read-props
      */
     private function getRelatedClasses(string $fq_class_name, string $member_name, array $related): array
     {
@@ -1349,7 +1420,7 @@ final class ProjectAnalyzer
             }
         }
 
-        return array_values($storages);
+        return $storages;
     }
 
     public function prepareMigration(): void
