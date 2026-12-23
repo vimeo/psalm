@@ -651,6 +651,7 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
             $overload_param->may_keep_reference = $real_param->may_keep_reference;
             $overload_param->out_type ??= $real_param->by_ref ? $real_param->out_type : null;
             $overload_param->closure_this_type ??= $real_param->closure_this_type;
+            $overload_param->immediately_invoked ??= $real_param->immediately_invoked;
 
             $variant->params[$position] = $overload_param;
         }

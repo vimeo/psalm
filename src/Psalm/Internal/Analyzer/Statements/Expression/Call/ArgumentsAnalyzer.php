@@ -9,6 +9,7 @@ use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\InheritedMethodTaints;
@@ -91,6 +92,8 @@ use function array_all;
 use function array_any;
 use function array_diff_key;
 use function array_filter;
+use function array_find;
+use function array_find_key;
 use function array_intersect_key;
 use function array_key_exists;
 use function array_key_first;
@@ -216,6 +219,43 @@ final class ArgumentsAnalyzer
         'array_uintersect_assoc',
         'array_uintersect_uassoc',
     ];
+
+    /**
+     * The native functions that call the callable given to the parameter only before they return, like the
+     * ARRAY_USER_COMPARE ones: what each other function does with it is unknown, it may be called later (see
+     * isImmediatelyInvokedCallable())
+     */
+    private const IMMEDIATELY_INVOKING_FUNCTIONS = [
+        'array_all' => 'callback',
+        'array_any' => 'callback',
+        'array_filter' => 'callback',
+        'array_find' => 'callback',
+        'array_find_key' => 'callback',
+        'array_map' => 'callback',
+        'array_reduce' => 'callback',
+        'array_walk' => 'callback',
+        'array_walk_recursive' => 'callback',
+        'call_user_func' => 'callback',
+        'call_user_func_array' => 'callback',
+        'forward_static_call' => 'callback',
+        'forward_static_call_array' => 'callback',
+        'iterator_apply' => 'callback',
+        'mb_ereg_replace_callback' => 'callback',
+        'preg_replace_callback' => 'callback',
+        'uasort' => 'callback',
+        'uksort' => 'callback',
+        'usort' => 'callback',
+    ];
+
+    /**
+     * Set to true on the arguments of a method call whose receiver may be of several types, or of a static call or an
+     * instantiation of a class only known at runtime: each argument is analysed for the methods of some of them only,
+     * if any, so a callable given to it is not known to be immediately invoked (see isImmediatelyInvokedCallable())
+     */
+    public const SEVERAL_CALLEES_ATTRIBUTE = 'psalm-several-callees';
+
+    /** The parameters ArrayUArrayParamsProvider gives the ARRAY_USER_COMPARE functions for their callbacks */
+    private const ARRAY_USER_COMPARE_CALLBACKS = ['value_compare_func', 'key_compare_func'];
 
     /**
      * Since PHP 8.1 `$GLOBALS` is read-only as a whole: passing it by reference throws an Error, and appending to it
@@ -382,6 +422,27 @@ final class ArgumentsAnalyzer
             ) {
                 $arg->value->setAttribute(ClosureAnalyzer::LAZY_GHOST_INITIALIZER_ATTRIBUTE, true);
             }
+        }
+
+        if ($arg->value instanceof PhpParser\Node\Expr\Closure
+            || $arg->value instanceof PhpParser\Node\Expr\ArrowFunction
+            || (($arg->value instanceof PhpParser\Node\Expr\MethodCall
+                    || $arg->value instanceof PhpParser\Node\Expr\StaticCall)
+                && $arg->value->isFirstClassCallable())
+        ) {
+            // the node may be analyzed again for another callee
+            $arg->value->setAttribute(
+                ClosureAnalyzer::IMMEDIATELY_INVOKED_ATTRIBUTE,
+                !$arg->unpack
+                    && $param !== null
+                    && $arg->getAttribute(self::SEVERAL_CALLEES_ATTRIBUTE) !== true
+                    && self::isImmediatelyInvokedCallable(
+                        $statements_analyzer->codebase,
+                        $method_id,
+                        $param,
+                        $arg->value->getAttribute(ArgumentAnalyzer::NON_VIRTUAL_CALL_ATTRIBUTE) === true,
+                    ),
+            );
         }
 
         if (($arg->value instanceof PhpParser\Node\Expr\MethodCall
@@ -963,6 +1024,128 @@ final class ArgumentsAnalyzer
         // what `call_user_func()` gives the callable it calls is `mixed` too
         return strtolower($method_id) === 'is_callable'
             || (!$param->type->hasMixed() && !$param->type->hasCallableType());
+    }
+
+    /**
+     * Marks the arguments of a call that may run several methods (see SEVERAL_CALLEES_ATTRIBUTE). Written on every
+     * analysis of the call: the arguments of no other call can have it.
+     *
+     * @param array<array-key, PhpParser\Node\Arg|PhpParser\Node\VariadicPlaceholder> $args
+     */
+    public static function markSeveralCallees(array $args, bool $several_callees): void
+    {
+        foreach ($args as $arg) {
+            $arg->setAttribute(self::SEVERAL_CALLEES_ATTRIBUTE, $several_callees);
+        }
+    }
+
+    /**
+     * Whether the callee calls the callable given to the parameter only before it returns
+     * (`@param-immediately-invoked-callable`, or a native function doing so): the callable then runs in the code
+     * calling it, and in no other. Any other callable parameter may keep it to call it later. A call of a method that
+     * isn't $non_virtual (parent::, self::, A::) may run an override of it, which has to say so too (see
+     * overridesInvokeImmediately()).
+     */
+    public static function isImmediatelyInvokedCallable(
+        Codebase $codebase,
+        ?string $function_id,
+        FunctionLikeParameter $param,
+        bool $non_virtual = false,
+    ): bool {
+        if ($function_id !== null && MethodIdentifier::isValidMethodIdReference($function_id)) {
+            return $param->immediately_invoked === true
+                && ($non_virtual
+                    || self::overridesInvokeImmediately($codebase, MethodIdentifier::wrap($function_id), $param));
+        }
+
+        if ($param->immediately_invoked !== null) {
+            return $param->immediately_invoked;
+        }
+
+        if ($function_id === null) {
+            return false;
+        }
+
+        // no other function can have the name of a native one: that of a namespaced one has its namespace
+        $function_id = strtolower($function_id);
+
+        return (self::IMMEDIATELY_INVOKING_FUNCTIONS[$function_id] ?? null) === $param->name
+            || (in_array($function_id, self::ARRAY_USER_COMPARE, true)
+                && in_array($param->name, self::ARRAY_USER_COMPARE_CALLBACKS, true));
+    }
+
+    /**
+     * Whether every method a call of $method_id may run calls the callable given to the parameter immediately: the
+     * method can't be overridden (it is private or final, or its class is final), or each override in the classes
+     * extending or implementing the class of $method_id has `@param-immediately-invoked-callable` on the parameter
+     * at its position, and on the one of its name. Classes Psalm doesn't know aren't checked.
+     */
+    private static function overridesInvokeImmediately(
+        Codebase $codebase,
+        MethodIdentifier $method_id,
+        FunctionLikeParameter $param,
+    ): bool {
+        $storage_provider = $codebase->classlike_storage_provider;
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
+        if ($declaring_method_id === null || !$storage_provider->has($method_id->fq_class_name)) {
+            return false;
+        }
+
+        $method_storage = $codebase->methods->getStorage($declaring_method_id);
+        $offset = array_find_key(
+            $method_storage->params,
+            static fn(FunctionLikeParameter $declared): bool => $declared->name === $param->name,
+        );
+        if ($offset === null) {
+            return false;
+        }
+
+        $class_storage = $storage_provider->get($method_id->fq_class_name);
+        // `@final` doesn't stop code from extending the class
+        if ($method_storage->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE
+            || ($method_storage->final && !$method_storage->final_from_docblock)
+            || ($class_storage->final && !$class_storage->final_from_docblock)
+            || $class_storage->is_enum
+        ) {
+            return true;
+        }
+
+        // the direct descendants only, unless the taint analysis may run
+        $descendants = $class_storage->dependent_classlikes;
+        $seen = [];
+        while ($descendants !== []) {
+            $seen += $descendants;
+            $next_descendants = [];
+
+            foreach ($descendants as $descendant => $_) {
+                if (!$storage_provider->has($descendant)) {
+                    continue;
+                }
+
+                $override_id = $codebase->methods->getDeclaringMethodId(
+                    new MethodIdentifier($descendant, $method_id->method_name),
+                );
+                if ($override_id !== null && (string) $override_id !== (string) $declaring_method_id) {
+                    $override_params = $codebase->methods->getStorage($override_id)->params;
+                    $named_param = array_find(
+                        $override_params,
+                        static fn(FunctionLikeParameter $override_param): bool
+                            => $override_param->name === $param->name,
+                    );
+                    if (($override_params[$offset] ?? null)?->immediately_invoked !== true
+                        || ($named_param !== null && $named_param->immediately_invoked !== true)
+                    ) {
+                        return false;
+                    }
+                }
+
+                $next_descendants += $storage_provider->get($descendant)->dependent_classlikes;
+            }
+
+            $descendants = array_diff_key($next_descendants, $seen);
+        }
+
+        return true;
     }
 
     /**

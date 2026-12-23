@@ -876,6 +876,19 @@ final class AnnotationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'invokedCallableTags' => [
+                'code' => '<?php
+                    /**
+                     * @param-immediately-invoked-callable $now
+                     * @phpstan-param-later-invoked-callable $later
+                     * @psalm-param-immediately-invoked-callable $then
+                     */
+                    function run(callable $now, callable $later, callable $then): void {
+                        $now();
+                        $later();
+                        $then();
+                    }',
+            ],
             'duplicatedParamTagLeavesTheOtherTagsOfTheDocblock' => [
                 'code' => '<?php
                     /**
@@ -4482,6 +4495,15 @@ final class AnnotationTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'immediatelyInvokedCallableNamingNoParameter' => [
+                'code' => '<?php
+                    /** @param-immediately-invoked-callable $callbak */
+                    function run(callable $callback): void {
+                        $callback();
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:21 - '
+                    . '@param-immediately-invoked-callable names $callbak, which is not a parameter',
+            ],
             'nonEmptyMixedParamDoesNotTakeNull' => [
                 'code' => '<?php
                     /** @param non-empty-mixed $x */

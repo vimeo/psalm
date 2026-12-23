@@ -50,6 +50,13 @@ final class FunctionDocblockComment
     public array $params_closure_this = [];
 
     /**
+     * The parameters `@param-immediately-invoked-callable` (true) or `@param-later-invoked-callable` (false) names
+     *
+     * @var array<string, bool>
+     */
+    public array $immediately_invoked_params = [];
+
+    /**
      * @var array{type:string, line_number: int}|null
      */
     public ?array $self_out = null;

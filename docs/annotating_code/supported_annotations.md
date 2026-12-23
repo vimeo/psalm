@@ -213,6 +213,74 @@ Inside the callback, class scope follows the bound type: `self::` refers to that
 
 The tag is ignored when it cannot name one known class to bind to (a union such as `A|B`, or a class Psalm has not seen), and when the argument is a static closure, since PHP cannot rebind one.
 
+### `@param-immediately-invoked-callable`, `@param-later-invoked-callable`
+
+These say whether a function or method calls the callable given to a parameter only before it returns
+(`@param-immediately-invoked-callable $callback`), or may keep it to call it later
+(`@param-later-invoked-callable $callback`). Psalm reads `@psalm-param-immediately-invoked-callable`,
+`@psalm-param-later-invoked-callable` and their `@phpstan-` counterparts too.
+
+Unlike PHPStan, which takes the callables given to functions as called immediately and those given to methods as
+called later, Psalm takes a callable as called immediately only when it is known to be: the parameter has
+`@param-immediately-invoked-callable`, or it is the callback of a native function calling it before it returns, like
+`array_map()`, `array_filter()`, `array_walk()`, `array_reduce()`, `usort()`, `preg_replace_callback()` or
+`call_user_func()` (but not `register_shutdown_function()`, `set_error_handler()`, `spl_autoload_register()` or
+`ob_start()`). Any other callable may be called later.
+
+A closure, an arrow function or a first-class callable given directly to such a parameter runs in the code calling the
+function, which tells what a [private method only command-line code calls](../security_analysis/index.md#command-line-code)
+prints. A generator closure doesn't: calling it only makes the generator, whose body runs when it is iterated.
+
+```php
+<?php
+/**
+ * @param callable(): void $action
+ * @param-immediately-invoked-callable $action
+ */
+function retry(callable $action): void {
+    $action();
+}
+```
+
+The annotation is a promise Psalm doesn't check: a function keeping the callable to call it later has to say so with
+`@param-later-invoked-callable`, or nothing.
+
+A call that may run another method than the one annotated takes the callable as called later, unless that method can't
+be swapped:
+
+- a method call on a receiver that may be of several classes (`A|B`), a dynamic method name, `$class::method()` and
+  `new $class()` take it as called later;
+- a call of a method an override may replace (`$object->method()`, `static::method()`) takes it as called immediately
+  only if the method is private or `final`, its class is `final` (`@final` doesn't count), or every override of it
+  Psalm knows of, in the classes extending or implementing the class, has `@param-immediately-invoked-callable` on the
+  parameter too. That holds for the methods of an interface, through its implementations;
+- a call naming the class of the method (`parent::method()`, `self::method()`, `A::method()`) runs that method only.
+
+```php
+<?php
+interface Runner {
+    /** @param-immediately-invoked-callable $action */
+    public function run(Closure $action): void;
+}
+
+final class Retry implements Runner {
+    /** @param-immediately-invoked-callable $action */
+    public function run(Closure $action): void { $action(); }
+}
+
+final class Queue implements Runner {
+    /** @var list<Closure> */
+    public array $jobs = [];
+
+    public function run(Closure $action): void { $this->jobs[] = $action; }
+}
+
+function work(Runner $runner, Retry $retry): void {
+    $runner->run(fn () => 1); // called later: Queue::run() keeps it
+    $retry->run(fn () => 1); // called immediately
+}
+```
+
 ### `@psalm-var`, `@psalm-param`, `@psalm-return`, `@psalm-property`, `@psalm-property-read`, `@psalm-property-write`, `@psalm-method`
 
 When specifying types in a format not supported by phpDocumentor ([but supported by Psalm](#type-syntax)) you may wish to prepend `@psalm-` to the PHPDoc tag, so as to avoid confusing your IDE. If a `@psalm`-prefixed tag is given, Psalm will use it in place of its non-prefixed counterpart.

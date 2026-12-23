@@ -465,9 +465,16 @@ final class ExpressionAnalyzer
                 && $stmt->isFirstClassCallable())
             || $stmt instanceof PartialApplication
         ) {
-            // the method runs when the closure made of it is called
+            // the method runs when the closure made of it is called: during the call it is given to, if that calls it
+            // immediately
             $code_use_graph = $statements_analyzer->codebase->code_use_graph;
-            $code_use_graph->enterEscapingCode();
+            $escapes = $stmt->getAttribute(ClosureAnalyzer::IMMEDIATELY_INVOKED_ATTRIBUTE) !== true;
+            // the mark only holds for the call ArgumentsAnalyzer just gave the callable to (see ClosureAnalyzer)
+            $stmt->setAttribute(ClosureAnalyzer::IMMEDIATELY_INVOKED_ATTRIBUTE, false);
+            if ($escapes) {
+                $code_use_graph->enterEscapingCode();
+            }
+
             try {
                 return match (true) {
                     $stmt instanceof PhpParser\Node\Expr\MethodCall
@@ -477,7 +484,9 @@ final class ExpressionAnalyzer
                     default => PartialApplicationAnalyzer::analyze($statements_analyzer, $stmt, $context),
                 };
             } finally {
-                $code_use_graph->leaveEscapingCode();
+                if ($escapes) {
+                    $code_use_graph->leaveEscapingCode();
+                }
             }
         }
 

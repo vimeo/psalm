@@ -113,6 +113,13 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
     public const LAZY_GHOST_INITIALIZER_ATTRIBUTE = 'psalm-lazy-ghost-initializer';
 
     /**
+     * Set to true on a closure, an arrow function or a first-class callable given directly to a parameter that calls
+     * it before the call returns (see ArgumentsAnalyzer::isImmediatelyInvokedCallable()): its code runs in the code
+     * making it, rather than wherever it ends up (see CodeUseGraph::EDGE_ESCAPE)
+     */
+    public const IMMEDIATELY_INVOKED_ATTRIBUTE = 'psalm-immediately-invoked';
+
+    /**
      * The parameter of a lazy ghost initializer that holds the object it initializes, whose
      * constructor the initializer may call
      */
@@ -959,6 +966,11 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         PhpParser\Node\FunctionLike $stmt,
         Context $context,
     ): bool {
+        // the mark only holds for the call ArgumentsAnalyzer just gave the closure to: any other analysis of the node
+        // may give it to another callee, or to none
+        $immediately_invoked = $stmt->getAttribute(self::IMMEDIATELY_INVOKED_ATTRIBUTE) === true;
+        $stmt->setAttribute(self::IMMEDIATELY_INVOKED_ATTRIBUTE, false);
+
         if ($stmt instanceof PhpParser\Node\Expr\Closure) {
             self::analyzeClosureUses($statements_analyzer, $stmt, $context);
         }
@@ -1009,11 +1021,18 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
 
         $byref_vars = [];
         $code_use_graph = $statements_analyzer->codebase->code_use_graph;
-        $code_use_graph->enterEscapingCode();
+        // calling a generator only makes the generator: its body runs when that is iterated, maybe after the call
+        $escapes = !$immediately_invoked || $closure_analyzer->getFunctionLikeStorage($statements_analyzer)->has_yield;
+        if ($escapes) {
+            $code_use_graph->enterEscapingCode();
+        }
+
         try {
             $closure_analyzer->analyze($use_context, $statements_analyzer->node_data, $context, false, $byref_vars);
         } finally {
-            $code_use_graph->leaveEscapingCode();
+            if ($escapes) {
+                $code_use_graph->leaveEscapingCode();
+            }
         }
 
         $storage = $closure_analyzer->getFunctionLikeStorage($statements_analyzer);

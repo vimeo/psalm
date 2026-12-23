@@ -326,6 +326,11 @@ final class NewAnalyzer extends CallAnalyzer
         // collected by analyzeConstructorPurity(); a constructor nothing describes may do anything
         $stmt->setAttribute(self::CALLEE_CAPABILITIES_ATTRIBUTE, null);
 
+        ArgumentsAnalyzer::markSeveralCallees(
+            $stmt->args,
+            !$stmt->class instanceof PhpParser\Node\Name && !$stmt->class instanceof PhpParser\Node\Stmt\Class_,
+        );
+
         $can_extend = false;
 
         $from_static = false;

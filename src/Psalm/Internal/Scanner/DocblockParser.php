@@ -60,6 +60,16 @@ final class DocblockParser
         'var' => ['var', 'phpstan-var', 'psalm-var'],
         'param-out' => ['param-out', 'phpstan-param-out', 'psalm-param-out'],
         'param-closure-this' => ['param-closure-this', 'phpstan-param-closure-this', 'psalm-param-closure-this'],
+        'param-immediately-invoked-callable' => [
+            'param-immediately-invoked-callable',
+            'phpstan-param-immediately-invoked-callable',
+            'psalm-param-immediately-invoked-callable',
+        ],
+        'param-later-invoked-callable' => [
+            'param-later-invoked-callable',
+            'phpstan-param-later-invoked-callable',
+            'psalm-param-later-invoked-callable',
+        ],
     ];
 
     private const NAMED_ARGUMENTS_TAGS = [

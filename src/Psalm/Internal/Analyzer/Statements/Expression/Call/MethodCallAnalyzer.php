@@ -54,6 +54,7 @@ use Psalm\Type\Union;
 
 use function array_all;
 use function array_any;
+use function array_filter;
 use function array_keys;
 use function array_map;
 use function array_merge;
@@ -63,6 +64,7 @@ use function count;
 use function explode;
 use function implode;
 use function in_array;
+use function reset;
 use function strtolower;
 
 /**
@@ -176,6 +178,16 @@ final class MethodCallAnalyzer extends CallAnalyzer
         $class_type = TypeVariableResolver::resolveTopLevel($class_type, $codebase);
 
         $lhs_types = self::getReceiverAtomicTypes($codebase, $class_type, $called_method_names);
+
+        // there is no call on null: the others each have a method of their own
+        $receivers = array_filter($lhs_types, static fn(Atomic $atomic): bool => !$atomic instanceof TNull);
+        $receiver = count($receivers) === 1 ? reset($receivers) : null;
+        ArgumentsAnalyzer::markSeveralCallees(
+            $stmt->args,
+            !$receiver instanceof TNamedObject
+                || $receiver->extra_types !== []
+                || !$stmt->name instanceof PhpParser\Node\Identifier,
+        );
 
         $result = new AtomicMethodCallAnalysisResult();
 

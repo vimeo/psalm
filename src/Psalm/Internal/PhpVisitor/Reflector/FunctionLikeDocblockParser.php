@@ -127,6 +127,20 @@ final class FunctionLikeDocblockParser
             fn(string $param, int $offset): ?array => $this->readVariableTag('param-closure-this', $param, $offset),
         );
 
+        // @param-later-invoked-callable wins over the other: a callable called later is the safe assumption
+        $invoked_tags = ['param-immediately-invoked-callable' => true, 'param-later-invoked-callable' => false];
+        foreach ($invoked_tags as $tag => $now) {
+            foreach ($parsed_docblock->combined_tags[$tag] ?? [] as $param) {
+                $param = DocblockParser::getFirstWord($param);
+                if (($info->immediately_invoked_params[$param] ?? $now) !== $now) {
+                    $this->addIssue('Found both @param-immediately-invoked-callable and @param-later-invoked-callable'
+                        . ' for ' . $param);
+                }
+
+                $info->immediately_invoked_params[$param] = $now;
+            }
+        }
+
         foreach (['psalm-self-out', 'psalm-this-out', 'phpstan-self-out', 'phpstan-this-out'] as $alias) {
             if (isset($parsed_docblock->tags[$alias])) {
                 $self_out_tags = $this->readTags(
