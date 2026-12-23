@@ -503,7 +503,10 @@ function show(Model $model): void {
 
   After `$post->set('title', $_GET['title'])`, only `$post->get('title')` is tainted. A parameter reassigned or
   changed before the call (`parent::set(strtolower($name), $value)`), given to another parameter, or a read used
-  otherwise than returned keeps the flows of the call.
+  otherwise than returned keeps the flows of the call, as do the objects of a class with `@psalm-taint-specialize`.
+  A call through a closure or a callable (`$post->set(...)`, `Closure::fromCallable([$post, 'set'])`) applies no
+  flow: once the code calls the override, or a method it overrides, that way anywhere, the call in its body sets and
+  gets every property again.
 + For a class with [`@psalm-taint-specialize`](index.md#specializing-classes), properties
   are tracked per object.
 + `return->` in place of `$this->` sets the properties of the copy of the object that the method returns, as the
