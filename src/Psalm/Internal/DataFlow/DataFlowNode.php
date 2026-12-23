@@ -1010,7 +1010,7 @@ final class DataFlowNode implements Stringable
 
         // after a method, a parameter or a location: a key or the id a plugin gives a source may have a ` for ` too
         return str_contains($id, ' for ')
-            ? (string) preg_replace('/(^[^ ]+::[^ ]+|:\d+(?:-\d+)?) for [^ -]+/', '$1', $id)
+            ? (string) preg_replace('/(^[^ ]+::[^ ]+|:\d+(?:-\d+)?) for [\\\\\w\x80-\xff]+/', '$1', $id)
             : $id;
     }
 
