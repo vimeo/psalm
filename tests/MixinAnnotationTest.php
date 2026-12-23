@@ -81,6 +81,48 @@ final class MixinAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'propertiesTheInheritedCallOfTheClassWritesForAMethodOfItsMixinKeepTheTemplateParamsOfTheClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Builder {
+                        /** @return T|null */
+                        public function read(): mixed {
+                            return null;
+                        }
+                    }
+
+                    /**
+                     * @template X
+                     * @mixin Builder<array{x: X}>
+                     */
+                    abstract class Base {
+                        /** @var X|null */
+                        public mixed $value = null;
+
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed {
+                            $this->value = null;
+                            return 0;
+                        }
+                    }
+
+                    /**
+                     * @template Y
+                     * @extends Base<list<Y>>
+                     */
+                    final class Host extends Base {}
+
+                    /** @var Host<int> $host */
+                    $host = new Host();
+                    $read = $host->read();
+                    $value = $host->value;',
+                'assertions' => [
+                    '$read===' => 'array{x: list<int>}|null',
+                    '$value===' => 'list<int>|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'methodAnotherIntersectionMemberDeclaresWinsOverAMixinMethodInEitherOrder' => [
                 'code' => '<?php
                     /** @method string read() */
@@ -4283,6 +4325,353 @@ final class MixinAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'templatedMixinBoundToAnIntersectionReachesTheMembersOfEachClass' => [
+                'code' => '<?php
+                    class A
+                    {
+                        public int $count = 0;
+
+                        public function a(): int
+                        {
+                            return 1;
+                        }
+
+                        public static function make(): int
+                        {
+                            return 1;
+                        }
+                    }
+
+                    /** @template V */
+                    interface Box
+                    {
+                        /** @return V */
+                        public function get(): mixed;
+                    }
+
+                    /**
+                     * @template T of object
+                     * @mixin T
+                     */
+                    final class Host
+                    {
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return $args;
+                        }
+
+                        public static function __callStatic(string $name, array $args): mixed
+                        {
+                            return $args;
+                        }
+
+                        public function __get(string $name): mixed
+                        {
+                            return $name;
+                        }
+                    }
+
+                    /**
+                     * @template T of object
+                     * @mixin T
+                     */
+                    interface HostInterface {}
+
+                    /**
+                     * @param Host<A&Box<string>> $class_first
+                     * @param Host<Box<string>&A> $class_last
+                     * @param HostInterface<A&Box<string>> $interface
+                     * @param class-string<Host<Box<string>&A>> $class_string
+                     */
+                    function f(
+                        Host $class_first,
+                        Host $class_last,
+                        HostInterface $interface,
+                        string $class_string,
+                    ): void {
+                        $a1 = $class_first->a();
+                        $get1 = $class_first->get();
+                        $count1 = $class_first->count;
+                        $a2 = $class_last->a();
+                        $get2 = $class_last->get();
+                        $count2 = $class_last->count;
+                        $a3 = $interface->a();
+                        $get3 = $interface->get();
+                        $make = $class_string::make();
+                        /** @psalm-check-type-exact $a1 = int */
+                        /** @psalm-check-type-exact $get1 = string */
+                        /** @psalm-check-type-exact $count1 = int */
+                        /** @psalm-check-type-exact $a2 = int */
+                        /** @psalm-check-type-exact $get2 = string */
+                        /** @psalm-check-type-exact $count2 = int */
+                        /** @psalm-check-type-exact $a3 = int */
+                        /** @psalm-check-type-exact $get3 = string */
+                        /** @psalm-check-type-exact $make = int */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'memberOfAnIntersectionATemplatedMixinIsBoundToWinsOverTheMixinsOfItsClasses' => [
+                'code' => '<?php
+                    final class Deep
+                    {
+                        public function read(): string
+                        {
+                            return "";
+                        }
+
+                        public function deep(): string
+                        {
+                            return "";
+                        }
+                    }
+
+                    /** @mixin Deep */
+                    class A {}
+
+                    interface B
+                    {
+                        public function read(): int;
+                    }
+
+                    /**
+                     * @template T of object
+                     * @mixin T
+                     */
+                    final class Host
+                    {
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return $args;
+                        }
+                    }
+
+                    /** @param Host<A&B> $host */
+                    function f(Host $host): void
+                    {
+                        $read = $host->read();
+                        $deep = $host->deep();
+                        /** @psalm-check-type-exact $read = int */
+                        /** @psalm-check-type-exact $deep = string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'templatedMixinBoundToATemplateIsLookedUpThroughTheBoundOfThatTemplate' => [
+                'code' => '<?php
+                    class Reader
+                    {
+                        public int $count = 0;
+
+                        public function read(): int
+                        {
+                            return 1;
+                        }
+                    }
+
+                    interface Tagged
+                    {
+                        public function tag(): string;
+                    }
+
+                    final class Other
+                    {
+                        public string $count = "";
+
+                        public function read(): string
+                        {
+                            return "";
+                        }
+                    }
+
+                    /**
+                     * @template T of object
+                     * @mixin T
+                     * @mixin Other
+                     */
+                    final class Host
+                    {
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return $args;
+                        }
+
+                        public function __get(string $name): mixed
+                        {
+                            return $name;
+                        }
+                    }
+
+                    /**
+                     * @template U of Reader
+                     * @template V of U
+                     * @template W of Reader&Tagged
+                     * @param Host<U> $u
+                     * @param Host<V> $v
+                     * @param Host<W> $w
+                     * @param Host<U&Tagged> $x
+                     */
+                    function f(Host $u, Host $v, Host $w, Host $x): void
+                    {
+                        $read_u = $u->read();
+                        $count_u = $u->count;
+                        $read_v = $v->read();
+                        $read_w = $w->read();
+                        $tag_w = $w->tag();
+                        $read_x = $x->read();
+                        $tag_x = $x->tag();
+                        /** @psalm-check-type-exact $read_u = int */
+                        /** @psalm-check-type-exact $count_u = int */
+                        /** @psalm-check-type-exact $read_v = int */
+                        /** @psalm-check-type-exact $read_w = int */
+                        /** @psalm-check-type-exact $tag_w = string */
+                        /** @psalm-check-type-exact $read_x = int */
+                        /** @psalm-check-type-exact $tag_x = string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'templatedMixinOfThisIsLookedUpThroughTheBoundOfTheTemplate' => [
+                'code' => '<?php
+                    class Reader
+                    {
+                        public int $count = 0;
+
+                        public function read(int $id): int
+                        {
+                            return $id;
+                        }
+                    }
+
+                    final class Other
+                    {
+                        public function read(string $id): string
+                        {
+                            return $id;
+                        }
+                    }
+
+                    /**
+                     * @template T of Reader
+                     * @mixin T
+                     * @mixin Other
+                     */
+                    final class Host
+                    {
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return $args;
+                        }
+
+                        public function __get(string $name): mixed
+                        {
+                            return $name;
+                        }
+
+                        public function readAll(): int
+                        {
+                            return $this->read(42) + $this->count;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'interfaceHasTheMixinsOfTheInterfacesItExtends' => [
+                'code' => '<?php
+                    /**
+                     * @template TValue
+                     * @property-read TValue $magic
+                     * @method TValue pseudo()
+                     */
+                    final class Expectation
+                    {
+                        /** @var TValue */
+                        public mixed $value;
+
+                        /** @param TValue $value */
+                        public function __construct(mixed $value)
+                        {
+                            $this->value = $value;
+                        }
+
+                        /** @return TValue */
+                        public function get(): mixed
+                        {
+                            return $this->value;
+                        }
+
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return $this->value;
+                        }
+
+                        public function __get(string $name): mixed
+                        {
+                            return $this->value;
+                        }
+                    }
+
+                    final class Near
+                    {
+                        public function near(): int
+                        {
+                            return 1;
+                        }
+                    }
+
+                    final class Far
+                    {
+                        public function near(): string
+                        {
+                            return "";
+                        }
+
+                        public function far(): string
+                        {
+                            return "";
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @mixin Expectation<T>
+                     * @mixin Far
+                     */
+                    interface Base {}
+
+                    /**
+                     * @template U
+                     * @extends Base<list<U>>
+                     * @mixin Near
+                     */
+                    interface Middle extends Base {}
+
+                    /** @extends Middle<int> */
+                    interface Child extends Middle, Countable {}
+
+                    function f(Child $child): void
+                    {
+                        $get = $child->get();
+                        $pseudo = $child->pseudo();
+                        $value = $child->value;
+                        $magic = $child->magic;
+                        $near = $child->near();
+                        $far = $child->far();
+                        /** @psalm-check-type-exact $get = list<int> */
+                        /** @psalm-check-type-exact $pseudo = list<int> */
+                        /** @psalm-check-type-exact $value = list<int> */
+                        /** @psalm-check-type-exact $magic = list<int> */
+                        /** @psalm-check-type-exact $near = int */
+                        /** @psalm-check-type-exact $far = string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'pseudoMethodOfTheMixinOfAnInterface' => [
                 'code' => '<?php
                     /** @method int bar() */
@@ -5729,6 +6118,59 @@ final class MixinAnnotationTest extends TestCase
                         echo $w->headline;
                     }',
                 'error_message' => 'UndefinedMagicPropertyFetch',
+            ],
+            'methodOfNoClassOfTheIntersectionATemplatedMixinIsBoundTo' => [
+                'code' => '<?php
+                    interface A {}
+
+                    interface B {}
+
+                    /**
+                     * @template T of object
+                     * @mixin T
+                     */
+                    final class Host
+                    {
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return $args;
+                        }
+                    }
+
+                    /** @param Host<A&B> $host */
+                    function f(Host $host): void
+                    {
+                        $host->missing();
+                    }',
+                'error_message' => 'UndefinedMagicMethod',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'templatedMixinBoundToATemplateWhoseBoundIsTheClassEnds' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @mixin T
+                     */
+                    final class Host
+                    {
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return $args;
+                        }
+                    }
+
+                    /**
+                     * @template U of Host<Host<U>>
+                     * @param Host<U> $host
+                     */
+                    function f(Host $host): void
+                    {
+                        $host->missing();
+                    }',
+                'error_message' => 'UndefinedMagicMethod',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'undefinedMixinClassWithPropertyAssignment' => [
                 'code' => '<?php
