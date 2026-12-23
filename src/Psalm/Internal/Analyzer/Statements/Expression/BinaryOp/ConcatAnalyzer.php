@@ -198,9 +198,9 @@ final class ConcatAnalyzer
     }
 
     /**
-     * The quote of the string literal the text leaves open, if any. Its first quote may end a literal opened before the
-     * text (`"' and @b="`): it only opens one after an operator, a parenthesis or a bracket, or at the start of a text
-     * that is only the start of a literal (`"'user-"`).
+     * The quote of the XPath string literal the text leaves open, if any. The first quote of the text may end a literal
+     * opened before it (`"' and @b="`, `"-x' and @b="`): it only opens one after an operator, a parenthesis or a
+     * bracket, or at the start of the text, and if what follows it can't be what follows a literal.
      *
      * @psalm-pure
      */
@@ -208,10 +208,12 @@ final class ConcatAnalyzer
     {
         $offset = strcspn($text, '\'"');
         $before = rtrim(substr($text, 0, $offset));
+        $after = substr($text, $offset + 1);
 
-        if ($before === ''
-            ? strpbrk(substr($text, $offset), " \t\r\n=<>()[],|/") !== false
-            : strpbrk($before[-1], '=<>([,') === false
+        if (preg_match('~^(?:\s*[)\]]|\s+(?:and|or|div|mod)\b)~', $after) === 1
+            || ($before === ''
+                ? preg_match('~^(?:\s*[=<>!|+*,]|\s+-|(?:and|or)\b)~', $after) === 1
+                : preg_match('~(?:[=<>(\[,+*-]|(?:^|[\s)\]])(?:and|or|div|mod))$~', $before) !== 1)
         ) {
             return null;
         }
