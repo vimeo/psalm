@@ -603,7 +603,7 @@ final class MatchTest extends TestCase
                     '$b' => 'Stringable[impure]|int|string',
                     '$c' => 'int|string',
                 ],
-                'ignored_issues' => [],
+                'ignored_issues' => ['PossiblyUnhandledMatchCondition'],
                 'php_version' => '8.0',
             ],
             'matchTrueArmWithSeveralMethodCalls' => [

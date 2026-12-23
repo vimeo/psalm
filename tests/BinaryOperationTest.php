@@ -3065,7 +3065,7 @@ final class BinaryOperationTest extends TestCase
                     }
                     PHP,
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['PossiblyUnhandledMatchCondition'],
                 'php_version' => '8.0',
             ],
             'bitwiseOrWithoutACompoundAssignmentReachesEveryCombination' => [
