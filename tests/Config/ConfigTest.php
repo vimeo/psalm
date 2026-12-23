@@ -3392,13 +3392,15 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         );
         $this->project_analyzer->trackTaintedInputs();
 
-        $this->addFile((string) getcwd() . '/src/Psalm/Report/FileStorage.php', '<?php
+        $src = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR;
+        $override_path = $src . 'Psalm' . DIRECTORY_SEPARATOR . 'Report' . DIRECTORY_SEPARATOR . 'FileStorage.php';
+        $this->addFile($override_path, '<?php
             class FileStorage extends ArrayStorage {
                 public function setId(string $id): void {
                     parent::setId($id);
                 }
             }');
-        $file_path = (string) getcwd() . '/src/somefile.php';
+        $file_path = $src . 'somefile.php';
         $this->addFile($file_path, '<?php
             class ArrayStorage {
                 protected string $id = "";
@@ -3416,7 +3418,7 @@ final class ConfigTest extends DeferredAnalyzerTestCase
             }');
 
         $this->expectException(CodeException::class);
-        $this->expectExceptionMessage('TaintedHtml - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:26');
+        $this->expectExceptionMessage('TaintedHtml - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:21');
 
         $this->analyzeFile($file_path, new Context());
     }
