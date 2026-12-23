@@ -89,8 +89,10 @@ final class GlobalAnalyzer
             );
         }
 
-        // the scope around a closure may be that of a function, whose variables are not globals
+        // the scope around a closure may be that of a function, where only the variables bound by `global` are globals
+        $types_bound_around = [];
         if ($global_context !== null && !$global_context->is_global) {
+            $types_bound_around = $global_context->bound_globals;
             $global_context = null;
         }
 
@@ -143,6 +145,7 @@ final class GlobalAnalyzer
             // at file scope, the variable already is the global
             $scope_context = $context->is_global ? $context : $global_context;
             $held_type = $declared_type
+                ?? $types_bound_around[$var_id]
                 ?? self::getTypeHeldInFileScope($codebase, $scope_context, $var_id);
 
             if (!$context->is_global) {
@@ -150,7 +153,7 @@ final class GlobalAnalyzer
                     $statements_analyzer,
                     $context,
                     $var_id,
-                    // a second `global` leaves the variable as it is
+                    // it may already be the global, whose items and properties are still known
                     isset($context->bound_globals[$var_id]) ? null : $held_type,
                 );
             }
