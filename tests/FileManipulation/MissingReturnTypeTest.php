@@ -352,6 +352,24 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingReturnType'],
                 'safe_types' => true,
             ],
+            'addMissingReturnTypeOfAGeneratorWhoseYieldIsUnreachable' => [
+                'input' => '<?php
+                    function gen() {
+                        return;
+                        yield 1;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @psalm-return Generator<never, never, mixed, null>
+                     */
+                    function gen(): Generator {
+                        return;
+                        yield 1;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
             'addMissingReturnTypeObjectShape72' => [
                 'input' => '<?php
                     /**

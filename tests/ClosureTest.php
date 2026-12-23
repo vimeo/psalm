@@ -7353,6 +7353,73 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => ['MissingClosureReturnType'],
                 'php_version' => '8.1',
             ],
+            'closureThatNeverEndsReturnsNever' => [
+                'code' => '<?php
+                    /** @param Closure(): never $c */
+                    function run(Closure $c): void {
+                        $c();
+                    }
+
+                    $loops = function () { while (true) {} };
+                    run($loops);
+
+                    $leaves = function () { while (true) { if (rand(0, 1)) { break; } } };',
+                'assertions' => [
+                    '$loops' => 'Closure[pure]():never',
+                    '$leaves' => 'Closure[read-globals|write-globals]():void',
+                ],
+                'ignored_issues' => ['MissingClosureReturnType'],
+                'php_version' => '8.1',
+            ],
+            'closureReturnTypeIgnoresAnUnreachableReturn' => [
+                'code' => '<?php
+                    /** @param callable(bool): int $c */
+                    function run(callable $c): void {
+                        $c(true);
+                    }
+
+                    $if = function (bool $b) {
+                        if ($b) {
+                            return 1;
+                        } else {
+                            return 2;
+                        }
+                        return null;
+                    };
+                    run($if);
+
+                    $switch = function (bool $b) {
+                        switch ($b) {
+                            case true:
+                                return 1;
+                            default:
+                                return 2;
+                        }
+                        return strtolower("A");
+                    };
+                    run($switch);
+
+                    $loop = function (bool $b) {
+                        while (true) {
+                            if ($b) {
+                                return 1;
+                            }
+                        }
+                        return;
+                    };
+                    $throws = function () {
+                        throw new LogicException();
+                        return strtolower("A");
+                    };',
+                'assertions' => [
+                    '$if===' => 'Closure[pure](bool):(1|2)',
+                    '$switch===' => 'Closure[pure](bool):(1|2)',
+                    '$loop===' => 'Closure[pure](bool):1',
+                    '$throws' => 'Closure[pure]():never',
+                ],
+                'ignored_issues' => ['MissingClosureReturnType'],
+                'php_version' => '8.1',
+            ],
             'templateAnnotationOnClosure' => [
                 'code' => '<?php
                     $f =

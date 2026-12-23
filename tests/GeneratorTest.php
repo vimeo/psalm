@@ -1610,6 +1610,59 @@ final class GeneratorTest extends TestCase
                         yield;
                     }',
             ],
+            'unreachableYieldAfterAReturnedValue' => [
+                'code' => '<?php
+                    /** @return Generator<int, string, mixed, int> */
+                    function gen(): Generator {
+                        return 1;
+                        yield "a";
+                    }',
+            ],
+            'unreachableYieldOfAnotherTypeOrAfterAThrow' => [
+                'code' => '<?php
+                    /** @return Generator<int, string> */
+                    function returns(): Generator {
+                        return;
+                        yield 1;
+                    }
+
+                    /** @return Generator<int, string, mixed, never> */
+                    function throws(): Generator {
+                        if (rand(0, 1)) {
+                            throw new LogicException();
+                        } else {
+                            throw new RuntimeException();
+                        }
+                        yield;
+                    }',
+            ],
+            'closureWhoseYieldIsUnreachableIsAGenerator' => [
+                'code' => '<?php
+                    /** @param iterable<int, string> $_strings */
+                    function take(iterable $_strings): void {}
+
+                    $empty = function () { return; yield; };
+                    take($empty());
+
+                    $value = function () { return 5; yield 1; };
+                    $throws = function () { throw new LogicException(); yield 1; };
+                    $partly = function (bool $b) {
+                        yield "a";
+                        if ($b) {
+                            return 1;
+                        } else {
+                            return 2;
+                        }
+                        yield 3;
+                    };',
+                'assertions' => [
+                    '$empty' => 'Closure[pure]():Generator[pure]<never, never, mixed, null>',
+                    '$value===' => 'Closure[pure]():Generator[pure]<never, never, mixed, 5>',
+                    '$throws' => 'Closure[pure]():Generator[pure]<never, never, mixed, never>',
+                    '$partly===' => 'Closure[pure](bool):Generator[pure]<int, \'a\', mixed, 1|2>',
+                ],
+                'ignored_issues' => ['MissingClosureReturnType'],
+            ],
             'yieldFromTwiceWithVoidSend' => [
                 'code' => '<?php
                     /**

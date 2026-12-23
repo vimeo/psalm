@@ -28,6 +28,7 @@ final class YieldTypeCollector extends NodeVisitorAbstract
      */
     public function __construct(
         private readonly NodeDataProvider $nodes,
+        private readonly bool $analysis_stopped,
     ) {
     }
 
@@ -37,6 +38,14 @@ final class YieldTypeCollector extends NodeVisitorAbstract
     #[Override]
     public function enterNode(Node $node): ?int
     {
+        if (($node instanceof Yield_ || $node instanceof YieldFrom)
+            && !$this->analysis_stopped
+            && !$this->nodes->getType($node)
+        ) {
+            // it never runs
+            return null;
+        }
+
         if ($node instanceof Yield_) {
             $key_type = null;
 
