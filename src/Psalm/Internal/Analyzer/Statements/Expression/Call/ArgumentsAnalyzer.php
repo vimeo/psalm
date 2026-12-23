@@ -1200,7 +1200,8 @@ final class ArgumentsAnalyzer
             return $args;
         }
 
-        $settled_templates = $template_result->constructed_class !== null
+        // a static call names the class too, but gives the templates it binds
+        $settled_templates = $template_result->constructed_class !== null && $template_result->template_types === []
             ? self::getTemplatesSettledByConstructor(
                 $statements_analyzer->codebase,
                 $template_result->constructed_class,
@@ -1250,17 +1251,20 @@ final class ArgumentsAnalyzer
 
                             $callable_param_templates = self::getTemplateKeys($callable_param->type);
 
+                            if ($settled_templates !== null
+                                && (array_diff_key($callable_param_templates, $settled_templates)
+                                    || array_intersect_key($callable_param_templates, $returned_templates))
+                            ) {
+                                unset($needed_templates[$offset]);
+                                continue 4;
+                            }
+
                             // a parameter typed by what the closure returns (the carry of
                             // `reduce(fn($carry, $x) => ..., $init)`) is widened by the closure, so the later argument
                             // must not fix it first
                             if (!array_intersect_key($callable_param_templates, $returned_templates)) {
                                 $needed_templates[$offset] = ($needed_templates[$offset] ?? [])
-                                    + ($settled_templates === null
-                                        ? $callable_param_templates
-                                        : array_intersect_key($callable_param_templates, $settled_templates));
-                            } elseif ($settled_templates !== null) {
-                                unset($needed_templates[$offset]);
-                                continue 4;
+                                    + $callable_param_templates;
                             }
                         }
                     }
