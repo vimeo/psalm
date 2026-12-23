@@ -1185,7 +1185,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         if ($add_mutations) {
             if ($this->return_vars_in_scope !== null) {
                 // the end may not be reached, e.g. after a `throw`
-                $context->vars_in_scope = $context->has_returned && $this->return_vars_in_scope !== []
+                $context->vars_in_scope = $context->has_returned && $this->mayReturn()
                     ? $this->return_vars_in_scope
                     : TypeAnalyzer::combineKeyedTypes($context->vars_in_scope, $this->return_vars_in_scope);
             }
@@ -3854,6 +3854,16 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         }
 
         $this->addReturnVars($context->vars_in_scope, $context->vars_possibly_in_scope);
+    }
+
+    /**
+     * Whether a `return` is reached in the body, once it was analysed with $add_mutations
+     *
+     * @psalm-mutation-free
+     */
+    public function mayReturn(): bool
+    {
+        return $this->return_vars_in_scope !== null && $this->return_vars_in_scope !== [];
     }
 
     /**

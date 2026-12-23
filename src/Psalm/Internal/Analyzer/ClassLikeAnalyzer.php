@@ -245,23 +245,11 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
      */
     private static function analyzeCalledMethod(MethodAnalyzer $method_analyzer, Context $context): void
     {
-        $had_returned = $context->has_returned;
-        $type_provider = new NodeDataProvider();
+        $method_analyzer->analyze($context, new NodeDataProvider(), null, true);
 
-        $method_analyzer->analyze($context, $type_provider, null, true);
-
-        $context->has_returned = $had_returned
-            || ($context->has_returned
-                && !in_array(
-                    ScopeAnalyzer::ACTION_RETURN,
-                    ScopeAnalyzer::getControlActions(
-                        $method_analyzer->getFunctionLikeNode()->getStmts() ?? [],
-                        $type_provider,
-                        [],
-                        false,
-                    ),
-                    true,
-                ));
+        if ($method_analyzer->mayReturn()) {
+            $context->has_returned = false;
+        }
     }
 
     /**
