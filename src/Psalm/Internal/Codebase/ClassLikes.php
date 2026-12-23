@@ -1935,6 +1935,39 @@ final class ClassLikes
         return false;
     }
 
+    public function handleNativeTypeInMigration(
+        Codebase $codebase,
+        StatementsSource $source,
+        PhpParser\Node\ComplexType|PhpParser\Node\Identifier|PhpParser\Node\Name|null $type,
+        Context $context,
+    ): void {
+        if ($type instanceof PhpParser\Node\NullableType) {
+            $this->handleNativeTypeInMigration($codebase, $source, $type->type, $context);
+        } elseif ($type instanceof PhpParser\Node\UnionType || $type instanceof PhpParser\Node\IntersectionType) {
+            foreach ($type->types as $inner_type) {
+                $this->handleNativeTypeInMigration($codebase, $source, $inner_type, $context);
+            }
+        } elseif ($type instanceof PhpParser\Node\Name && $type->toLowerString() !== 'static') {
+            $resolved_name = ClassLikeAnalyzer::getFQCLNFromNameObject($type, $source->getAliases());
+
+            if ($resolved_name === 'self' && $context->self) {
+                $resolved_name = $context->self;
+            } elseif ($resolved_name === 'parent') {
+                $resolved_name = $source->getParentFQCLN() ?? $resolved_name;
+            }
+
+            $this->handleClassLikeReferenceInMigration(
+                $codebase,
+                $source,
+                $type,
+                $resolved_name,
+                $context,
+                false,
+                true,
+            );
+        }
+    }
+
     /**
      * The namespace of $source, its `use` names and its class once the classes are renamed
      *
