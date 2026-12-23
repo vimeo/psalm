@@ -6775,8 +6775,13 @@ final class TaintTest extends TestCase
         self::assertSame($expected_issues, $taint_issues);
     }
 
-    public function testAPluginSourceOfHardcodedSecretsOnACallOfABuiltinFunction(): void
+    #[DataProvider('providerTrackUnusedVariables')]
+    public function testAPluginSourceOfHardcodedSecretsOnACallOfABuiltinFunction(bool $track_unused_variables): void
     {
+        if ($track_unused_variables) {
+            $this->trackUnusedVariables();
+        }
+
         $this->testConfig->throw_exception = false;
         $file_path = self::$src_dir_path . 'somefile.php';
         $this->addFile($file_path, '<?php
@@ -6798,42 +6803,53 @@ final class TaintTest extends TestCase
         $this->project_analyzer->setPhpVersion('8.2', 'tests');
         $this->project_analyzer->trackTaintedInputs();
 
-        $plugin = new class implements AfterExpressionAnalysisInterface {
+        $codebase = $this->project_analyzer->getCodebase();
+        $socket = new PluginRegistrationSocket($codebase->config, $codebase);
+        $socket->registerHooksFromClass((new class implements AfterExpressionAnalysisInterface {
             #[Override]
             public static function afterExpressionAnalysis(AfterExpressionAnalysisEvent $event): ?bool
             {
                 $expr = $event->getExpr();
                 $source = $event->getStatementsSource();
                 $type = $source->getNodeTypeProvider()->getType($expr);
-                $argument = $expr instanceof FuncCall ? $expr->getArgs()[0]->value ?? null : null;
-                if ($argument instanceof String_ && $argument->value === 'COMMITTED' && $type !== null) {
-                    $source->getNodeTypeProvider()->setType($expr, $event->getCodebase()->addTaintSource(
-                        $type,
-                        'my-plugin:COMMITTED',
-                        new CodeLocation($source, $expr),
-                        TaintKind::HARDCODED_SECRET,
-                    ));
+
+                if (!$expr instanceof FuncCall
+                    || !$expr->name instanceof Name
+                    || $expr->name->toLowerString() !== 'getenv'
+                    || !($expr->getArgs()[0]->value ?? null) instanceof String_
+                    || $expr->getArgs()[0]->value->value !== 'COMMITTED'
+                    || $type === null
+                ) {
+                    return null;
                 }
+
+                $source->getNodeTypeProvider()->setType($expr, $event->getCodebase()->addTaintSource(
+                    $type,
+                    'my-plugin:COMMITTED',
+                    new CodeLocation($source, $expr),
+                    TaintKind::HARDCODED_SECRET,
+                ));
 
                 return null;
             }
-        };
-        $codebase = $this->project_analyzer->getCodebase();
-        $socket = new PluginRegistrationSocket($codebase->config, $codebase);
-        $socket->registerHooksFromClass($plugin::class);
+        })::class);
         $codebase->config->initializePlugins($this->project_analyzer);
 
         $this->analyzeFile($file_path, new Context(), false);
 
-        $lines = [];
-        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
-            if ($issue->type === 'TaintedHardcodedSecret') {
-                $lines[] = $issue->line_from;
-            }
-        }
-        sort($lines);
+        $issues = array_values(array_filter(
+            IssueBuffer::getIssuesDataForFile($file_path),
+            static fn(IssueData $issue): bool => !in_array($issue->type, self::IGNORE, true),
+        ));
 
-        self::assertSame([4, 7, 11], $lines);
+        self::assertEqualsCanonicalizing(
+            [
+                [4, 'TaintedHardcodedSecret'],
+                [7, 'TaintedHardcodedSecret'],
+                [11, 'TaintedHardcodedSecret'],
+            ],
+            array_map(static fn(IssueData $issue): array => [$issue->line_from, $issue->type], $issues),
+        );
     }
 
     /**
