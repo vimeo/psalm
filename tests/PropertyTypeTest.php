@@ -30,6 +30,58 @@ final class PropertyTypeTest extends TestCase
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
 
+    public function testIssetTestedAgainByAnElseifIsReportedOnce(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class K {
+                    public ?string $a = null;
+                }
+
+                function failed(K $k): int {
+                    if (isset($k->a)) {
+                        return 1;
+                    } elseif (isset($k->a)) {
+                        return 2;
+                    }
+                    return 3;
+                }
+
+                function succeeded(K $k): int {
+                    if (!isset($k->a)) {
+                        return 1;
+                    } elseif (isset($k->a)) {
+                        return 2;
+                    }
+                    return 3;
+                }
+
+                function negated(K $k): int {
+                    if (isset($k->a)) {
+                        return 1;
+                    } elseif (!isset($k->a)) {
+                        return 2;
+                    }
+                    return 3;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            ['TypeDoesNotContainType:9', 'RedundantCondition:18', 'RedundantCondition:27'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testUndefinedStaticPropertyIsReportedOncePerWrite(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
@@ -16872,6 +16924,42 @@ final class PropertyTypeTest extends TestCase
                         return 0;
                     }',
                 'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:35 - $b->zz is not isset has already been asserted',
+            ],
+            'issetOfAnUndeclaredPropertyThatSucceededIsRedundantWhenItSucceedsAgain' => [
+                'code' => '<?php
+                    class B {
+                        public string $a = "";
+                    }
+
+                    function f(B $b, B $c): int {
+                        if (!isset($b->zz) && isset($c->zz)) {
+                            return 1;
+                        } elseif (!isset($b->zz) && !isset($c->zz)) {
+                            return 2;
+                        } elseif (isset($b->zz) && isset($c->zz)) {
+                            return 3;
+                        }
+
+                        return 0;
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:35 - $b->zz is isset has already been asserted',
+            ],
+            'issetOfAPropertyThatFailedIsRedundantWhenTheElseifNegatesIt' => [
+                'code' => '<?php
+                    class B {
+                        public ?string $a = null;
+                    }
+
+                    function f(B $b): int {
+                        if (isset($b->a)) {
+                            return 1;
+                        } elseif (!isset($b->a)) {
+                            return 2;
+                        }
+
+                        return 0;
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:35 - $b->a is not isset has already been asserted',
             ],
             'issetDoesNotGuardTheAssignmentOnceThePropertyIsUnsetInABranch' => [
                 'code' => '<?php
