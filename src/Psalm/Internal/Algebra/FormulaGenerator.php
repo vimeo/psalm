@@ -1053,15 +1053,16 @@ final class FormulaGenerator
      */
     private static function getComparedCondition(PhpParser\Node\Expr $expr): ?array
     {
-        $is_equality = $expr instanceof PhpParser\Node\Expr\BinaryOp\Identical
-            || $expr instanceof PhpParser\Node\Expr\BinaryOp\Equal;
-
-        if (!$is_equality
+        if (!$expr instanceof PhpParser\Node\Expr\BinaryOp\Identical
             && !$expr instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical
+            && !$expr instanceof PhpParser\Node\Expr\BinaryOp\Equal
             && !$expr instanceof PhpParser\Node\Expr\BinaryOp\NotEqual
         ) {
             return null;
         }
+
+        $is_equality = $expr instanceof PhpParser\Node\Expr\BinaryOp\Identical
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\Equal;
 
         foreach ([[$expr->left, $expr->right], [$expr->right, $expr->left]] as [$constant, $operand]) {
             if (AssertionFinder::isBoolLiteral($constant)
