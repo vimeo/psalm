@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace Psalm\Internal\Analyzer\Statements\Expression\BinaryOp;
 
 use PhpParser;
-use Psalm\Codebase;
 use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
+use Psalm\Internal\Analyzer\StatementsAnalyzer;
 
 use function array_diff_key;
 use function array_filter;
@@ -22,6 +22,7 @@ use const ARRAY_FILTER_USE_BOTH;
 final class GuardedClasses
 {
     private const FUNCTIONS = ['class_exists', 'interface_exists', 'enum_exists'];
+    private const FUNCTION_CHECKS = ['function_exists'];
 
     /**
      * Those of the classes that exist when the expression evaluates to the given result that Psalm doesn't know,
@@ -29,13 +30,31 @@ final class GuardedClasses
      *
      * @return array<lowercase-string, true>
      */
-    public static function unknownWhenResult(PhpParser\Node\Expr $expr, bool $result, Codebase $codebase): array
-    {
+    public static function unknownWhenResult(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+        bool $result,
+    ): array {
+        $codebase = $statements_analyzer->codebase;
+
         return array_filter(
-            self::whenResult($expr, $result),
+            self::whenResult($statements_analyzer, $expr, $result),
             static fn(bool $_, string $class_name): bool => !$codebase->classOrInterfaceOrEnumExists($class_name),
             ARRAY_FILTER_USE_BOTH,
         );
+    }
+
+    /**
+     * The functions that exist when the expression evaluates to the given result
+     *
+     * @return array<lowercase-string, true>
+     */
+    public static function functionsWhenResult(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+        bool $result,
+    ): array {
+        return self::whenResult($statements_analyzer, $expr, $result, self::FUNCTION_CHECKS);
     }
 
     /**
@@ -44,9 +63,12 @@ final class GuardedClasses
      * @param array<lowercase-string, true> $classes
      * @return array<lowercase-string, true>
      */
-    public static function notCheckedIn(array $classes, PhpParser\Node\Expr $expr): array
-    {
-        return $classes ? array_diff_key($classes, self::checkedIn($expr)) : [];
+    public static function notCheckedIn(
+        StatementsAnalyzer $statements_analyzer,
+        array $classes,
+        PhpParser\Node\Expr $expr,
+    ): array {
+        return $classes ? array_diff_key($classes, self::checkedIn($statements_analyzer, $expr)) : [];
     }
 
     /**
@@ -54,10 +76,10 @@ final class GuardedClasses
      *
      * @return array<lowercase-string, true>
      */
-    private static function checkedIn(PhpParser\Node\Expr $expr): array
+    private static function checkedIn(StatementsAnalyzer $statements_analyzer, PhpParser\Node\Expr $expr): array
     {
         if ($expr instanceof PhpParser\Node\Expr\BooleanNot) {
-            return self::checkedIn($expr->expr);
+            return self::checkedIn($statements_analyzer, $expr->expr);
         }
 
         if ($expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
@@ -65,22 +87,34 @@ final class GuardedClasses
             || $expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
             || $expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr
         ) {
-            return [...self::checkedIn($expr->left), ...self::checkedIn($expr->right)];
+            return [
+                ...self::checkedIn($statements_analyzer, $expr->left),
+                ...self::checkedIn($statements_analyzer, $expr->right),
+            ];
         }
 
-        return [...self::whenResult($expr, true), ...self::whenResult($expr, false)];
+        return [
+            ...self::whenResult($statements_analyzer, $expr, true),
+            ...self::whenResult($statements_analyzer, $expr, false),
+        ];
     }
 
     /**
      * The classes that exist when the expression evaluates to the given result, because of the
-     * class_exists(), interface_exists() and enum_exists() checks it is made of
+     * class_exists(), interface_exists() and enum_exists() checks it is made of (or the functions, because of its
+     * function_exists() checks)
      *
+     * @param list<lowercase-string> $checks
      * @return array<lowercase-string, true>
      */
-    public static function whenResult(PhpParser\Node\Expr $expr, bool $result): array
-    {
+    public static function whenResult(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+        bool $result,
+        array $checks = self::FUNCTIONS,
+    ): array {
         if ($expr instanceof PhpParser\Node\Expr\BooleanNot) {
-            return self::whenResult($expr->expr, !$result);
+            return self::whenResult($statements_analyzer, $expr->expr, !$result, $checks);
         }
 
         if ($expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
@@ -90,8 +124,8 @@ final class GuardedClasses
         ) {
             $is_and = $expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
                 || $expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd;
-            $left = self::whenResult($expr->left, $result);
-            $right = self::whenResult($expr->right, $result);
+            $left = self::whenResult($statements_analyzer, $expr->left, $result, $checks);
+            $right = self::whenResult($statements_analyzer, $expr->right, $result, $checks);
 
             // `a && b` is true when both are, false when either is; `a || b` is the other way round
             return $is_and === $result ? [...$left, ...$right] : array_intersect_key($left, $right);
@@ -112,7 +146,12 @@ final class GuardedClasses
                 ) {
                     $compared_with_true = $other->name->toLowerString() === 'true';
 
-                    return self::whenResult($operand, $result === ($is_equal === $compared_with_true));
+                    return self::whenResult(
+                        $statements_analyzer,
+                        $operand,
+                        $result === ($is_equal === $compared_with_true),
+                        $checks,
+                    );
                 }
             }
 
@@ -122,7 +161,11 @@ final class GuardedClasses
         if ($result
             && $expr instanceof PhpParser\Node\Expr\FuncCall
             && $expr->name instanceof PhpParser\Node\Name
-            && in_array($expr->name->toLowerString(), self::FUNCTIONS, true)
+            && $statements_analyzer->codebase->functions->getCalledFunctionAmong(
+                $expr->name,
+                $statements_analyzer,
+                $checks,
+            ) !== null
             && isset($expr->getArgs()[0])
         ) {
             $class = AssertionFinder::getLiteralClassName($expr->getArgs()[0]->value);
