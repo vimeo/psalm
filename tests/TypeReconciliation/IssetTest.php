@@ -5244,22 +5244,12 @@ final class IssetTest extends TestCase
                     }
 
                     /** @param object{x: ?Inner, y: ?int} $o */
-                    function byCall(object $o): void {
+                    function holder(object $o): void {
                         if ($o->x === null) {
                             return;
                         }
 
                         writeInner($o->x);
-                        needsInner($o);
-                    }
-
-                    /** @param object{x: ?Inner, y: ?int} $o */
-                    function byAssignment(object $o): void {
-                        if ($o->x === null) {
-                            return;
-                        }
-
-                        $o->x->n = null;
                         needsInner($o);
                     }
 
@@ -8206,6 +8196,24 @@ final class IssetTest extends TestCase
                         echo $foo->bar;
                     }',
                 'error_message' => 'InvalidArgument',
+            ],
+            'propertyAssertedOnANestedObjectShapeIsForgottenOnceAssigned' => [
+                'code' => '<?php
+                    /** @param object{x: object{a: ?int, b: ?int}, y: ?int} $o */
+                    function assertThen(object $o): void {
+                        hasIntA($o->x);
+                        $o->x->a = null;
+                        needsIntA($o);
+                    }
+
+                    /** @psalm-assert object{a: int} $o */
+                    function hasIntA(object $o): void {}
+
+                    /** @param object{x: object{a: int}} $o */
+                    function needsIntA(object $o): void {
+                        echo $o->x->a;
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
             ],
             'forgottenPropertyOfAnAssertedObjectShapeIsStillDocblockDefined' => [
                 'code' => '<?php

@@ -1427,9 +1427,10 @@ final class Context
      * `$foo->bar` is gone after an unset, an assignment or a call that makes the context forget properties,
      * and so is the narrowed property of the shape.
      *
+     * @param bool $only_if_narrowed leave the shapes that hold the object as they are if its own has nothing narrowed
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    public function forgetNarrowedShapeProperty(string $property_var_id): void
+    public function forgetNarrowedShapeProperty(string $property_var_id, bool $only_if_narrowed = false): void
     {
         $divider = strrpos($property_var_id, '->');
 
@@ -1465,9 +1466,11 @@ final class Context
 
         if ($changed) {
             $this->vars_in_scope[$var_id] = $type->setTypes($atomic_types);
+        }
 
-            // the shapes of the objects the object is a property of have it narrowed as well
-            $this->forgetNarrowedShapeProperty($var_id);
+        // the shapes of the objects the object is a property of have it narrowed as well
+        if ($changed || !$only_if_narrowed) {
+            $this->forgetNarrowedShapeProperty($var_id, $only_if_narrowed);
         }
     }
 
@@ -2898,7 +2901,7 @@ final class Context
                     $property_id = $var_id . '->' . $property_name;
 
                     if (!isset($this->vars_in_scope[$property_id]) && $may_change($property_id)) {
-                        $this->forgetNarrowedShapeProperty($property_id);
+                        $this->forgetNarrowedShapeProperty($property_id, true);
                     }
                 }
             }
@@ -3071,7 +3074,7 @@ final class Context
         if (isset($this->vars_in_scope[$property_id])) {
             $this->forgetWrittenVar($property_id);
         } else {
-            $this->forgetNarrowedShapeProperty($property_id);
+            $this->forgetNarrowedShapeProperty($property_id, true);
         }
     }
 
