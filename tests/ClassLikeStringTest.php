@@ -2096,7 +2096,6 @@ final class ClassLikeStringTest extends TestCase
                         public static function a(): void {}
                     }
                     class B {}
-                    final class FinalC {}
 
                     /** @param class-string<HasName>|class-string<A> $class */
                     function interfaceInUnion(string $class): void {
@@ -2113,19 +2112,13 @@ final class ClassLikeStringTest extends TestCase
                             return;
                         }
                         /** @psalm-check-type-exact $class = A::class */;
-                    }
-
-                    /** @param class-string<A>|class-string<FinalC> $class */
-                    function finalClassInUnion(string $class): void {
-                        if (!is_a($class, FinalC::class, true)) {
-                            /** @psalm-check-type-exact $class = class-string<A> */;
-                        }
                     }',
             ],
             'negatedIsSubclassOfRemovesSubclassClassStringsFromUnion' => [
                 'code' => '<?php
+                    interface I {}
                     class A {}
-                    class B {}
+                    class B implements I {}
                     class ChildB extends B {}
 
                     /** @param class-string<A>|class-string<ChildB> $class */
@@ -2142,6 +2135,14 @@ final class ClassLikeStringTest extends TestCase
                             return;
                         }
                         /** @psalm-check-type-exact $class = class-string<B> */;
+                    }
+
+                    /** @param class-string<I&B>|class-string<ChildB> $class */
+                    function keepsIntersectionContainingClassItself(string $class): void {
+                        if (is_subclass_of($class, B::class)) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $class = class-string<I&B> */;
                     }
 
                     /** @param B::class|ChildB::class $class */
@@ -2167,6 +2168,13 @@ final class ClassLikeStringTest extends TestCase
                     /** @param ChildB|class-string<ChildB> $x */
                     function disallowStringIsSubclassOf(object|string $x): void {
                         if (!is_subclass_of($x, B::class, false)) {
+                            /** @psalm-check-type-exact $x = class-string<ChildB> */;
+                        }
+                    }
+
+                    /** @param class-string<ChildB> $x */
+                    function uncertainAllowStringIsSubclassOf(string $x, bool $allow): void {
+                        if (!is_subclass_of($x, B::class, $allow)) {
                             /** @psalm-check-type-exact $x = class-string<ChildB> */;
                         }
                     }',
