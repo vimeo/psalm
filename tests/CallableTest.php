@@ -5779,6 +5779,67 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'highOrderInvokableArgInfersAClosureGivenToAConstructorWithTemplates' => [
+                'code' => '<?php
+                    /**
+                     * @template I
+                     * @template O
+                     */
+                    final class Wildcard {
+                        /** @param Closure[_](I): O $f */
+                        public function __construct(private Closure $f) {}
+
+                        /**
+                         * @param I $x
+                         * @return O
+                         */
+                        public function __invoke(mixed $x): mixed {
+                            return ($this->f)($x);
+                        }
+                    }
+
+                    /**
+                     * @template I
+                     * @template O
+                     */
+                    final class WithKey {
+                        /**
+                         * @template K of int
+                         * @param Closure(I): O $f
+                         * @param K|null $key
+                         */
+                        public function __construct(private Closure $f, public ?int $key = null) {}
+
+                        /**
+                         * @param I $x
+                         * @return O
+                         */
+                        public function __invoke(mixed $x): mixed {
+                            return ($this->f)($x);
+                        }
+                    }
+
+                    /**
+                     * @template A
+                     * @template R
+                     * @param A $a
+                     * @param callable(A): R $c
+                     * @return R
+                     */
+                    function run(mixed $a, callable $c): mixed {
+                        return $c($a);
+                    }
+
+                    $wildcard = run(1, new Wildcard(fn($x) => $x + 1));
+                    $with_key = run(1, new WithKey(fn($x) => $x + 1));
+                ',
+                'assertions' => [
+                    '$wildcard===' => '2',
+                    '$with_key===' => '2',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'inferInvokableClassCallable' => [
                 'code' => '<?php
                     /**
