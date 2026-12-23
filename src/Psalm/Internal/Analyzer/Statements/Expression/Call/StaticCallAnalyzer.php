@@ -63,6 +63,43 @@ use function strtolower;
  */
 final class StaticCallAnalyzer extends CallAnalyzer
 {
+    /**
+     * `Closure::bind(function () { ... }, $object, $scope)` runs the closure in another scope
+     */
+    private static function bindClosureArgument(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\StaticCall $stmt,
+        Context $context,
+    ): void {
+        if (!$stmt->class instanceof PhpParser\Node\Name
+            || !$stmt->name instanceof PhpParser\Node\Identifier
+            || strtolower($stmt->name->name) !== 'bind'
+            || $stmt->isFirstClassCallable()
+            || strtolower(ClassLikeAnalyzer::getFQCLNFromNameObject($stmt->class, $statements_analyzer->getAliases()))
+                !== 'closure'
+        ) {
+            return;
+        }
+
+        $args = $stmt->getArgs();
+
+        foreach ($args as $arg) {
+            if ($arg->unpack || $arg->name !== null) {
+                return;
+            }
+        }
+
+        if (isset($args[2])) {
+            ClosureAnalyzer::bindToCall(
+                $statements_analyzer,
+                $context,
+                $args[0]->value,
+                $args[1]->value,
+                $args[2]->value,
+            );
+        }
+    }
+
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\StaticCall $stmt,
@@ -74,6 +111,8 @@ final class StaticCallAnalyzer extends CallAnalyzer
         if (self::analyzeParentPropertyHookCall($statements_analyzer, $stmt, $context)) {
             return true;
         }
+
+        self::bindClosureArgument($statements_analyzer, $stmt, $context);
 
         $lhs_type = null;
 

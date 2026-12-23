@@ -2132,6 +2132,52 @@ final class ClosureTest extends TestCase
                             || viaClosure($f) === \'' . str_repeat('a', 80) . '2\';
                     }',
             ],
+            'closureCalledOnAnObjectRunsInItsClassScope' => [
+                'code' => '<?php
+                    final class Box {
+                        /** @var int */
+                        protected $value = 1;
+                    }
+
+                    function readCaptured(Box $box): int {
+                        return (fn (): int => $box->value)->call($box);
+                    }
+
+                    function readThis(Box $box): int {
+                        return (function (): int {
+                            return $this->value;
+                        })->call($box);
+                    }
+
+                    final class Reader {
+                        public function read(Box $box): int {
+                            return (function (): int {
+                                /** @psalm-check-type-exact $this = Box */;
+                                return $this->value;
+                            })->call($box);
+                        }
+                    }',
+            ],
+            'closureBoundToAClassScopeRunsInIt' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var int */
+                        private static $count = 1;
+
+                        /** @var string */
+                        private $name = "a";
+                    }
+
+                    $byName = Closure::bind(static fn (): int => A::$count, null, "A");
+                    $byClass = Closure::bind(static fn (): int => A::$count, null, A::class);
+
+                    function renameA(A $a): void {
+                        $byObject = Closure::bind(fn () => $a->name = "b", null, $a);
+                        $byThis = (function (): string {
+                            return $this->name;
+                        })->bindTo($a, A::class);
+                    }',
+            ],
             'closureFromCallableOfAMethodReturningStaticBindsItToThis' => [
                 'code' => '<?php
                     class Foo {
@@ -9516,6 +9562,44 @@ final class ClosureTest extends TestCase
                 'error_message' => 'UndefinedMethod',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'closureCalledOnAnObjectCannotReadThePrivatePropertyOfAnotherClass' => [
+                'code' => '<?php
+                    final class Box {}
+
+                    final class Secret {
+                        /** @var int */
+                        private $value = 1;
+                    }
+
+                    function read(Box $box, Secret $secret): int {
+                        return (fn (): int => $secret->value)->call($box);
+                    }',
+                'error_message' => 'InaccessibleProperty',
+            ],
+            'closureBoundToAnObjectWithoutANewScopeKeepsItsScope' => [
+                'code' => '<?php
+                    final class Box {
+                        /** @var int */
+                        private $value = 1;
+                    }
+
+                    function read(Box $box): ?Closure {
+                        return Closure::bind(fn (): int => $box->value, $box);
+                    }',
+                'error_message' => 'InaccessibleProperty',
+            ],
+            'staticClosureCalledOnAnObjectKeepsItsScope' => [
+                'code' => '<?php
+                    final class Box {
+                        /** @var int */
+                        private $value = 1;
+                    }
+
+                    function read(Box $box): int {
+                        return (static fn (): int => $box->value)->call($box);
+                    }',
+                'error_message' => 'InaccessibleProperty',
             ],
             'thisInStaticClosure' => [
                 'code' => '<?php
