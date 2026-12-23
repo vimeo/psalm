@@ -236,6 +236,7 @@ final class IfElseAnalyzer
             if ($i > 0) {
                 // the condition of the previous elseif is false here, like that of the if
                 $else_context->clauses = $if_scope->addNegatedClauses($else_context->clauses);
+                $if_scope->negated_types = Algebra::getTruthsFromFormula($else_context->clauses);
             }
 
             if (ElseIfAnalyzer::analyze(

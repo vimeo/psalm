@@ -3014,6 +3014,7 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         yield 'paths' => ['', ['src/Typed.php']];
         yield '--no-cache' => ['', ['--no-cache']];
         yield '--no-reference-cache' => ['', ['--no-reference-cache']];
+        yield '--read-only-cache' => ['', ['--read-only-cache']];
         yield 'noCache in the config' => ['noCache="true"', []];
     }
 
