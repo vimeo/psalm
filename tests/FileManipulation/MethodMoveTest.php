@@ -328,6 +328,19 @@ final class MethodMoveTest extends DeferredAnalyzerTestCase
             $count_to_total,
             'Destination method Ns\B::total already exists',
         ];
+        yield 'the trait of a child class has a method of the new name' => [
+            'class A { public function count(): int { return 0; } }
+            trait T { public function total(): int { return 2; } }
+            class B extends A { use T; }',
+            $count_to_total,
+            'Destination method Ns\B::total already exists',
+        ];
+        yield 'the class using a trait has the new name of its private method' => [
+            'trait T { private function count(): int { return 0; } }
+            class A { use T; public function total(): int { return 2; } }',
+            ['Ns\T::count' => 'Ns\T::total'],
+            'Destination method Ns\A::total already exists',
+        ];
         yield 'a class outside the project' => [
             'echo \count(new \ArrayObject());',
             ['ArrayObject' => 'Ns\Items'],
