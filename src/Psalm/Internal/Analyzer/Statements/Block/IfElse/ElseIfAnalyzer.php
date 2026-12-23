@@ -24,7 +24,6 @@ use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
 use Psalm\Internal\Scope\IfScope;
-use Psalm\Type;
 use Psalm\Type\Reconciler;
 
 use function array_diff_assoc;
@@ -105,22 +104,11 @@ final class ElseIfAnalyzer
         // it: what the condition assigns is assigned for the elseifs and the else after it too
         foreach ($assigned_in_conditional_var_ids as $var_id => $offset) {
             if (isset($post_if_context->vars_in_scope[$var_id])) {
-                $type = $post_if_context->vars_in_scope[$var_id];
-
-                // no branch before this one has the variable: the paths that skip the body leave it this type
-                if ($offset !== 0
-                    && (isset($if_scope->partial_new_vars[$var_id])
-                        || !isset($pre_cond_vars_possibly_in_scope[$var_id]))
-                    && ExpressionIdentifier::isPlainVarId($var_id)
-                ) {
-                    $if_scope->partial_new_vars[$var_id] = Type::combineUnionTypes(
-                        $type,
-                        $if_scope->partial_new_vars[$var_id] ?? null,
-                        $codebase,
-                    );
+                if ($offset !== 0 && !isset($pre_cond_vars_possibly_in_scope[$var_id])) {
+                    $if_scope->vars_defined_by_elseif_conds[$var_id] = true;
                 }
 
-                $else_context->vars_in_scope[$var_id] = $type;
+                $else_context->vars_in_scope[$var_id] = $post_if_context->vars_in_scope[$var_id];
                 $else_context->vars_possibly_in_scope[$var_id] = true;
                 $if_scope->elseif_cond_assigned_var_ids[$var_id] = $offset;
             }
@@ -408,7 +396,7 @@ final class ElseIfAnalyzer
     /**
      * What the earlier conditions being false said of the variables that changed is about their previous values
      *
-     * @param array<string, int> $changed_var_ids 0 marks a variable that was only narrowed
+     * @param array<string, int|true> $changed_var_ids see IfConditionalAnalyzer::isChangedByAny()
      */
     private static function forgetWhatWasSaidOfPreviousValues(
         Context $else_context,
@@ -419,7 +407,7 @@ final class ElseIfAnalyzer
             return;
         }
 
-        $still_holds = static function (Clause $clause) use ($changed_var_ids): bool {
+        $still_holds = /** @psalm-pure */ static function (Clause $clause) use ($changed_var_ids): bool {
             foreach ($clause->possibilities as $var_id => $_) {
                 if (IfConditionalAnalyzer::isChangedByAny($var_id, $changed_var_ids)) {
                     return false;
@@ -427,7 +415,10 @@ final class ElseIfAnalyzer
             }
 
             foreach ($changed_var_ids as $var_id => $written) {
-                if ($written !== 0 && $clause->comparesWith($var_id)) {
+                // 0 also marks a property a call may have written
+                if (($written !== 0 || !ExpressionIdentifier::isPlainVarId($var_id))
+                    && $clause->comparesWith($var_id)
+                ) {
                     return false;
                 }
             }

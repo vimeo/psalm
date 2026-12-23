@@ -32,6 +32,8 @@ use Psalm\Issue\TypeDoesNotContainType;
 use Psalm\IssueBuffer;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\Falsy;
+use Psalm\Storage\Assertion\IsIsset;
+use Psalm\Storage\Assertion\IsNotIsset;
 use Psalm\Storage\Assertion\IsNotType;
 use Psalm\Storage\Assertion\IsType;
 use Psalm\Storage\Assertion\Truthy;
@@ -56,6 +58,7 @@ use function in_array;
 use function is_array;
 use function is_string;
 use function spl_object_id;
+use function str_contains;
 use function str_starts_with;
 
 /**
@@ -114,7 +117,8 @@ final class IfConditionalAnalyzer
                             static fn(Clause $c): bool => count($c->possibilities) > 1
                                 || $c->wedge
                                 || (count($c->possibilities) > 0
-                                    && !isset($changed_var_ids[array_key_first($c->possibilities)])
+                                    && (!isset($changed_var_ids[array_key_first($c->possibilities)])
+                                        || self::isIssetUnknownToTheType($c, $vars_reconciled))
                                 ),
                         ),
                     );
@@ -606,6 +610,29 @@ final class IfConditionalAnalyzer
         ];
 
         return [$if_clauses, $get_negated_clauses, $simplified_if_clauses];
+    }
+
+    /**
+     * Whether testing again what the clause says is not reported from the type: that a property or an item is not set,
+     * or that an item or a property of unknown type is
+     *
+     * @param array<string, Union> $types
+     * @psalm-mutation-free
+     */
+    private static function isIssetUnknownToTheType(Clause $clause, array $types): bool
+    {
+        foreach ($clause->possibilities as $var_id => $assertions) {
+            foreach ($assertions as $assertion) {
+                if (!($assertion instanceof IsNotIsset && !ExpressionIdentifier::isPlainVarId($var_id))
+                    && !($assertion instanceof IsIsset
+                        && (str_contains($var_id, '[') || ($types[$var_id] ?? null)?->hasMixed()))
+                ) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     /**

@@ -25269,6 +25269,31 @@ final class TaintTest extends TestCase
                 'error_message' => 'TaintedHtml',
                 'php_version' => '8.1',
             ],
+            'taintAssignedInAnEndlessLoopOfABranchWhenAnElseifAssignsTheVariable' => [
+                'code' => '<?php
+                    function toss(): bool { return (bool) rand(0, 1); }
+                    function accepts(string $_label): bool { return toss(); }
+
+                    function f(): void {
+                        if (toss()) {
+                        } elseif (toss()) {
+                            while (true) {
+                                if (toss()) {
+                                    $a = (string) $_GET["a"];
+                                    break;
+                                }
+
+                                if (toss()) {
+                                    break;
+                                }
+                            }
+                        } elseif (accepts($a = "x")) {
+                        }
+
+                        echo $a ?? "";
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'closureFromCallableOfABuiltinSink' => [
                 'code' => '<?php // --taint-analysis
                     $f = Closure::fromCallable("shell_exec");

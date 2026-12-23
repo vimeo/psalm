@@ -2417,6 +2417,43 @@ final class TypeAlgebraTest extends TestCase
                         return 4;
                     }',
             ],
+            'aValueComparedWithAPropertyAnElseifWritesThroughACallIsNoParadox' => [
+                'code' => '<?php
+                    final class C {
+                        public string $s = "";
+
+                        public function write(): bool {
+                            $this->s = rand(0, 1) ? "a" : "b";
+                            return $this->s === "a";
+                        }
+
+                        public function onThis(string $a, bool $c, bool $d): int {
+                            if ($c && $a !== $this->s) {
+                                return 1;
+                            } elseif ($d && $this->write()) {
+                                return 2;
+                            } elseif ($c && $a !== $this->s) {
+                                return 3;
+                            }
+                            return 4;
+                        }
+                    }
+
+                    function write(C $o): bool {
+                        return $o->write();
+                    }
+
+                    function byArgument(C $o, string $a, bool $c): int {
+                        if ($c && $a !== $o->s) {
+                            return 1;
+                        } elseif (write($o)) {
+                            return 2;
+                        } elseif ($c && $a !== $o->s) {
+                            return 3;
+                        }
+                        return 4;
+                    }',
+            ],
             'anElseifNarrowingAKeyTestsTheSameItem' => [
                 'code' => '<?php
                     function takesInt(int $i): bool {
