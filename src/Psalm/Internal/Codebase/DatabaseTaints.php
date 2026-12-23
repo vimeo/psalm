@@ -13,9 +13,11 @@ use PhpParser\Node\Name;
 use PhpParser\Node\Scalar\InterpolatedString;
 use PhpParser\Node\Scalar\String_;
 use Psalm\CodeLocation;
+use Psalm\Context;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\NativeClassTaintAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Type\LiteralCast;
@@ -65,6 +67,8 @@ use const PREG_SET_ORDER;
  * - `prepare`: the same, but the values of the placeholders are given later to the statement the call returns, by
  *   `execute` (`params`) and `bind` (`value` under the placeholder `key`, `base` being the number of the first
  *   positional placeholder, or the values given from `values` on, in the order of the placeholders);
+ * - `reprepare`: the same as `prepare`, for the statement given to `statement` (or the object the method is called on)
+ *   instead of one the call returns: the statement forgets the query it held;
  * - `insert` and `update`: store the values of the array given to `data`, under its keys, in the columns of the table
  *   given to `table`; under integer keys, which name no column, it holds rows (`[$row]`, a list of rows), each storing
  *   its values in the columns of its own keys;
@@ -80,7 +84,7 @@ use const PREG_SET_ORDER;
  * @psalm-import-type Write from SqlStatement
  * @psalm-import-type Read from SqlStatement
  * @psalm-type Spec = array{
- *     0: 'query'|'prepare'|'execute'|'bind'|'insert'|'update'|'select'|'fetch'|'bind_result',
+ *     0: 'query'|'prepare'|'reprepare'|'execute'|'bind'|'insert'|'update'|'select'|'fetch'|'bind_result',
  *     sql?: int,
  *     params?: int,
  *     statement?: int,
@@ -261,7 +265,7 @@ final class DatabaseTaints
      *
      * @param list<Spec> $specs
      * @param array<array-key, Arg> $args
-     * @param ?Union $receiver_type the object the method is called on
+     * @param ?Expr $receiver the object the method is called on
      */
     public static function taintCall(
         StatementsAnalyzer $statements_analyzer,
@@ -271,7 +275,8 @@ final class DatabaseTaints
         array $args,
         CodeLocation $call_location,
         Union $return_type,
-        ?Union $receiver_type = null,
+        ?Context $context,
+        ?Expr $receiver = null,
     ): Union {
         if ($specs === [] || self::isInAnnotatedBody($statements_analyzer)) {
             return $return_type;
@@ -282,6 +287,8 @@ final class DatabaseTaints
         if ($args_by_param === null) {
             return $return_type;
         }
+
+        $receiver_type = $receiver === null ? null : $statements_analyzer->node_data->getType($receiver);
 
         foreach ($specs as $spec) {
             // pg_query($query) and pg_query($connection, $query)
@@ -295,13 +302,15 @@ final class DatabaseTaints
             }
 
             $return_type = match ($spec[0]) {
-                'query', 'prepare' => self::taintQuery(
+                'query', 'prepare', 'reprepare' => self::taintQuery(
                     $statements_analyzer,
                     $graph,
                     $spec,
                     $args_by_param,
                     $call_location,
                     $return_type,
+                    $context,
+                    $receiver,
                 ),
                 'execute', 'bind' => self::taintStatementValues(
                     $statements_analyzer,
@@ -401,10 +410,13 @@ final class DatabaseTaints
         array $args,
         CodeLocation $call_location,
         Union $return_type,
+        ?Context $context,
+        ?Expr $receiver,
     ): Union {
         $sql_arg = isset($spec['sql']) ? ($args[$spec['sql']][0] ?? null) : null;
 
-        if ($sql_arg === null) {
+        // `new mysqli_stmt($connection, null)` prepares nothing
+        if ($sql_arg === null || $statements_analyzer->node_data->getType($sql_arg->value)?->isNull()) {
             return $return_type;
         }
 
@@ -474,7 +486,7 @@ final class DatabaseTaints
 
         $result = $spec['result'] ?? 'result';
         // a prepared statement is given values later, even if it selects nothing
-        if ($result === 'none' || ($parsed['reads'] === [] && ($spec[0] !== 'prepare' || isset($spec['name'])))) {
+        if ($result === 'none' || ($parsed['reads'] === [] && ($spec[0] === 'query' || isset($spec['name'])))) {
             return $return_type;
         }
 
@@ -547,8 +559,18 @@ final class DatabaseTaints
             return $return_type;
         }
 
-        if ($spec[0] === 'prepare') {
+        if ($spec[0] !== 'query') {
             $graph->addDatabaseStatements($result_node, [$statement->id => $statement]);
+        }
+
+        if ($spec[0] === 'reprepare') {
+            $statement_expr = isset($spec['statement']) ? ($args[$spec['statement']][0] ?? null)?->value : $receiver;
+
+            if ($statement_expr !== null && $context !== null) {
+                NativeClassTaintAnalyzer::replaceObject($statements_analyzer, $statement_expr, $context, $result_node);
+            }
+
+            return $return_type;
         }
 
         return $return_type->addParentNodes([$result_node->id => $result_node]);
