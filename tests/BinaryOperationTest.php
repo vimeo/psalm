@@ -1243,6 +1243,25 @@ final class BinaryOperationTest extends TestCase
                     '$overflow===' => '2|4|float(9.223372036854776E+18)',
                 ],
             ],
+            'arithmeticOnALiteralOrAStringThatMayBeNumeric' => [
+                'code' => '<?php
+                    /** @var array<string, string> */
+                    $query = $GLOBALS["query"];
+                    $page = $query["page"] ?? 1;
+
+                    $offset = ($page - 1) * 20;
+                    $ratio = 1.5 * $page;
+                    $modulo = $page % 5;
+                    if ($offset > 0) {
+                        echo "not the first page";
+                    }',
+                'assertions' => [
+                    '$offset===' => 'float|int<min, max>',
+                    '$ratio===' => 'float',
+                    '$modulo===' => 'int<-4, 4>',
+                ],
+                'ignored_issues' => ['PossiblyInvalidOperand'],
+            ],
             'arithmeticOnUnionsOfLiteralsWithMoreResultsThanTheLiteralLimit' => [
                 'code' => '<?php
                     /** @var ' . implode('|', range(0, 29)) . ' */
@@ -3916,11 +3935,11 @@ final class BinaryOperationTest extends TestCase
                     $concatenated = ($int . $digits) % 97;
                     PHP,
                 'assertions' => [
-                    '$string===' => 'int',
+                    '$string===' => 'int<-96, 96>',
                     '$bool===' => 'int',
                     '$divisor===' => 'int',
                     '$union===' => 'int<-2, 2>',
-                    '$concatenated===' => 'int',
+                    '$concatenated===' => 'int<-96, 96>',
                 ],
                 'ignored_issues' => ['InvalidOperand', 'PossiblyInvalidOperand'],
                 'php_version' => '8.3',

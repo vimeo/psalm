@@ -1045,14 +1045,24 @@ final class ArithmeticOpAnalyzer
             return false;
         }
 
-        // a bitwise operation on an int or a float and a string that may be numeric gives an int
-        if (self::isBitwiseOperator($parent)
-            && ((($left_type_part instanceof TInt || $left_type_part instanceof TFloat)
-                    && self::mayBeNumericString($right_type_part))
-                || (($right_type_part instanceof TInt || $right_type_part instanceof TFloat)
-                    && self::mayBeNumericString($left_type_part)))
-        ) {
-            $result_type = Type::combineUnionTypes(Type::getInt(), $result_type);
+        // an operation on a number and a string that may be numeric gives a number
+        if (self::mayBeNumericString($left_type_part) || self::mayBeNumericString($right_type_part)) {
+            $result_type = Type::combineUnionTypes(
+                match (true) {
+                    self::isBitwiseOperator($parent) => Type::getInt(),
+                    self::isIntegerOperator($parent) => self::getResultOfInts(
+                        $context,
+                        $left,
+                        $right,
+                        $parent,
+                        $left_type_part instanceof TInt ? $left_type_part : new TInt(),
+                        $right_type_part instanceof TInt ? $right_type_part : new TInt(),
+                    ),
+                    $left_type_part instanceof TFloat || $right_type_part instanceof TFloat => Type::getFloat(),
+                    default => new Union([new TInt(), new TFloat()], ['from_calculation' => true]),
+                },
+                $result_type,
+            );
         }
 
         if ($right_type_part->isNumericType()) {
