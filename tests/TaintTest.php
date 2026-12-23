@@ -19302,6 +19302,56 @@ final class TaintTest extends TestCase
                     foreach (["a" => ["a" => "safe", "b" => (string) $_GET["x"]]] as $query->$name) {}
                     echo (string) ((array) $query->get("filter_a"))["a"];',
             ],
+            'elementAssignedToAMagicPropertyOfADynamicNameGotByValueIsLost' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    final class Query {
+                        /** @var array<string, mixed> */
+                        private array $properties = [];
+
+                        public function __get(string $name): mixed {
+                            return $this->properties[$name];
+                        }
+
+                        public function __set(string $name, mixed $value): void {
+                            $this->properties[$name] = $value;
+                        }
+
+                        public function get(string $name): mixed {
+                            return $this->properties[$name] ?? null;
+                        }
+                    }
+
+                    $query = new Query();
+                    $name = "filter_" . (string) getenv("NAME");
+                    $query->{$name}["a"] = (string) $_GET["x"];
+                    echo (string) ((array) $query->get("filter_a"))["a"];',
+            ],
+            'magicPropertyOfADynamicNameGotByValueIsNotSetByReference' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    final class Query {
+                        /** @var array<string, mixed> */
+                        private array $properties = [];
+
+                        public function __get(string $name): mixed {
+                            return $this->properties[$name];
+                        }
+
+                        public function __set(string $name, mixed $value): void {
+                            $this->properties[$name] = $value;
+                        }
+
+                        public function get(string $name): mixed {
+                            return $this->properties[$name] ?? null;
+                        }
+                    }
+
+                    $query = new Query();
+                    $name = "filter_" . (string) getenv("NAME");
+                    preg_match("/.*/", (string) $_GET["x"], $query->$name);
+                    echo (string) ((array) $query->get("filter_a"))[0];',
+            ],
             'safeItemOfAListAssignedToAMagicPropertyOfADynamicName' => [
                 'code' => '<?php
                     /** @psalm-no-seal-properties */
@@ -23737,14 +23787,14 @@ final class TaintTest extends TestCase
                     echo (string) $query->get("filter_a");',
                 'error_message' => 'TaintedHtml',
             ],
-            'taintedAssignmentOfAnElementOfAMagicPropertyOfADynamicName' => [
+            'taintedAssignmentOfAnElementOfAMagicPropertyOfADynamicNameGotByReference' => [
                 'code' => '<?php
                     /** @psalm-no-seal-properties */
                     final class Query {
                         /** @var array<string, mixed> */
                         private array $properties = [];
 
-                        public function __get(string $name): mixed {
+                        public function &__get(string $name): mixed {
                             return $this->properties[$name];
                         }
 
@@ -23763,14 +23813,14 @@ final class TaintTest extends TestCase
                     echo (string) ((array) $query->get("filter_a"))["a"];',
                 'error_message' => 'TaintedHtml',
             ],
-            'taintedMagicPropertyOfADynamicNameSetByReference' => [
+            'taintedMagicPropertyOfADynamicNameGotAndSetByReference' => [
                 'code' => '<?php
                     /** @psalm-no-seal-properties */
                     final class Query {
                         /** @var array<string, mixed> */
                         private array $properties = [];
 
-                        public function __get(string $name): mixed {
+                        public function &__get(string $name): mixed {
                             return $this->properties[$name];
                         }
 

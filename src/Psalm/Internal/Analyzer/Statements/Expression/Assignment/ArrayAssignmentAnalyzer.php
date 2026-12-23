@@ -3256,6 +3256,7 @@ final class ArrayAssignmentAnalyzer
                 null,
                 $root_type->addParentNodes([$array_node->id => $array_node]),
                 $context,
+                is_indirect: true,
             );
         }
 
