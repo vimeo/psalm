@@ -13516,6 +13516,21 @@ final class TaintTest extends TestCase
                     $row = new Row(["title" => (string) $_GET["x"], "text" => "safe"]);
                     echo $row->text;',
             ],
+            'propertiesAssignedFromAnArrayUnderItsKeysWithAVarCommentAreNotTheOthers' => [
+                'code' => '<?php
+                    final class Row {
+                        public string $title = "";
+                        public string $url = "";
+                    }
+
+                    $row = new Row();
+                    $values = ["title" => (string) $_GET["title"], "url" => "safe"];
+                    foreach ($values as $name => $value) {
+                        /** @var string */
+                        $row->$name = $value;
+                    }
+                    echo $row->url;',
+            ],
             'fetchOfOneKeyWhereConvergingKeyedArraysConvergeAgain' => [
                 // Differently keyed arrays converge at $row, and its flows converge again at $r with others: the
                 // fetch still ignores those of other keys.
