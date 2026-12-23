@@ -193,7 +193,7 @@ abstract class CallAnalyzer
                     $method_id = $codebase->methods->getCalledMethodId(
                         $class_type->value,
                         $method_name_lc,
-                        $fq_class_name,
+                        $in_trait_of_self ? $context->self : $fq_class_name,
                         false,
                     );
                     $declaring_method_id_in_class = $codebase->methods->getDeclaringMethodId($method_id);

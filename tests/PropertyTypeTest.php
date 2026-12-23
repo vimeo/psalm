@@ -1434,7 +1434,10 @@ final class PropertyTypeTest extends TestCase
         self::assertSame([], IssueBuffer::getIssuesDataForFile($file_path));
     }
 
-    /** @return iterable<string, array{string}> */
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
     public static function providerMethodsOfAnIgnoredFileThatTheConstructorDependsOn(): iterable
     {
         yield 'callsAMethodStatically' => ['<?php
@@ -7607,6 +7610,26 @@ final class PropertyTypeTest extends TestCase
                         protected int $sides;
                         public function __construct() { $this->init(); }
                         private function init(): void { $this->sides = 4; }
+                    }
+
+                    final class Square extends Shape {
+                        public function reset(): int { $this->init(); return $this->sides; }
+                        private function init(): void {}
+                    }
+                    PHP,
+            ],
+            'privateMethodOfATraitOfAParentNamedAsAPrivateOneOfTheChild' => [
+                'code' => <<<'PHP'
+                    <?php
+                    trait HasSides {
+                        private function boot(): void { $this->init(); }
+                        private function init(): void { $this->sides = 4; }
+                    }
+
+                    abstract class Shape {
+                        use HasSides;
+                        protected int $sides;
+                        public function __construct() { $this->boot(); }
                     }
 
                     final class Square extends Shape {
