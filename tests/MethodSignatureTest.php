@@ -1849,6 +1849,16 @@ final class MethodSignatureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'constructorFittingTheOneOfTheInterfaceTheAbstractOneImplements' => [
+                'code' => '<?php
+                    interface I { public function __construct(int $a); }
+                    abstract class A implements I { abstract public function __construct(int $a, string $b = ""); }
+                    class B extends A { public function __construct(int $a, string $b = "") {} }
+                    class C extends B { public function __construct(int $a) {} }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'constructorOfTheClassInPlaceOfTheOneOfATraitTheParentUses' => [
                 'code' => '<?php
                     trait HasFinal { final public function __construct() {} }
@@ -4978,6 +4988,28 @@ final class MethodSignatureTest extends TestCase
                     class B extends A { public function __construct(int $a) {} }
                     class C extends B { public function __construct(string $a) {} }',
                 'error_message' => 'Argument 1 of C::__construct has wrong type \'string\', expecting \'int\' as defined by T::__construct',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'constructorDocumentedMoreNarrowlyThanTheAbstractOneOfTheGrandparent' => [
+                'code' => '<?php
+                    abstract class A { abstract public function __construct(string $a); }
+                    class B extends A { public function __construct(string $a) {} }
+                    class C extends B {
+                        /** @param non-empty-string $a */
+                        public function __construct(string $a) {}
+                    }',
+                'error_message' => 'MoreSpecificImplementedParamType',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'constructorNotFittingTheOneOfAnInterface' => [
+                'code' => '<?php
+                    interface I { public function __construct(int $a); }
+                    abstract class A implements I { abstract public function __construct(int $a); }
+                    class B extends A { public function __construct(int $a) {} }
+                    class C extends B { public function __construct(string $a) {} }',
+                'error_message' => 'expecting \'int\' as defined by I::__construct',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
