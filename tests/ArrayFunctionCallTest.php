@@ -1507,6 +1507,7 @@ final class ArrayFunctionCallTest extends TestCase
                             arg: "extra",
                             array: $list,
                         );
+                        array_walk($list, static function (string $v, int $k, string $x): void {}, ...["x"]);
                         array_walk_recursive($nested, static function (string $v, int $k, string $x): void {}, "x");
 
                         // never called
@@ -1519,6 +1520,20 @@ final class ArrayFunctionCallTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['UnusedClosureParam'],
                 'php_version' => '8.0',
+            ],
+            'callbackThatIsABuiltinFunctionWithSeveralSignatures' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, string> $versions */
+                    function compare(array $versions): void {
+                        array_walk($versions, "version_compare");
+                        array_walk($versions, version_compare(...));
+                        $_ = array_map(version_compare(...), $versions, $versions);
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'arrayWalkRecursivePassesOnlyTheKeysOfValuesItDoesNotDescendInto' => [
                 'code' => <<<'PHP'
