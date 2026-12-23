@@ -1191,6 +1191,92 @@ final class StubTest extends DeferredAnalyzerTestCase
         );
     }
 
+    public function testPhpStormMetaMapKeysAndPatterns(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+
+                    <stubs>
+                        <file name="tests/fixtures/stubs/phpstorm.meta.maps.php" />
+                    </stubs>
+                </psalm>',
+            ),
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                namespace App {
+                    interface MailerInterface {}
+                    final class Mailer implements MailerInterface {}
+
+                    final class Container {
+                        public function get(string $id): object {
+                            throw new \RuntimeException($id);
+                        }
+
+                        public function make(string $id): object {
+                            throw new \RuntimeException($id);
+                        }
+
+                        public function union(string $id): object {
+                            throw new \RuntimeException($id);
+                        }
+                    }
+                }
+
+                namespace {
+                    function service(string $id): object {
+                        throw new RuntimeException($id);
+                    }
+
+                    $container = new App\Container();
+
+                    $class_key = $container->get(App\MailerInterface::class);
+                    $default = $container->get(App\Container::class);
+                    $imported = $container->get("imported");
+                    $pattern = $container->get("pattern");
+                    $nullable = $container->get("nullable");
+                    $missing = $container->get("missing");
+                    $not_a_class = $container->get("my-service");
+                    $imported_target = $container->make("mailer");
+                    $no_default = $container->make("other");
+                    $union = $container->union("App\Mailer");
+                    $default_class = service("any");
+                }',
+        );
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        $this->assertContextVars(
+            [
+                '$class_key===' => 'App\Mailer',
+                '$default===' => 'App\Container',
+                '$imported===' => 'App\Mailer',
+                '$pattern===' => 'App\Mailer',
+                '$nullable===' => 'App\Mailer|null',
+                '$missing===' => 'object',
+                '$not_a_class===' => 'object',
+                '$imported_target===' => 'App\Mailer',
+                '$no_default===' => 'object',
+                '$union===' => 'App\Container|App\MailerInterface',
+                '$default_class===' => 'App\Mailer',
+            ],
+            $context,
+        );
+    }
+
     /** @param array<string, string> $assertions */
     private function assertContextVars(array $assertions, Context $context): void
     {
