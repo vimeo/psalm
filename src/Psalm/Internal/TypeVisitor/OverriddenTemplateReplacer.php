@@ -7,6 +7,7 @@ namespace Psalm\Internal\TypeVisitor;
 use Override;
 use Psalm\Codebase;
 use Psalm\Exception\TypeParseTreeException;
+use Psalm\Internal\Codebase\AssertionsFromInheritanceResolver;
 use Psalm\Internal\Codebase\Methods;
 use Psalm\Internal\Type\TemplateKeyOrValueOf;
 use Psalm\Internal\Type\TypeParser;
@@ -84,11 +85,9 @@ final class OverriddenTemplateReplacer extends MutableTypeVisitor
             'if_false_assertions' => $this->overridden_storage->if_false_assertions,
         };
 
-        foreach ($overridden_assertions as $offset => $possibilities) {
-            if (isset($assertions[$offset])) {
-                continue;
-            }
+        $templated_assertions = [];
 
+        foreach ($overridden_assertions as $possibilities) {
             $rule = [];
             $names_template = false;
 
@@ -110,11 +109,11 @@ final class OverriddenTemplateReplacer extends MutableTypeVisitor
             }
 
             if ($names_template) {
-                $assertions[$offset] = new Possibilities($possibilities->var_id, $rule);
+                $templated_assertions[] = new Possibilities($possibilities->var_id, $rule);
             }
         }
 
-        return $assertions;
+        return AssertionsFromInheritanceResolver::addInherited($assertions, $templated_assertions);
     }
 
     /**
