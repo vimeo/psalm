@@ -331,7 +331,8 @@ final class FunctionDocblockManipulator extends DocblockManipulator
                             . $stale_tag['name']
                             . $stale_tag['description'];
                     } elseif ($param_tag['description'] === '') {
-                        $parsed_docblock->tags['param'][$param_tag['offset']] .= $stale_tag['description'];
+                        $parsed_docblock->tags['param'][$param_tag['offset']] = $param_tag['text']
+                            . $stale_tag['description'];
                     }
                 }
             }
@@ -471,10 +472,10 @@ final class FunctionDocblockManipulator extends DocblockManipulator
     }
 
     /**
-     * The tag of a parameter: its type, empty if it has none, its name with the space before it, the `&` and the
-     * `...`, and its description with the space before it
+     * The tag of a parameter: its whole text, its type, empty if it has none, its name with the space before it, the
+     * `&` and the `...`, and its description with the space before it
      *
-     * @return array{offset: int, type: string, name: string, description: string}|null
+     * @return array{offset: int, text: string, type: string, name: string, description: string}|null
      * @psalm-capabilities read-props
      */
     public static function findParamTag(ParsedDocblock $parsed_docblock, string $tag, string $param_name): ?array
@@ -486,9 +487,10 @@ final class FunctionDocblockManipulator extends DocblockManipulator
                 ? ['', ' ' . $tag_text]
                 : self::splitTag($tag_text);
 
-            if (preg_match($pattern, $text, $matches)) {
+            if (preg_match($pattern, $text, $matches) && isset($matches[1], $matches[2])) {
                 return [
                     'offset' => $offset,
+                    'text' => $tag_text,
                     'type' => $type,
                     'name' => $matches[1],
                     'description' => $matches[2],
@@ -636,7 +638,13 @@ final class FunctionDocblockManipulator extends DocblockManipulator
     public function addThrowsDocblock(array $exceptions): void
     {
         // each class using a trait may find other exceptions in its methods
-        $this->throwsExceptions = array_values(array_unique([...$this->throwsExceptions, ...$exceptions]));
+        if ($this->throwsExceptions !== []) {
+            $exceptions = array_values(array_unique([...$this->throwsExceptions, ...$exceptions]));
+            // the classes are analysed in any order
+            sort($exceptions);
+        }
+
+        $this->throwsExceptions = $exceptions;
     }
 
     /**
