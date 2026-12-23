@@ -30,6 +30,7 @@ use function array_diff_assoc;
 use function array_diff_key;
 use function array_fill_keys;
 use function array_filter;
+use function array_flip;
 use function array_intersect;
 use function array_intersect_key;
 use function array_keys;
@@ -188,21 +189,10 @@ final class AndAnalyzer
         $context_clauses = array_merge($left_context_clauses, $left_clauses);
 
         if ($left_context->reconciled_expression_clauses) {
-            $reconciled_expression_clauses = $left_context->reconciled_expression_clauses;
-
-            $context_clauses = array_values(
-                array_filter(
-                    $context_clauses,
-                    static fn(Clause $c): bool => !in_array($c->hash, $reconciled_expression_clauses, true),
-                ),
+            $context_clauses = self::removeReconciledExpressionClauses(
+                $left_context->reconciled_expression_clauses,
+                $context_clauses,
             );
-
-            if (count($context_clauses) === 1
-                && $context_clauses[0]->wedge
-                && !$context_clauses[0]->possibilities
-            ) {
-                $context_clauses = [];
-            }
         }
 
         $simplified_clauses = Algebra::simplifyCNF($context_clauses);
@@ -542,6 +532,33 @@ final class AndAnalyzer
     {
         return $expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
             || $expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd;
+    }
+
+    /**
+     * @param list<string|int> $reconciled_expression_clauses
+     * @param list<Clause> $context_clauses
+     * @return list<Clause>
+     * @psalm-pure
+     */
+    private static function removeReconciledExpressionClauses(
+        array $reconciled_expression_clauses,
+        array $context_clauses,
+    ): array {
+        $context_clauses = array_values(
+            array_filter(
+                $context_clauses,
+                static fn(Clause $c): bool => !in_array($c->hash, $reconciled_expression_clauses, true),
+            ),
+        );
+
+        if (count($context_clauses) === 1
+            && $context_clauses[0]->wedge
+            && !$context_clauses[0]->possibilities
+        ) {
+            return [];
+        }
+
+        return $context_clauses;
     }
 
     /**
