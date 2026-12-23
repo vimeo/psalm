@@ -8,21 +8,9 @@ use Psalm\Config;
 use Psalm\Internal\Cache;
 use Psalm\Internal\CacheMode;
 use Psalm\Storage\FileStorage;
-use ReflectionClass;
 
-use function array_keys;
-use function array_merge;
-use function array_values;
 use function dirname;
-use function get_declared_classes;
-use function get_declared_interfaces;
-use function get_declared_traits;
-use function get_defined_constants;
-use function get_defined_functions;
 use function hash;
-use function ksort;
-use function serialize;
-use function sort;
 use function strtolower;
 
 use const DIRECTORY_SEPARATOR;
@@ -80,36 +68,8 @@ final class FileStorageCacheProvider
             $composerLock,
             ...$config->getPluginCacheDependencies(),
             (int) $config->run_taint_analysis,
-            self::hashNativeSymbols(),
             ...Cache::hashFiles($dependent_files),
         ];
-    }
-
-    /**
-     * What function_exists(), defined() and class_exists() find in PHP itself, which decides the branch of a
-     * condition that a scan takes. The constants count by name: Psalm generalises the type of those whose value
-     * depends on the environment.
-     */
-    public static function hashNativeSymbols(): string
-    {
-        $functions = get_defined_functions()['internal'];
-        sort($functions);
-
-        $constants = get_defined_constants(true);
-        unset($constants['user']);
-        $constants = array_keys(array_merge(...array_values($constants)));
-        sort($constants);
-
-        $classlikes = [];
-        foreach ([...get_declared_classes(), ...get_declared_interfaces(), ...get_declared_traits()] as $name) {
-            $class = new ReflectionClass($name);
-            if ($class->isInternal()) {
-                $classlikes[$name] = array_keys($class->getConstants());
-            }
-        }
-        ksort($classlikes);
-
-        return hash('xxh128', serialize([$functions, $constants, $classlikes]));
     }
 
     public function consolidate(): void

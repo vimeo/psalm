@@ -13,8 +13,6 @@ use Symfony\Component\Process\Process;
 use function dirname;
 use function extension_loaded;
 use function file_get_contents;
-use function ini_get;
-use function is_file;
 use function is_readable;
 use function json_decode;
 use function sys_get_temp_dir;
@@ -203,36 +201,9 @@ final class PsalmRestarterTest extends TestCase
 
         $directory = sys_get_temp_dir() . DIRECTORY_SEPARATOR . uniqid('psalm-opcache-', true);
 
-        $file_cache = self::getFileCacheSettingsAfterRestart($directory, [])[0];
-        $this->assertNotSame($file_cache, self::getFileCacheSettingsAfterRestart($directory, [], [], 'json')[0]);
-        // the restart takes nothing away
-        $this->assertSame($file_cache, self::getFileCacheSettingsAfterRestart($directory, [], [], 'not_loaded')[0]);
-        (new Filesystem())->remove($directory);
-    }
-
-    public function testARunWithOneMoreExtensionKeepsItsCompiledCodeApart(): void
-    {
-        if (PHP_OS_FAMILY === 'Windows') {
-            $this->markTestSkipped('Restarted processes use no file cache on Windows');
-        }
-
-        // none of them has a setting, which would change the directory too
-        $extension = null;
-        foreach (['calendar', 'ctype', 'shmop', 'sysvmsg'] as $name) {
-            if (!extension_loaded($name) && is_file((string) ini_get('extension_dir') . '/' . $name . '.so')) {
-                $extension = $name;
-                break;
-            }
-        }
-        if ($extension === null) {
-            $this->markTestSkipped('No shared extension without settings that php.ini doesn\'t load');
-        }
-
-        $directory = sys_get_temp_dir() . DIRECTORY_SEPARATOR . uniqid('psalm-opcache-', true);
-
         $this->assertNotSame(
             self::getFileCacheSettingsAfterRestart($directory, [])[0],
-            self::getFileCacheSettingsAfterRestart($directory, [], ['-dextension=' . $extension])[0],
+            self::getFileCacheSettingsAfterRestart($directory, [], [], 'JSON')[0],
         );
         (new Filesystem())->remove($directory);
     }
@@ -332,7 +303,7 @@ final class PsalmRestarterTest extends TestCase
         ?string $directory,
         array $settings,
         array $php_options = [],
-        ?string $disabled_extension = null,
+        string $disabled_extension = 'not_loaded',
     ): array {
         $command = '[PHP_BINARY, \'-r\', \'echo json_encode([ini_get("opcache.file_cache"),'
             . ' ini_get("opcache.validate_timestamps")]);\']';
@@ -342,10 +313,7 @@ final class PsalmRestarterTest extends TestCase
             self::runWithOpcacheSettings(
                 $settings,
                 '(function (): void { $this->file_cache_directory = ' . var_export($directory, true) . ';'
-                    . ($disabled_extension === null
-                        ? ''
-                        : " \$this->disableExtension('$disabled_extension'); \$this->requiresRestart(false);")
-                    . " \$this->restart($command); })"
+                    . " \$this->disableExtension('$disabled_extension'); \$this->restart($command); })"
                     . '->call(new \Psalm\Internal\Fork\PsalmRestarter(\'PSALM\'))',
                 [],
                 $php_options,

@@ -69,7 +69,6 @@ use Psalm\Plugin\Shepherd;
 use Psalm\Progress\Progress;
 use Psalm\Progress\VoidProgress;
 use Psalm\Type\TaintKind;
-use RecursiveCallbackFilterIterator;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use ReflectionClass;
@@ -2435,7 +2434,11 @@ final class Config
             $base_dir = $this->base_dir;
         }
 
-        $cache_directory = $this->getRealCacheDirectory();
+        // every run changes the cache, which may be below the directory of a plugin
+        $cache_directory = $this->global_cache_directory === null
+            ? false
+            : realpath(Path::makeAbsolute($this->global_cache_directory, $base_dir));
+
         $plugin_entries = [];
         foreach ([$this->plugin_paths, $this->filetype_scanner_paths, $this->filetype_analyzer_paths] as $paths) {
             foreach ($paths as $path) {
@@ -2484,21 +2487,22 @@ final class Config
             ) {
                 $plugin_files = [];
                 $iterator = new RecursiveIteratorIterator(
-                    new RecursiveCallbackFilterIterator(
-                        new RecursiveDirectoryIterator($directory, FilesystemIterator::SKIP_DOTS),
-                        // every run changes the cache. The one of the language server has the same path with a suffix.
-                        static fn(mixed $_, string $path): bool => $cache_directory === null
-                            || !str_starts_with($path, $cache_directory),
-                    ),
+                    new RecursiveDirectoryIterator($directory, FilesystemIterator::SKIP_DOTS),
                     RecursiveIteratorIterator::LEAVES_ONLY,
                     RecursiveIteratorIterator::CATCH_GET_CHILD,
                 );
+                $iterator->rewind();
 
-                /** @var SplFileInfo $plugin_file */
-                foreach ($iterator as $plugin_file) {
-                    if ($plugin_file->isFile()) {
-                        $plugin_files[] = $plugin_file->getPathname();
+                while ($iterator->valid()) {
+                    $path = $iterator->getPathname();
+                    if ($iterator->isFile()
+                        && ($cache_directory === false
+                            || !str_starts_with($path, $cache_directory . DIRECTORY_SEPARATOR))
+                    ) {
+                        $plugin_files[] = $path;
                     }
+
+                    $iterator->next();
                 }
                 sort($plugin_files);
             }
@@ -2521,29 +2525,6 @@ final class Config
         }
 
         return $dependencies;
-    }
-
-    /**
-     * The path of the cache directory of the project without symbolic links, whether the directory exists yet or not
-     * and without the suffix of setServerMode()
-     */
-    private function getRealCacheDirectory(): ?string
-    {
-        if ($this->cache_directory === null) {
-            return null;
-        }
-
-        $path = Path::makeAbsolute(
-            (string) preg_replace('/-s\z/', '', $this->cache_directory),
-            $this->resolve_from_config_file ? $this->base_dir : (string) getcwd(),
-        );
-        $missing = '';
-        while (($real_path = realpath($path)) === false && dirname($path) !== $path) {
-            $missing = DIRECTORY_SEPARATOR . basename($path) . $missing;
-            $path = dirname($path);
-        }
-
-        return ($real_path === false ? $path : $real_path) . $missing;
     }
 
     /**
