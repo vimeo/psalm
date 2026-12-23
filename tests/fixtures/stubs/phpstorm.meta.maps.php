@@ -9,6 +9,7 @@ namespace PHPSTORM_META {
         'imported' => Mailer::class,
         'pattern' => '\App\Mailer',
         'nullable' => '\App\Mailer|null',
+        'only_named_here' => '\Composer\Autoload\ClassLoader|null',
         'missing' => \App\Missing::class,
     ]));
     override(Container::make(0), map(['mailer' => \App\Mailer::class]));

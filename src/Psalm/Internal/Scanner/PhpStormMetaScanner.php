@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Psalm\Internal\Scanner;
 
 use PhpParser;
+use Psalm\CodeLocation;
 use Psalm\Codebase;
+use Psalm\Context;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\Event\MethodReturnTypeProviderEvent;
@@ -20,6 +22,7 @@ use ReflectionProperty;
 use function count;
 use function explode;
 use function ltrim;
+use function str_contains;
 use function str_replace;
 use function strtolower;
 
@@ -79,6 +82,8 @@ final class PhpStormMetaScanner
                     => $method_name === $event->getMethodNameLowercase()
                         ? self::resolveOverride(
                             $event->getSource(),
+                            $event->getContext(),
+                            $event->getCodeLocation(),
                             $event->getCallArgs(),
                             $override_name,
                             $offset,
@@ -92,6 +97,8 @@ final class PhpStormMetaScanner
                 static fn(FunctionReturnTypeProviderEvent $event): ?Union
                     => self::resolveOverride(
                         $event->getStatementsSource(),
+                        $event->getContext(),
+                        $event->getCodeLocation(),
                         $event->getCallArgs(),
                         $override_name,
                         $offset,
@@ -134,8 +141,17 @@ final class PhpStormMetaScanner
             $key = $array_item->key === null ? null : self::getMapString($array_item->key, $codebase);
             $pattern = self::getMapString($array_item->value, $codebase);
 
-            if ($key !== null && $pattern !== null) {
-                $map[$key] = $pattern;
+            if ($key === null || $pattern === null) {
+                continue;
+            }
+
+            $map[$key] = $pattern;
+
+            // nothing else may name the classes of a pattern
+            foreach (explode('|', $pattern) as $part) {
+                if (!str_contains($part, '@')) {
+                    $codebase->scanner->queueClassLikeForScanning($part, store_failure: false);
+                }
             }
         }
 
@@ -175,9 +191,6 @@ final class PhpStormMetaScanner
             : null;
     }
 
-    /**
-     * @psalm-mutation-free
-     */
     private static function getResolvedName(PhpParser\Node\Name $name): string
     {
         return $name->getAttribute('resolvedName') ?? $name->toString();
@@ -192,6 +205,8 @@ final class PhpStormMetaScanner
      */
     private static function resolveOverride(
         StatementsSource $source,
+        Context $context,
+        CodeLocation $code_location,
         array $call_args,
         string $override_name,
         int $offset,
@@ -205,7 +220,7 @@ final class PhpStormMetaScanner
         }
 
         return match ($override_name) {
-            'map' => self::resolveMapOverride($call_arg_type, $map, $source->codebase),
+            'map' => self::resolveMapOverride($call_arg_type, $map, $source->codebase, $context, $code_location),
             'type' => $call_arg_type,
             default => self::resolveElementTypeOverride($call_arg_type),
         };
@@ -218,8 +233,13 @@ final class PhpStormMetaScanner
      * @param array<string> $map
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
-    private static function resolveMapOverride(Union $call_arg_type, array $map, Codebase $codebase): ?Union
-    {
+    private static function resolveMapOverride(
+        Union $call_arg_type,
+        array $map,
+        Codebase $codebase,
+        Context $context,
+        CodeLocation $code_location,
+    ): ?Union {
         if (!$call_arg_type->isSingleStringLiteral()) {
             return null;
         }
@@ -241,7 +261,7 @@ final class PhpStormMetaScanner
 
             $class_name = ltrim(str_replace('@', $value, $part), '\\');
 
-            if (!$codebase->classlikes->classOrInterfaceOrEnumExists($class_name)) {
+            if (!$codebase->classlikes->classOrInterfaceOrEnumExists($class_name, $code_location, $context)) {
                 return null;
             }
 
