@@ -6294,6 +6294,7 @@ final class TaintTest extends TestCase
         foreach ([
             'a::m#1 for B\C' => 'a::m#1',
             'a::m for B' => 'a::m',
+            "a::m#1 for B['cmd']" => "a::m#1['cmd']",
             '$v from a.php:12-15 for B' => '$v from a.php:12-15',
             'a::m#1 for B specialized in a.php:12 for C' => 'a::m#1 specialized in a.php:12',
             '$_GET specialized in a.php:12 for B-16' => '$_GET specialized in a.php:12-16',
@@ -6381,7 +6382,7 @@ final class TaintTest extends TestCase
                 $b = new B();
                 $b->command = (string) $_GET["b"];
                 $b->run();',
-            'a sink the body calls on $this' => '<?php
+            'a sink the body calls on its object' => '<?php
                 abstract class Base {
                     public function run(): void { $this->exec((string) $_GET["run"]); }
                     /** @psalm-taint-sink shell $command */
@@ -6392,7 +6393,7 @@ final class TaintTest extends TestCase
 
                 (new A())->run();
                 (new B())->run();',
-            'a source the body calls on $this' => '<?php
+            'a source the body calls on its object' => '<?php
                 abstract class Base {
                     public function run(): void {
                         shell_exec($this->input()); // TaintedShell
@@ -6405,7 +6406,7 @@ final class TaintTest extends TestCase
 
                 (new A())->run();
                 (new B())->run();',
-            'a sink the body of a trait calls on $this' => '<?php
+            'a sink the body of a trait calls on its object' => '<?php
                 trait Runs {
                     public function run(): void { $this->exec((string) $_GET["run"]); }
                     /** @psalm-taint-sink shell $command */
@@ -6416,6 +6417,50 @@ final class TaintTest extends TestCase
 
                 (new A())->run();
                 (new B())->run();',
+            'a source the body calls on its object, with a conditional escape' => '<?php
+                abstract class Base {
+                    public function run(): void {
+                        eval($this->input(true)); // TaintedEval
+                    }
+                    /**
+                     * @psalm-taint-source input
+                     * @psalm-taint-escape ($safe is true ? "html" : null)
+                     */
+                    protected function input(bool $safe): string { return ""; }
+                }
+                final class A extends Base {}
+                final class B extends Base {}
+
+                (new A())->run();
+                (new B())->run();',
+            'a key the body gives a method of its object' => '<?php
+                abstract class Base {
+                    public function run(): void { $this->sign("written key"); }
+                    /** @psalm-taint-sink hardcoded_secret $key */
+                    protected function sign(string $key): void {} // TaintedHardcodedSecret
+                }
+                final class A extends Base {}
+                final class B extends Base {}
+
+                (new A())->run();
+                (new B())->run();',
+            'the keys of an array the body gives a sink' => '<?php
+                abstract class Base {
+                    /**
+                     * @psalm-taint-sink shell $options["a"]
+                     * @psalm-taint-sink shell $options["b"]
+                     */
+                    public function run(array $options): void {}
+                    public function start(): void {
+                        $command = (string) $_GET["command"];
+                        $this->run(["a" => $command, "b" => $command]); // TaintedShell, TaintedShell
+                    }
+                }
+                final class A extends Base {}
+                final class B extends Base {}
+
+                (new A())->start();
+                (new B())->start();',
             // B::exec() is reached from the body run on a B, and from the one of any Base
             'a sink one of the classes overrides' => '<?php
                 abstract class Base {
