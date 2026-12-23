@@ -22,11 +22,13 @@ use ReflectionProperty;
 
 use function array_combine;
 use function array_keys;
+use function addslashes;
 use function array_map;
 use function define;
 use function dirname;
 use function getcwd;
 use function preg_quote;
+use function set_include_path;
 use function set_time_limit;
 use function sort;
 use function str_replace;
@@ -2923,6 +2925,28 @@ final class IncludeTest extends TestCase
                 }',
             'expected_issues' => ['inc.php: UnusedVariable@4'],
         ];
+    }
+
+    public function testFileFoundInARelativeDirectoryOfTheIncludePathIsTheOneScanned(): void
+    {
+        $this->addFile((string) getcwd() . DIRECTORY_SEPARATOR . 'main.php', '<?php
+            require "announce-release.php";
+            strlen($directory);');
+        $this->addFile(
+            (string) getcwd() . DIRECTORY_SEPARATOR . 'bin' . DIRECTORY_SEPARATOR . 'ci' . DIRECTORY_SEPARATOR . 'announce-release.php',
+            '<?php
+                $directory = __DIR__ === "' . addslashes((string) getcwd() . DIRECTORY_SEPARATOR . 'bin' . DIRECTORY_SEPARATOR . 'ci') . '" ? 1 : "a";',
+        );
+
+        $include_path = (string) set_include_path('bin/ci');
+
+        try {
+            $issues = $this->analyzeIncluder();
+        } finally {
+            set_include_path($include_path);
+        }
+
+        $this->assertSame(['main.php: InvalidScalarArgument@3'], $issues);
     }
 
     public function testDirnameOfAFileOutsideOfTheProjectIsItsDirectory(): void
