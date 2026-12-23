@@ -335,20 +335,23 @@ final class ReturnTypeAnalyzer
 
         $has_yield = $function_like_storage !== null && $function_like_storage->has_yield;
 
+        $yield_types = [];
+
         $inferred_return_type_parts = ReturnTypeCollector::getReturnTypes(
+            $codebase,
             $type_provider,
             $function_stmts,
-            $function_like_analyzer->analysis_stopped,
+            $yield_types,
+            $has_yield,
+            $function_like_analyzer->has_unanalyzed_code,
         );
 
         $generator_type = $has_yield
             ? ReturnTypeCollector::getGeneratorType(
                 $codebase,
-                $type_provider,
-                $function_stmts,
                 $inferred_return_type_parts,
+                $yield_types,
                 $end_is_reached,
-                $function_like_analyzer->analysis_stopped,
             )
             : null;
 

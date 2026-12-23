@@ -1663,6 +1663,20 @@ final class GeneratorTest extends TestCase
                 ],
                 'ignored_issues' => ['MissingClosureReturnType'],
             ],
+            'keyOfAGenerator' => [
+                'code' => '<?php
+                    /** @param Generator<string, int> $g */
+                    function key_of(Generator $g): string {
+                        return $g->key();
+                    }
+
+                    $empty = (function () { return; yield; })();
+                    $key = $empty->key();',
+                'assertions' => [
+                    '$key' => 'null',
+                ],
+                'ignored_issues' => ['MissingClosureReturnType'],
+            ],
             'yieldFromTwiceWithVoidSend' => [
                 'code' => '<?php
                     /**
@@ -3344,6 +3358,17 @@ final class GeneratorTest extends TestCase
                 'error_message' => 'InvalidIterator - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36 - yield from forwards send() values of type null to Generator<int, string, int, void',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'codeAfterAForeachOverAnEmptyGeneratorIsAnalysed' => [
+                'code' => '<?php
+                    /** @param Generator<never, never, mixed, null> $g */
+                    function f(Generator $g): void {
+                        foreach ($g as $_v) {
+                            echo 1;
+                        }
+                        echo strlen([]);
+                    }',
+                'error_message' => 'InvalidArgument',
             ],
             'shouldWarnAboutNoGeneratorReturn' => [
                 'code' => '<?php

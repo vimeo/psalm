@@ -20,7 +20,7 @@ use Psalm\Type\Union;
 
 /**
  * Finds what the analysed body of a function returns and yields. The return and yield expressions without a type are
- * the ones the analysis did not get to: they never run, unless the analysis stopped before them.
+ * the ones the analysis did not get to: they never run, unless a part of the body could not be analysed.
  *
  * @internal
  */
@@ -29,16 +29,31 @@ final class ReturnTypeCollector
     /**
      * The types of the return statements, and a never for each statement that ends the function without returning
      *
+     * psalm/plugin-phpunit calls it too.
+     *
      * @param array<PhpParser\Node\Stmt> $stmts
-     * @param bool $analysis_stopped whether the analysis of the function stopped before its end
+     * @param list<Union> $yield_types gets a type for each yield
+     * @param bool $has_unanalyzed_code whether a return or yield without a type may run
      * @return list<Union>
      */
-    public static function getReturnTypes(NodeDataProvider $nodes, array $stmts, bool $analysis_stopped): array
-    {
+    public static function getReturnTypes(
+        Codebase $codebase,
+        NodeDataProvider $nodes,
+        array $stmts,
+        array &$yield_types,
+        bool $collect_yields = true,
+        bool $has_unanalyzed_code = true,
+    ): array {
+        if ($collect_yields) {
+            $collector = new YieldTypeCollector($nodes, $has_unanalyzed_code);
+            (new NodeTraverser($collector))->traverse($stmts);
+            $yield_types = [...$yield_types, ...$collector->getYieldTypes()];
+        }
+
         $return_types = [];
         $has_unreached_return = false;
 
-        self::collectReturnTypes($nodes, $stmts, $analysis_stopped, $return_types, $has_unreached_return);
+        self::collectReturnTypes($nodes, $stmts, $has_unanalyzed_code, $return_types, $has_unreached_return);
 
         return $return_types === [] && $has_unreached_return ? [Type::getNever()] : $return_types;
     }
@@ -50,26 +65,31 @@ final class ReturnTypeCollector
     private static function collectReturnTypes(
         NodeDataProvider $nodes,
         array $stmts,
-        bool $analysis_stopped,
+        bool $has_unanalyzed_code,
         array &$return_types,
         bool &$has_unreached_return,
     ): void {
         foreach ($stmts as $stmt) {
             if ($stmt instanceof PhpParser\Node\Stmt\Return_) {
-                $return_type = $nodes->getType($stmt);
+                $return_type = $nodes->getType($stmt)
+                    ?? ($has_unanalyzed_code ? self::getUnanalyzedReturnType($stmt) : null);
 
                 if ($return_type !== null) {
                     $return_types[] = $return_type;
-                } elseif ($analysis_stopped) {
-                    $return_types[] = $stmt->expr ? Type::getMixed() : Type::getVoid();
                 } else {
                     $has_unreached_return = true;
                 }
             } elseif ($stmt instanceof PhpParser\Node\Stmt\Expression) {
                 $expr_type = $nodes->getType($stmt->expr);
 
+                $never_returns = $expr_type !== null
+                    ? $expr_type->isNever()
+                    : $has_unanalyzed_code
+                        && ($stmt->expr instanceof PhpParser\Node\Expr\Exit_
+                            || $stmt->expr instanceof PhpParser\Node\Expr\Throw_);
+
                 // a call that may not return (`void|never`) makes the caller one too
-                if ($expr_type?->isNever()
+                if ($never_returns
                     || ($expr_type?->explicit_never && $stmt->expr instanceof PhpParser\Node\Expr\CallLike)
                 ) {
                     $return_types[] = Type::getNever();
@@ -78,7 +98,7 @@ final class ReturnTypeCollector
                 self::collectReturnTypes(
                     $nodes,
                     StatementsAnalyzer::getNestedStatements($stmt),
-                    $analysis_stopped,
+                    $has_unanalyzed_code,
                     $return_types,
                     $has_unreached_return,
                 );
@@ -86,26 +106,35 @@ final class ReturnTypeCollector
         }
     }
 
+    private static function getUnanalyzedReturnType(PhpParser\Node\Stmt\Return_ $stmt): Union
+    {
+        return match (true) {
+            $stmt->expr === null => Type::getVoid(),
+            $stmt->expr instanceof PhpParser\Node\Scalar\String_ => Type::getString(),
+            $stmt->expr instanceof PhpParser\Node\Scalar\Int_ => Type::getInt(),
+            $stmt->expr instanceof PhpParser\Node\Expr\ConstFetch => match ($stmt->expr->name->toLowerString()) {
+                'true' => Type::getTrue(),
+                'false' => Type::getFalse(),
+                'null' => Type::getNull(),
+                default => Type::getMixed(),
+            },
+            default => Type::getMixed(),
+        };
+    }
+
     /**
      * What calling a generator function returns
      *
-     * @param array<PhpParser\Node\Stmt> $stmts
-     * @param list<Union> $return_types what getReturnTypes() gives for $stmts
+     * @param list<Union> $return_types
+     * @param list<Union> $yield_types
      * @param bool $end_is_reached whether the generator can end without a return statement
-     * @param bool $analysis_stopped whether the analysis of the function stopped before its end
      */
     public static function getGeneratorType(
         Codebase $codebase,
-        NodeDataProvider $nodes,
-        array $stmts,
         array $return_types,
+        array $yield_types,
         bool $end_is_reached,
-        bool $analysis_stopped,
     ): Union {
-        $collector = new YieldTypeCollector($nodes, $analysis_stopped);
-        (new NodeTraverser($collector))->traverse($stmts);
-        $yield_types = $collector->getYieldTypes();
-
         $key_type = null;
         $value_type = null;
 
