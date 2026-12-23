@@ -1319,8 +1319,8 @@ final class IfElseAnalyzer
 
     /**
      * Whether a branch only intersected the objects of a variable with interfaces or `callable-object`, which doesn't
-     * change the type of their properties, or only changed what the shape of a `(object) [...]` object records of
-     * them: the variable is of the same classes before and after
+     * change the type of their properties, or only changed what an object shape records of them (e.g. that a property
+     * is unset): the variable is of the same classes before and after
      *
      * @psalm-pure
      */
@@ -1425,7 +1425,8 @@ final class IfElseAnalyzer
     }
 
     /**
-     * The lowercase class of an object, `stdclass` for the shape of a `(object) [...]` object
+     * The lowercase class of an object, `stdclass` for the shape of a `(object) [...]` object and `object` for a shape
+     * of an object of any class
      *
      * @psalm-pure
      */
@@ -1443,6 +1444,8 @@ final class IfElseAnalyzer
                     return 'stdclass';
                 }
             }
+
+            return $atomic_type->extra_types === [] ? 'object' : null;
         }
 
         return null;

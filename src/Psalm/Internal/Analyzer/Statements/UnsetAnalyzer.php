@@ -35,7 +35,6 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNonEmptyMixed;
 use Psalm\Type\Atomic\TNull;
-use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
@@ -227,7 +226,9 @@ final class UnsetAnalyzer
             $context->possibly_assigned_var_ids[$var_id] = true;
             unset($context->references_possibly_from_confusing_scope[$var_id]);
 
-            if ($var instanceof PhpParser\Node\Expr\PropertyFetch && $var->name instanceof PhpParser\Node\Identifier) {
+            if ($var instanceof PhpParser\Node\Expr\PropertyFetch
+                && ($property_name = self::getPropertyName($statements_analyzer, $var)) !== null
+            ) {
                 $object_var_id = ExpressionIdentifier::getExtendedVarId(
                     $var->var,
                     $statements_analyzer->getFQCLN(),
@@ -235,9 +236,9 @@ final class UnsetAnalyzer
                 );
 
                 if ($object_var_id !== null && isset($context->vars_in_scope[$object_var_id])) {
-                    $context->vars_in_scope[$object_var_id] = self::removeShapeProperty(
+                    $context->vars_in_scope[$object_var_id] = self::markShapePropertyUnset(
                         $context->vars_in_scope[$object_var_id],
-                        $var->name->name,
+                        $property_name,
                     );
                 }
             }
@@ -256,17 +257,38 @@ final class UnsetAnalyzer
     }
 
     /**
-     * An object shape no longer has a property that is unset
+     * The name of the property, also when it is given by an expression of a single literal string
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getPropertyName(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\PropertyFetch $var,
+    ): ?string {
+        if ($var->name instanceof PhpParser\Node\Identifier) {
+            return $var->name->name;
+        }
+
+        $name_type = $statements_analyzer->node_data->getType($var->name);
+
+        return $name_type !== null && $name_type->isSingleStringLiteral()
+            ? $name_type->getSingleStringLiteral()->value
+            : null;
+    }
+
+    /**
+     * An object shape records that a property it has is unset: the property is no longer set, and a value assigned to
+     * it later is still a property of the shape
      *
      * @psalm-pure
      */
-    private static function removeShapeProperty(Union $object_type, string $property_name): Union
+    private static function markShapePropertyUnset(Union $object_type, string $property_name): Union
     {
         $atomic_types = [];
         $changed = false;
 
         foreach ($object_type->getAtomicTypes() as $atomic_type) {
-            $new_atomic_type = self::removeShapePropertyOfAtomic($atomic_type, $property_name);
+            $new_atomic_type = self::markShapePropertyUnsetInAtomic($atomic_type, $property_name);
             $changed = $changed || $new_atomic_type !== $atomic_type;
             $atomic_types[] = $new_atomic_type;
         }
@@ -277,22 +299,10 @@ final class UnsetAnalyzer
     /**
      * @psalm-pure
      */
-    private static function removeShapePropertyOfAtomic(Atomic $atomic_type, string $property_name): Atomic
+    private static function markShapePropertyUnsetInAtomic(Atomic $atomic_type, string $property_name): Atomic
     {
         if ($atomic_type instanceof TObjectWithProperties) {
-            $shape = self::removePropertyOfShape($atomic_type, $property_name);
-
-            if ($shape !== null) {
-                return $shape;
-            }
-
-            // what the shape was intersected with is left
-            $extra_types = $atomic_type->extra_types;
-            $first_extra_type = array_shift($extra_types);
-
-            return $first_extra_type === null
-                ? new TObject($atomic_type->from_docblock)
-                : $first_extra_type->setIntersectionTypes($extra_types);
+            return self::markPropertyOfShapeUnset($atomic_type, $property_name);
         }
 
         if (!$atomic_type instanceof TNamedObject || $atomic_type->extra_types === []) {
@@ -301,37 +311,29 @@ final class UnsetAnalyzer
 
         $extra_types = [];
         foreach ($atomic_type->extra_types as $key => $extra_type) {
-            if ($extra_type instanceof TObjectWithProperties) {
-                $extra_type = self::removePropertyOfShape($extra_type, $property_name);
-
-                if ($extra_type === null) {
-                    continue;
-                }
-            }
-
-            $extra_types[$key] = $extra_type;
+            $extra_types[$key] = $extra_type instanceof TObjectWithProperties
+                ? self::markPropertyOfShapeUnset($extra_type, $property_name)
+                : $extra_type;
         }
 
         return $atomic_type->setIntersectionTypes($extra_types);
     }
 
     /**
-     * The shape without the property, or null when nothing is left of it
-     *
      * @psalm-pure
      */
-    private static function removePropertyOfShape(
+    private static function markPropertyOfShapeUnset(
         TObjectWithProperties $shape,
         string $property_name,
-    ): ?TObjectWithProperties {
+    ): TObjectWithProperties {
         if (!isset($shape->properties[$property_name])) {
             return $shape;
         }
 
         $properties = $shape->properties;
-        unset($properties[$property_name]);
+        $properties[$property_name] = Type::getNever()->setPossiblyUndefined(true);
 
-        return $properties === [] && $shape->methods === [] ? null : $shape->setProperties($properties);
+        return $shape->setProperties($properties);
     }
 
     /**

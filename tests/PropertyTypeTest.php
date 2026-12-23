@@ -12602,40 +12602,68 @@ final class PropertyTypeTest extends TestCase
                         /** @psalm-check-type-exact $q = \'a\' */
                     }',
             ],
-            'unsetPropertyOfACastObjectIsRemovedFromItsShape' => [
+            'unsetPropertyOfACastObjectIsMarkedUnsetInItsShape' => [
                 'code' => '<?php
                     function f(): void {
                         $s = (object) ["a" => "v", "b" => 1];
                         unset($s->a);
-                        /** @psalm-check-type-exact $s = object{b: 1}&stdClass */
+                        /** @psalm-check-type-exact $s = object{a?: never, b: 1}&stdClass */
+                        $a = $s->a;
+                        /** @psalm-check-type-exact $a = null */
                         unset($s->b);
-                        /** @psalm-check-type-exact $s = stdClass */
+                        /** @psalm-check-type-exact $s = object{a?: never, b?: never}&stdClass */
                     }',
             ],
-            'unsetPropertyOfAnObjectShapeParamIsRemovedFromItsShape' => [
+            'unsetPropertyOfAnObjectShapeParamIsMarkedUnsetInItsShape' => [
                 'code' => '<?php
-                    /** @param object{a: int, b: string}|stdClass $o */
-                    function f(object $o): void {
+                    /**
+                     * @param object{a: int, b: string}|stdClass $o
+                     * @param stdClass&object{a: int, b: string} $p
+                     */
+                    function f(object $o, object $p): void {
                         unset($o->a);
-                        /** @psalm-check-type-exact $o = object{b: string}|stdClass */
+                        /** @psalm-check-type-exact $o = object{a?: never, b: string}|stdClass */
+                        unset($p->a);
+                        /** @psalm-check-type-exact $p = stdClass&object{a?: never, b: string} */
+                        unset($p->b);
+                        /** @psalm-check-type-exact $p = stdClass&object{a?: never, b?: never} */
                     }',
             ],
-            'unsetLastPropertyOfAnObjectShapeParamLeavesAnObject' => [
+            'unsetPropertyNamedByALiteralIsMarkedUnsetInTheShape' => [
                 'code' => '<?php
-                    /** @param object{a: int} $o */
-                    function f(object $o): void {
+                    function f(): void {
+                        $s = (object) ["a" => 1, "b" => 2, "c" => 3];
+                        $name = "a";
+                        unset($s->{$name});
+                        unset($s->{"b"});
+                        /** @psalm-check-type-exact $s = object{a?: never, b?: never, c: 3}&stdClass */
+                    }',
+            ],
+            'propertyAssignedAgainAfterItsUnsetKeepsTheAssignedType' => [
+                'code' => '<?php
+                    /**
+                     * @param object{a: int, b: string} $o
+                     * @param object{a: int} $p
+                     */
+                    function f(object $o, object $p): void {
                         unset($o->a);
-                        /** @psalm-check-type-exact $o = object */
+                        $o->a = 42;
+                        /** @psalm-check-type-exact $o->a = 42 */
+                        unset($p->a);
+                        $p->a = 43;
+                        /** @psalm-check-type-exact $p->a = 43 */
                     }',
             ],
             'unsetPropertyOfAnObjectShapeInABranchIsCombined' => [
                 'code' => '<?php
                     /** @param object{a: int, b: string} $o */
                     function f(object $o, bool $c): void {
+                        $o->b = "x";
                         if ($c) {
                             unset($o->a);
                         }
-                        /** @psalm-check-type-exact $o = object{a: int, b: string}|object{b: string} */
+                        /** @psalm-check-type-exact $o = object{a?: int, b: string} */
+                        /** @psalm-check-type-exact $o->b = \'x\' */
                     }',
             ],
             'castObjectPropertyAssignedBeforeABranchWritingAnotherOfItsPropertiesKeepsItsType' => [
