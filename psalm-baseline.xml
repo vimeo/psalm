@@ -1300,11 +1300,6 @@
       <code><![CDATA[self::$handlers]]></code>
     </ImpureStaticProperty>
   </file>
-  <file src="src/Psalm/Internal/Provider/ParamsProvider/ArrayMultisortParamsProvider.php">
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$extended_var_id]]></code>
-    </RiskyTruthyFalsyComparison>
-  </file>
   <file src="src/Psalm/Internal/Provider/PropertyExistenceProvider.php">
     <ImpureStaticProperty>
       <code><![CDATA[self::$handlers]]></code>
