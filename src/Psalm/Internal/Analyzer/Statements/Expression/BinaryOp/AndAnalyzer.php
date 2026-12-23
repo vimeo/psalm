@@ -168,23 +168,11 @@ final class AndAnalyzer
             }
         }
 
-        $left_context_clauses = $left_context->clauses;
-
-        if ($left_assigned_var_ids) {
-            // a clause from before the left side that it made stale is about the variable's old value;
-            // the clauses the left side itself produced are about the new one
-            $pre_clause_hashes = array_flip(array_map(
-                static fn(Clause $c): string => $c->hash,
-                $context->clauses,
-            ));
-
-            $left_context_clauses = array_values(array_filter(
-                $left_context->clauses,
-                static fn(Clause $c): bool => !isset($pre_clause_hashes[$c->hash])
-                    || count(self::removeAssignedVarIds($c->possibilities, $left_assigned_var_ids))
-                        === count($c->possibilities),
-            ));
-        }
+        $left_context_clauses = self::getLeftContextClauses(
+            $context->clauses,
+            $left_context->clauses,
+            $left_assigned_var_ids,
+        );
 
         $context_clauses = array_merge($left_context_clauses, $left_clauses);
 
@@ -559,6 +547,38 @@ final class AndAnalyzer
         }
 
         return $context_clauses;
+    }
+
+    /**
+     * The clauses of the left side that its assignments did not make stale. A clause from before the left side that
+     * it made stale is about the variable's old value; the clauses the left side itself produced are about the new one.
+     *
+     * @param list<Clause> $pre_clauses the clauses from before the left side
+     * @param list<Clause> $left_clauses the clauses the left side leaves
+     * @param array<string, int> $left_assigned_var_ids
+     * @return list<Clause>
+     * @psalm-pure
+     */
+    private static function getLeftContextClauses(
+        array $pre_clauses,
+        array $left_clauses,
+        array $left_assigned_var_ids,
+    ): array {
+        if (!$left_assigned_var_ids) {
+            return $left_clauses;
+        }
+
+        $pre_clause_hashes = array_flip(array_map(
+            static fn(Clause $c): string => $c->hash,
+            $pre_clauses,
+        ));
+
+        return array_values(array_filter(
+            $left_clauses,
+            static fn(Clause $c): bool => !isset($pre_clause_hashes[$c->hash])
+                || count(self::removeAssignedVarIds($c->possibilities, $left_assigned_var_ids))
+                    === count($c->possibilities),
+        ));
     }
 
     /**

@@ -1509,6 +1509,17 @@ final class Context
         $this->released_references = array_intersect_key($this->released_references, $branch->released_references);
     }
 
+    /**
+     * Past a branch that can be skipped, only the offsets and references both of them read or released are still known
+     *
+     * @psalm-capabilities read-props|write-this-props
+     */
+    public function intersectNullArrayOffsetsAndReleasedReferences(Context $branch): void
+    {
+        $this->intersectNullArrayOffsets($branch);
+        $this->intersectReleasedReferences($branch);
+    }
+
     public function remove(string $remove_var_id, bool $removeDescendents = true): void
     {
         $existing_type = null;
