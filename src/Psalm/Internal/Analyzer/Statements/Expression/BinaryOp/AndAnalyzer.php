@@ -167,7 +167,16 @@ final class AndAnalyzer
             }
         }
 
-        $context_clauses = array_merge($left_context->clauses, $left_clauses);
+        // a clause the left side's assignments made stale is about the variable's old value
+        $left_context_clauses = array_values(array_filter(
+            $left_context->clauses,
+            static fn(Clause $c): bool => count(self::removeAssignedVarIds(
+                array_fill_keys(array_keys($c->possibilities), true),
+                $left_assigned_var_ids,
+            )) === count($c->possibilities),
+        ));
+
+        $context_clauses = array_merge($left_context_clauses, $left_clauses);
 
         if ($left_context->reconciled_expression_clauses) {
             $reconciled_expression_clauses = $left_context->reconciled_expression_clauses;
@@ -247,7 +256,7 @@ final class AndAnalyzer
         ];
 
         $partitioned_clauses = AlgebraAnalyzer::removeReconciledClauses(
-            [...$left_context->clauses, ...$left_clauses],
+            [...$left_context_clauses, ...$left_clauses],
             $changed_var_ids,
             $right_context->vars_in_scope,
             $statements_analyzer,
