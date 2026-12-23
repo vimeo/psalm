@@ -145,6 +145,59 @@ final class TemplateStandinTypeReplacer
     }
 
     /**
+     * The depth only chooses between the alternatives of a union. The items of `array{T, list<T>}` are all there, so
+     * the deepest bounds of each one take the same depth, or those of `list<T>` would hide the one of `T`. The depths
+     * stay as they are when an invariant argument pins the template
+     *
+     * @param list<array<string, array<string, non-empty-list<TemplateBound>>>> $bounds_before the lower bounds before
+     *     each of the items was matched
+     */
+    public static function alignDepthsOfItems(TemplateResult $template_result, array $bounds_before): void
+    {
+        if (count($bounds_before) < 2 || $template_result->lower_bounds === $bounds_before[0]) {
+            return;
+        }
+
+        $snapshots = [...$bounds_before, $template_result->lower_bounds];
+
+        foreach ($template_result->lower_bounds as $template_name => $bounds_by_class) {
+            foreach ($bounds_by_class as $defining_class => $_) {
+                $bounds_by_item = [];
+                $depth_by_item = [];
+
+                foreach ($bounds_before as $item => $bounds) {
+                    $previous_bounds = $bounds[$template_name][$defining_class] ?? [];
+
+                    foreach ($snapshots[$item + 1][$template_name][$defining_class] ?? [] as $bound) {
+                        if (in_array($bound, $previous_bounds, true)) {
+                            continue;
+                        }
+
+                        if ($bound->equality_bound_classlike !== null) {
+                            continue 3;
+                        }
+
+                        $bounds_by_item[$item][] = $bound;
+                        $depth_by_item[$item] = max($depth_by_item[$item] ?? 0, $bound->appearance_depth);
+                    }
+                }
+
+                if (count($depth_by_item) < 2) {
+                    continue;
+                }
+
+                $depth = max($depth_by_item);
+
+                foreach ($bounds_by_item as $item => $item_bounds) {
+                    foreach ($item_bounds as $bound) {
+                        $bound->appearance_depth += $depth - $depth_by_item[$item];
+                    }
+                }
+            }
+        }
+    }
+
+    /**
      * @param array<string, Atomic> $original_atomic_types
      * @return ?array<string, array<string, int>>
      * @psalm-capabilities read-props
