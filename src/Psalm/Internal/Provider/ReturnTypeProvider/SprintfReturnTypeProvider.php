@@ -6,8 +6,11 @@ namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use ArgumentCountError;
 use Override;
+use PhpParser\Node\Arg;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Provider\LiteralCallEvaluator;
+use Psalm\Issue\CodeIssue;
 use Psalm\Issue\InvalidArgument;
 use Psalm\Issue\RedundantFunctionCall;
 use Psalm\Issue\TooFewArguments;
@@ -16,21 +19,13 @@ use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
-use Psalm\Type\Atomic\TClassString;
-use Psalm\Type\Atomic\TFloat;
-use Psalm\Type\Atomic\TInt;
-use Psalm\Type\Atomic\TLiteralString;
-use Psalm\Type\Atomic\TNonEmptyNonspecificLiteralString;
-use Psalm\Type\Atomic\TNonEmptyString;
-use Psalm\Type\Atomic\TNumeric;
 use Psalm\Type\Union;
 use ValueError;
 
+use function array_any;
 use function array_fill;
-use function array_pop;
+use function array_slice;
 use function count;
-use function is_string;
-use function preg_match;
 use function sprintf;
 use function strlen;
 
@@ -55,326 +50,230 @@ final class SprintfReturnTypeProvider implements FunctionReturnTypeProviderInter
     #[Override]
     public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): ?Union
     {
-        $statements_source = $event->getStatementsSource();
         $call_args = $event->getCallArgs();
 
         // invalid - will already report an error for the params anyway
-        if (count($call_args) < 1) {
+        if ($call_args === []) {
             return null;
         }
 
-        $has_splat_args = false;
-        $node_type_provider = $statements_source->getNodeTypeProvider();
-        foreach ($call_args as $call_arg) {
-            $type = $node_type_provider->getType($call_arg->value);
-            if ($type === null) {
-                continue;
-            }
+        $function_id = $event->getFunctionId();
+        $value_args = array_slice($call_args, 1);
+        $statements_source = $event->getStatementsSource();
+        $format_type = $statements_source->getNodeTypeProvider()->getType($call_args[0]->value);
 
-            if ($call_arg->unpack) {
-                $type = ArrayAnalyzer::getUnpackedType($statements_source->getCodebase(), $type);
-            }
-
-            // if it's an array, used with splat operator
-            // we cannot validate it reliably below and report false positive errors
-            if ($type->isArray()) {
-                $has_splat_args = true;
-                break;
-            }
-        }
-
-        // there is only 1 array argument, fall back to the default handling
-        // eventually this could be refined
-        // to check if it's an array with literal string as first element for further checking
-        if (count($call_args) === 1 && $has_splat_args === true) {
-            IssueBuffer::maybeAdd(
-                new RedundantFunctionCall(
-                    'Using the splat operator is redundant, as v' . $event->getFunctionId()
-                    . ' without splat operator can be used instead of ' . $event->getFunctionId(),
+        if ($value_args === [] && $call_args[0]->unpack) {
+            // vsprintf() does not accept a Traversable
+            if ($format_type !== null
+                && ArrayAnalyzer::getUnpackedType($statements_source->getCodebase(), $format_type)->isArray()
+            ) {
+                self::report($event, new RedundantFunctionCall(
+                    'Using the splat operator is redundant, as v' . $function_id
+                    . ' without splat operator can be used instead of ' . $function_id,
                     $event->getCodeLocation(),
-                ),
-                $statements_source->getSuppressedIssues(),
-            );
+                ));
+            }
 
             return null;
         }
 
-        // it makes no sense to use sprintf when there is only 1 arg (the format)
-        // as it wouldn't have any placeholders
-        // if it's a literal string, we can check it further though!
-        $first_arg_type = $node_type_provider->getType($call_args[0]->value);
-        if (count($call_args) === 1
-            && ($first_arg_type === null || !$first_arg_type->isSingleStringLiteral())) {
-            IssueBuffer::maybeAdd(
-                new RedundantFunctionCall(
-                    'Using ' . $event->getFunctionId()
-                    . ' with a single argument is redundant, since there are no placeholder params to be substituted',
-                    $event->getCodeLocation(),
-                ),
-                $statements_source->getSuppressedIssues(),
+        if ($format_type !== null && $format_type->isSingleStringLiteral()) {
+            return self::getLiteralFormatReturnType(
+                $event,
+                $format_type,
+                $format_type->getSingleStringLiteral()->value,
+                $value_args,
             );
+        }
+
+        if ($value_args === []) {
+            self::reportSingleArgument($event);
 
             return null;
         }
 
-        // PHP 7 handling for formats that do not contain anything but placeholders
-        $is_falsable = true;
-        foreach ($call_args as $index => $call_arg) {
-            $type = $node_type_provider->getType($call_arg->value);
+        // if the format does not use the value, this could be a false positive
+        return $function_id === 'sprintf'
+            && array_any($value_args, static fn(Arg $arg): bool => self::isNeverEmpty($event, $arg))
+            ? Type::getNonEmptyString()
+            : null;
+    }
 
-            if ($type === null && $index === 0 && $event->getFunctionId() === 'printf') {
-                // printf only has the format validated above
-                // don't change the return type
-                break;
+    /**
+     * PHP's own sprintf(), called with dummy values, tells whether the format is valid, how many values it needs and
+     * whether the result can be empty.
+     *
+     * @param list<Arg> $value_args
+     */
+    private static function getLiteralFormatReturnType(
+        FunctionReturnTypeProviderEvent $event,
+        Union $format_type,
+        string $format,
+        array $value_args,
+    ): ?Union {
+        $function_id = $event->getFunctionId();
+        $is_printf = $function_id === 'printf';
+        $code_location = $event->getCodeLocation();
+
+        if ($format === '') {
+            self::report($event, new RedundantFunctionCall(
+                'Calling ' . $function_id . ' with an empty first argument does nothing',
+                $code_location,
+            ));
+
+            return $is_printf ? Type::getInt(false, 0) : Type::getString('');
+        }
+
+        $has_unpacked_args = array_any($value_args, static fn(Arg $arg): bool => $arg->unpack);
+        // an unpacked argument can hold any number of values, so assume a high one
+        $value_count = $has_unpacked_args ? 100 : count($value_args);
+
+        $dummy = '';
+        try {
+            try {
+                $result = self::format($format, array_fill(0, $value_count, $dummy));
+            } catch (ValueError) {
+                // a width or a precision given as an argument (`*`) must be an int
+                $dummy = 0;
+                $result = self::format($format, array_fill(0, $value_count, $dummy));
             }
 
-            if ($type === null) {
-                continue;
+            $has_unused_value = $result !== null
+                && $value_args !== []
+                && !$has_unpacked_args
+                && self::format($format, array_fill(0, $value_count - 1, $dummy)) !== null;
+        } catch (ValueError $value_error) {
+            self::report($event, new InvalidArgument(
+                'Argument 1 of ' . $function_id . ' is invalid - ' . $value_error->getMessage(),
+                $code_location,
+                $function_id,
+            ));
+
+            return null;
+        }
+
+        if ($result === null) {
+            if (!$has_unpacked_args) {
+                self::report($event, new TooFewArguments(
+                    'Too few arguments for ' . $function_id,
+                    $code_location,
+                    $function_id,
+                ));
             }
 
-            if ($index === 0 && $type->isSingleStringLiteral()) {
-                if ($type->getSingleStringLiteral()->value === '') {
-                    IssueBuffer::maybeAdd(
-                        new RedundantFunctionCall(
-                            'Calling ' . $event->getFunctionId() . ' with an empty first argument does nothing',
-                            $event->getCodeLocation(),
-                        ),
-                        $statements_source->getSuppressedIssues(),
-                    );
+            return null;
+        }
 
-                    if ($event->getFunctionId() === 'printf') {
-                        return Type::getInt(false, 0);
-                    }
-
-                    return Type::getString('');
-                }
-
-                // there are probably additional formats that return an empty string, this is just a starting point
-                if (preg_match('/^%(?:\d+\$)?[-+]?0(?:\.0)?s$/', $type->getSingleStringLiteral()->value) === 1) {
-                    IssueBuffer::maybeAdd(
-                        new InvalidArgument(
-                            'The pattern of argument 1 of ' . $event->getFunctionId()
-                            . ' will always return an empty string',
-                            $event->getCodeLocation(),
-                            $event->getFunctionId(),
-                        ),
-                        $statements_source->getSuppressedIssues(),
-                    );
-
-                    if ($event->getFunctionId() === 'printf') {
-                        return Type::getInt(false, 0);
-                    }
-
-                    return Type::getString('');
-                }
-
-                // these placeholders still fall back to a generic return type,
-                // but we validate their format and argument count first
-                $has_complex_placeholder = preg_match(
-                    '/%(?:\d+\$)?[-+]?(?:'
-                    . '(?:\d+|\*(?:\d+\$)?)(?:\.(?:\d+|\*(?:\d+\$)?))?'
-                    . '|\.\*(?:\d+\$)?'
-                    . ')[bcdouxXeEfFgGhHs]/',
-                    $type->getSingleStringLiteral()->value,
-                ) === 1;
-
-                // assume a random, high number for tests
-                $provided_placeholders_count = $has_splat_args === true ? 100 : count($call_args) - 1;
-                // Use integer dummies for * width/precision so PHP validates arity without raising a false ValueError.
-                $dummy = array_fill(0, $provided_placeholders_count, $has_complex_placeholder ? 0 : '');
-
-                // check if we have enough/too many arguments and a valid format
-                $initial_result = null;
-                while (true) {
-                    $result = null;
-                    try {
-                        // before PHP 8, an uncatchable Warning is thrown if too few arguments are passed
-                        // which is ignored and handled below instead
-                        $result = @sprintf($type->getSingleStringLiteral()->value, ...$dummy);
-                        if ($initial_result === null) {
-                            $initial_result = $result;
-
-                            if ($result === $type->getSingleStringLiteral()->value) {
-                                if (count($call_args) > 1) {
-                                    // we need to report this here too, since we return early without further validation
-                                    // otherwise people who have suspended RedundantFunctionCall errors
-                                    // will not get an error for this
-                                    IssueBuffer::maybeAdd(
-                                        new TooManyArguments(
-                                            'Too many arguments for the number of placeholders in '
-                                            . $event->getFunctionId(),
-                                            $event->getCodeLocation(),
-                                            $event->getFunctionId(),
-                                        ),
-                                        $statements_source->getSuppressedIssues(),
-                                    );
-                                }
-
-                                // the same error as above, but we have validated the pattern now
-                                if (count($call_args) === 1) {
-                                    IssueBuffer::maybeAdd(
-                                        new RedundantFunctionCall(
-                                            'Using ' . $event->getFunctionId()
-                                            . ' with a single argument is redundant,'
-                                            . ' since there are no placeholder params to be substituted',
-                                            $event->getCodeLocation(),
-                                        ),
-                                        $statements_source->getSuppressedIssues(),
-                                    );
-                                } else {
-                                    IssueBuffer::maybeAdd(
-                                        new RedundantFunctionCall(
-                                            'Argument 1 of ' . $event->getFunctionId()
-                                            . ' does not contain any placeholders',
-                                            $event->getCodeLocation(),
-                                        ),
-                                        $statements_source->getSuppressedIssues(),
-                                    );
-                                }
-
-                                if ($event->getFunctionId() === 'printf') {
-                                    return Type::getInt(false, strlen($type->getSingleStringLiteral()->value));
-                                }
-
-                                return $type;
-                            }
-                        }
-                    } catch (ValueError $value_error) {
-                        // PHP 8
-                        // the format is invalid
-                        IssueBuffer::maybeAdd(
-                            new InvalidArgument(
-                                'Argument 1 of ' . $event->getFunctionId() . ' is invalid - '
-                                . $value_error->getMessage(),
-                                $event->getCodeLocation(),
-                                $event->getFunctionId(),
-                            ),
-                            $statements_source->getSuppressedIssues(),
-                        );
-
-                        break 2;
-                    } catch (ArgumentCountError) {
-                        // PHP 8
-                        if (count($dummy) === $provided_placeholders_count) {
-                            IssueBuffer::maybeAdd(
-                                new TooFewArguments(
-                                    'Too few arguments for ' . $event->getFunctionId(),
-                                    $event->getCodeLocation(),
-                                    $event->getFunctionId(),
-                                ),
-                                $statements_source->getSuppressedIssues(),
-                            );
-
-                            break 2;
-                        }
-                    }
-
-                    // we can only validate the format and arg 1 when using splat
-                    if ($has_splat_args === true) {
-                        break;
-                    }
-
-                    if (is_string($result) && count($dummy) + 1 <= $provided_placeholders_count) {
-                        IssueBuffer::maybeAdd(
-                            new TooManyArguments(
-                                'Too many arguments for the number of placeholders in ' . $event->getFunctionId(),
-                                $event->getCodeLocation(),
-                                $event->getFunctionId(),
-                            ),
-                            $statements_source->getSuppressedIssues(),
-                        );
-
-                        break;
-                    }
-
-                    if (!is_string($result)) {
-                        break;
-                    }
-
-                    // abort if it's empty, since we checked everything
-                    if (array_pop($dummy) === null) {
-                        break;
-                    }
-                }
-
-                $literal_type = $event->getFunctionId() === 'sprintf'
-                    ? LiteralCallEvaluator::evaluate($event)
-                    : null;
-
-                if ($literal_type !== null) {
-                    return $literal_type;
-                }
-
-                if ($has_complex_placeholder) {
-                    return null;
-                }
-
-                if ($event->getFunctionId() === 'printf') {
-                    // printf only has the format validated above
-                    // don't change the return type
-                    return null;
-                }
-
-                if ($initial_result !== null && $initial_result !== '') {
-                    return Type::getNonEmptyString();
-                }
-
-                // if we didn't have any valid result
-                // the pattern is invalid or not yet supported by the return type provider
-                if ($initial_result === null) {
-                    return null;
-                }
-
-                // the initial result is an empty string
-                // which means the format is valid and it depends on the args, whether it is non-empty-string or not
-                $is_falsable = false;
+        if ($result === $format) {
+            if ($value_args === []) {
+                self::reportSingleArgument($event);
+            } else {
+                // reported too for those who have suppressed RedundantFunctionCall
+                self::reportTooManyArguments($event);
+                self::report($event, new RedundantFunctionCall(
+                    'Argument 1 of ' . $function_id . ' does not contain any placeholders',
+                    $code_location,
+                ));
             }
 
-            if ($index === 0 && $event->getFunctionId() === 'printf') {
-                // printf only has the format validated above
-                // don't change the return type
-                break;
-            }
+            return $is_printf ? Type::getInt(false, strlen($format)) : $format_type;
+        }
 
-            if ($index === 0) {
-                continue;
-            }
+        if ($result === ''
+            && $dummy === ''
+            && self::format($format, array_fill(0, $value_count, 'a')) === ''
+        ) {
+            self::report($event, new InvalidArgument(
+                'The pattern of argument 1 of ' . $function_id . ' will always return an empty string',
+                $code_location,
+                $function_id,
+            ));
 
-            // if the function has more arguments than the pattern has placeholders, this could be a false positive
-            // if the param is not used in the pattern
-            if ($type->isNonEmptyString() || $type->isInt() || $type->isFloat()) {
-                return Type::getNonEmptyString();
-            }
+            return $is_printf ? Type::getInt(false, 0) : Type::getString('');
+        }
 
-            // check for unions of either
-            if ($type->isUnionEmpty()) {
-                continue;
-            }
+        if ($has_unused_value) {
+            self::reportTooManyArguments($event);
+        }
 
-            foreach ($type->getAtomicTypes() as $atomic_type) {
-                if ($atomic_type instanceof TNonEmptyString
-                    || $atomic_type instanceof TNonEmptyNonspecificLiteralString
-                    || $atomic_type instanceof TClassString
-                    || ($atomic_type instanceof TLiteralString && $atomic_type->value !== '')
-                    || $atomic_type instanceof TInt
-                    || $atomic_type instanceof TFloat
-                    || $atomic_type instanceof TNumeric) {
-                    // valid non-empty types, potentially there are more though
-                    continue;
-                }
+        if ($is_printf) {
+            return null;
+        }
 
-                // empty or generic string
-                // or other unhandled type
-                continue 2;
-            }
+        $literal_type = LiteralCallEvaluator::evaluate($event);
 
+        if ($literal_type !== null) {
+            return $literal_type;
+        }
+
+        // `0` is not empty, so the result says nothing about empty values
+        if ($dummy === 0) {
+            return null;
+        }
+
+        if ($result !== '') {
             return Type::getNonEmptyString();
         }
 
-        if ($is_falsable === false) {
-            return Type::getString();
+        foreach ($value_args as $i => $value_arg) {
+            if (!self::isNeverEmpty($event, $value_arg)) {
+                continue;
+            }
+
+            // the format may not use the value, or drop it (`%.0s`)
+            $dummies = array_fill(0, $value_count, '');
+            $dummies[$i] = 'a';
+            if (self::format($format, $dummies) !== '') {
+                return Type::getNonEmptyString();
+            }
         }
 
-        return null;
+        return Type::getString();
+    }
+
+    /**
+     * @param array<int, string|int> $values
+     * @return string|null null if there are too few values
+     * @throws ValueError if the format is invalid
+     * @psalm-pure
+     */
+    private static function format(string $format, array $values): ?string
+    {
+        try {
+            // a precision that is too high raises a notice
+            return @sprintf($format, ...$values);
+        } catch (ArgumentCountError) {
+            return null;
+        }
+    }
+
+    private static function isNeverEmpty(FunctionReturnTypeProviderEvent $event, Arg $arg): bool
+    {
+        $type = $event->getStatementsSource()->getNodeTypeProvider()->getType($arg->value);
+
+        return $type !== null && CastAnalyzer::isNeverCastToEmptyString($type);
+    }
+
+    private static function reportSingleArgument(FunctionReturnTypeProviderEvent $event): void
+    {
+        self::report($event, new RedundantFunctionCall(
+            'Using ' . $event->getFunctionId()
+            . ' with a single argument is redundant, since there are no placeholder params to be substituted',
+            $event->getCodeLocation(),
+        ));
+    }
+
+    private static function reportTooManyArguments(FunctionReturnTypeProviderEvent $event): void
+    {
+        self::report($event, new TooManyArguments(
+            'Too many arguments for the number of placeholders in ' . $event->getFunctionId(),
+            $event->getCodeLocation(),
+            $event->getFunctionId(),
+        ));
+    }
+
+    private static function report(FunctionReturnTypeProviderEvent $event, CodeIssue $issue): void
+    {
+        IssueBuffer::maybeAdd($issue, $event->getStatementsSource()->getSuppressedIssues());
     }
 }
