@@ -582,12 +582,20 @@ final class UnusedCodeTest extends TestCase
                     new Exception("not thrown");
                     /** @var int $b */
                     $b = $pure->get() + Pure::make();
-                    /** @var int $b */
                     return $b;
                     echo "unreachable";
                 }
 
-                g(new Pure());',
+                /** @return Generator<int, int> */
+                function h(int $a): Generator {
+                    /** @var int $a */
+                    yield $a;
+                }
+
+                g(new Pure());
+                foreach (h(1) as $a) {
+                    echo $a;
+                }',
         );
         $this->analyzeFile($file_path, new Context(), false);
         $this->project_analyzer->consolidateAnalyzedData();
@@ -599,8 +607,8 @@ final class UnusedCodeTest extends TestCase
                 'UnusedMethodCall',
                 'UnusedMethodCall',
                 'UnnecessaryVarAnnotation',
-                'UnnecessaryVarAnnotation',
                 'UnevaluatedCode',
+                'UnnecessaryVarAnnotation',
                 'PossiblyUnusedMethod',
             ],
             array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'),
