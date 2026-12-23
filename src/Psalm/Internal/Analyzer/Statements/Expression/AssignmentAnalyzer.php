@@ -1976,6 +1976,7 @@ final class AssignmentAnalyzer
         ?PhpParser\Node\Expr $assign_value,
         Union $assign_value_type,
         Context $context,
+        bool $is_rebound = false,
     ): bool {
         // what a previous pass of a loop left is no longer the type of the value of the assignment
         $assign_var->setAttribute(InstancePropertyAssignmentAnalyzer::STORED_VALUE_TYPE, null);
@@ -1995,6 +1996,7 @@ final class AssignmentAnalyzer
             $assign_value,
             $assign_value_type,
             $context,
+            $is_rebound,
         );
     }
 
@@ -2021,6 +2023,7 @@ final class AssignmentAnalyzer
             null,
             Type::getMixed(),
             $context,
+            true,
         );
     }
 
