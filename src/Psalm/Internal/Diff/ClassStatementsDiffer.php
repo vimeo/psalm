@@ -73,9 +73,13 @@ final class ClassStatementsDiffer extends AstDiffer
             if ($diff_elem->type === DiffElem::TYPE_KEEP || $diff_elem->type === DiffElem::TYPE_KEEP_SIGNATURE) {
                 if (self::signatureMatches($stmt, $a_code, $changed_imports_regex)) {
                     array_push($add_or_delete, ...self::getMemberIds($name, [$stmt]));
-                } elseif ($diff_elem->type === DiffElem::TYPE_KEEP) {
+                } elseif ($diff_elem->type === DiffElem::TYPE_KEEP
+                    && !self::codeMatches($stmt, $a_code, $changed_imports_regex)
+                ) {
                     array_push($keep, ...self::getMemberIds($name, [$stmt]));
                 } else {
+                    // the body changed, or uses a name whose import changed: only some uses of a class name
+                    // reference the import (see Codebase::addReferenceToUseAlias())
                     array_push($keep_signature, ...self::getMemberIds($name, [$stmt]));
                 }
 
