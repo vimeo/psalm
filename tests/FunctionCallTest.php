@@ -1060,6 +1060,26 @@ final class FunctionCallTest extends TestCase
                     '$byId===' => 'string',
                 ],
             ],
+            'psalmOverloadWithAnArrayAsDefault' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $a
+                     * @param int $b
+                     * @return int|string
+                     * @psalm-overload (string $a): int
+                     * @psalm-overload (array $a = ["k" => 1, "l" => [2, 3]], int $b = 1): string
+                     */
+                    function pickArray($a = [], $b = 0) {
+                        return 0;
+                    }
+
+                    $string = pickArray("a");
+                    $array = pickArray([], 5);',
+                'assertions' => [
+                    '$string===' => 'int',
+                    '$array===' => 'string',
+                ],
+            ],
             'psalmOverloadKeepsTheByReferenceOfTheRealParameter' => [
                 'code' => '<?php
                     /**
