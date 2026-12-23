@@ -305,6 +305,84 @@ final class DiagnosticTest extends AsyncTestCase
         $this->assertTrue($server->client->clientConfiguration->provideDiagnostics);
     }
 
+    public function testAnIssueFoundInATraitFromOutsideTheProjectRefersToTheTrait(): void
+    {
+        $deferred = new DeferredFuture;
+
+        $this->codebase->config->throw_exception = false;
+
+        // the project files of the tests are in src/ and tests/somefile.php
+        $trait_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'lib' . DIRECTORY_SEPARATOR . 'HasWeek.php';
+        $this->file_provider->registerFile($trait_path, '<?php
+            trait HasWeek {
+                public function weeks(): int {
+                    return static::DAYS_PER_WEEK * 2;
+                }
+            }');
+
+        $clientConfiguration = new ClientConfiguration();
+        $clientConfiguration->onChangeDebounceMs = 100;
+        $clientConfiguration->provideDiagnostics = true;
+
+        $read = new MockProtocolStream();
+        $write = new MockProtocolStream();
+
+        $array = $this->generateInitializeRequest();
+        /** @psalm-suppress MixedArrayAssignment */
+        $array['params']['capabilities']['textDocument']['publishDiagnostics']['relatedInformation'] = true;
+        $read->write(new Message(MessageBody::parseArray($array)));
+        $array = $this->generateDidChangeRequest();
+        /** @psalm-suppress MixedArrayAssignment */
+        $array['params']['contentChanges'][0]['text'] = '<?php
+            require_once __DIR__ . "/../lib/HasWeek.php";
+
+            final class Calendar
+            {
+                use HasWeek;
+            }';
+        $read->write(new Message(MessageBody::parseArray($array)));
+
+        $server = new LanguageServer(
+            $read,
+            $write,
+            $this->project_analyzer,
+            $this->codebase,
+            $clientConfiguration,
+            new Progress,
+            new PathMapper((string) getcwd(), (string) getcwd()),
+        );
+
+        $diagnostics = null;
+
+        $write->on('message', function (Message $message) use ($deferred, &$diagnostics): void {
+            /** @psalm-suppress PossiblyNullPropertyFetch,UndefinedPropertyFetch */
+            if ($message->body->method === 'textDocument/publishDiagnostics') {
+                /** @var array{params: array{diagnostics: list<array<string, mixed>>}} $body */
+                $body = json_decode((string) $message->body, true, 512, JSON_THROW_ON_ERROR);
+                $diagnostics = $body['params']['diagnostics'];
+                $deferred->complete(null);
+            }
+        });
+
+        $deferred->getFuture()->await(new TimeoutCancellation(5));
+
+        $this->assertSame(
+            [
+                [
+                    'location' => [
+                        'uri' => $server->pathToUri($trait_path),
+                        'range' => [
+                            'start' => ['line' => 3, 'character' => 27],
+                            'end' => ['line' => 3, 'character' => 48],
+                        ],
+                    ],
+                    'message' => 'In trait HasWeek, which Calendar uses',
+                ],
+            ],
+            array_column((array) $diagnostics, 'relatedInformation')[0] ?? null,
+        );
+    }
+
     public function testAnUnsuppressibleIssueInTheBaselineIsPublishedAsAnError(): void
     {
         $this->codebase->config->addUnsuppressibleIssue('UndefinedFunction');

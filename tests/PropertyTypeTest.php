@@ -15142,6 +15142,15 @@ final class PropertyTypeTest extends TestCase
                     class B extends A {}',
                 'error_message' => 'MissingConstructor',
             ],
+            'inheritedPropertyWithoutAConstructorIsReportedAtTheClass' => [
+                'code' => '<?php
+                    abstract class A {
+                        public string $foo;
+                    }
+
+                    final class B extends A {}',
+                'error_message' => 'MissingConstructor - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:33 - B has an uninitialized property A::$foo',
+            ],
             'firstClassCallableOfParentConstructorDoesNotInitializePromotedProperty' => [
                 'code' => '<?php
                     class A

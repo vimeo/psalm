@@ -6,6 +6,7 @@ namespace Psalm\Issue;
 
 use Psalm\CodeLocation;
 use Psalm\Internal\Analyzer\IssueData;
+use Psalm\Internal\Analyzer\IssueOwner;
 use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
 
 use function array_pop;
@@ -41,6 +42,14 @@ abstract class CodeIssue
     public ?string $group_key = null;
 
     /**
+     * The class of the project the issue is about, when Psalm found it in code from outside the project: the issue is
+     * reported at the class, and $code_location becomes a reference of it, see IssueBuffer::setIssueOwner()
+     *
+     * @internal
+     */
+    public ?IssueOwner $owner = null;
+
+    /**
      * @psalm-mutation-free
      */
     public function __construct(
@@ -54,14 +63,15 @@ abstract class CodeIssue
      */
     public function getShortLocationWithPrevious(): string
     {
+        $location = $this->getReportedLocation();
         $previous_text = '';
 
-        if ($this->code_location->previous_location) {
-            $previous_location = $this->code_location->previous_location;
+        if ($location->previous_location) {
+            $previous_location = $location->previous_location;
             $previous_text = ' from ' . $previous_location->file_name . ':' . $previous_location->getLineNumber();
         }
 
-        return $this->code_location->file_name . ':' . $this->code_location->getLineNumber() . $previous_text;
+        return $location->file_name . ':' . $location->getLineNumber() . $previous_text;
     }
 
     /**
@@ -69,7 +79,19 @@ abstract class CodeIssue
      */
     public function getShortLocation(): string
     {
-        return $this->code_location->file_name . ':' . $this->code_location->getLineNumber();
+        $location = $this->getReportedLocation();
+
+        return $location->file_name . ':' . $location->getLineNumber();
+    }
+
+    /**
+     * Where the issue is reported: $code_location, or the class it is about (see $owner)
+     *
+     * @psalm-mutation-free
+     */
+    public function getReportedLocation(): CodeLocation
+    {
+        return $this->owner->location ?? $this->code_location;
     }
 
     /**
@@ -94,9 +116,21 @@ abstract class CodeIssue
      */
     public function toIssueData(string $severity): IssueData
     {
-        $location = $this->code_location;
+        $location = $this->getReportedLocation();
         $selection_bounds = $location->getSelectionBounds();
         $snippet_bounds = $location->getSnippetBounds();
+        $other_references = [];
+
+        if ($this instanceof MixedIssue && ($origin_location = $this->getOriginalLocation())) {
+            $other_references[] = TaintedInput::nodeToDataFlowNodeData(
+                $origin_location,
+                'The type of ' . $this->code_location->getSelectedText() . ' is sourced from here',
+            );
+        }
+
+        if ($this->owner !== null) {
+            $other_references[] = TaintedInput::nodeToDataFlowNodeData($this->code_location, $this->owner->label);
+        }
 
         return new IssueData(
             $severity,
@@ -119,14 +153,7 @@ abstract class CodeIssue
             $this instanceof TaintedInput
                 ? $this->getTaintTrace()
                 : null,
-            $this instanceof MixedIssue && ($origin_location = $this->getOriginalLocation())
-                ? [
-                    TaintedInput::nodeToDataFlowNodeData(
-                        $origin_location,
-                        'The type of ' . $location->getSelectedText() . ' is sourced from here',
-                    ),
-                ]
-                : null,
+            $other_references ?: null,
             $this->dupe_key,
             static::DOCUMENTATION_URL,
             $this instanceof SecurityIssue,

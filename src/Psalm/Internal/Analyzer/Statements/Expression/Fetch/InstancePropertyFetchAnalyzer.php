@@ -777,17 +777,19 @@ final class InstancePropertyFetchAnalyzer
         }
 
         $codebase = $statements_analyzer->codebase;
-        $property_id = null;
+        $fq_class_name = null;
 
         foreach ($object_types as $object_type) {
             if ($codebase->classExists($object_type->value, null, $context)) {
-                $property_id = $object_type->value . '::$' . $prop_name;
+                $fq_class_name = $object_type->value;
             }
         }
 
-        if ($property_id === null) {
+        if ($fq_class_name === null) {
             return $stmt_type;
         }
+
+        $property_id = $fq_class_name . '::$' . $prop_name;
 
         if ($context->inside_isset
             // writing an offset creates an uninitialized property that accepts an array, unless it is readonly
@@ -805,6 +807,7 @@ final class InstancePropertyFetchAnalyzer
                 'Cannot use uninitialized property ' . $var_id,
                 new CodeLocation($statements_analyzer, $stmt),
                 $var_id,
+                $fq_class_name,
             ),
             $statements_analyzer->getSuppressedIssues(),
         );

@@ -7,6 +7,7 @@ namespace Psalm\Tests\FileUpdates;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Config;
+use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\CacheMode;
 use Psalm\Internal\Codebase\CodeUseGraph;
@@ -21,6 +22,7 @@ use Psalm\Tests\TestConfig;
 
 use function array_column;
 use function array_keys;
+use function array_map;
 use function count;
 use function getcwd;
 use function str_repeat;
@@ -214,6 +216,49 @@ final class ErrorFixTest extends TestCase
         $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false, true);
 
         $this->assertSame([], IssueBuffer::clear());
+    }
+
+    public function testAnIssueOfATraitFromOutsideTheProjectStaysAtTheClassWhenTheFileOfTheClassChanges(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->diff_methods = true;
+
+        // the project files of the tests are in src/
+        $trait = (string) getcwd() . DIRECTORY_SEPARATOR . 'lib' . DIRECTORY_SEPARATOR . 'HasWeek.php';
+        $class = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'Calendar.php';
+        $this->file_provider->registerFile($trait, '<?php
+            trait HasWeek {
+                public function weeks(): int {
+                    return static::DAYS_PER_WEEK * 2;
+                }
+            }');
+        $contents = '<?php
+            final class Calendar {
+                use HasWeek;
+
+                public function other(): void {}
+            }';
+        $this->file_provider->registerFile($class, $contents);
+
+        $codebase->addFilesToAnalyze([$trait => $trait, $class => $class]);
+        $codebase->scanFiles();
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $reported = static fn(): array => array_map(
+            static fn(IssueData $issue): string => $issue->type . ' ' . $issue->file_name . ':' . $issue->line_from,
+            IssueBuffer::clear()[$class] ?? [],
+        );
+        $expected = ['UndefinedConstant src' . DIRECTORY_SEPARATOR . 'Calendar.php:3'];
+
+        $this->assertSame($expected, $reported());
+
+        // the trait methods are unchanged: their analysis is kept
+        $this->file_provider->registerFile($class, str_replace('{}', '{ echo 1; }', $contents));
+        $codebase->reloadFiles($this->project_analyzer, [$class]);
+        $codebase->addFilesToAnalyze([$class => $class]);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $this->assertSame($expected, $reported());
     }
 
     /**

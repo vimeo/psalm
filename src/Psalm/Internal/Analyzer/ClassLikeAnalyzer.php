@@ -238,9 +238,38 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * Makes the class the owner of the issues about it that Psalm finds in a trait from outside the project (see
+     * IssueOwner), reported at the `use` statement of the class's own file that leads to the trait
+     *
+     * @param ?CodeLocation $class_use_location that statement, when the trait is used by another trait
+     * @return bool whether the class is the owner now, so that the caller must unset it
+     */
+    protected function ownIssuesOfTrait(
+        Codebase $codebase,
+        string $fq_trait_name,
+        PhpParser\Node\Name $trait_name,
+        ?CodeLocation $class_use_location,
+    ): bool {
+        if (IssueBuffer::getIssueOwner() !== null
+            || !IssueOwner::isNeeded($codebase, $this->getFilePath(), $fq_trait_name)
+        ) {
+            return false;
+        }
+
+        return IssueBuffer::setIssueOwner(new IssueOwner(
+            $class_use_location ?? new CodeLocation($this, $trait_name, null, true),
+            $this->fq_class_name,
+            $this->storage->suppressed_issues + $this->getSuppressedIssues(),
+            'In trait ' . $fq_trait_name . ', which ' . $this->fq_class_name . ' uses',
+        ));
+    }
+
+    /**
      * Collects the mutations of a method defined by a trait used in the class, or by a trait that trait uses
      *
      * @param array<lowercase-string, true> $using_traits the traits whose `use` statements led to this one
+     * @param ?CodeLocation $class_use_location the `use` statement of the class that leads to the trait, for a trait
+     *                                          used by another trait
      */
     private function getTraitUseMethodMutations(
         PhpParser\Node\Stmt\TraitUse $stmt,
@@ -249,6 +278,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         ?MethodIdentifier $called_method_id,
         Context $context,
         array $using_traits = [],
+        ?CodeLocation $class_use_location = null,
     ): void {
         $project_analyzer = $this->getFileAnalyzer()->project_analyzer;
         $codebase = $project_analyzer->getCodebase();
@@ -285,43 +315,63 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                 $this->fq_class_name,
             );
 
-            foreach ($trait_node->stmts as $trait_stmt) {
-                if ($trait_stmt instanceof PhpParser\Node\Stmt\TraitUse) {
-                    $this->getTraitUseMethodMutations(
-                        $trait_stmt,
-                        $trait_aliases,
-                        $method_name,
-                        $called_method_id,
-                        $context,
-                        $using_traits + [$fq_trait_name_lc => true],
-                    );
-                } elseif ($trait_stmt instanceof PhpParser\Node\Stmt\ClassMethod &&
-                    strtolower($trait_stmt->name->name) === strtolower($method_name)
-                ) {
-                    $method_analyzer = new MethodAnalyzer($trait_stmt, $trait_analyzer);
+            // a trait the class uses itself, whose method the code of another trait it uses calls: its issues are
+            // reported at its own `use` statement
+            $caller_owner = IssueBuffer::getIssueOwner();
+            if ($class_use_location === null && $caller_owner?->fq_class_name === $this->fq_class_name) {
+                IssueBuffer::unsetIssueOwner();
+            } else {
+                $caller_owner = null;
+            }
 
-                    // only the method PHP calls is analyzed: a class that overrides the method of a trait
-                    // doesn't run the one of the trait
-                    if ($called_method_id !== null
-                        && (string) $method_analyzer->getMethodId() !== (string) $called_method_id
+            $owns_issues = $this->ownIssuesOfTrait($codebase, $trait_storage->name, $trait, $class_use_location);
+
+            try {
+                foreach ($trait_node->stmts as $trait_stmt) {
+                    if ($trait_stmt instanceof PhpParser\Node\Stmt\TraitUse) {
+                        $this->getTraitUseMethodMutations(
+                            $trait_stmt,
+                            $trait_aliases,
+                            $method_name,
+                            $called_method_id,
+                            $context,
+                            $using_traits + [$fq_trait_name_lc => true],
+                            $class_use_location ?? new CodeLocation($this, $trait, null, true),
+                        );
+                    } elseif ($trait_stmt instanceof PhpParser\Node\Stmt\ClassMethod &&
+                        strtolower($trait_stmt->name->name) === strtolower($method_name)
                     ) {
-                        continue;
+                        $method_analyzer = new MethodAnalyzer($trait_stmt, $trait_analyzer);
+
+                        // only the method PHP calls is analyzed: a class that overrides the method of a trait
+                        // doesn't run the one of the trait
+                        if ($called_method_id !== null
+                            && (string) $method_analyzer->getMethodId() !== (string) $called_method_id
+                        ) {
+                            continue;
+                        }
+
+                        ClosureAnalyzer::resetInferredParamTypesInRange(
+                            $codebase,
+                            $trait_analyzer->getFilePath(),
+                            $trait_stmt->getStartFilePos(),
+                            $trait_stmt->getEndFilePos(),
+                        );
+
+                        $method_analyzer->analyze(
+                            $context,
+                            new NodeDataProvider(),
+                            null,
+                            true,
+                        );
                     }
-
-                    ClosureAnalyzer::resetInferredParamTypesInRange(
-                        $codebase,
-                        $trait_analyzer->getFilePath(),
-                        $trait_stmt->getStartFilePos(),
-                        $trait_stmt->getEndFilePos(),
-                    );
-
-                    $method_analyzer->analyze(
-                        $context,
-                        new NodeDataProvider(),
-                        null,
-                        true,
-                    );
                 }
+            } finally {
+                if ($owns_issues) {
+                    IssueBuffer::unsetIssueOwner();
+                }
+
+                IssueBuffer::setIssueOwner($caller_owner);
             }
 
             $trait_file_analyzer->clearSourceBeforeDestruction();

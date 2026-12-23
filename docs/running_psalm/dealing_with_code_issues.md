@@ -111,6 +111,49 @@ If you wish to suppress all issues, you can use `@psalm-suppress all` instead of
 
 The issues listed in [`<unsuppressibleIssues>`](configuration.md#unsuppressibleissues) can't be suppressed, neither this way nor with `<issueHandlers>` or a baseline: `<issue name="SecurityIssue" />` there keeps every security issue reported. `<issue name="SecurityIssue" allowBaseline="true" />` lets the baseline still hold them, and `allowSuppressions="true"` keeps them out of the baseline only.
 
+### Issues about your class in code outside the project
+
+Psalm analyses the methods of a trait in each class that uses it, and the constructor of a parent in each child that doesn't declare its own. When that code is outside `<projectFiles>` (in `vendor/`, for instance) and the issue is about your class (a member it lacks, a property it leaves uninitialized), Psalm reports it at your class: the `use` statement, the `extends` clause or the class name. The place in the other file comes with it as a reference (`other_references` in the JSON report). Suppress it on the docblock of your class, or with an `<issueHandlers>` entry for your file:
+
+```php
+<?php
+// vendor/acme/calendar/src/HasWeek.php
+trait HasWeek {
+    public function weeks(): int {
+        return static::DAYS_PER_WEEK * 2; // MixedOperand
+    }
+}
+
+// vendor/acme/console/src/Command.php
+abstract class Command {
+    protected ?string $name;
+
+    public function __construct() {
+        $this->configure($this->name); // PossiblyNullArgument
+    }
+
+    private function configure(string $name): void {}
+}
+
+// vendor/acme/model/src/Base.php
+abstract class Base {
+    protected int $x;
+}
+
+// src/Calendar.php
+final class Calendar {
+    use HasWeek; // UndefinedConstant: Constant Calendar::DAYS_PER_WEEK is not defined
+}
+
+// src/Greet.php
+final class Greet extends Command {} // PropertyNotSetInConstructor, UninitializedProperty: Cannot use uninitialized property $this->name
+
+// src/Child.php
+final class Child extends Base {} // MissingConstructor: Child has an uninitialized property Base::$x, but no constructor
+```
+
+The issues about the code outside the project itself (`MixedOperand`, `PossiblyNullArgument` above) stay where Psalm found them.
+
 ## Using a baseline file
 
 If you have a bunch of errors and you don't want to fix them all at once, Psalm can grandfather-in errors in existing code, while ensuring that new code doesn't have those same sorts of errors.
