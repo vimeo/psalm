@@ -692,6 +692,16 @@ final class CallableTest extends TestCase
                         [$o, "m"](1);
                     }',
             ],
+            'callableArrayCallOnAnIntersectionTakesAsManyArgumentsAsOneOfTheDeclarations' => [
+                'code' => '<?php
+                    interface I { public function m(int $x): void; }
+                    interface J { public function m(int $x, int $y): void; }
+
+                    /** @param I&J $o */
+                    function f($o): void {
+                        [$o, "m"](1, 2);
+                    }',
+            ],
             'closureGivenToACallableArrayOfSeveralMethodNamesIsRedundantOnlyIfItIsForEachOfThem' => [
                 'code' => '<?php
                     final class S {
@@ -12248,6 +12258,17 @@ final class CallableTest extends TestCase
                         echo [$c, "m"]();
                     }',
                 'error_message' => 'TooFewArguments',
+            ],
+            'tooManyArgumentsOfACallableArrayCallAreReported' => [
+                'code' => '<?php
+                    final class C {
+                        public function m(int $i): int { return $i; }
+                    }
+
+                    function f(C $c): void {
+                        echo [$c, "m"](1, 2);
+                    }',
+                'error_message' => 'TooManyArguments',
             ],
             'argumentOfACallableArrayCallOfAnOverloadedNativeMethodIsChecked' => [
                 'code' => '<?php

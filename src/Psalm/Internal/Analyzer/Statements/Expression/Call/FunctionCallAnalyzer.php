@@ -22,6 +22,7 @@ use Psalm\Internal\Analyzer\PurityWildcardInference;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\AtomicMethodCallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ExistingAtomicMethodCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ReturnsThisAnalyzer;
@@ -66,6 +67,7 @@ use Psalm\Issue\MixedFunctionCall;
 use Psalm\Issue\NullFunctionCall;
 use Psalm\Issue\PossiblyInvalidFunctionCall;
 use Psalm\Issue\PossiblyNullFunctionCall;
+use Psalm\Issue\TooManyArguments;
 use Psalm\Issue\UnusedFunctionCall;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualFuncCall;
@@ -416,6 +418,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         $set_inside_conditional = false;
         $arguments_analyzed = true;
+        $context_before_arguments = null;
         $was_inside_assert = $context->inside_assert;
         $is_assert = $function_name instanceof PhpParser\Node\Name && $function_name->toLowerString() === 'assert';
 
@@ -479,6 +482,12 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
             if ($analyzes_arguments) {
                 UnionReceiverAssertions::forCall($stmt, $context)?->startLastCallee($context);
+
+                if ($function_call_info->checked_method !== null
+                    && $statements_analyzer->getTaintFlowGraphWithSuppressed() !== null
+                ) {
+                    $context_before_arguments = clone $context;
+                }
 
                 $arguments_analyzed = $function_call_info->checked_method !== null
                     ? self::checkCallableMethodArgs(
@@ -807,6 +816,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $real_stmt,
                 $stmt->name,
                 $function_call_info,
+                $context_before_arguments,
             );
         }
 
@@ -1229,6 +1239,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     /**
      * Follows the taints of a call of callable arrays and `Class::method` strings through the methods they name, as
      * those of the calls of the methods: what is wrong with these isn't reported, the callable was checked already
+     *
+     * @param Context|null $context_before_arguments given when one of the methods left its values in $context already
      */
     private static function taintCallableMethods(
         StatementsAnalyzer $statements_analyzer,
@@ -1237,6 +1249,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         PhpParser\Node\Expr\FuncCall $real_stmt,
         PhpParser\Node\Expr $function_name,
         FunctionCallInfo $function_call_info,
+        ?Context $context_before_arguments,
     ): void {
         if ($function_call_info->callable_methods === []
             || $statements_analyzer->getTaintFlowGraphWithSuppressed() === null
@@ -1246,7 +1259,13 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         // only one of the callables runs: none sees what another leaves in the variables
-        $original_context = clone $context;
+        $original_context = $context_before_arguments ?? clone $context;
+        $contexts_after_call = [];
+
+        // a callable that isn't one of the methods may leave the variables as they were
+        if ($function_call_info->has_unknown_callee || $function_call_info->arguments_counted) {
+            $contexts_after_call[] = $original_context;
+        }
 
         foreach ($function_call_info->callable_methods as [$method_id, $object_type]) {
             // `\::method` names no class
@@ -1287,12 +1306,13 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 );
             }
 
-            // the variables passed by reference and the object hold what the method leaves in them. What they held may
-            // still be there, as another of the callables the call target may be can run
+            $contexts_after_call[] = $call_context;
+        }
+
+        // the variables passed by reference and the object hold what any of the methods leaves in them
+        foreach ($contexts_after_call as $call_context) {
             foreach ($call_context->vars_in_scope as $var_id => $type) {
-                if (isset($original_context->vars_in_scope[$var_id], $context->vars_in_scope[$var_id])
-                    && $original_context->vars_in_scope[$var_id] !== $type
-                ) {
+                if (isset($context->vars_in_scope[$var_id]) && $context->vars_in_scope[$var_id] !== $type) {
                     $context->vars_in_scope[$var_id] = $context->vars_in_scope[$var_id]
                         ->addParentNodes($type->parent_nodes);
                 }
@@ -1473,7 +1493,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         $template_result = new TemplateResult([], $class_template_params);
         $template_result->receiver_bindings = $class_template_params;
 
-        if ($method_storage !== null && $method_storage->template_types) {
+        if ($method_storage !== null && $method_storage->template_types !== null) {
             $template_result->template_types += $template_result->bindReceiverTemplatesInBounds(
                 $method_storage->template_types,
                 $codebase,
@@ -1492,7 +1512,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $template_result->static_class_is_final = $class_storage->final;
         }
 
-        return self::checkMethodArgs(
+        $intersection_method_ids = AtomicMethodCallAnalyzer::getIntersectionMethodIds($codebase, $method_id, $siblings);
+
+        if (!self::checkMethodArgs(
             $method_id,
             $args,
             $template_result,
@@ -1512,15 +1534,45 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     $template_result->static_class_is_final,
                 )
                 : null,
-            AtomicMethodCallAnalyzer::getIntersectionMethodIds($codebase, $method_id, $siblings),
-        );
+            $intersection_method_ids,
+        )) {
+            return false;
+        }
+
+        // checkMethodArgs() counts the arguments of static and native methods and constructors only
+        if ($method_storage !== null
+            && !$method_storage->is_static
+            && $method_id->method_name !== '__construct'
+            && !InternalCallMapHandler::inCallMap((string) $declaring_method_id)
+            && !array_any(
+                [
+                    $method_storage,
+                    ...array_map($codebase->methods->getStorage(...), $intersection_method_ids),
+                ],
+                static fn(MethodStorage $storage): bool => ExistingAtomicMethodCallAnalyzer::takesArgCount(
+                    $storage,
+                    $args,
+                ),
+            )
+        ) {
+            IssueBuffer::maybeAdd(
+                new TooManyArguments(
+                    'Too many arguments for method ' . (string) $declaring_method_id . ' - saw ' . count($args),
+                    $code_location,
+                    (string) $declaring_method_id,
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
+
+        return true;
     }
 
     /**
      * The types an object is an intersection of, those of the bound for a template
      *
      * @return list<Atomic>
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function getMembersOfReceiver(?Atomic $receiver): array
     {
@@ -1592,7 +1644,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 )
                 : null;
 
-            if ($callable !== null) {
+            if ($potential_method_id !== null && $callable !== null) {
                 self::addToTypeOfCall(
                     $statements_analyzer,
                     $real_stmt,
