@@ -2159,6 +2159,80 @@ final class MagicMethodAnnotationTest extends TestCase
                     $child->setArray(["boo"]);
                     $child->setArray(["boo"]);',
             ],
+            'defaultsAreAnyConstantExpression' => [
+                'code' => '<?php
+                    /**
+                     * @method int url(string $url = "https://example.com", int $b = 1)
+                     * @method int commentMarker(string $a = "//") // a comment that isn\'t a default
+                     * @method int escaped(string $a = "\")", string $b = \'it\\\'s)\', int $c = 1)
+                     * @method int constants(array $a = [self::A, \'b\', C::B], int $b = 1)
+                     * @method int oldArray(array $a = array("a" => 1, "b" => array(self::A)), int $b = 1)
+                     * @method int nested(array $a = [[1, 2], [3.5, -4]], int $b = 1)
+                     * @method int object(?C $a = new C(1, 2), int $b = 1)
+                     * @method int comparison(bool $a = 1 > 2, int $b = 1)
+                     */
+                    final class C {
+                        public const A = 1;
+                        public const B = 2;
+
+                        public function __call(string $name, array $args) {
+                            return null;
+                        }
+                    }
+
+                    $c = new C();
+                    $url = $c->url("a", 2);
+                    $comment_marker = $c->commentMarker();
+                    $escaped = $c->escaped("a", "b", 2);
+                    $constants = $c->constants([], 2);
+                    $old_array = $c->oldArray([], 2);
+                    $nested = $c->nested([], 2);
+                    $object = $c->object(null, 2);
+                    $comparison = $c->comparison(true, 2);',
+                'assertions' => [
+                    '$url' => 'int',
+                    '$comment_marker' => 'int',
+                    '$escaped' => 'int',
+                    '$constants' => 'int',
+                    '$old_array' => 'int',
+                    '$nested' => 'int',
+                    '$object' => 'int',
+                    '$comparison' => 'int',
+                ],
+            ],
+            'literalsKeepTheirSpaces' => [
+                'code' => '<?php
+                    /**
+                     * @method status(\'in progress\'|\'a, b\'|\'(\' $status): \'not done\'|array{\'a key\': int}
+                     */
+                    final class C {
+                        public function __call(string $name, array $args) {
+                            return null;
+                        }
+                    }
+
+                    $a = (new C())->status(\'in progress\');
+                    (new C())->status(\'a, b\');
+                    (new C())->status(\'(\');',
+                'assertions' => [
+                    '$a===' => "'not done'|array{'a key': int}",
+                ],
+            ],
+            'methodWithAOneLetterOrNonAsciiName' => [
+                'code' => '<?php
+                    /**
+                     * @method t(string $text) translates the text
+                     * @method été(string $text) is a season
+                     */
+                    final class C {
+                        public function __call(string $name, array $args) {
+                            return null;
+                        }
+                    }
+
+                    (new C())->t("a");
+                    (new C())->été("a");',
+            ],
             'validStaticAnnotationWithDefault' => [
                 'code' => '<?php
                     class ParentClass {
@@ -4479,6 +4553,35 @@ final class MagicMethodAnnotationTest extends TestCase
 
                     (new C())->m([], "s");',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:38 - Argument 2 of m expects int, but \'s\' provided',
+            ],
+            'methodParamAfterADefaultWithConstantsIsEnforced' => [
+                'code' => '<?php
+                    /**
+                     * @method void m(array $x = [self::A, "b"], int $y = 5)
+                     */
+                    final class C {
+                        public const A = 1;
+
+                        public function __call(string $name, array $args) {
+                            return null;
+                        }
+                    }
+
+                    (new C())->m([], "s");',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38 - Argument 2 of m expects int, but \'s\' provided',
+            ],
+            'duplicateMethodParamIsReportedOnTheTag' => [
+                'code' => '<?php
+                    /**
+                     * @method int first()
+                     * @method void m(int $a, int $a)
+                     */
+                    final class C {
+                        public function __call(string $name, array $args) {
+                            return null;
+                        }
+                    }',
+                'error_message' => 'DuplicateParam - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:',
             ],
             'methodParamWithMoreThanThreeStringLiteralsIsEnforced' => [
                 'code' => '<?php
