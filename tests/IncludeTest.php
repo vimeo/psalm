@@ -20,9 +20,9 @@ use Psalm\Plugin\EventHandler\Event\AfterExpressionAnalysisEvent;
 use Psalm\Storage\ClassLikeStorage;
 use ReflectionProperty;
 
+use function addslashes;
 use function array_combine;
 use function array_keys;
-use function addslashes;
 use function array_map;
 use function define;
 use function dirname;
