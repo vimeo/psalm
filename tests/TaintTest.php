@@ -45315,6 +45315,44 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'Detected tainted HTML in path: $bio (',
             ],
+            'taintSourceOfATraitIsASourceOfTheParametersOfThePublicMethodsOfTheClassesUsingIt' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-taint-source html
+                     */
+                    trait Endpoint {}
+
+                    final class Users {
+                        use Endpoint;
+
+                        public function show(string $bio): void {
+                            echo $bio;
+                        }
+                    }',
+                'error_message' => 'Detected tainted HTML in path: $bio (',
+            ],
+            'taintSourceOfATraitUsedByATraitOfAParentIsASourceOfTheParametersOfThePublicMethodsOfItsDescendants' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-taint-source html
+                     */
+                    trait Endpoint {}
+
+                    trait Controller {
+                        use Endpoint;
+                    }
+
+                    abstract class Base {
+                        use Controller;
+                    }
+
+                    final class Users extends Base {
+                        public function show(string $bio): void {
+                            echo $bio;
+                        }
+                    }',
+                'error_message' => 'Detected tainted HTML in path: $bio (',
+            ],
             'taintSourceOfAClassIsASourceOfTheParametersOfThePublicMethodsOfItsTraits' => [
                 'code' => '<?php
                     trait Shows {

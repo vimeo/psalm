@@ -116,6 +116,7 @@ use function array_diff_key;
 use function array_filter;
 use function array_keys;
 use function array_map;
+use function array_pop;
 use function array_slice;
 use function array_values;
 use function count;
@@ -3124,8 +3125,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
     /**
      * The taints of the `@psalm-taint-source` of the class-like $fq_class_name of a public method (the one using
-     * its trait), of its ancestors and of the interfaces it implements: what the method gets in its parameters is a
-     * source of them
+     * its trait), of its ancestors, of the interfaces it implements and of the traits they use: what the method gets
+     * in its parameters is a source of them
      *
      * @psalm-capabilities read-props
      */
@@ -3142,12 +3143,21 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         }
 
         $class_storage = $this->codebase->classlike_storage_provider->get($fq_class_name);
-        $taints = $class_storage->param_taint_sources;
+        $taints = 0;
+        $class_likes = [$fq_class_name, ...$class_storage->parent_classes, ...$class_storage->class_implements];
+        $seen = [];
 
-        foreach ([...$class_storage->parent_classes, ...$class_storage->class_implements] as $ancestor) {
-            if ($this->codebase->classlike_storage_provider->has($ancestor)) {
-                $taints |= $this->codebase->classlike_storage_provider->get($ancestor)->param_taint_sources;
+        while (($class_like = array_pop($class_likes)) !== null) {
+            if (isset($seen[strtolower($class_like)])
+                || !$this->codebase->classlike_storage_provider->has($class_like)
+            ) {
+                continue;
             }
+
+            $seen[strtolower($class_like)] = true;
+            $class_like_storage = $this->codebase->classlike_storage_provider->get($class_like);
+            $taints |= $class_like_storage->param_taint_sources;
+            $class_likes = [...$class_likes, ...$class_like_storage->used_traits];
         }
 
         return $taints;
