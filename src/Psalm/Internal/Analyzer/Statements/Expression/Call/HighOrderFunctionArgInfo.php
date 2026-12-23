@@ -29,7 +29,7 @@ final class HighOrderFunctionArgInfo
      * @param array<string, array<string, Union>> $template_types those the call infers
      * @param ?non-empty-lowercase-string $callable_id the function or the declaring method called
      * @param bool $is_analysed_alone whether the call doesn't help to analyse the argument: the constructor of the new
-     *     object names templates its class doesn't have, bound by its arguments only
+     *     object is inherited, and names the templates of the class or trait that declares it
      * @psalm-mutation-free
      */
     public function __construct(
