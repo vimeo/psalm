@@ -2095,7 +2095,7 @@ final class ClassLikes
             return;
         }
 
-        $tags = DocComment::parsePreservingLength($docblock)->combined_tags;
+        $tags = DocComment::parsePreservingLength($docblock, true)->combined_tags;
 
         foreach (['template', 'template-covariant', 'template-contravariant'] as $tag) {
             foreach ($tags[$tag] ?? [] as $offset => $_) {
