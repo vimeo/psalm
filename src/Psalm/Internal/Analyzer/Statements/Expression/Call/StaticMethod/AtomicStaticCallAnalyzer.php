@@ -1658,7 +1658,7 @@ final class AtomicStaticCallAnalyzer
         );
 
         if ($inferred_template_result) {
-            $template_result->lower_bounds += $inferred_template_result->lower_bounds;
+            $template_result->addMissingLowerBounds($inferred_template_result->lower_bounds);
         }
 
         return MethodCallReturnTypeFetcher::getFirstClassCallableType(
