@@ -4305,7 +4305,41 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             }
         }
 
-        foreach ($finder->findInstanceOf($targets, PhpParser\Node\Expr\Variable::class) as $variable) {
+        foreach ($targets as $target) {
+            $this->markWrittenVariables($target);
+        }
+    }
+
+    /**
+     * Writing into an offset or a property changes the variable they are of, not the ones naming them
+     * (`$a[$k] = 1` doesn't change `$k`)
+     */
+    private function markWrittenVariables(PhpParser\Node\Expr $target): void
+    {
+        while ($target instanceof PhpParser\Node\Expr\ArrayDimFetch
+            || $target instanceof PhpParser\Node\Expr\PropertyFetch
+        ) {
+            $target = $target->var;
+        }
+
+        if ($target instanceof PhpParser\Node\Expr\List_ || $target instanceof PhpParser\Node\Expr\Array_) {
+            foreach ($target->items as $item) {
+                if ($item !== null) {
+                    $this->markWrittenVariables($item->value);
+                }
+            }
+
+            return;
+        }
+
+        if ($target instanceof PhpParser\Node\Expr\Variable && is_string($target->name)) {
+            $this->reassigned_params[$target->name] = true;
+
+            return;
+        }
+
+        // `$$name = ...` or `$class::$property = ...`
+        foreach ((new NodeFinder())->findInstanceOf($target, PhpParser\Node\Expr\Variable::class) as $variable) {
             if (is_string($variable->name)) {
                 $this->reassigned_params[$variable->name] = true;
             }
