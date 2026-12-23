@@ -6317,6 +6317,25 @@ final class AssertAnnotationTest extends TestCase
                         /** @psalm-check-type-exact $b = array<array-key, int> */;
                     }',
             ],
+            'templatedAssertionOfAnIterableOfASubclassNarrowsAnArrayOfItsParent' => [
+                'code' => '<?php
+                    class A {}
+                    final class B extends A {}
+
+                    /**
+                     * @template T of object
+                     * @param mixed $value
+                     * @param class-string<T> $class
+                     * @psalm-assert iterable<T> $value
+                     */
+                    function allIsInstanceOf($value, string $class): void {}
+
+                    /** @param array<A> $a */
+                    function f(array $a): void {
+                        allIsInstanceOf($a, B::class);
+                        /** @psalm-check-type-exact $a = array<array-key, B> */;
+                    }',
+            ],
             'implicitReflectionPropertyAssertion' => [
                 'code' => '<?php
                     $class = new ReflectionClass(stdClass::class);
