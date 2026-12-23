@@ -1487,6 +1487,27 @@ final class ArrayFunctionArgumentsAnalyzer
     }
 
     /**
+     * The count for the signature requiring the fewest arguments, when a builtin function has several
+     *
+     * @return int<0, max>
+     */
+    private static function getRequiredParamCountOfCallable(TClosure|TCallable $callable): int
+    {
+        $required_param_count = self::getRequiredParamCount($callable->params ?? []);
+
+        if ($callable->callable_id !== null) {
+            foreach (InternalCallMapHandler::getCallablesFromCallMap($callable->callable_id) ?? [] as $signature) {
+                $required_param_count = min(
+                    $required_param_count,
+                    self::getRequiredParamCount($signature->params ?? []),
+                );
+            }
+        }
+
+        return $required_param_count;
+    }
+
+    /**
      * @param  array<int, TArray|null> $array_arg_types
      */
     private static function checkClosureTypeArgs(
@@ -1507,7 +1528,7 @@ final class ArrayFunctionArgumentsAnalyzer
             throw new UnexpectedValueException('Closure params should not be null here');
         }
 
-        $required_param_count = self::getRequiredParamCount($closure_params);
+        $required_param_count = self::getRequiredParamCountOfCallable($closure_type);
         // a variadic parameter, or func_get_args(), takes any number of arguments
         $accepts_any_count = false;
 
@@ -1706,7 +1727,7 @@ final class ArrayFunctionArgumentsAnalyzer
                 $statements_analyzer,
                 $method_id,
                 $callback_arg,
-                self::getRequiredParamCount($callable->params),
+                self::getRequiredParamCountOfCallable($callable),
                 count($input_types),
             )) {
                 continue;
