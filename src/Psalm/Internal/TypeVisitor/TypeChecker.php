@@ -313,7 +313,9 @@ final class TypeChecker extends TypeVisitor
             $this->bound_position = TemplateVariance::Contravariant;
         }
 
-        $this->templates_in_their_bound[$template->param_name . ':' . $template->defining_class] = $template;
+        // what the type intersects the template with is not in the bound
+        $this->templates_in_their_bound[$template->param_name . ':' . $template->defining_class]
+            = $template->setIntersectionTypes([]);
 
         $this->traverse($bound);
 
@@ -696,7 +698,10 @@ final class TypeChecker extends TypeVisitor
                         $self_template_key = $self_template->param_name . ':' . $self_template->defining_class;
 
                         if (isset($this->templates_in_their_bound[$self_template_key])) {
-                            $type_param = new Union([$this->templates_in_their_bound[$self_template_key]]);
+                            $type_param = new Union([
+                                $this->templates_in_their_bound[$self_template_key]
+                                    ->setIntersectionTypes($self_template->extra_types),
+                            ]);
                         }
                     }
 
