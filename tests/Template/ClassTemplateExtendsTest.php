@@ -2670,6 +2670,60 @@ final class ClassTemplateExtendsTest extends TestCase
                         /** @psalm-check-type-exact $from_list = list<int|string> */
                     }',
             ],
+            'arrayGivenToATemplateExtendingAUnionWithAnotherArrayIsAcceptedByTheParams' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Store {
+                        /** @param T $value */
+                        public function set($value): void;
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Store<T|array{error: string}>
+                     */
+                    interface ResultStore extends Store {}
+
+                    /** @extends ResultStore<array{id: int}> */
+                    interface UserStore extends ResultStore {}
+
+                    function test(UserStore $store): void {
+                        $store->set(["error" => "x"]);
+                        $store->set(["id" => 1]);
+                    }',
+            ],
+            'arrayOfATemplateDefaultExtendingAUnionWithAnotherArrayKeepsBoth' => [
+                'code' => '<?php
+                    /** @template T of array */
+                    abstract class Base {
+                        /** @var T|null */
+                        public $value = null;
+
+                        /** @param key-of<T> $key */
+                        abstract public function setKey($key): void;
+                    }
+
+                    /**
+                     * @template T of array{id: int} = array{id: int}
+                     * @extends Base<T|array{error: string}>
+                     */
+                    abstract class Result extends Base {}
+
+                    abstract class DefaultResult extends Result {
+                        public $value = ["error" => "x"];
+
+                        public function setKey($key): void {
+                            if ($key === "error") {
+                                echo "error";
+                            }
+                        }
+                    }
+
+                    function test(DefaultResult $result): void {
+                        $result->setKey("error");
+                        $result->setKey("id");
+                    }',
+            ],
             'assertionOfAnOverriddenMethodWithoutReturnTypeHasTheTypeArgumentsOfTheReceiver' => [
                 'code' => '<?php
                     /** @template T */
