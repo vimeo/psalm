@@ -44,7 +44,6 @@ use Psalm\Type\Union;
 
 use function array_all;
 use function array_any;
-use function array_diff_key;
 use function array_map;
 use function array_reverse;
 use function array_slice;
@@ -60,6 +59,11 @@ use function substr;
  */
 final class MatchAnalyzer
 {
+    /**
+     * On an arm of a `match (true)`, the properties that the evaluation of the arm and of those after it forgot, by id
+     */
+    public const FORGOTTEN_FROM_ARM = 'forgottenFromArm';
+
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\Match_ $stmt,
@@ -125,6 +129,8 @@ final class MatchAnalyzer
             ),
         );
 
+        $arm_ternaries = [];
+
         foreach (array_reverse($arms) as [$conds, $arm]) {
             $ternary = new VirtualTernary(
                 self::getArmCondition($conds, $match_condition, $arm->getAttributes()),
@@ -132,6 +138,7 @@ final class MatchAnalyzer
                 $ternary,
                 $arm->getAttributes(),
             );
+            $arm_ternaries[] = [$arm, $ternary];
         }
 
         $suppressed_issues = $statements_analyzer->getSuppressedIssues();
@@ -165,7 +172,12 @@ final class MatchAnalyzer
         }
 
         if ($is_match_on_a_bool) {
-            self::recordPropertiesForgottenByConditions($statements_analyzer->node_data, $ternary, []);
+            $node_data = $statements_analyzer->node_data;
+
+            foreach ($arm_ternaries as [$arm, $arm_ternary]) {
+                $arm->setAttribute(self::FORGOTTEN_FROM_ARM, $node_data->getVarIdsWrittenByCall($arm_ternary));
+                self::recordPropertiesForgottenByConditions($node_data, $arm_ternary->cond);
+            }
         } else {
             foreach ($stmt->arms as $arm) {
                 self::checkRepeatedValues($statements_analyzer, $arm->conds ?? [], $subject_type_before_arms);
@@ -198,37 +210,30 @@ final class MatchAnalyzer
     }
 
     /**
-     * The formula of a `match (true)` reads the conditions of its arms, not the ternaries and comparisons made here to
-     * analyse them: gives each condition the properties the evaluation of its node forgot (see
-     * AndAnalyzer::recordPropertiesForgottenBy()), but those that another part of the node, which has them already, did
-     *
-     * @param array<string, true> $forgotten what the evaluation of the node forgot
+     * The formula of a `match (true)` reads the conditions of its arms, not the comparisons made here to analyse them:
+     * gives each condition after an `||` the properties its evaluation forgot (see
+     * AndAnalyzer::recordPropertiesForgottenBy())
      */
     private static function recordPropertiesForgottenByConditions(
         NodeDataProvider $node_data,
         PhpParser\Node\Expr $node,
-        array $forgotten,
     ): void {
-        if ($node instanceof VirtualTernary) {
-            $forgotten_by_else = $node_data->getVarIdsWrittenByCall($node->else);
-            self::recordPropertiesForgottenByConditions($node_data, $node->else, $forgotten_by_else);
+        if ($node instanceof VirtualBooleanOr) {
+            self::recordPropertiesForgottenByConditions($node_data, $node->left);
+            self::recordPropertiesForgottenByConditions($node_data, $node->right);
 
-            $forgotten_by_if = $node->if === null ? [] : $node_data->getVarIdsWrittenByCall($node->if);
-            self::recordPropertiesForgottenByConditions(
-                $node_data,
-                $node->cond,
-                array_diff_key($forgotten, $forgotten_by_if, $forgotten_by_else),
-            );
-        } elseif ($node instanceof VirtualBooleanOr) {
-            $forgotten_by_right = $node_data->getVarIdsWrittenByCall($node->right);
-            self::recordPropertiesForgottenByConditions($node_data, $node->right, $forgotten_by_right);
-            self::recordPropertiesForgottenByConditions(
-                $node_data,
-                $node->left,
-                array_diff_key($forgotten, $forgotten_by_right),
-            );
-        } elseif ($node instanceof VirtualIdentical) {
-            $node_data->setVarIdsWrittenByCall($node->right, $forgotten);
+            $first_right_cond = $node->right;
+
+            while ($first_right_cond instanceof VirtualBooleanOr) {
+                $first_right_cond = $first_right_cond->left;
+            }
+
+            if ($first_right_cond instanceof VirtualIdentical) {
+                $node_data->setVarIdsWrittenByCall(
+                    $first_right_cond->right,
+                    $node_data->getVarIdsWrittenByCall($node->right),
+                );
+            }
         }
     }
 

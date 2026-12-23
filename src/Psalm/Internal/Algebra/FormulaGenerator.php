@@ -12,6 +12,7 @@ use Psalm\FileSource;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\MatchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeReceiverState;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -2521,6 +2522,15 @@ final class FormulaGenerator
                     $targets[] = $var_id;
                 }
             }
+        }
+
+        // the ternary that stands for an arm of a `match (true)` has the attributes of the arm
+        if ($node_data !== null
+            && ($node instanceof PhpParser\Node\MatchArm || $node instanceof VirtualTernary)
+        ) {
+            /** @var array<string, true> $forgotten */
+            $forgotten = $node->getAttribute(MatchAnalyzer::FORGOTTEN_FROM_ARM, []);
+            $targets = [...$targets, ...array_keys($forgotten)];
         }
 
         if (ExpressionIdentifier::isVarWrite($node)) {

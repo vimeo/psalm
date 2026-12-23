@@ -8188,6 +8188,65 @@ final class ConditionalTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'matchArmConditionThatClearsAPropertyKeepsWhatIsTestedAfterIt' => [
+                'code' => '<?php
+                    final class A { public function run(): void {} }
+
+                    final class Job {
+                        public ?string $error = null;
+
+                        private function retry(): bool {
+                            $this->error = random_int(0, 1) ? "failed" : null;
+
+                            return $this->error !== null;
+                        }
+
+                        public function testedAgainInTheBody(): void {
+                            if (match (true) {
+                                $this->error === null => false,
+                                $this->retry() => $this->error !== null,
+                                default => false,
+                            }) {
+                                echo strlen($this->error);
+                            }
+                        }
+
+                        public function testedAgainInTheCondition(bool $log): void {
+                            if (match (true) {
+                                $this->error === null => false,
+                                $this->retry() && $this->error !== null => $log,
+                                default => false,
+                            }) {
+                                echo strlen($this->error);
+                            }
+                        }
+
+                        public function testedAgainByALaterArm(): void {
+                            $failed = match (true) {
+                                $this->error === null => false,
+                                $this->retry() => false,
+                                $this->error === null => false,
+                                default => true,
+                            };
+                            if ($failed) {
+                                echo strlen($this->error);
+                            }
+                        }
+
+                        public function anotherVariable(?A $a): void {
+                            if (match (true) {
+                                $this->error === null => false,
+                                $this->retry() => $a !== null,
+                                default => false,
+                            }) {
+                                $a->run();
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'propertyACallInATernaryBranchDoesNotWriteIsStillNarrowed' => [
                 'code' => '<?php
                     final class A { public bool $ok = true; public function run(): void {} }
@@ -14339,6 +14398,34 @@ final class ConditionalTest extends TestCase
                             if ($failed) {
                                 echo strlen($this->error);
                             }
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'falsyBoolOfAMatchSaysNothingOfAPropertyTheConditionOfALaterArmClears' => [
+                'code' => '<?php
+                    final class Job {
+                        public ?string $error = null;
+
+                        private function retry(): bool {
+                            $this->error = random_int(0, 1) ? "failed" : null;
+
+                            return true;
+                        }
+
+                        public function length(): int {
+                            $done = match (true) {
+                                $this->error === null => true,
+                                $this->retry() => false,
+                                default => true,
+                            };
+                            if ($done) {
+                                return 0;
+                            }
+
+                            return strlen($this->error);
                         }
                     }',
                 'error_message' => 'PossiblyNullArgument',
