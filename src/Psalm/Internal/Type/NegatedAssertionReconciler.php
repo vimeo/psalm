@@ -34,6 +34,7 @@ use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
@@ -324,23 +325,39 @@ final class NegatedAssertionReconciler extends Reconciler
                 : $assertion_type;
 
             if ($object_assertion_type instanceof TNamedObject) {
+                $allow_string = $assertion instanceof IsNotAClass && $assertion->allow_string;
+
                 foreach ($existing_var_type->getAtomicTypes() as $part_name => $existing_var_type_part) {
                     if ($existing_var_type_part instanceof TTemplateParam) {
-                        // the objects the assertion excludes can't be what the template is bound to either
+                        // the objects (or class-strings when allowed) the assertion excludes can't be what the
+                        // template is bound to either
                         $remaining_as_types = array_filter(
                             $existing_var_type_part->as->getAtomicTypes(),
-                            static fn(Atomic $as_part): bool => !($as_part instanceof TNamedObject
-                                && ($subclass_of === null
-                                    || !AssertionReconciler::mayBeOfTheClassItself(
+                            static function (Atomic $as_part) use (
+                                $codebase,
+                                $object_assertion_type,
+                                $subclass_of,
+                                $allow_string,
+                                $late_static_assertion,
+                            ): bool {
+                                $comparable_as_part = $as_part instanceof TNamedObject
+                                    ? $as_part
+                                    : ($allow_string ? self::getClassStringNamedObject($as_part) : null);
+
+                                return !($comparable_as_part !== null
+                                    && (!$late_static_assertion || self::isLateStatic($comparable_as_part))
+                                    && ($subclass_of === null
+                                        || !AssertionReconciler::mayBeOfTheClassItself(
+                                            $codebase,
+                                            $as_part,
+                                            $subclass_of,
+                                        ))
+                                    && AtomicTypeComparator::isContainedBy(
                                         $codebase,
-                                        $as_part,
-                                        $subclass_of,
-                                    ))
-                                && AtomicTypeComparator::isContainedBy(
-                                    $codebase,
-                                    $as_part,
-                                    $object_assertion_type,
-                                )),
+                                        $comparable_as_part,
+                                        $object_assertion_type,
+                                    ));
+                            },
                         );
 
                         if (count($remaining_as_types) !== count($existing_var_type_part->as->getAtomicTypes())) {
@@ -356,8 +373,22 @@ final class NegatedAssertionReconciler extends Reconciler
                         }
                     }
 
-                    if (!$existing_var_type_part->isObjectType()
-                        || ($late_static_assertion && !self::isLateStatic($existing_var_type_part))
+                    $comparable_part = null;
+                    if ($existing_var_type_part->isObjectType()) {
+                        $comparable_part = $existing_var_type_part;
+                    } elseif ($allow_string
+                        && ($existing_var_type_part instanceof TClassString
+                            || $existing_var_type_part instanceof TLiteralClassString)
+                    ) {
+                        $comparable_part = self::getClassStringNamedObject($existing_var_type_part);
+                        if ($comparable_part === null) {
+                            $existing_var_type->different = true;
+                            continue;
+                        }
+                    }
+
+                    if ($comparable_part === null
+                        || ($late_static_assertion && !self::isLateStatic($comparable_part))
                     ) {
                         continue;
                     }
@@ -378,7 +409,7 @@ final class NegatedAssertionReconciler extends Reconciler
                             ))
                         && AtomicTypeComparator::isContainedBy(
                             $codebase,
-                            $existing_var_type_part,
+                            $comparable_part,
                             $object_assertion_type,
                             false,
                             false,
@@ -393,7 +424,7 @@ final class NegatedAssertionReconciler extends Reconciler
                         && AtomicTypeComparator::isContainedBy(
                             $codebase,
                             $object_assertion_type,
-                            $existing_var_type_part,
+                            $comparable_part,
                             false,
                             false,
                             $reverse_comparison_result,
@@ -882,5 +913,21 @@ final class NegatedAssertionReconciler extends Reconciler
     private static function isLateStatic(?Atomic $type): bool
     {
         return $type instanceof TNamedObject && $type->is_static;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function getClassStringNamedObject(Atomic $type): ?TNamedObject
+    {
+        if ($type instanceof TClassString) {
+            return $type->as_type;
+        }
+
+        if ($type instanceof TLiteralClassString) {
+            return new TNamedObject($type->value);
+        }
+
+        return null;
     }
 }
