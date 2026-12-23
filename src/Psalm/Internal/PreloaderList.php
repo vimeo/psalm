@@ -925,6 +925,7 @@ final class PreloaderList {
         \Psalm\Internal\Fork\SignalDiagnosticContext::class,
         \Psalm\Internal\Fork\Snapshot::class,
         \Psalm\Internal\Fork\TaskCrashedException::class,
+        \Psalm\Internal\Fork\ThreadCount::class,
         \Psalm\Internal\GzipSerializer::class,
         \Psalm\Internal\IncludeCollector::class,
         \Psalm\Internal\Json\Json::class,
