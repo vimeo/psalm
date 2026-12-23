@@ -1736,6 +1736,23 @@ final class ReferenceConstraintTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'staticVariableHoldingAClosureThatReturnsAnObjectShapeHasTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function returned(): int {
+                        static $make = /** @return object{a: int} */ fn(): object => (object) ["a" => 1];
+
+                        return $make()->a;
+                    }
+
+                    function taken(): int {
+                        static $read = /** @param object{a: int} $o */ fn(object $o): int => $o->a;
+
+                        return $read((object) ["a" => 1]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'staticVariableKeepsItsConstraint' => [
                 'code' => '<?php
                     function counter(): int {
