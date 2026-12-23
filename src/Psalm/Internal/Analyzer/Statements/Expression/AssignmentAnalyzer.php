@@ -140,6 +140,7 @@ use function end;
 use function implode;
 use function is_int;
 use function is_string;
+use function preg_match;
 use function reset;
 use function spl_object_id;
 use function str_contains;
@@ -2035,17 +2036,47 @@ final class AssignmentAnalyzer
         Union $new_type,
     ): void {
         DestructorAnalyzer::chargeOverwrite($statements_analyzer, $context, $var, $var_id, $new_type);
+        self::releaseVariable($statements_analyzer, $context, $var_id, $new_type);
+        // it may now be a reference to any of them
+        $context->forgetReleasedReferencesOf($var_id);
+    }
+
+    /**
+     * The variable $var_id becomes another one, which holds $new_type: what it was bound to keeps its value, and what
+     * is known of its items and properties is gone. See releaseBinding() when what it becomes a reference to is unknown
+     *
+     * @param ?Union $new_type null when it may still be the same variable, whose items and properties are kept
+     */
+    public static function releaseVariable(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        string $var_id,
+        ?Union $new_type,
+    ): void {
         FunctionLikeAnalyzer::unbindByRefParam($statements_analyzer->codebase, $context, $var_id);
 
         $old_type = $context->vars_in_scope[$var_id] ?? null;
         $context->removePossibleReference($var_id);
-        // it may now be a reference to any of them
-        $context->forgetReleasedReferencesOf($var_id);
         unset($context->references_possibly_from_confusing_scope[$var_id]);
 
-        if ($old_type !== null) {
+        if ($old_type !== null && $new_type !== null) {
             $context->removeDescendents($var_id, $old_type, $new_type, $statements_analyzer);
         }
+    }
+
+    /**
+     * What $var_id, of type $type if it is set, holds once bound by reference or by `global`, which creates it as null
+     * when it is not set. A superglobal is read as set.
+     *
+     * @psalm-pure
+     */
+    public static function createAsNull(Union $type, string $var_id): Union
+    {
+        $type = $type->setPossiblyUndefined(false, false);
+
+        return $type->isNullable() || $type->hasMixed() || VariableFetchAnalyzer::isReadAsSetSuperGlobal($var_id)
+            ? $type
+            : $type->getBuilder()->addType(new TNull())->freeze();
     }
 
     public static function analyzeAssignmentRef(
@@ -2212,13 +2243,7 @@ final class AssignmentAnalyzer
         // binding a reference to a variable or an offset that is not set creates it as null (a superglobal read
         // is taken as defined)
         if ($rhs_possibly_undefined) {
-            $rhs_type = $rhs_type->setPossiblyUndefined(false, false);
-
-            $context->vars_in_scope[$rhs_var_id] = $rhs_type->isNullable()
-                || $rhs_type->hasMixed()
-                || VariableFetchAnalyzer::isReadAsSetSuperGlobal($rhs_var_id)
-                ? $rhs_type
-                : $rhs_type->getBuilder()->addType(new TNull())->freeze();
+            $context->vars_in_scope[$rhs_var_id] = self::createAsNull($rhs_type, $rhs_var_id);
         } elseif ($stmt->expr instanceof ArrayDimFetch
             && !$rhs_was_set
             && !$rhs_type->isNullable()
@@ -2244,6 +2269,16 @@ final class AssignmentAnalyzer
                 $lhs_var_id,
                 $statements_analyzer->codebase->analysis_php_version_id,
             );
+        }
+
+        // at file scope, the variable is a global of its own
+        if (!$context->is_global
+            && $stmt->var instanceof PhpParser\Node\Expr\Variable
+            && preg_match('/^\$GLOBALS\[\'([a-zA-Z0-9_\x80-\xff]+)\'\]$/D', $rhs_var_id, $matches) === 1
+            && ($taint_flow_graph = $statements_analyzer->getTaintFlowGraphWithSuppressed())
+        ) {
+            $context->by_ref_param_out_nodes[$lhs_var_id]
+                = GlobalAnalyzer::getGlobalNode($taint_flow_graph, $matches[1]);
         }
 
         $context->detachReferencesTo($lhs_var_id);
