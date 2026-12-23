@@ -2203,6 +2203,38 @@ final class MagicMethodAnnotationTest extends TestCase
                     '$return_type_after' => 'int',
                 ],
             ],
+            'methodOverSeveralLines' => [
+                'code' => '<?php
+                    /**
+                     * @method static
+                     *     int typeOnTheNextLine(int $a)
+                     * @method static | null union(int $a)
+                     * @method static
+                     *     | null unionOnTheNextLine(int $a)
+                     * @method returnTypeOnTheNextLine(int $a)
+                     *     : int
+                     */
+                    final class C {
+                        public function __call(string $name, array $args) {
+                            return null;
+                        }
+
+                        public static function __callStatic(string $name, array $args) {
+                            return null;
+                        }
+                    }
+
+                    $a = C::typeOnTheNextLine(1);
+                    $b = (new C())->union(1);
+                    $c = (new C())->unionOnTheNextLine(1);
+                    $d = (new C())->returnTypeOnTheNextLine(1);',
+                'assertions' => [
+                    '$a' => 'int',
+                    '$b' => 'C|null',
+                    '$c' => 'C|null',
+                    '$d' => 'int',
+                ],
+            ],
             'literalsKeepTheirSpaces' => [
                 'code' => '<?php
                     /**
