@@ -1020,16 +1020,13 @@ final class ForeachAnalyzer
                         ->setPossiblyUndefined($property->possibly_undefined);
                 }
 
-                $atomic_type = TKeyedArray::make(
+                $atomic_type = $atomic_type->setIsCallable(false)->withItems(
                     $properties,
-                    $atomic_type->class_strings,
                     $atomic_type->fallback_params === null ? null : [
                         $atomic_type->fallback_params[0],
                         $item_after_loop($atomic_type->fallback_params[1]),
                     ],
-                    $atomic_type->is_list,
-                    $atomic_type->from_docblock,
-                )->setNextKey($atomic_type->next_key);
+                );
             } elseif ($atomic_type instanceof TArray && !$atomic_type->isEmptyArray()) {
                 $atomic_type = $atomic_type->setTypeParams([
                     $atomic_type->type_params[0],

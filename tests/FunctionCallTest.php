@@ -550,6 +550,18 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'arrayIsListKeepsAShapeNonEmpty' => [
+                'code' => '<?php
+                    /** @param non-empty-array{0?: int, 1?: int} $a */
+                    function f(array $a): void {
+                        if (array_is_list($a)) {
+                            /** @psalm-check-type-exact $a = list{0: int, 1?: int} */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'urlencodeOfANonEmptyStringIsNonEmpty' => [
                 'code' => '<?php
                     /** @param non-empty-string $input */
