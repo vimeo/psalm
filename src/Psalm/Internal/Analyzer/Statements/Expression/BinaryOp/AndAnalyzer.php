@@ -528,7 +528,7 @@ final class AndAnalyzer
      * @return list<Clause>
      * @psalm-pure
      */
-    private static function removeReconciledExpressionClauses(
+    public static function removeReconciledExpressionClauses(
         array $reconciled_expression_clauses,
         array $context_clauses,
     ): array {

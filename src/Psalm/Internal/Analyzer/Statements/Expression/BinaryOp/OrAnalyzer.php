@@ -43,7 +43,6 @@ use function array_merge;
 use function array_slice;
 use function array_values;
 use function count;
-use function in_array;
 use function reset;
 use function spl_object_id;
 
@@ -183,21 +182,10 @@ final class OrAnalyzer
         }
 
         if ($left_context->reconciled_expression_clauses) {
-            $reconciled_expression_clauses = $left_context->reconciled_expression_clauses;
-
-            $negated_left_clauses = array_values(
-                array_filter(
-                    $negated_left_clauses,
-                    static fn(Clause $c): bool => !in_array($c->hash, $reconciled_expression_clauses, true),
-                ),
+            $negated_left_clauses = AndAnalyzer::removeReconciledExpressionClauses(
+                $left_context->reconciled_expression_clauses,
+                $negated_left_clauses,
             );
-
-            if (count($negated_left_clauses) === 1
-                && $negated_left_clauses[0]->wedge
-                && !$negated_left_clauses[0]->possibilities
-            ) {
-                $negated_left_clauses = [];
-            }
         }
 
         $clauses_for_right_analysis = Algebra::simplifyCNF(
