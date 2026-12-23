@@ -12,10 +12,13 @@ use Psalm\FileManipulation;
 use Psalm\Internal\Codebase\ClassLikes;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
+use Psalm\Internal\PhpVisitor\WrittenNamesVisitor;
 use Psalm\Issue\InvalidClass;
 use Psalm\Issue\ReservedWord;
 use Psalm\IssueBuffer;
 
+use function array_any;
+use function strcasecmp;
 use function strtolower;
 
 /**
@@ -54,8 +57,16 @@ trait CanAlias
     /** the aliases above, built again when a `use` changes them */
     private Aliases $aliases;
 
-    public function visitUse(PhpParser\Node\Stmt\Use_|PhpParser\Node\Stmt\GroupUse $stmt): void
-    {
+    /** the names in the code the `use` statements apply to, collected when one of them imports a renamed class */
+    private ?WrittenNamesVisitor $written_names = null;
+
+    /**
+     * @param array<PhpParser\Node\Stmt> $scope_stmts the statements of the file or of the namespace $stmt is in
+     */
+    public function visitUse(
+        PhpParser\Node\Stmt\Use_|PhpParser\Node\Stmt\GroupUse $stmt,
+        array $scope_stmts,
+    ): void {
         $use_prefix = $stmt instanceof PhpParser\Node\Stmt\GroupUse ? $stmt->prefix->toString() . '\\' : '';
         $codebase = $this->getCodebase();
 
@@ -90,23 +101,14 @@ trait CanAlias
 
                     // a grouped `use` is left as it is: the new name may not start with its prefix
                     if ($codebase->alter_code && $stmt instanceof PhpParser\Node\Stmt\Use_) {
-                        $new_use_alias = $use_alias;
+                        $new_fq_class_name = $codebase->class_transforms[$use_path_lc] ?? null;
 
-                        if (isset($codebase->class_transforms[$use_path_lc])) {
-                            $new_fq_class_name = $codebase->class_transforms[$use_path_lc];
-
-                            if ($use->alias === null) {
-                                $new_use_alias = ClassLikes::getShortName($new_fq_class_name);
-                            }
-
-                            FileManipulationBuffer::add($this->getFilePath(), [new FileManipulation(
-                                (int) $use->getAttribute('startFilePos'),
-                                (int) $use->getAttribute('endFilePos') + 1,
-                                $new_fq_class_name . ($use->alias === null ? '' : ' as ' . $use_alias),
-                            )]);
+                        if ($new_fq_class_name === null) {
+                            $this->aliased_classes_flipped_replaceable[$use_path_lc] = $use_alias;
+                        } else {
+                            $this->written_names ??= WrittenNamesVisitor::collect($scope_stmts);
+                            $this->renameUse($use, $use_path_lc, $use_alias, $new_fq_class_name, $this->written_names);
                         }
-
-                        $this->aliased_classes_flipped_replaceable[$use_path_lc] = $new_use_alias;
                     }
 
                     $this->checkCasingOfUsedClassLike($use_path, $use);
@@ -118,6 +120,44 @@ trait CanAlias
         }
 
         $this->refreshAliases();
+    }
+
+    /**
+     * @param lowercase-string $use_path_lc
+     */
+    private function renameUse(
+        PhpParser\Node\UseItem $use,
+        string $use_path_lc,
+        string $use_alias,
+        string $new_fq_class_name,
+        WrittenNamesVisitor $written_names,
+    ): void {
+        $class_transforms = $this->getCodebase()->class_transforms;
+
+        // `Foo\Bar` needs `use Ns\Foo`, unless Ns\Foo\Bar is renamed too: the class gets its full name instead
+        if (array_any(
+            $written_names->getNamesUnder($use_alias),
+            static fn(string $name): bool => !isset($class_transforms[$use_path_lc . '\\' . $name]),
+        )) {
+            return;
+        }
+
+        $new_short_name = ClassLikes::getShortName($new_fq_class_name);
+        $keeps_alias = $use->alias !== null
+            || (strcasecmp($new_short_name, $use_alias) !== 0
+                && ($written_names->hasName($new_short_name)
+                    || array_any(
+                        $this->aliased_classes_flipped_replaceable,
+                        static fn(string $alias): bool => strcasecmp($alias, $new_short_name) === 0,
+                    )));
+
+        FileManipulationBuffer::add($this->getFilePath(), [new FileManipulation(
+            (int) $use->getAttribute('startFilePos'),
+            (int) $use->getAttribute('endFilePos') + 1,
+            $new_fq_class_name . ($keeps_alias ? ' as ' . $use_alias : ''),
+        )]);
+
+        $this->aliased_classes_flipped_replaceable[$use_path_lc] = $keeps_alias ? $use_alias : $new_short_name;
     }
 
     /**
