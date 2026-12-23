@@ -533,15 +533,21 @@ final class InstancePropertyAssignmentAnalyzer
 
         $matching_results = [];
         $replacement_type = null;
+        $stores_value = true;
         $can_narrow_property = true;
         foreach ($assigned_properties as $assigned_property) {
             if ($assigned_property->through_set_hook) {
+                $stores_value = false;
                 $can_narrow_property = false;
                 break;
             }
+
+            if ($assigned_property->read_through_get_hook) {
+                $can_narrow_property = false;
+            }
         }
 
-        if ($can_narrow_property) {
+        if ($stores_value) {
             $stored_value_type = null;
             $is_converted = false;
 
@@ -1911,7 +1917,7 @@ final class InstancePropertyAssignmentAnalyzer
             if ($assigned_property) {
                 $assigned_properties[] = $assigned_property;
 
-                $read_type = $assigned_property->through_set_hook
+                $read_type = $assigned_property->through_set_hook || $assigned_property->read_through_get_hook
                     ? $assigned_property->read_type
                     : self::getStoredType(
                         $codebase,
@@ -2573,15 +2579,16 @@ final class InstancePropertyAssignmentAnalyzer
             }
         }
 
-        // a write from outside the hooks of a property with a set hook goes through that hook: the property is
-        // not the value assigned
-        $set_hook_write = $interface_setter
-            || ($property_storage !== null
-                && $property_storage->hook_set !== null
-                && !Properties::isInHookOf($statements_analyzer, $declaring_property_class, $prop_name));
+        // outside the hooks of a property, a write goes through its set hook and a read through its get hook: the
+        // property is not the value assigned
+        $uses_hooks = $property_storage !== null
+            && ($property_storage->hook_set !== null || $property_storage->hook_get !== null)
+            && !Properties::isInHookOf($statements_analyzer, $declaring_property_class, $prop_name);
+        $set_hook_write = $interface_setter || ($uses_hooks && $property_storage->hook_set !== null);
+        $get_hook_read = $uses_hooks && $property_storage->hook_get !== null;
 
         $read_type = null;
-        if ($set_hook_write
+        if (($set_hook_write || $get_hook_read)
             && $property_storage !== null
             && ($property_storage->hook_get !== null || !$interface_setter)
         ) {
@@ -2615,6 +2622,7 @@ final class InstancePropertyAssignmentAnalyzer
             $set_hook_write,
             $read_type,
             $property_storage?->signature_type,
+            $get_hook_read,
         );
     }
 
