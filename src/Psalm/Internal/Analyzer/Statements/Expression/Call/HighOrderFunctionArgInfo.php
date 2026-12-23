@@ -26,7 +26,7 @@ final class HighOrderFunctionArgInfo
 
     /**
      * @param self::TYPE_* $type
-     * @param array<string, non-empty-array<string, Union>> $template_types those the call infers
+     * @param array<string, array<string, Union>> $template_types those the call infers
      * @param ?non-empty-lowercase-string $callable_id the function or the declaring method called
      * @psalm-mutation-free
      */
