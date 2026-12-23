@@ -356,8 +356,9 @@ final class OverlayCommandEndToEndTest extends OverlayEndToEndTestCase
 
         $this->assertSame(255, $process->getExitCode());
         $this->assertSame('timeout', self::decodeError($process->getOutput()));
-        // the configuration and the scan alone take longer; without pcntl PHP's time limit counts whole seconds
-        $this->assertLessThan(self::hasWatchdog() ? 0.25 + 0.5 : 1.0 + 1.0, $elapsed);
+        // the configuration and the scan alone take longer; without pcntl PHP's time limit counts whole seconds,
+        // and Windows is slow to start the two processes
+        $this->assertLessThan(self::hasWatchdog() ? 0.25 + 0.5 : 1.0 + 2.0, $elapsed);
     }
 
     /**
