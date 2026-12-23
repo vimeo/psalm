@@ -877,8 +877,8 @@ final class DatabaseTaints
     }
 
     /**
-     * The node of what the call of $function_id leaves in $arg, given to its by-reference parameter at $param_offset, if
-     * it is a variable bound to a column (see taintBoundResults(), which connects it to the rows)
+     * The node of what the call of $function_id leaves in $arg, given to its by-reference parameter at $param_offset,
+     * if it is a variable bound to a column (see taintBoundResults(), which connects it to the rows)
      */
     public static function getBoundResultNode(
         StatementsAnalyzer $statements_analyzer,
