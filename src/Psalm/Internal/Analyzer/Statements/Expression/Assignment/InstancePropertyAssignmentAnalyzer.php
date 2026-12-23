@@ -505,9 +505,9 @@ final class InstancePropertyAssignmentAnalyzer
     /**
      * @param non-empty-list<AssignedProperty> $assigned_properties
      */
-    private static function checkAssignedProperties(
+    public static function checkAssignedProperties(
         StatementsAnalyzer $statements_analyzer,
-        PropertyFetch|PropertyItem $stmt,
+        PropertyFetch|PropertyItem|PhpParser\Node\Expr\StaticPropertyFetch $stmt,
         ?PhpParser\Node\Expr $assignment_value,
         Union $assignment_value_type,
         Context $context,
@@ -668,7 +668,7 @@ final class InstancePropertyAssignmentAnalyzer
      * Once in a `Bag<string>` property, an object built empty (`new Bag()`) is a `Bag<string>` for every variable it
      * is in
      */
-    public static function bindObjectsBuiltEmpty(
+    private static function bindObjectsBuiltEmpty(
         Codebase $codebase,
         Context $context,
         TypeComparisonResult $comparison_result,
