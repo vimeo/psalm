@@ -134,47 +134,6 @@ final class TryCatchTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
-            'finallyAssignmentRunsOnABreakOutOfASwitch' => [
-                'code' => '<?php
-                    function f(string $s, bool $f): int {
-                        switch ($s) {
-                            case "A":
-                                try {
-                                    if ($f) {
-                                        throw new RuntimeException("x");
-                                    }
-                                    break;
-                                } finally {
-                                    $fin = 1;
-                                }
-                            default:
-                                $fin = 2;
-                        }
-
-                        return $fin;
-                    }',
-            ],
-            'finallyAssignmentRunsOnABreakTwoOutOfANestedSwitch' => [
-                'code' => '<?php
-                    function f(string $s): string {
-                        $x = 0;
-                        switch ($s) {
-                            case "A":
-                                switch ($s) {
-                                    default:
-                                        try {
-                                            break 2;
-                                        } finally {
-                                            $x = "a";
-                                        }
-                                }
-                            default:
-                                $x = "b";
-                        }
-
-                        return $x;
-                    }',
-            ],
             'issetInFinallyOfAVariableTheTryUnsets' => [
                 'code' => '<?php
                     final class C {
@@ -1885,6 +1844,70 @@ final class TryCatchTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['ContinueTargetingSwitch'],
+            ],
+            'finallyAssignmentRunsOnABreakOutOfASwitch' => [
+                'code' => '<?php
+                    function f(string $s, bool $f): int {
+                        switch ($s) {
+                            case "A":
+                                try {
+                                    if ($f) {
+                                        throw new RuntimeException("x");
+                                    }
+                                    break;
+                                } finally {
+                                    $fin = 1;
+                                }
+                            default:
+                                $fin = 2;
+                        }
+
+                        return $fin;
+                    }',
+            ],
+            'finallyAssignmentRunsOnABreakTwoOutOfANestedSwitch' => [
+                'code' => '<?php
+                    function f(string $s): string {
+                        $x = 0;
+                        switch ($s) {
+                            case "A":
+                                switch ($s) {
+                                    default:
+                                        try {
+                                            break 2;
+                                        } finally {
+                                            $x = "a";
+                                        }
+                                }
+                            default:
+                                $x = "b";
+                        }
+
+                        return $x;
+                    }',
+            ],
+            'breakInATryIsDiscardedByAFinallyThatAlwaysBreaks' => [
+                'code' => '<?php
+                    function f(int $i, bool $b): void {
+                        $x = "z";
+
+                        switch ($i) {
+                            default:
+                                try {
+                                    if ($b) {
+                                        $x = "t";
+                                        break;
+                                    }
+
+                                    $x = "a";
+                                } finally {
+                                    $x = "b";
+                                    break;
+                                }
+                        }
+
+                        /** @psalm-check-type-exact $x = "b" */;
+                    }',
             ],
             'finallyDoesNotSeeWhatABreakThatStaysInTheTryLeaves' => [
                 'code' => '<?php
@@ -3723,27 +3746,6 @@ final class TryCatchTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
-            'finallyAssignmentOnABreakOutOfASwitchIsUndefinedInOtherCases' => [
-                'code' => '<?php
-                    function f(string $s, bool $f): void {
-                        switch ($s) {
-                            case "D":
-                                break;
-                            case "A":
-                                try {
-                                    if ($f) {
-                                        throw new RuntimeException("x");
-                                    }
-                                    break;
-                                } finally {
-                                    $fin = 1;
-                                }
-                        }
-
-                        echo $fin;
-                    }',
-                'error_message' => 'PossiblyUndefinedVariable',
-            ],
             'readInFinallyOfAVariableTheTryUnsetsIsPossiblyUndefined' => [
                 'code' => '<?php
                     function f(): void {
@@ -4810,6 +4812,46 @@ final class TryCatchTest extends TestCase
                         }
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'finallyAssignmentOnABreakOutOfASwitchIsUndefinedInOtherCases' => [
+                'code' => '<?php
+                    function f(string $s, bool $f): void {
+                        switch ($s) {
+                            case "D":
+                                break;
+                            case "A":
+                                try {
+                                    if ($f) {
+                                        throw new RuntimeException("x");
+                                    }
+                                    break;
+                                } finally {
+                                    $fin = 1;
+                                }
+                        }
+
+                        echo $fin;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'arrayEmptiedInFinallyIsKnownAfterABreakOutOfASwitch' => [
+                'code' => '<?php
+                    function f(int $i): void {
+                        $a = [];
+                        $a[0] = 1;
+
+                        switch ($i) {
+                            default:
+                                try {
+                                    break;
+                                } finally {
+                                    $a = [];
+                                }
+                        }
+
+                        echo $a[0];
+                    }',
+                'error_message' => 'EmptyArrayAccess',
             ],
         ];
     }
