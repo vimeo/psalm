@@ -1885,6 +1885,23 @@ final class UnusedCodeTest extends TestCase
 
                     echo count(names([new Row(1, "a")]));',
             ],
+            'propertiesReadAsColumnsOfATemplateByArrayColumnAreUsed' => [
+                'code' => '<?php
+                    final class Row {
+                        public function __construct(public int $id, public string $name) {}
+                    }
+
+                    /**
+                     * @template T of Row
+                     * @param list<T> $rows
+                     * @return array<int, string>
+                     */
+                    function names(array $rows): array {
+                        return array_column($rows, "name", "id");
+                    }
+
+                    echo count(names([new Row(1, "a")]));',
+            ],
             'preIncrementAsArrayAssignmentKey' => [
                 'code' => '<?php
                     /** @psalm-api */

@@ -193,6 +193,21 @@ final class PsalmRestarterTest extends TestCase
         (new Filesystem())->remove($directory);
     }
 
+    public function testARunWithADisabledExtensionKeepsItsCompiledCodeApart(): void
+    {
+        if (PHP_OS_FAMILY === 'Windows') {
+            $this->markTestSkipped('Restarted processes use no file cache on Windows');
+        }
+
+        $directory = sys_get_temp_dir() . DIRECTORY_SEPARATOR . uniqid('psalm-opcache-', true);
+
+        $this->assertNotSame(
+            self::getFileCacheSettingsAfterRestart($directory, [])[0],
+            self::getFileCacheSettingsAfterRestart($directory, [], [], 'JSON')[0],
+        );
+        (new Filesystem())->remove($directory);
+    }
+
     public function testTheRestartedProcessRevalidatesTheFileCacheOfTheUser(): void
     {
         if (PHP_OS_FAMILY === 'Windows') {
@@ -288,6 +303,7 @@ final class PsalmRestarterTest extends TestCase
         ?string $directory,
         array $settings,
         array $php_options = [],
+        string $disabled_extension = 'not_loaded',
     ): array {
         $command = '[PHP_BINARY, \'-r\', \'echo json_encode([ini_get("opcache.file_cache"),'
             . ' ini_get("opcache.validate_timestamps")]);\']';
@@ -297,7 +313,7 @@ final class PsalmRestarterTest extends TestCase
             self::runWithOpcacheSettings(
                 $settings,
                 '(function (): void { $this->file_cache_directory = ' . var_export($directory, true) . ';'
-                    . " \$this->restart($command); })"
+                    . " \$this->disableExtension('$disabled_extension'); \$this->restart($command); })"
                     . '->call(new \Psalm\Internal\Fork\PsalmRestarter(\'PSALM\'))',
                 [],
                 $php_options,
