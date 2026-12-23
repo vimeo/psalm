@@ -20,6 +20,7 @@ use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\Comparator\ClassLikeStringComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\TypeVisitor\ContainsTypeVariableVisitor;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\DocblockTypeContradiction;
 use Psalm\Issue\TypeDoesNotContainNull;
@@ -3035,6 +3036,8 @@ final class AssertionReconciler extends Reconciler
             || $parent->extra_types
             || $child->hasUnknownArgument()
             || $parent->hasUnknownArgument()
+            // the bounds of a type variable are narrowed where its values are known
+            || (new ContainsTypeVariableVisitor())->isInAny([$child, $parent])
             || !$codebase->classOrInterfaceExists($child->value)
             || !$codebase->classOrInterfaceExists($parent->value)
             || !($codebase->classExtendsOrImplements($child->value, $parent->value)
