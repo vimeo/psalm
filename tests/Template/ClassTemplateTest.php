@@ -9066,6 +9066,26 @@ final class ClassTemplateTest extends TestCase
                         }
                     }',
             ],
+            'templateIntersectedInItsOwnBound' => [
+                'code' => '<?php
+                    /** @template T of Countable */
+                    interface Box {}
+
+                    /** @template M of Box<M&Countable> */
+                    interface Repository {
+                        /** @param M $box */
+                        public function add(Box $box): void;
+
+                        /** @param class-string<M> $class */
+                        public function find(string $class): void;
+                    }
+
+                    /**
+                     * @template Q of Box<Q&Countable>
+                     * @param Q $box
+                     */
+                    function add(Box $box): void {}',
+            ],
             'templateBoundedByItselfIsInferredFromALaterCallOfANewObject' => [
                 'code' => '<?php
                     /** @template T */
@@ -11808,6 +11828,30 @@ final class ClassTemplateTest extends TestCase
                         /** @param M $model */
                         public function add(Other $model): void {}
                     }',
+                'error_message' => 'type M:Repository as Other<M:Repository as mixed> given',
+            ],
+            'classTemplateIntersectedOutsideItsOwnBoundIsNotInside' => [
+                'code' => '<?php
+                    /** @template T of Countable */
+                    interface Box {}
+
+                    /** @template M of Box<M> */
+                    interface Repository {
+                        /** @param M&Countable $box */
+                        public function add(Box $box): void;
+                    }',
+                'error_message' => 'InvalidTemplateParam',
+            ],
+            'functionTemplateIntersectedOutsideItsOwnBoundIsNotInside' => [
+                'code' => '<?php
+                    /** @template T of Countable */
+                    interface Box {}
+
+                    /**
+                     * @template Q of Box<Q>
+                     * @param Q&Countable $box
+                     */
+                    function add(Box $box): void {}',
                 'error_message' => 'InvalidTemplateParam',
             ],
             'templateBoundedByItselfRejectsAnArgumentOutsideItsOwnBound' => [
