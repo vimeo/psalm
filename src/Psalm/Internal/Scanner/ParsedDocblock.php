@@ -27,7 +27,7 @@ final class ParsedDocblock
      * @param array<string, array<int, string>> $tags
      * @psalm-mutation-free
      */
-    public function __construct(public string $description, public array $tags, public string $first_line_padding = '')
+    public function __construct(public string $description, public array $tags)
     {
     }
 

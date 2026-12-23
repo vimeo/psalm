@@ -131,6 +131,7 @@ final class ElseIfAnalyzer
         ) + $assigned_in_conditional_var_ids;
 
         self::forgetWhatWasSaidOfPreviousValues($else_context, $if_scope, $changed_var_ids + $changed_by_condition);
+        IfConditionalAnalyzer::narrowVarsWhereFalse($statements_analyzer, $if_conditional_scope, $else_context);
 
         // the else runs when every operand of an `||` was evaluated and falsy, so what they assigned is known there
         if ($pre_condition_context !== null) {
