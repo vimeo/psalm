@@ -380,13 +380,13 @@ final class ArrayAssignmentAnalyzer
         } elseif ($assigns_root_property
             && $root_array_expr instanceof PhpParser\Node\Expr\StaticPropertyFetch
         ) {
-            if (StaticPropertyAssignmentAnalyzer::analyze(
+            if (!StaticPropertyAssignmentAnalyzer::analyze(
                 $statements_analyzer,
                 $root_array_expr,
                 null,
                 $root_type,
                 $context,
-            ) === false) {
+            )) {
                 return false;
             }
         } elseif ($root_var_id) {
