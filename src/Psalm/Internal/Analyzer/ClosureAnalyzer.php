@@ -21,6 +21,7 @@ use Psalm\Internal\PhpVisitor\SharedVariableVisitor;
 use Psalm\Internal\PhpVisitor\ShortClosureVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scope\FinallyScope;
+use Psalm\Internal\Scope\ReboundClosureScope;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\TypeVisitor\CapturedValueVisitor;
 use Psalm\Internal\TypeVisitor\ContainsTypeVariableVisitor;
@@ -61,6 +62,7 @@ use function array_diff;
 use function count;
 use function in_array;
 use function is_string;
+use function ltrim;
 use function preg_match;
 use function preg_match_all;
 use function preg_replace;
@@ -529,6 +531,96 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
     }
 
     /**
+     * Has a closure written as the closure that `Closure::bind()`, `bindTo()` or `call()` rebinds analysed in the
+     * class scope they give it, with the `$this` they give it. Only a known class gives the scope: `bind()` and
+     * `bindTo()` without one keep the scope the closure was written in.
+     *
+     * @param ?PhpParser\Node\Expr $scope the new scope, an object or a class name, or null for the class of $new_this
+     */
+    public static function bindToCall(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr $closure,
+        ?PhpParser\Node\Expr $new_this,
+        ?PhpParser\Node\Expr $scope,
+    ): void {
+        if (!$closure instanceof PhpParser\Node\Expr\Closure
+            && !$closure instanceof PhpParser\Node\Expr\ArrowFunction
+        ) {
+            return;
+        }
+
+        $this_type = $new_this !== null && !$closure->static
+            ? self::getRebindingClass($statements_analyzer, $context, $new_this, false)
+            : null;
+
+        $scope_class = $scope !== null
+            ? self::getRebindingClass($statements_analyzer, $context, $scope, true)
+            : $this_type;
+
+        if ($scope_class === null) {
+            return;
+        }
+
+        $closure->setAttribute(
+            'psalm-closure-rebound',
+            new ReboundClosureScope(
+                $scope_class->value,
+                $this_type,
+            ),
+        );
+    }
+
+    /**
+     * The class of an object given to rebind a closure, or of a class name given as its scope, when it is known
+     * before the arguments are analysed
+     */
+    private static function getRebindingClass(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr $expr,
+        bool $allow_class_name,
+    ): ?TNamedObject {
+        $codebase = $statements_analyzer->codebase;
+
+        if ($expr instanceof PhpParser\Node\Expr\Variable && is_string($expr->name)) {
+            $type = $context->vars_in_scope['$' . $expr->name] ?? null;
+
+            if ($type === null || !$type->isSingleAtomic()) {
+                return null;
+            }
+
+            $atomic = $type->getSingleAtomic();
+
+            return $atomic instanceof TNamedObject && $codebase->classlike_storage_provider->has($atomic->value)
+                ? new TNamedObject($atomic->value)
+                : null;
+        }
+
+        if ($expr instanceof PhpParser\Node\Expr\New_ && $expr->class instanceof PhpParser\Node\Name) {
+            $class_name = ClassLikeAnalyzer::getFQCLNFromNameObject($expr->class, $statements_analyzer->getAliases());
+        } elseif ($allow_class_name && $expr instanceof PhpParser\Node\Scalar\String_) {
+            $class_name = ltrim($expr->value, '\\');
+        } elseif ($allow_class_name
+            && $expr instanceof PhpParser\Node\Expr\ClassConstFetch
+            && $expr->class instanceof PhpParser\Node\Name
+            && $expr->name instanceof PhpParser\Node\Identifier
+            && strtolower($expr->name->name) === 'class'
+            && !in_array(strtolower($expr->class->toString()), ['self', 'static', 'parent'], true)
+        ) {
+            $class_name = ClassLikeAnalyzer::getFQCLNFromNameObject($expr->class, $statements_analyzer->getAliases());
+        } else {
+            return null;
+        }
+
+        if (!$codebase->classlike_storage_provider->has($class_name)) {
+            return null;
+        }
+
+        return new TNamedObject($codebase->classlike_storage_provider->get($class_name)->name);
+    }
+
+    /**
      * Type `@param-closure-this` bound `$this` to at this call site, as stamped on the node by
      * {@see \Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer}.
      *
@@ -963,9 +1055,18 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             self::analyzeClosureUses($statements_analyzer, $stmt, $context);
         }
 
-        $bound_this = self::resolveBoundThis($statements_analyzer->codebase, $stmt);
+        /** @psalm-suppress MixedAssignment attribute values are untyped */
+        $rebound = $stmt->getAttribute('psalm-closure-rebound');
 
-        $closure_analyzer = new ClosureAnalyzer($stmt, $statements_analyzer, $bound_this?->value);
+        if ($rebound instanceof ReboundClosureScope) {
+            $bound_this = $rebound->this_type;
+            $bound_class = $rebound->scope;
+        } else {
+            $bound_this = self::resolveBoundThis($statements_analyzer->codebase, $stmt);
+            $bound_class = $bound_this?->value;
+        }
+
+        $closure_analyzer = new ClosureAnalyzer($stmt, $statements_analyzer, $bound_class);
 
         // Apart from what it captures, a closure sees the properties as they are declared, or what a readonly one
         // holds where the closure is made: the pass that collects initialisations would analyse it as the regular
@@ -988,11 +1089,11 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             return true;
         }
 
-        $use_context = new Context($bound_this->value ?? $context->self);
+        $use_context = new Context($bound_class ?? $context->self);
 
         if ($bound_this !== null) {
             $use_context->vars_in_scope['$this'] = new Union([$bound_this]);
-        } else {
+        } elseif (!$rebound instanceof ReboundClosureScope) {
             $closure_analyzer->bindEnclosingThis($statements_analyzer, $context, $use_context);
         }
 
