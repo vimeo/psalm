@@ -1299,9 +1299,6 @@
       <code><![CDATA[$data_info]]></code>
       <code><![CDATA[$type_info]]></code>
     </PossiblyUndefinedIntArrayOffset>
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$first_line_padding]]></code>
-    </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Scanner/ParsedDocblock.php">
     <ImpureStaticProperty>
