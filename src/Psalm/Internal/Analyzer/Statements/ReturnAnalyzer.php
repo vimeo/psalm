@@ -159,19 +159,9 @@ final class ReturnAnalyzer
 
         $context->finally_scope?->addVarsAtExit($context->vars_in_scope, $statements_analyzer->codebase);
 
-        // e.g. a method called before always throws
-        $is_reached = !$context->has_returned;
-        $context->has_returned = true;
+        self::recordReturn($statements_analyzer, $context);
 
         $source = $statements_analyzer->getSource();
-
-        if ($is_reached) {
-            ConstructorExits::record($statements_analyzer, $context);
-
-            if ($source instanceof FunctionLikeAnalyzer) {
-                $source->addReturnTypes($context);
-            }
-        }
 
         if (!$source instanceof FunctionLikeAnalyzer) {
             return;
@@ -186,6 +176,26 @@ final class ReturnAnalyzer
             self::analyzeReturnInTraitMethod($statements_analyzer, $source, $stmt, $stmt_type, $context);
         } else {
             self::analyzeReturnInFunctionLike($statements_analyzer, $source, $stmt, $stmt_type, $context);
+        }
+    }
+
+    /**
+     * Records the state at a `return`, unless it isn't reached, e.g. after the call of a method that always throws
+     */
+    private static function recordReturn(StatementsAnalyzer $statements_analyzer, Context $context): void
+    {
+        if ($context->has_returned) {
+            return;
+        }
+
+        $context->has_returned = true;
+
+        ConstructorExits::record($statements_analyzer, $context);
+
+        $source = $statements_analyzer->getSource();
+
+        if ($source instanceof FunctionLikeAnalyzer) {
+            $source->addReturnTypes($context);
         }
     }
 
@@ -1411,7 +1421,7 @@ final class ReturnAnalyzer
 
         if (ExpressionAnalyzer::analyze($statements_analyzer, $expr, $context) === false) {
             $statements_analyzer->addUnanalyzedExit($expr, $context);
-            $context->has_returned = true;
+            self::recordReturn($statements_analyzer, $context);
 
             return false;
         }
