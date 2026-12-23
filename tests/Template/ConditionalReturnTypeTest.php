@@ -783,6 +783,85 @@ final class ConditionalReturnTypeTest extends TestCase
                         return $negative;
                     }',
             ],
+            'returnOfAConditionalOnAParamReassignedInAnEarlierIfIsComparedWithBothBranches' => [
+                'code' => '<?php
+                    /** @return ($a is true ? 1 : 2) */
+                    function f(bool $a): int {
+                        $original = $a;
+                        if (random_int(0, 1) === 1) {
+                            $a = !$a;
+                        }
+                        if ($a === true) {
+                            return $original ? 1 : 2;
+                        }
+                        return $original ? 1 : 2;
+                    }',
+            ],
+            'returnOfAConditionalOnAParamReassignedInATryIsComparedWithBothBranches' => [
+                'code' => '<?php
+                    /** @return ($a is true ? 1 : 2) */
+                    function f(bool $a): int {
+                        $original = $a;
+                        try {
+                            $a = !$a;
+                        } catch (Exception $e) {
+                        }
+                        if ($a === true) {
+                            return $original ? 1 : 2;
+                        }
+                        return $original ? 1 : 2;
+                    }',
+            ],
+            'returnOfAConditionalOnAParamReassignedLaterInALoopIsComparedWithBothBranches' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $l
+                     * @return ($a is true ? 1 : 2)
+                     */
+                    function f(bool $a, array $l): int {
+                        $original = $a;
+                        foreach ($l as $_) {
+                            if ($a === true) {
+                                return $original ? 1 : 2;
+                            }
+                            $a = !$a;
+                        }
+                        return $original ? 1 : 2;
+                    }',
+            ],
+            'returnOfAConditionalOnAParamIncrementedInAnEarlierIfIsComparedWithBothBranches' => [
+                'code' => '<?php
+                    /** @return ($n is 0 ? "zero" : "other") */
+                    function f(int $n): string {
+                        $original = $n;
+                        if (random_int(0, 1) === 1) {
+                            $n++;
+                        }
+                        if ($n === 0) {
+                            return $original === 0 ? "zero" : "other";
+                        }
+                        return $original === 0 ? "zero" : "other";
+                    }',
+            ],
+            'returnOfAConditionalWhoseConditionNamesATemplateInsideAnotherTypeIsNotDecided' => [
+                'code' => '<?php
+                    final class Headers {}
+
+                    /**
+                     * @template T of object
+                     * @param class-string<T>|string $type
+                     * @return ($type is class-string<T> ? T : mixed)
+                     */
+                    function denormalize(string $type): mixed {
+                        if (Headers::class === $type) {
+                            return new Headers();
+                        }
+                        return null;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'negatedConditionalReturnType' => [
                 'code' => '<?php
                     /**
