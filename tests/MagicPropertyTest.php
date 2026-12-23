@@ -438,6 +438,7 @@ final class MagicPropertyTest extends TestCase
                     protected string $from = "";
                     private int $limit = 0;
                     public static int $count = 0;
+                    public int $half { get => 2; }
                     public readonly int $id;
                     public function __construct() { $this->id = 1; }
                 }
@@ -457,14 +458,15 @@ final class MagicPropertyTest extends TestCase
                     $o->limit = 1;
                     $o->count = 1;
                     $o->id = 1;
+                    $o->half = 1;
                 }
                 function sealed(Sealed $o): void {
                     $o->from = "";
                     $o->count = 1;
                 }',
-            ['27:UndefinedMagicPropertyAssignment', '28:UndefinedMagicPropertyAssignment'],
+            ['29:UndefinedMagicPropertyAssignment', '30:UndefinedMagicPropertyAssignment'],
             false,
-            '8.1',
+            '8.4',
         ];
         yield 'propertyTheFirstMixinDocumentsAsReadOnlyIsNotWrittenThroughTheNextMixin' => [
             '<?php

@@ -1166,13 +1166,7 @@ final class InstancePropertyAssignmentAnalyzer
     ): bool {
         $codebase = $statements_analyzer->codebase;
 
-        // a virtual property with only a get hook has no value to write
-        if ($property_storage->is_virtual
-            && $property_storage->hook_get !== null
-            && $property_storage->hook_set === null
-            && !$property_storage->is_abstract
-            && !$declaring_class_storage->is_interface
-        ) {
+        if (self::isReadOnlyVirtualProperty($property_storage, $declaring_class_storage)) {
             IssueBuffer::maybeAdd(
                 new InaccessibleProperty(
                     'Cannot modify read-only virtual property ' . $property_id,
@@ -2642,8 +2636,24 @@ final class InstancePropertyAssignmentAnalyzer
     }
 
     /**
+     * Whether the property is virtual with only a get hook: it has no value to write
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isReadOnlyVirtualProperty(
+        PropertyStorage $property_storage,
+        ClassLikeStorage $declaring_class_storage,
+    ): bool {
+        return $property_storage->is_virtual
+            && $property_storage->hook_get !== null
+            && $property_storage->hook_set === null
+            && !$property_storage->is_abstract
+            && !$declaring_class_storage->is_interface;
+    }
+
+    /**
      * Whether a write from here could reach the property of a mixin directly. The `__set()` of the class writes
-     * something else than a property of the mixin that is static, readonly or not visible.
+     * something else than a property of the mixin that is static, readonly, virtual without a set hook or not visible.
      */
     private static function isWritableMixinProperty(
         StatementsAnalyzer $statements_analyzer,
@@ -2665,7 +2675,10 @@ final class InstancePropertyAssignmentAnalyzer
 
         $property_storage = $codebase->properties->findStorage($property_id);
 
-        return ($property_storage === null || (!$property_storage->is_static && !$property_storage->readonly))
+        return ($property_storage === null
+                || (!$property_storage->is_static
+                    && !$property_storage->readonly
+                    && !self::isReadOnlyVirtualProperty($property_storage, $mixin_storage)))
             && ClassLikeAnalyzer::checkPropertyVisibility(
                 $property_id,
                 $context,

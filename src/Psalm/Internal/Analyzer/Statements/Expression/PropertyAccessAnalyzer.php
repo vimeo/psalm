@@ -112,6 +112,9 @@ final class PropertyAccessAnalyzer
         return self::findInterfaceWithPropertyHook($codebase, $parts, $prop_name, $is_write) ?? $declaring_class;
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private static function isPrivateToAnotherClass(
         Codebase $codebase,
         string $fq_class_name,
