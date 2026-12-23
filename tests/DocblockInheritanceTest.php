@@ -311,6 +311,41 @@ final class DocblockInheritanceTest extends TestCase
                 'ignored_issues' => ['MixedAssignment'],
                 'php_version' => '8.3',
             ],
+            'aVariadicParameterDoesNotInheritTheTypeAnAncestorGivesToOneOfTheParametersItReplaces' => [
+                'code' => '<?php
+                    interface I {
+                        /**
+                         * @param string $a
+                         * @param-out string $a
+                         */
+                        public function f(&$a): void;
+                    }
+
+                    class A implements I {
+                        /**
+                         * @param string $a
+                         * @param-out string $a
+                         * @param int $b
+                         */
+                        #[Override]
+                        public function f(&$a, &$b = 0): void {}
+                    }
+
+                    final class B extends A {
+                        /** @psalm-suppress MissingParamType */
+                        #[Override]
+                        public function f(&...$args): void {}
+                    }
+
+                    $a = "a";
+                    $b = 1;
+                    (new B())->f($a, $b);',
+                'assertions' => [
+                    '$b' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.3',
+            ],
             'aVariadicParameterInheritsTheTypeOfAVariadicParameter' => [
                 'code' => '<?php
                     class P {
@@ -581,7 +616,7 @@ final class DocblockInheritanceTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
-            'aGenericObjectAsTheDefaultValueDoesNotWidenTheInheritedParameterType' => [
+            'aGenericObjectInTheDefaultValueDoesNotWidenTheInheritedParameterType' => [
                 'code' => '<?php
                     /** @template T */
                     final class Box {
@@ -589,16 +624,12 @@ final class DocblockInheritanceTest extends TestCase
                         public function __construct(public mixed $value) {}
                     }
 
-                    interface Shape {}
-                    final class Circle implements Shape {}
-                    final class Square implements Shape {}
-
                     class P {
                         /** @param Box<int> $box */
                         public function box(Box $box): void {}
 
-                        /** @param Circle $shape */
-                        public function shape(Shape $shape): void {}
+                        /** @param list<Box<int>> $boxes */
+                        public function boxes(array $boxes): void {}
                     }
 
                     final class Q extends P {
@@ -609,9 +640,9 @@ final class DocblockInheritanceTest extends TestCase
                         }
 
                         #[Override]
-                        public function shape(Shape $shape = new Square()): void {
-                            /** @psalm-check-type-exact $shape = Circle|Square */
-                            echo $shape::class;
+                        public function boxes(array $boxes = [new Box(1)]): void {
+                            /** @psalm-check-type-exact $boxes = list<Box<int>> */
+                            echo count($boxes);
                         }
                     }',
                 'assertions' => [],

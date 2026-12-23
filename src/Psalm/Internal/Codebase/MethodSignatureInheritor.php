@@ -11,13 +11,12 @@ use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\TypeVisitor\ContainsClassLikeVisitor;
 use Psalm\Internal\TypeVisitor\OverriddenTemplateReplacer;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type;
-use Psalm\Type\Atomic\TGenericObject;
-use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
@@ -26,6 +25,7 @@ use function array_any;
 use function array_filter;
 use function array_intersect_key;
 use function array_key_last;
+use function array_map;
 use function array_slice;
 use function str_starts_with;
 use function strtolower;
@@ -335,6 +335,10 @@ final class MethodSignatureInheritor
         $types = [];
 
         foreach ($documenting_params as [$method_id, , $type]) {
+            if ($type === null) {
+                return null;
+            }
+
             $types[] = [$method_id, $type];
         }
 
@@ -399,26 +403,34 @@ final class MethodSignatureInheritor
         int $i,
     ): ?array {
         $methods = $this->codebase->methods;
-        $overridden_params = [];
+        $documented = [];
 
         foreach ($class_storage->overridden_method_ids[$method_name] ?? [] as $method_id) {
-            $overridden_param = $methods->hasStorage($method_id)
-                ? self::getOverriddenParam($methods->getStorage($method_id), $param, $i, true)
-                : null;
+            $replaced_params = $methods->hasStorage($method_id)
+                ? self::getReplacedParams($methods->getStorage($method_id), $param, $i)
+                : [];
 
             // a method that documents the parameter without a `@param-out` doesn't take the one of its ancestors
-            if ($overridden_param !== null
-                && ($overridden_param->has_docblock_type || $overridden_param->out_type !== null)
-            ) {
-                $overridden_params[$method_id->fq_class_name] = [$method_id, $overridden_param];
+            if (array_any(
+                $replaced_params,
+                static fn(FunctionLikeParameter $replaced_param): bool => $replaced_param->has_docblock_type
+                    || $replaced_param->out_type !== null,
+            )) {
+                $documented[$method_id->fq_class_name] = [
+                    $method_id,
+                    self::getSharedType(array_map(
+                        static fn(FunctionLikeParameter $replaced_param): ?Union => $replaced_param->out_type,
+                        $replaced_params,
+                    )),
+                ];
             }
         }
 
         $out_types = [];
 
-        foreach ($this->withoutAncestors($overridden_params) as [$method_id, $overridden_param]) {
-            if ($overridden_param->out_type !== null) {
-                $out_types[] = [$method_id, $overridden_param->out_type];
+        foreach ($this->withoutAncestors($documented) as [$method_id, $out_type]) {
+            if ($out_type !== null) {
+                $out_types[] = [$method_id, $out_type];
             }
         }
 
@@ -455,32 +467,41 @@ final class MethodSignatureInheritor
     }
 
     /**
-     * The parameter of an overridden method that takes the arguments of a parameter of the override: none for a
-     * variadic parameter that replaces parameters of different types (or `@param-out` types)
+     * The parameters of an overridden method that take the arguments of a parameter of the override: a variadic
+     * parameter replaces all those left
      *
+     * @return list<FunctionLikeParameter>
      * @psalm-mutation-free
      */
-    private static function getOverriddenParam(
+    private static function getReplacedParams(
         MethodStorage $overridden_storage,
         FunctionLikeParameter $param,
         int $i,
-        bool $for_out_type = false,
-    ): ?FunctionLikeParameter {
+    ): array {
         $overridden_params = $overridden_storage->params;
-        $overridden_param = $overridden_params[$i]
-            ?? $overridden_params[array_key_last($overridden_params) ?? 0]
-            ?? null;
 
-        if ($overridden_param === null || (!isset($overridden_params[$i]) && !$overridden_param->is_variadic)) {
-            return null;
+        if (isset($overridden_params[$i])) {
+            return array_slice($overridden_params, $i, $param->is_variadic ? null : 1);
         }
 
-        return $param->is_variadic && array_any(
-            array_slice($overridden_params, $i + 1),
-            static fn(FunctionLikeParameter $other): bool => $for_out_type
-                ? $other->out_type?->getId() !== $overridden_param->out_type?->getId()
-                : $other->type?->getId() !== $overridden_param->type?->getId(),
-        ) ? null : $overridden_param;
+        $last_param = $overridden_params[array_key_last($overridden_params) ?? 0] ?? null;
+
+        return $last_param?->is_variadic ? [$last_param] : [];
+    }
+
+    /**
+     * The type of the parameters a parameter of the override replaces, null when they have different ones
+     *
+     * @param list<?Union> $types
+     * @psalm-pure
+     */
+    private static function getSharedType(array $types): ?Union
+    {
+        $shared_type = $types[0] ?? null;
+
+        return array_any($types, static fn(?Union $type): bool => $type?->getId() !== $shared_type?->getId())
+            ? null
+            : $shared_type;
     }
 
     /**
@@ -503,10 +524,11 @@ final class MethodSignatureInheritor
     }
 
     /**
-     * The parameters of overridden methods that document the type of a parameter, by the class declaring them
+     * The parameters of overridden methods that document the type of a parameter, by the class declaring them, with
+     * that type: null when a variadic parameter replaces parameters of different types
      *
      * @param list<MethodIdentifier> $overridden_method_ids
-     * @return array<string, array{MethodIdentifier, FunctionLikeParameter, Union}>
+     * @return array<string, array{MethodIdentifier, FunctionLikeParameter, ?Union}>
      * @psalm-capabilities read-props
      */
     private function getDocumentingParams(FunctionLikeParameter $param, int $i, array $overridden_method_ids): array
@@ -514,15 +536,22 @@ final class MethodSignatureInheritor
         $documenting_params = [];
 
         foreach ($overridden_method_ids as $method_id) {
-            $overridden_param = self::getOverriddenParam($this->codebase->methods->getStorage($method_id), $param, $i);
-            $type = $overridden_param?->type;
+            $replaced_params = self::getReplacedParams($this->codebase->methods->getStorage($method_id), $param, $i);
 
             // the template a conditional return type makes of the parameter documents it as well
-            if ($overridden_param !== null
-                && $type !== null
-                && ($overridden_param->has_docblock_type || self::isGeneratedParamTemplate($type))
-            ) {
-                $documenting_params[$method_id->fq_class_name] = [$method_id, $overridden_param, $type];
+            if (array_any(
+                $replaced_params,
+                static fn(FunctionLikeParameter $replaced_param): bool => $replaced_param->type !== null
+                    && ($replaced_param->has_docblock_type || self::isGeneratedParamTemplate($replaced_param->type)),
+            )) {
+                $documenting_params[$method_id->fq_class_name] = [
+                    $method_id,
+                    $replaced_params[0],
+                    self::getSharedType(array_map(
+                        static fn(FunctionLikeParameter $replaced_param): ?Union => $replaced_param->type,
+                        $replaced_params,
+                    )),
+                ];
             }
         }
 
@@ -559,7 +588,7 @@ final class MethodSignatureInheritor
      * The docblock of an overridden method only documents what its own native type accepts: what the native type of
      * the override accepts beyond what any of them documents keeps its native type
      *
-     * @param array<string, array{MethodIdentifier, FunctionLikeParameter, Union}> $documenting_params
+     * @param array<string, array{MethodIdentifier, FunctionLikeParameter, ?Union}> $documenting_params
      */
     private function addWidenedNativeTypes(
         Union $inherited_type,
@@ -612,26 +641,11 @@ final class MethodSignatureInheritor
 
         return $default_type === null
             || $default_type->hasMixed()
-            || $this->isObjectWithoutItsTypeArguments($default_type)
+            // the scanner doesn't infer the type arguments of a `new`
+            || (new ContainsClassLikeVisitor())->isIn($default_type)
             || FunctionLikeAnalyzer::acceptsDefault($this->codebase, $default_type, $inherited_type)
                 ? $inherited_type
                 : Type::combineUnionTypes($inherited_type, $default_type, $this->codebase);
-    }
-
-    /**
-     * The scanner doesn't infer the type arguments of a `new` default value
-     *
-     * @psalm-capabilities read-props
-     */
-    private function isObjectWithoutItsTypeArguments(Union $type): bool
-    {
-        $atomic = $type->isSingleAtomic() ? $type->getSingleAtomic() : null;
-        $storage_provider = $this->codebase->classlike_storage_provider;
-
-        return $atomic instanceof TNamedObject
-            && !$atomic instanceof TGenericObject
-            && $storage_provider->has($atomic->value)
-            && ($storage_provider->get($atomic->value)->template_types ?? []) !== [];
     }
 
     /**
