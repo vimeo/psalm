@@ -20,6 +20,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\StaticMethod\AtomicStatic
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState;
+use Psalm\Internal\Analyzer\Statements\Expression\PropertyAccessAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ThrowAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -770,6 +771,14 @@ final class StaticCallAnalyzer extends CallAnalyzer
         if (!$codebase->properties->propertyExists($codebase, $property_id, $is_get, $statements_analyzer, $context)) {
             return false;
         }
+
+        PropertyAccessAnalyzer::handleRename(
+            $statements_analyzer,
+            $property_fetch,
+            $codebase->properties->getDeclaringClassForProperty($property_id, $is_get, $statements_analyzer)
+                ?? $parent_fq_class_name,
+            $property_fetch->name->name,
+        );
 
         $property_type = $codebase->properties->getPropertyType(
             $property_id,
