@@ -24,6 +24,7 @@ use Psalm\Internal\Codebase\ClassLikes;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\StatementsSource;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
 
 use function array_fill_keys;
@@ -114,8 +115,9 @@ final class ClassReferencesMigrator extends NodeVisitorAbstract
         }
 
         if ($node instanceof Stmt\ClassLike || $node instanceof FunctionLike) {
+            $outer_type_names = end($this->type_names);
             $this->type_names[] = self::getTemplateNames($node->getDocComment())
-                + (end($this->type_names) ?: []);
+                + ($outer_type_names === false ? [] : $outer_type_names);
         }
 
         foreach ($node->getComments() as $comment) {
@@ -225,7 +227,7 @@ final class ClassReferencesMigrator extends NodeVisitorAbstract
         foreach ($references as $reference) {
             if (isset($reference[1])) {
                 [$name, $offset] = $reference[1];
-                $this->migrateName($name, $start + $offset, true);
+                $this->migrateName($name, $start + $offset);
             }
         }
 
@@ -262,6 +264,7 @@ final class ClassReferencesMigrator extends NodeVisitorAbstract
      *
      * @param array<string, array<int, string>> $tags
      * @return array<int, true>
+     * @psalm-pure
      */
     private static function getHiddenOffsets(array $tags): array
     {
@@ -315,7 +318,8 @@ final class ClassReferencesMigrator extends NodeVisitorAbstract
         $before_type = match (true) {
             $tag === 'type' => '/^[\w\x80-\xff]+\s*=?\s*/',
             $tag === 'check-type' || $tag === 'check-type-exact' => '/^\$[^=]+=\s*/',
-            in_array($tag, self::TYPE_TAGS, true), in_array($tag, self::ANALYSED_TAGS, true) => '/^[!=\s*]*/',
+            in_array($tag, self::TYPE_TAGS, true), in_array($tag, self::ANALYSED_TAGS, true)
+                => '/^[!= \t]*(?:\r?\n[ \t]*\*?[ \t]*)?(?=[^\s*])/',
             default => null,
         };
 
@@ -339,7 +343,7 @@ final class ClassReferencesMigrator extends NodeVisitorAbstract
      */
     private static function getMethodRanges(string $declaration): array
     {
-        $offset = preg_match('/^static\s+/', $declaration, $matches) === 1 ? strlen($matches[0] ?? '') : 0;
+        $offset = preg_match('/^static\s+/', $declaration, $matches) === 1 ? strlen($matches[0]) : 0;
         $length = self::getTypeLength(substr($declaration, $offset));
         $ranges = [$offset => $length];
 
@@ -387,9 +391,11 @@ final class ClassReferencesMigrator extends NodeVisitorAbstract
     {
         return (string) preg_replace_callback(
             '~' . self::QUOTED . '|//[^\n]*~',
-            static fn(array $matches): string => str_starts_with($matches[0], '/')
-                ? str_repeat(' ', strlen($matches[0]))
-                : $matches[0],
+            static function (array $matches): string {
+                $match = $matches[0] ?? '';
+
+                return str_starts_with($match, '/') ? str_repeat(' ', strlen($match)) : $match;
+            },
             $type,
         );
     }
@@ -416,26 +422,34 @@ final class ClassReferencesMigrator extends NodeVisitorAbstract
                 && in_array(substr(rtrim(substr($type, 0, $offset), " \t\r\n*"), -1), ['{', ','], true);
 
             if (!$is_shape_key && !isset(end($this->type_names)[$name])) {
-                $this->migrateName($name, $start + $offset, false);
+                $this->migrateName($name, $start + $offset);
             }
         }
     }
 
     /**
-     * @param bool $may_be_text whether $name may be a word, which only its case tells from a class
+     * @param bool $may_be_text whether $name may be a word, `a` in `@extends a class`, which only its case tells
+     *                          from a class
      */
-    private function migrateName(string $name, int $start, bool $may_be_text): void
+    private function migrateName(string $name, int $start, bool $may_be_text = true): void
     {
         $fq_class_name = Type::getFQCLNFromString($name, $this->source->getAliases());
         $class_storage_provider = $this->codebase->classlike_storage_provider;
 
-        if (!$class_storage_provider->has($fq_class_name)
-            || ($may_be_text && $class_storage_provider->get($fq_class_name)->name !== $fq_class_name)
+        if (!$class_storage_provider->has($fq_class_name)) {
+            return;
+        }
+
+        $storage = $class_storage_provider->get($fq_class_name);
+        $new_fq_class_name = $this->codebase->class_transforms[strtolower($fq_class_name)] ?? null;
+
+        if (($may_be_text && $storage->name !== $fq_class_name)
+            || ($new_fq_class_name === null && $this->isMovedWithItsFile($storage))
         ) {
             return;
         }
 
-        $new_fq_class_name = $this->codebase->class_transforms[strtolower($fq_class_name)] ?? $fq_class_name;
+        $new_fq_class_name ??= $fq_class_name;
 
         if (str_starts_with($name, '\\')) {
             $new_name = '\\' . $new_fq_class_name;
@@ -473,5 +487,26 @@ final class ClassReferencesMigrator extends NodeVisitorAbstract
                 [new FileManipulation($start, $start + strlen($name), $new_name)],
             );
         }
+    }
+
+    /**
+     * Whether the namespace that the class around the node declares, which its move renames, is the one of $storage too
+     */
+    private function isMovedWithItsFile(ClassLikeStorage $storage): bool
+    {
+        $class_name = end($this->class_names);
+
+        if ($class_name === false
+            || $class_name === null
+            || !isset($this->codebase->classes_to_move[strtolower($class_name)])
+        ) {
+            return false;
+        }
+
+        $class_storage = $this->codebase->classlike_storage_provider->get($class_name);
+
+        return $storage->location?->file_path === $class_storage->location?->file_path
+            && $storage->namespace_name_location?->raw_file_start
+                === $class_storage->namespace_name_location?->raw_file_start;
     }
 }
