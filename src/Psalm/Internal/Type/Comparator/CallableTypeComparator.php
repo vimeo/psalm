@@ -84,10 +84,6 @@ final class CallableTypeComparator
         // the params and the return type are compared into this result, which is not one created for them
         $atomic_comparison_result = $atomic_comparison_result?->stopRecordingReasons();
 
-        if ($input_type_part instanceof TObjectWithProperties) {
-            $input_type_part = $input_type_part->getCallableMember() ?? $input_type_part;
-        }
-
         if ($input_type_part instanceof TCallableObject && $input_type_part->callable !== null) {
             // a callable object of known signature is checked like that signature
             $input_type_part = $input_type_part->callable;
@@ -812,23 +808,24 @@ final class CallableTypeComparator
     }
 
     /**
-     * The type an object shape or an iterable is called as: the class it is intersected with that has __invoke(), else
-     * the callable it is intersected with
+     * The type an object shape or an iterable is called as, among those it is intersected with: a callable with a
+     * signature, else a class with __invoke(), else a callable without a signature
      */
     public static function getCalledMember(
         Codebase $codebase,
         TObjectWithProperties|TIterable $type,
     ): TNamedObject|TCallableObject|null {
-        foreach ($type->extra_types as $extra_type) {
-            if ($extra_type instanceof TNamedObject
-                && !$extra_type instanceof TClosure
-                && self::getInvokeMember($codebase, $extra_type) !== null
-            ) {
-                return $extra_type;
-            }
+        $callable = $type->getCallableMember();
+
+        if ($callable instanceof TClosure || $callable?->callable !== null) {
+            return $callable;
         }
 
-        return $type->getCallableMember();
+        return array_find(
+            $type->extra_types,
+            static fn(Atomic $extra_type): bool => $extra_type instanceof TNamedObject
+                && self::getInvokeMember($codebase, $extra_type) !== null,
+        ) ?? $callable;
     }
 
     public static function getCallableFromAtomic(
