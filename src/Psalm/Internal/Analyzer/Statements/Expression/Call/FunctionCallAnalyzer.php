@@ -3363,7 +3363,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     $statements_analyzer->removeMixedAssignments($context, $var_id);
                 }
 
-                if (isset($op_vars_in_scope[$var_id])) {
+                // the assert() that stands for a condition always runs
+                if (isset($op_vars_in_scope[$var_id]) && !$stmt->name instanceof VirtualFullyQualified) {
                     $op_vars_in_scope[$var_id] = $op_vars_in_scope[$var_id]->setProperties(['from_docblock' => true]);
                 }
             }
