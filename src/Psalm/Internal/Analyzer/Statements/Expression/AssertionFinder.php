@@ -180,6 +180,21 @@ use const PHP_INT_MIN;
  */
 final class AssertionFinder
 {
+    /**
+     * The pattern of the strings that pass each check. In a locale with letters of its own, they are bytes above 127,
+     * that no taint needs.
+     */
+    private const CTYPE_PATTERNS = [
+        'ctype_alnum' => '/^[a-zA-Z0-9]+$/D',
+        'ctype_alpha' => '/^[a-zA-Z]+$/D',
+        'ctype_digit' => '/^[0-9]+$/D',
+        'ctype_graph' => '/^[!-~]+$/D',
+        'ctype_lower' => '/^[a-z]+$/D',
+        'ctype_print' => '/^[ -~]+$/D',
+        'ctype_upper' => '/^[A-Z]+$/D',
+        'ctype_xdigit' => '/^[0-9a-fA-F]+$/D',
+    ];
+
     public const ASSIGNMENT_TO_RIGHT = 1;
     public const ASSIGNMENT_TO_LEFT = -1;
 
@@ -1306,6 +1321,18 @@ final class AssertionFinder
             $this_class_name,
         )) {
             $if_types = $tmp_if_types;
+        } elseif ($function_id !== null
+            && isset(self::CTYPE_PATTERNS[$function_id])
+            && $first_arg !== null
+            && $source instanceof StatementsAnalyzer
+        ) {
+            $string_var_id = self::getStringFormVarId($first_arg->value, $this_class_name, $source);
+
+            if ($string_var_id !== null) {
+                $if_types[$string_var_id] = [[
+                    new MatchesPattern(PatternCharacters::getTaintsRemoved(self::CTYPE_PATTERNS[$function_id])),
+                ]];
+            }
         } elseif (($function_id === 'is_a' || $function_id === 'is_subclass_of')
             && $source instanceof StatementsAnalyzer
         ) {
@@ -3067,8 +3094,13 @@ final class AssertionFinder
             'ctype_digit' => new PassesCtype(
                 new Atomic\TNumericString,
                 [new Atomic\TIntRange(48, 57), new Atomic\TIntRange(256, null)],
+                PatternCharacters::getTaintsRemoved(self::CTYPE_PATTERNS['ctype_digit']),
             ),
-            'ctype_lower' => new PassesCtype(new Atomic\TNonEmptyLowercaseString, [new Atomic\TIntRange(97, 122)]),
+            'ctype_lower' => new PassesCtype(
+                new Atomic\TNonEmptyLowercaseString,
+                [new Atomic\TIntRange(97, 122)],
+                PatternCharacters::getTaintsRemoved(self::CTYPE_PATTERNS['ctype_lower']),
+            ),
             default => null,
         };
     }
