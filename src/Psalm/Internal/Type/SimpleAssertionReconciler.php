@@ -624,6 +624,32 @@ final class SimpleAssertionReconciler extends Reconciler
                         $types[$atomic_type->getKey()] = $atomic_type;
                         return new Union($types);
                     }
+
+                    // `T of mixed` may be wrapped in another template, e.g. the one of a conditional return type
+                    if ($assertion_type instanceof TNull
+                        && self::getTemplateBound($atomic_type)->hasMixed()
+                    ) {
+                        $bound_failed_reconciliation = Reconciler::RECONCILIATION_OK;
+                        $narrowed_as = self::reconcile(
+                            $assertion,
+                            $codebase,
+                            $atomic_type->as,
+                            null,
+                            $negated,
+                            null,
+                            $suppressed_issues,
+                            $bound_failed_reconciliation,
+                            $inside_loop,
+                        );
+                        unset($types[$k]);
+                        $atomic_type = $atomic_type->replaceAs(
+                            $narrowed_as && !$narrowed_as->isNever()
+                                ? $narrowed_as
+                                : new Union([$assertion_type]),
+                        );
+                        $types[$atomic_type->getKey()] = $atomic_type;
+                        return new Union($types);
+                    }
                 }
             }
         }
@@ -2821,6 +2847,80 @@ final class SimpleAssertionReconciler extends Reconciler
     }
 
     /**
+     * The template with the part of its bound that can hold the key, or null if no part of it can
+     *
+     * @param string[] $suppressed_issues
+     */
+    private static function reconcileTemplateArrayAccess(
+        Assertion $assertion,
+        Codebase $codebase,
+        TTemplateParam $template,
+        array $suppressed_issues,
+        bool $inside_loop,
+        bool $int_key,
+    ): ?TTemplateParam {
+        $failed_reconciliation = Reconciler::RECONCILIATION_OK;
+
+        $bound = $int_key
+            ? self::reconcileIntArrayAccess(
+                $assertion,
+                $codebase,
+                $template->as,
+                null,
+                false,
+                null,
+                $suppressed_issues,
+                $failed_reconciliation,
+                $inside_loop,
+            )
+            : self::reconcileStringArrayAccess(
+                $assertion,
+                $codebase,
+                $template->as,
+                null,
+                false,
+                null,
+                $suppressed_issues,
+                $failed_reconciliation,
+                $inside_loop,
+            );
+
+        if ($failed_reconciliation === Reconciler::RECONCILIATION_EMPTY) {
+            return null;
+        }
+
+        return self::boundHoldsOnlyTypesWithOffsets($codebase, $template, $int_key)
+            ? $template
+            : $template->replaceAs($bound);
+    }
+
+    /**
+     * Whether every type of the bound of a template can have the offset, so that the template needs no narrowing
+     */
+    private static function boundHoldsOnlyTypesWithOffsets(
+        Codebase $codebase,
+        TTemplateParam $template,
+        bool $int_key,
+    ): bool {
+        // the offsets of a callable are read through the callable itself
+        if ($template->as->getCallableTypes()) {
+            return true;
+        }
+
+        $bound_types = AtomicParts::splitKinds(
+            AtomicParts::splitIterablesAndCallables($template->as->getAtomicTypes(), $codebase),
+        );
+
+        return array_all(
+            $bound_types,
+            static fn(Atomic $bound): bool => $bound instanceof TMixed
+                || ($int_key
+                    ? $bound->isArrayAccessibleWithIntOrStringKey($codebase)
+                    : $bound->isArrayAccessibleWithStringKey($codebase)),
+        );
+    }
+
+    /**
      * @param   string[]  $suppressed_issues
      * @param Reconciler::RECONCILIATION_* $failed_reconciliation
      */
@@ -2880,7 +2980,18 @@ final class SimpleAssertionReconciler extends Reconciler
                     $array_types[] = $type;
                 }
             } elseif ($type instanceof TTemplateParam) {
-                $array_types[] = $type;
+                $template = self::reconcileTemplateArrayAccess(
+                    $assertion,
+                    $codebase,
+                    $type,
+                    $suppressed_issues,
+                    $inside_loop,
+                    false,
+                );
+
+                if ($template !== null) {
+                    $array_types[] = $template;
+                }
             }
         }
 
@@ -2953,7 +3064,18 @@ final class SimpleAssertionReconciler extends Reconciler
                     $array_types[] = $type;
                 }
             } elseif ($type instanceof TTemplateParam) {
-                $array_types[] = $type;
+                $template = self::reconcileTemplateArrayAccess(
+                    $assertion,
+                    $codebase,
+                    $type,
+                    $suppressed_issues,
+                    $inside_loop,
+                    true,
+                );
+
+                if ($template !== null) {
+                    $array_types[] = $template;
+                }
             }
         }
 

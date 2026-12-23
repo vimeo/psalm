@@ -1830,6 +1830,91 @@ final class ConditionalTest extends TestCase
                         return $a === null ? strlen($b) : 3;
                     }',
             ],
+            'clauseOfTheSkippedBranchIsKeptWhenTheBranchAssignmentMakesItTrue' => [
+                'code' => '<?php
+                    function findFoo(int $fooId): stdClass {
+                        return new stdClass();
+                    }
+
+                    function processFoo(?stdClass $foo): void {
+                        $fooId = rand(0, 1);
+
+                        if (is_null($foo) && 0 !== $fooId) {
+                            $foo = findFoo($fooId);
+                        }
+
+                        if (0 !== $fooId) {
+                            /** @psalm-check-type-exact $foo = stdClass */;
+                        }
+                    }',
+            ],
+            'clauseOfTheSkippedBranchIsKeptInALoopWhenTheBranchAssignmentMakesItTrue' => [
+                'code' => '<?php
+                    $x = [
+                        ["type" => "other"],
+                        ["type" => "foo", "title" => "Foo!"],
+                        ["type" => "bar"],
+                    ];
+
+                    $result = null;
+                    foreach ($x as $item) {
+                        if ($item["type"] === "foo" || $item["type"] === "bar" && $result === null) {
+                            $result = [
+                                "title" => $item["title"] ?? "",
+                                "items" => [],
+                            ];
+                        }
+                        if ($item["type"] === "bar") {
+                            $result["items"][] = $item;
+                        }
+                    }',
+            ],
+            'clauseOfTheSkippedTernaryBranchIsKeptWhenTheBranchAssignmentMakesItTrue' => [
+                'code' => '<?php
+                    function processFoo(?stdClass $foo): void {
+                        $fooId = rand(0, 1);
+
+                        is_null($foo) && 0 !== $fooId ? ($foo = new stdClass()) : null;
+
+                        if (0 !== $fooId) {
+                            /** @psalm-check-type-exact $foo = stdClass */;
+                        }
+                    }',
+            ],
+            'clauseOfTheSkippedBranchIsKeptWhenEveryBranchAssignmentMakesItTrue' => [
+                'code' => '<?php
+                    function f(?string $s, bool $b, int $i): void {
+                        if ($s === null && $i > 0) {
+                            if ($b) {
+                                $s = "a";
+                            } else {
+                                $s = "b";
+                            }
+                        }
+
+                        if ($i > 0) {
+                            /** @psalm-check-type-exact $s = string */;
+                        }
+                    }',
+            ],
+            'clauseOfTheSkippedBranchIsLostWhenTheBranchAssignmentMayNotMakeItTrue' => [
+                'code' => '<?php
+                    function maybeFoo(): ?stdClass {
+                        return rand(0, 1) ? new stdClass() : null;
+                    }
+
+                    function processFoo(?stdClass $foo): void {
+                        $fooId = rand(0, 1);
+
+                        if (is_null($foo) && 0 !== $fooId) {
+                            $foo = maybeFoo();
+                        }
+
+                        if (0 !== $fooId) {
+                            /** @psalm-check-type-exact $foo = null|stdClass */;
+                        }
+                    }',
+            ],
             'varAssignedUnderNotNullIsDefinedUnderTheSameCheck' => [
                 'code' => '<?php
                     interface Span {

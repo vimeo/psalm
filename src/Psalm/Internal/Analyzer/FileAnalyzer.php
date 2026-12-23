@@ -471,11 +471,7 @@ class FileAnalyzer extends SourceAnalyzer
             } elseif ($stmt instanceof PhpParser\Node\Stmt\Namespace_) {
                 (new NamespaceAnalyzer($stmt, $this))->collectAnalyzableInformation($analyze_namespace_statements);
             } elseif ($stmt instanceof PhpParser\Node\Stmt\Use_ || $stmt instanceof PhpParser\Node\Stmt\GroupUse) {
-                if ($stmt instanceof PhpParser\Node\Stmt\Use_) {
-                    $this->visitUse($stmt);
-                } else {
-                    $this->visitGroupUse($stmt);
-                }
+                $this->visitUse($stmt);
 
                 // the docblock before a `use` documents the file (`@var` of the variables it is included into)
                 if ($stmt->getDocComment() !== null) {
@@ -626,6 +622,8 @@ class FileAnalyzer extends SourceAnalyzer
         $call_context->vars_in_scope['$this'] = $this_context->vars_in_scope['$this'];
 
         $class_analyzer_to_examine->getMethodMutations($method_name, $call_context);
+
+        $this_context->has_returned = $this_context->has_returned || $call_context->has_returned;
 
         foreach ($call_context->vars_possibly_in_scope as $var => $_) {
             $this_context->vars_possibly_in_scope[$var] = true;

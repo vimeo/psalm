@@ -11469,6 +11469,69 @@ final class TaintTest extends TestCase
                         $xpath->query(\'//user[@id="\' . $id . \'"]\');
                     }',
             ],
+            'valueWithoutQuotesInterpolatedInAnXpathStringLiteral' => [
+                'code' => '<?php
+                    function find(DOMXPath $xpath): void {
+                        $id = trim((string) $_GET["id"]);
+                        if (!preg_match("#^[a-zA-Z0-9 _.%~\-]+$#", $id)) {
+                            return;
+                        }
+                        $xpath->query("//user[@id=\'$id\']");
+                        $xpath->query("//user[@id=\"{$id}\"]");
+                    }',
+            ],
+            'valueWithoutQuotesInAnXpathStringLiteralBuiltApart' => [
+                'code' => '<?php
+                    function find(DOMXPath $xpath): void {
+                        $id = trim((string) $_GET["id"]);
+                        if (!preg_match("#^[a-zA-Z0-9 ]+$#", $id)) {
+                            return;
+                        }
+                        $literal = "\'" . $id . "\'";
+                        $xpath->query("//user[@id=" . $literal . "]");
+                        $xpath->query("//user[@id=" . "\'user-$id\'" . "]");
+                        $xpath->query("//user[contains(@id, \'$id\')]");
+                    }',
+            ],
+            'valueWithoutQuotesAfterTextOfItsOwnInAnXpathStringLiteral' => [
+                'code' => '<?php
+                    function find(DOMXPath $xpath): void {
+                        $id = trim((string) $_GET["id"]);
+                        if (!preg_match("#^[a-zA-Z0-9 ]+$#", $id)) {
+                            return;
+                        }
+                        $class = "\' " . $id . " \'";
+                        $xpath->query("//a[contains(concat(\' \', @class, \' \'), " . $class . ")]");
+                        $name = "\'Mr " . $id . "\'";
+                        $xpath->query("//a[@name=" . $name . "]");
+                        $path = "\'/a/" . $id . "\'";
+                        $xpath->query("//a[@href=" . $path . "]");
+                    }',
+            ],
+            'valueWithoutQuotesInAnXpathStringLiteralAfterAnOperatorName' => [
+                'code' => '<?php
+                    function find(DOMXPath $xpath): void {
+                        $id = trim((string) $_GET["id"]);
+                        if (!preg_match("#^[a-zA-Z0-9 ]+$#", $id)) {
+                            return;
+                        }
+                        $xpath->query("//a[@b or \'x\'=\'" . $id . "\']");
+                        $xpath->query("//a[@c and \'" . $id . "\'=@b]");
+                        $xpath->query("//a[@n + \'" . $id . "\' > 3]");
+                    }',
+            ],
+            'valueWithoutQuotesInAnXpathStringLiteralAfterOneStartingWithAParenthesis' => [
+                'code' => '<?php
+                    function find(DOMXPath $xpath): void {
+                        $id = trim((string) $_GET["id"]);
+                        if (!preg_match("#^[a-zA-Z0-9 ]+$#", $id)) {
+                            return;
+                        }
+                        $xpath->query("//a[translate(@x, \')\', \'\')=\'" . $id . "\']");
+                        $xpath->query("//a[contains(., \' and " . $id . "\')]");
+                        $xpath->query("//a[translate(@x, \')\', \'\')=\'$id\']");
+                    }',
+            ],
             'valueWithoutQuotesInAnXpathStringLiteralFollowedByAnotherQuote' => [
                 'code' => '<?php
                     function find(DOMXPath $xpath): void {
@@ -16084,6 +16147,21 @@ final class TaintTest extends TestCase
                     }
 
                     (new A())->run();
+                    (new B())->go();',
+            ],
+            'dontTaintAPrivateMethodNamedAsTheOneItsParentCallsOnAnObjectOfTheClass' => [
+                'code' => '<?php
+                    class A {
+                        public static function run(B $b): void { $b->m((string) $_GET["a"]); }
+                        private function m(string $x): void { strlen($x); }
+                    }
+
+                    class B extends A {
+                        private function m(string $x): void { echo $x; }
+                        public function go(): void { $this->m("safe"); }
+                    }
+
+                    A::run(new B());
                     (new B())->go();',
             ],
             'dontTaintAMethodNamedAsATraitMethodMadePrivateInItsParent' => [
@@ -24954,6 +25032,33 @@ final class TaintTest extends TestCase
                     B::run();',
                 'error_message' => 'TaintedHtml',
             ],
+            'privateMethodCalledOnASubclassWithAMethodOfTheSameName' => [
+                'code' => '<?php
+                    class A {
+                        public static function run(B $b): void { $b->m((string) $_GET["a"]); }
+                        private function m(string $x): void { echo $x; }
+                    }
+
+                    class B extends A {
+                        private function m(string $x): void { strlen($x); }
+                        public function go(): void { $this->m("safe"); }
+                    }
+
+                    A::run(new B());',
+                'error_message' => 'TaintedHtml',
+            ],
+            'privateStaticMethodCalledThroughASubclass' => [
+                'code' => '<?php
+                    class A {
+                        public static function run(): void { echo B::m((string) $_GET["a"]); }
+                        private static function m(string $x): string { return $x; }
+                    }
+
+                    class B extends A {}
+
+                    A::run();',
+                'error_message' => 'TaintedHtml',
+            ],
             'callOfAPrivateTraitMethodMadePublicTaintsAnOverride' => [
                 'code' => '<?php
                     trait T {
@@ -28945,6 +29050,116 @@ final class TaintTest extends TestCase
                             return;
                         }
                         $xpath->query("//user[@a=\'" . ("\' or @b=" . $id) . "\']");
+                    }',
+                'error_message' => 'TaintedXpath',
+            ],
+            'valueInterpolatedOutsideAnXpathStringLiteral' => [
+                'code' => '<?php
+                    function find(DOMXPath $xpath): void {
+                        $id = trim((string) $_GET["id"]);
+                        if (!preg_match("#^[a-zA-Z0-9 ]+$#", $id)) {
+                            return;
+                        }
+                        $xpath->query("//user[@id=$id]");
+                    }',
+                'error_message' => 'TaintedXpath',
+            ],
+            'valueInterpolatedAfterAClosedXpathStringLiteral' => [
+                'code' => '<?php
+                    function find(DOMXPath $xpath): void {
+                        $id = trim((string) $_GET["id"]);
+                        if (!preg_match("#^[a-zA-Z0-9 ]+$#", $id)) {
+                            return;
+                        }
+                        $xpath->query("//user[@a=\'x\'$id\']");
+                    }',
+                'error_message' => 'TaintedXpath',
+            ],
+            'valueInterpolatedInAnXpathStringLiteralItEndsWithAQuoteOfItsOwn' => [
+                'code' => '<?php
+                    function find(DOMXPath $xpath): void {
+                        $id = trim((string) $_GET["id"]);
+                        if (!preg_match("#^[a-zA-Z0-9 ]+$#", $id)) {
+                            return;
+                        }
+                        $condition = "\' or @b=$id";
+                        $xpath->query("//user[@a=\'$condition\']");
+                    }',
+                'error_message' => 'TaintedXpath',
+            ],
+            'valueInterpolatedAfterAQuoteOfTheCodeInAnXpathStringLiteral' => [
+                'code' => '<?php
+                    function find(DOMXPath $xpath): void {
+                        $id = trim((string) $_GET["id"]);
+                        if (!preg_match("#^[a-zA-Z0-9 ]+$#", $id)) {
+                            return;
+                        }
+                        $xpath->query("//user[@a=\'" . "\' or @b=$id" . "\']");
+                    }',
+                'error_message' => 'TaintedXpath',
+            ],
+            'valueInterpolatedAfterTheEndOfAnXpathStringLiteralOpenedBefore' => [
+                'code' => '<?php
+                    function find(DOMXPath $xpath, string $name): void {
+                        $id = trim((string) $_GET["id"]);
+                        if (!preg_match("#^[a-zA-Z0-9 ]+$#", $id)) {
+                            return;
+                        }
+                        $xpath->query("//user[@a=\'" . $name . "\' and @b=$id and @c=\'x\']");
+                    }',
+                'error_message' => 'TaintedXpath',
+            ],
+            'valueInterpolatedAfterTheEndOfAnXpathStringLiteralAndMoreOfIt' => [
+                'code' => '<?php
+                    function find(DOMXPath $xpath, string $name): void {
+                        $id = trim((string) $_GET["id"]);
+                        if (!preg_match("#^[a-zA-Z0-9 ]+$#", $id)) {
+                            return;
+                        }
+                        $xpath->query("//user[@a=\'" . $name . "-x\' and @b=$id and @c=\'x\']");
+                    }',
+                'error_message' => 'TaintedXpath',
+            ],
+            'valueAppendedAfterTheEndOfAnXpathStringLiteralOpenedBefore' => [
+                'code' => '<?php
+                    function find(DOMXPath $xpath, string $name): void {
+                        $id = trim((string) $_GET["id"]);
+                        if (!preg_match("#^[a-zA-Z0-9 ]+$#", $id)) {
+                            return;
+                        }
+                        $query = "//user[@a=\'" . $name;
+                        $query .= "\' and @b=" . $id . " and @c=\'x\']";
+                        $xpath->query($query);
+                    }',
+                'error_message' => 'TaintedXpath',
+            ],
+            'valueInterpolatedAfterTheEndOfAnXpathStringLiteralEndingWithAnOperator' => [
+                'code' => '<?php
+                    function find(DOMXPath $xpath, string $name): void {
+                        $id = trim((string) $_GET["id"]);
+                        if (!preg_match("#^[a-zA-Z0-9 ]+$#", $id)) {
+                            return;
+                        }
+                        $xpath->query("//a[starts-with(@h, \'?a=" . $name . "&b=\') and @b=$id and @c=\'x\']");
+                    }',
+                'error_message' => 'TaintedXpath',
+            ],
+            'valueInterpolatedAfterTheEndOfAnXpathStringLiteralEndingWithAComma' => [
+                'code' => '<?php
+                    function find(DOMXPath $xpath, string $name): void {
+                        $id = trim((string) $_GET["id"]);
+                        if (!preg_match("#^[a-zA-Z0-9 ]+$#", $id)) {
+                            return;
+                        }
+                        $xpath->query("//a[contains(@h, \'f(" . $name . ",\') and @b=$id]");
+                    }',
+                'error_message' => 'TaintedXpath',
+            ],
+            'valueWithQuotesInterpolatedInAnXpathStringLiteral' => [
+                'code' => '<?php
+                    function find(DOMXPath $xpath): void {
+                        $id = trim((string) $_GET["id"]);
+                        $xpath->query("//user[@id=\'$id\']");
                     }',
                 'error_message' => 'TaintedXpath',
             ],

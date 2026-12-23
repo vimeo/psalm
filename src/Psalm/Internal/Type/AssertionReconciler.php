@@ -20,6 +20,7 @@ use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\Comparator\ClassLikeStringComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\TypeVisitor\FromDocblockFinder;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\DocblockTypeContradiction;
 use Psalm\Issue\TypeDoesNotContainNull;
@@ -1505,11 +1506,15 @@ final class AssertionReconciler extends Reconciler
             if ($code_location
                 && $key
                 && !$assertion->hasEquality()
-                && $new_type_part instanceof TNamedObject
+                && ($new_type_part instanceof TNamedObject
+                    || $new_type_part instanceof TIterable
+                    || $new_type_part instanceof TArray
+                    || $new_type_part instanceof TKeyedArray)
                 && (!($statements_analyzer->getSource()->getSource() instanceof TraitAnalyzer)
                     || $key !== '$this')
                 && (!$assertion instanceof IsAClass
                     || !$assertion->strict_subclass
+                    || !$new_type_part instanceof TNamedObject
                     || !array_filter(
                         $existing_var_type->getAtomicTypes(),
                         static fn(Atomic $type): bool => self::mayBeOfTheClassItself($codebase, $type, $new_type_part),
@@ -1531,9 +1536,12 @@ final class AssertionReconciler extends Reconciler
                 && !$redundant_comparison_result->type_variable_lower_bounds
                 && !$redundant_comparison_result->type_variable_upper_bounds
             ) {
-                // never is contained by every type, but is no object either: the check of it can't be true
+                // never is contained by every type, but no value is of it: the check of it can't be true
                 self::triggerIssueForImpossible(
-                    $existing_var_type,
+                    // the values of a native array or iterable that only a docblock declares
+                    !$new_type_part instanceof TNamedObject && (new FromDocblockFinder())->isIn($existing_var_type)
+                        ? $existing_var_type->setProperties(['from_docblock' => true])
+                        : $existing_var_type,
                     $existing_var_type->getId(),
                     $key,
                     $assertion,

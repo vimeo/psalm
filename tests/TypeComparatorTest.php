@@ -20,6 +20,7 @@ use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralInt;
@@ -1157,6 +1158,29 @@ final class TypeComparatorTest extends TestCase
         yield 'singleLetter' => [new TSingleLetter()];
         yield 'nonEmptyLowercaseString' => [new TNonEmptyLowercaseString()];
         yield 'nonEmptyLiteralString' => [new TNonEmptyNonspecificLiteralString()];
+    }
+
+    public function testRangeIsContainedByRangesAndLiteralsThatTouch(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        // not combined, which would merge them
+        $container = new Union([
+            new TIntRange(8, 10),
+            new TLiteralInt(7),
+            new TIntRange(2, 6),
+            new TIntRange(0, 3),
+            new TIntRange(12, null),
+        ]);
+
+        foreach ([[0, 10], [1, 9], [3, 7], [12, null]] as [$min, $max]) {
+            $input = new Union([new TIntRange($min, $max)]);
+            $this->assertTrue(UnionTypeComparator::isContainedBy($codebase, $input, $container), $input->getId());
+        }
+
+        foreach ([[-1, 3], [0, 11], [10, 12], [11, null], [null, 5]] as [$min, $max]) {
+            $input = new Union([new TIntRange($min, $max)]);
+            $this->assertFalse(UnionTypeComparator::isContainedBy($codebase, $input, $container), $input->getId());
+        }
     }
 
     /**

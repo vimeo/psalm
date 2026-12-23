@@ -659,11 +659,6 @@
       <code><![CDATA[$context->self]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
-  <file src="src/Psalm/Internal/Analyzer/Statements/Expression/EncapsulatedStringAnalyzer.php">
-    <PossiblyInvalidOperand>
-      <code><![CDATA[$casted_part_type->getSingleLiteral()->value]]></code>
-    </PossiblyInvalidOperand>
-  </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/Expression/ExpressionIdentifier.php">
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$lhs_var_name]]></code>
@@ -968,12 +963,6 @@
       <code><![CDATA[self::$forUnknownOrigin]]></code>
       <code><![CDATA[self::$forVariableUse]]></code>
     </RedundantPropertyInitializationCheck>
-  </file>
-  <file src="src/Psalm/Internal/Diff/ClassStatementsDiffer.php">
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$a->stmts]]></code>
-      <code><![CDATA[$b->stmts]]></code>
-    </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/FileManipulation/ClassDocblockManipulator.php">
     <ImpureStaticProperty>
@@ -1311,11 +1300,6 @@
       <code><![CDATA[self::$handlers]]></code>
     </ImpureStaticProperty>
   </file>
-  <file src="src/Psalm/Internal/Provider/ParamsProvider/ArrayMultisortParamsProvider.php">
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$extended_var_id]]></code>
-    </RiskyTruthyFalsyComparison>
-  </file>
   <file src="src/Psalm/Internal/Provider/PropertyExistenceProvider.php">
     <ImpureStaticProperty>
       <code><![CDATA[self::$handlers]]></code>
@@ -1354,21 +1338,6 @@
       <code><![CDATA[$statements_source->getTemplateTypeMap()]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
-  <file src="src/Psalm/Internal/Provider/ReturnTypeProvider/ArrayReduceReturnTypeProvider.php">
-    <ImplicitToStringCast>
-      <code><![CDATA[$carry_param->type]]></code>
-      <code><![CDATA[$item_param->type]]></code>
-      <code><![CDATA[$reduce_return_type]]></code>
-    </ImplicitToStringCast>
-    <PossiblyUndefinedIntArrayOffset>
-      <code><![CDATA[$method_name]]></code>
-    </PossiblyUndefinedIntArrayOffset>
-  </file>
-  <file src="src/Psalm/Internal/Provider/ReturnTypeProvider/PdoStatementReturnTypeProvider.php">
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$fetch_class_name]]></code>
-    </RiskyTruthyFalsyComparison>
-  </file>
   <file src="src/Psalm/Internal/Provider/ReturnTypeProvider/PdoStatementSetFetchMode.php">
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$call_args]]></code>
@@ -1399,11 +1368,6 @@
       <code><![CDATA[self::$shouldAddNewLineBetweenAnnotations]]></code>
       <code><![CDATA[self::$shouldAddNewLineBetweenAnnotations]]></code>
     </ImpureStaticProperty>
-  </file>
-  <file src="src/Psalm/Internal/Scanner/PhpStormMetaScanner.php">
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[!$resolved_name]]></code>
-    </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Stubs/Generator/ClassLikeStubGenerator.php">
     <RiskyTruthyFalsyComparison>
@@ -2071,38 +2035,36 @@
                 $codebase,
             )]]></code>
       <code><![CDATA[TemplateStandinTypeReplacer::getMappedGenericTypeParams(
-                $codebase,
-                $input_type,
-                $this,
-                $container_type_params_covariant,
-                $input_star_offsets,
-                $container_type_params_contravariant,
-                input_offsets: $input_offsets,
-            )]]></code>
+                    $codebase,
+                    $input_type,
+                    $this,
+                    $covariant_offsets,
+                    $input_projections,
+                    $contravariant_offsets,
+                    input_offsets: $input_offsets,
+                )]]></code>
       <code><![CDATA[TemplateStandinTypeReplacer::replace(
                 $type_param,
                 $template_result,
                 $codebase,
                 $statements_analyzer,
-                $input_type_param,
+                $takes_input ? $input_type_param : null,
                 $input_arg_offset,
                 $calling_class,
                 $calling_function,
                 $replace,
-                $covariant_input_bound || ($contravariant ? !$add_lower_bound : $add_lower_bound),
-                !$contravariant
-                    && !$covariant_input_bound
+                // a contravariant argument holds the types it fits: the input bounds the template from above, as a
+                // callable's parameter does
+                $bounded_by_covariant_input || $add_lower_bound !== ($variance === TemplateVariance::Contravariant),
+                $variance === TemplateVariance::Invariant
+                    && !$bounded_by_covariant_input
                     && !$inferred_input
-                    && !($container_type_params_covariant[$offset] ?? true)
                     && $this instanceof TGenericObject
                     ? $this->value
                     : null,
                 $depth + 1,
             )]]></code>
     </ImpureMethodCall>
-    <PossiblyUndefinedIntArrayOffset>
-      <code><![CDATA[$this->type_params[1]]]></code>
-    </PossiblyUndefinedIntArrayOffset>
   </file>
   <file src="src/Psalm/Type/Atomic/HasIntersectionTrait.php">
     <ImpureMethodCall>
