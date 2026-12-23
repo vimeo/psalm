@@ -5401,6 +5401,201 @@ final class CallableTest extends TestCase
                     '$d===' => 'list<list<1|2>>',
                 ],
             ],
+            'highOrderMethodArgBindsTheTemplatesOfTheClassItExtends' => [
+                'code' => '<?php
+                    /**
+                     * @template A
+                     * @template R
+                     * @param A $a
+                     * @param callable(A): R $c
+                     * @return R
+                     */
+                    function run(mixed $a, callable $c): mixed {
+                        return $c($a);
+                    }
+
+                    /** @template T */
+                    abstract class Base {
+                        /**
+                         * @param T $x
+                         * @return T
+                         */
+                        public function __invoke(mixed $x): mixed {
+                            return $x;
+                        }
+
+                        /**
+                         * @param T $x
+                         * @return T
+                         */
+                        public static function id(mixed $x): mixed {
+                            return $x;
+                        }
+                    }
+
+                    /** @extends Base<int> */
+                    final class IntBox extends Base {}
+
+                    $object = run(1, new IntBox());
+                    $string = run(1, "IntBox::id");
+                ',
+                'assertions' => [
+                    '$object===' => 'int',
+                    '$string===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'highOrderMethodArgReturnsStaticOfItsOwnClass' => [
+                'code' => '<?php
+                    /** @psalm-consistent-constructor */
+                    class Model {
+                        public function __invoke(int $_i): static {
+                            return $this;
+                        }
+
+                        public static function make(int $_i): static {
+                            return new static();
+                        }
+                    }
+
+                    final class User extends Model {
+                        public function test(): void {
+                            $parent_object = run(1, new Model());
+                            /** @psalm-check-type-exact $parent_object = Model */;
+                            $parent_string = run(1, "Model::make");
+                            /** @psalm-check-type-exact $parent_string = Model */;
+                            $static_object = run(1, new static());
+                            /** @psalm-check-type-exact $static_object = User */;
+                        }
+                    }
+
+                    /**
+                     * @template A
+                     * @template R
+                     * @param A $a
+                     * @param callable(A): R $c
+                     * @return R
+                     */
+                    function run(mixed $a, callable $c): mixed {
+                        return $c($a);
+                    }
+
+                    $object = run(1, new User());
+                    $string = run(1, "User::make");
+                ',
+                'assertions' => [
+                    '$object===' => 'User',
+                    '$string===' => 'User',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'highOrderMethodArgOfATraitReturnsSelfOfTheClassUsingIt' => [
+                'code' => '<?php
+                    trait Makes {
+                        public function __invoke(int $_i): self {
+                            return $this;
+                        }
+
+                        public static function make(int $_i): self {
+                            return new self();
+                        }
+                    }
+
+                    final class User {
+                        use Makes;
+                    }
+
+                    /**
+                     * @template A
+                     * @template R
+                     * @param A $a
+                     * @param callable(A): R $c
+                     * @return R
+                     */
+                    function run(mixed $a, callable $c): mixed {
+                        return $c($a);
+                    }
+
+                    $object = run(1, new User());
+                    $string = run(1, "User::make");
+                ',
+                'assertions' => [
+                    '$object===' => 'User',
+                    '$string===' => 'User',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'highOrderMethodArgKeepsItsConditionalReturnTypeForTheCall' => [
+                'code' => '<?php
+                    final class Convert {
+                        /**
+                         * @template T of int|string
+                         * @param T $x
+                         * @return (T is int ? string : bool)
+                         */
+                        public static function convert(int|string $x): string|bool {
+                            return is_int($x) ? "" : false;
+                        }
+                    }
+
+                    /**
+                     * @template A
+                     * @template R
+                     * @param A $a
+                     * @param callable(A): R $c
+                     * @return R
+                     */
+                    function run(mixed $a, callable $c): mixed {
+                        return $c($a);
+                    }
+
+                    $string = run(1, "Convert::convert");
+                ',
+                'assertions' => [
+                    '$string===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'highOrderInvokableArgBindsTheTemplatesOfItsConstructor' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Pair {
+                        /** @param T $first */
+                        public function __construct(private mixed $first) {}
+
+                        /**
+                         * @template S
+                         * @param S $second
+                         * @return array{T, S}
+                         */
+                        public function __invoke(mixed $second): array {
+                            return [$this->first, $second];
+                        }
+                    }
+
+                    /**
+                     * @template A
+                     * @template R
+                     * @param A $a
+                     * @param callable(A): R $c
+                     * @return R
+                     */
+                    function run(mixed $a, callable $c): mixed {
+                        return $c($a);
+                    }
+
+                    $pair = run(1, new Pair("a"));
+                ',
+                'assertions' => [
+                    '$pair===' => "list{'a', 1}",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'inferInvokableClassCallable' => [
                 'code' => '<?php
                     /**
@@ -10293,6 +10488,88 @@ final class CallableTest extends TestCase
                         takesClosure($h);
                     }',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:38 - Argument 1 of takesClosure expects Closure[impure], but StringHandler provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'highOrderInvokableArgOfAnotherTypeThanTheClassItExtendsBinds' => [
+                'code' => '<?php
+                    /**
+                     * @template A
+                     * @template R
+                     * @param A $a
+                     * @param callable(A): R $c
+                     * @return R
+                     */
+                    function run(mixed $a, callable $c): mixed {
+                        return $c($a);
+                    }
+
+                    /** @template T */
+                    abstract class Base {
+                        /**
+                         * @param T $x
+                         * @return T
+                         */
+                        public function __invoke(mixed $x): mixed {
+                            return $x;
+                        }
+
+                        /**
+                         * @param T $x
+                         * @return T
+                         */
+                        public static function id(mixed $x): mixed {
+                            return $x;
+                        }
+                    }
+
+                    /** @extends Base<int> */
+                    final class IntBox extends Base {}
+
+                    run("x", new IntBox());
+                ',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'highOrderStringArgOfAnotherTypeThanTheClassItExtendsBinds' => [
+                'code' => '<?php
+                    /**
+                     * @template A
+                     * @template R
+                     * @param A $a
+                     * @param callable(A): R $c
+                     * @return R
+                     */
+                    function run(mixed $a, callable $c): mixed {
+                        return $c($a);
+                    }
+
+                    /** @template T */
+                    abstract class Base {
+                        /**
+                         * @param T $x
+                         * @return T
+                         */
+                        public function __invoke(mixed $x): mixed {
+                            return $x;
+                        }
+
+                        /**
+                         * @param T $x
+                         * @return T
+                         */
+                        public static function id(mixed $x): mixed {
+                            return $x;
+                        }
+                    }
+
+                    /** @extends Base<int> */
+                    final class IntBox extends Base {}
+
+                    run("x", "IntBox::id");
+                ',
+                'error_message' => 'InvalidArgument',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
