@@ -12,7 +12,6 @@ use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\IncludeAnalyzer;
@@ -556,32 +555,21 @@ final class NamedFunctionCallHandler
         PhpParser\Node\Arg $first_arg,
         Context $context,
     ): void {
-        $var_id = ExpressionIdentifier::getExtendedVarId($first_arg->value, null)
-            ?? IncludeAnalyzer::getConstantPhantomFileId($first_arg->value);
+        $path_to_file = IncludeAnalyzer::getIncludedFilePath(
+            $first_arg->value,
+            $statements_analyzer->node_data,
+            $statements_analyzer->getFilePath(),
+            $codebase->config,
+        );
 
-        if ($var_id === null) {
-            // literal string or (magic) const in file path
-            $path_to_file = IncludeAnalyzer::getPathTo(
-                $first_arg->value,
-                $statements_analyzer->node_data,
-                $statements_analyzer,
-                $statements_analyzer->getFileName(),
-                $codebase->config,
-            );
+        foreach (IncludeAnalyzer::getPhantomFileIds($first_arg->value, $path_to_file) as $phantom_file_id) {
+            $context->phantom_files[$phantom_file_id] = true;
 
-            if ($path_to_file === null || $path_to_file === '') {
-                return;
+            if ($context->inside_negation) {
+                $context->negated_phantom_files[$phantom_file_id] = true;
+            } else {
+                unset($context->negated_phantom_files[$phantom_file_id]);
             }
-
-            $var_id = IncludeAnalyzer::normalizeFilePath($path_to_file);
-        }
-
-        $context->phantom_files[$var_id] = true;
-
-        if ($context->inside_negation) {
-            $context->negated_phantom_files[$var_id] = true;
-        } else {
-            unset($context->negated_phantom_files[$var_id]);
         }
     }
 
