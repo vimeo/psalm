@@ -2027,6 +2027,15 @@ final class ArrayAssignmentTest extends TestCase
                         }
                         unset($v);
                         /** @psalm-check-type-exact $a = non-empty-array{a?: array{x: "y"}, b?: array{x: "y"}} */;
+                    }
+
+                    /** @param array{a: int}|array{b: int} $a */
+                    function disjoint(array $a): void {
+                        foreach ($a as &$v) {
+                            $v = "x";
+                        }
+                        unset($v);
+                        /** @psalm-check-type-exact $a = non-empty-array{a?: "x", b?: "x"} */;
                     }',
             ],
             'appendAfterUnsetAndAWriteUnderAnUnknownKey' => [

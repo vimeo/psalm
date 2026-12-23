@@ -1795,6 +1795,16 @@ final class ValueTest extends TestCase
                             /** @psalm-check-type-exact $a = non-empty-array{a?: int, b?: int} */;
                         }
                     }
+
+                    /**
+                     * @param array{a?: int|string, b?: int|string} $a
+                     * @param non-empty-array<string, int> $b
+                     */
+                    function g(array $a, array $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = non-empty-array{a?: int, b?: int} */;
+                        }
+                    }
                     PHP,
             ],
             'callableIdenticalToObjectIsCallableObject' => [

@@ -1338,16 +1338,22 @@ final class TypeExpander
         } elseif ($return_type instanceof TKeyedArray) {
             $properties = $return_type->properties;
             foreach ($properties as $k => $property_type) {
-                $properties[$k] = $this->expand($property_type);
+                $expanded_type = $this->expand($property_type);
+                // an array written to is copied
+                if ($expanded_type !== $property_type) {
+                    $properties[$k] = $expanded_type;
+                }
             }
             $fallback_params = $return_type->fallback_params;
             if ($fallback_params) {
                 foreach ($fallback_params as $k => $property_type) {
-                    $property_type = $this->expand($property_type);
+                    $expanded_type = $this->expand($property_type);
                     if ($k === 0) {
-                        $property_type = ArrayAnalyzer::castArrayKeyType($property_type);
+                        $expanded_type = ArrayAnalyzer::castArrayKeyType($expanded_type);
                     }
-                    $fallback_params[$k] = $property_type;
+                    if ($expanded_type !== $property_type) {
+                        $fallback_params[$k] = $expanded_type;
+                    }
                 }
             }
             $return_type = $return_type->withItems($properties, $fallback_params);
