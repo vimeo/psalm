@@ -12060,6 +12060,21 @@ final class TaintTest extends TestCase
                         exec("convert page" . $page . ".png");
                     }',
             ],
+            'negatedCtypeDigitRemovesTheShellTaint' => [
+                'code' => '<?php
+                    $page = (string) $_GET["page"];
+                    if (!ctype_digit($page)) {
+                        exit;
+                    }
+                    exec("convert page" . $page . ".png");',
+            ],
+            'eitherOfTwoCtypeChecksRemovesTheFileTaint' => [
+                'code' => '<?php
+                    $id = (string) $_GET["id"];
+                    if (ctype_digit($id) || ctype_alpha($id)) {
+                        unlink("/tmp/" . $id);
+                    }',
+            ],
             'ctypeAlnumRemovesTheFileTaint' => [
                 'code' => '<?php
                     $id = (string) $_GET["id"];
@@ -29320,6 +29335,14 @@ final class TaintTest extends TestCase
                         exec("convert page" . $page . ".png");
                     }',
                 'error_message' => 'TaintedShell',
+            ],
+            'ctypeDigitOrAnotherCheck' => [
+                'code' => '<?php
+                    $id = (string) $_GET["id"];
+                    if (ctype_digit($id) || strlen($id) > 3) {
+                        unlink("/tmp/" . $id);
+                    }',
+                'error_message' => 'TaintedFile',
             ],
             'ctypeAlnumNotPassed' => [
                 'code' => '<?php
