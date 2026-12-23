@@ -139,7 +139,10 @@ final class DocblockParser
 
                 unset($lines[$k]);
             } else {
-                $lines[$k] = self::getDescriptionLine(substr($docblock, $line_offset, $original_line_length));
+                $lines[$k] = self::getDescriptionLine(
+                    substr($docblock, $line_offset, $original_line_length),
+                    $k === 0,
+                );
             }
 
             $line_offset += $original_line_length + 1;
@@ -161,10 +164,11 @@ final class DocblockParser
      *
      * @psalm-pure
      */
-    private static function getDescriptionLine(string $line): string
+    private static function getDescriptionLine(string $line, bool $is_first): string
     {
         $start = strspn($line, " \t");
-        $asterisks = strspn($line, '*', $start);
+        // `/**` is the border of the first line
+        $asterisks = $is_first ? 0 : strspn($line, '*', $start);
         $start += $asterisks;
 
         if ($asterisks !== 0 && substr($line, $start, 1) === ' ') {

@@ -299,7 +299,7 @@ final class FunctionDocblockManipulator extends DocblockManipulator
             return null;
         }
 
-        if (!$parsed_docblock->tags && !$parsed_docblock->description) {
+        if (!$parsed_docblock->tags && $parsed_docblock->description === '') {
             return '';
         }
 

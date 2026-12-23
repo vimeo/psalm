@@ -256,6 +256,7 @@ final class DocCommentTest extends BaseTestCase
             )->description,
         );
         $this->assertSame('one', DocComment::parsePreservingLength(new Doc('/**   one   */'))->description);
+        $this->assertSame('**one**', DocComment::parsePreservingLength(new Doc('/** **one** */'))->description);
     }
 
     public function testSinceIsAPhpVersionInAStubOrWithThePhpSuffix(): void

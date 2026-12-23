@@ -529,6 +529,27 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['InvalidReturnType'],
                 'safe_types' => true,
             ],
+            'keepADescriptionThatIsZero' => [
+                'input' => '<?php
+                    /**
+                     * 0
+                     *
+                     * @return int
+                     */
+                    function foo(): string {
+                        return (string) rand();
+                    }',
+                'output' => '<?php
+                    /**
+                     * 0
+                     */
+                    function foo(): string {
+                        return (string) rand();
+                    }',
+                'php_version' => '7.0',
+                'issues_to_fix' => ['MismatchingDocblockReturnType'],
+                'safe_types' => true,
+            ],
             'addLessSpecificArrayReturnType71' => [
                 'input' => '<?php
                     namespace A\B {
