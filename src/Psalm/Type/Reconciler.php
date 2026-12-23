@@ -3576,6 +3576,53 @@ class Reconciler
     }
 
     /**
+     * Reports a redundant assertion, or one that leaves no type, and returns $result, or never when there is none
+     *
+     * @param string[] $suppressed_issues
+     * @param self::RECONCILIATION_* $failed_reconciliation
+     * @internal
+     */
+    protected static function finishReconciliation(
+        ?Union $result,
+        bool $redundant,
+        bool $report,
+        Union $existing_var_type,
+        ?string $key,
+        Assertion $assertion,
+        bool $negated,
+        ?CodeLocation $code_location,
+        array $suppressed_issues,
+        int &$failed_reconciliation,
+    ): Union {
+        if ($redundant || $result === null) {
+            if ($report && $key && $code_location) {
+                self::triggerIssueForImpossible(
+                    $existing_var_type,
+                    $existing_var_type->getId(),
+                    $key,
+                    $assertion,
+                    $redundant,
+                    $negated,
+                    $code_location,
+                    $suppressed_issues,
+                );
+            }
+
+            if ($redundant) {
+                $failed_reconciliation = self::RECONCILIATION_REDUNDANT;
+            }
+        }
+
+        if ($result !== null) {
+            return $result;
+        }
+
+        $failed_reconciliation = self::RECONCILIATION_EMPTY;
+
+        return Type::getNever();
+    }
+
+    /**
      * When the offset $key of an array variable or property has no value, as a negated array_key_exists()
      * ($is_absent) or a negated isset() ($is_not_set) that is a clause of its own says, the array, in
      * $existing_types, holds nothing under that literal offset: a shape loses the offset where that was optional,
