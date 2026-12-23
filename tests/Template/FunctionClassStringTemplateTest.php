@@ -2010,6 +2010,55 @@ final class FunctionClassStringTemplateTest extends TestCase
                         return takesCallable([$c, \'add\']);
                     }',
             ],
+            'unionBoundedTemplateClassStringArrayCallableVariadicParam' => [
+                'code' => '<?php
+                    final class A {
+                        public static function rest(int $i): int { return $i; }
+                        public static function restFirst(int ...$i): int { return count($i); }
+                    }
+                    final class B {
+                        public static function rest(int ...$i): int { return count($i); }
+                        public static function restFirst(int $i): int { return $i; }
+                    }
+
+                    /** @param callable(int): int $f */
+                    function takesCallable(callable $f): int {
+                        return $f(1);
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function variadic(string $c): int {
+                        return takesCallable([$c, \'rest\']) + takesCallable([$c, \'restFirst\']);
+                    }',
+            ],
+            'unionBoundedTemplateClassStringArrayCallableOverlappingParamTypes' => [
+                'code' => '<?php
+                    final class A {
+                        public static function overlap(int|string $i): int { return (int) $i; }
+                    }
+                    final class B {
+                        public static function overlap(int|float $i): int { return (int) $i; }
+                    }
+
+                    /** @param callable(int): int $f */
+                    function takesCallable(callable $f): int {
+                        return $f(1);
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function overlapping(string $c): int {
+                        return takesCallable([$c, \'overlap\']);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'unionBoundedTemplateClassStringMethodExists' => [
                 'code' => '<?php
                     /** @psalm-consistent-constructor */
@@ -2873,6 +2922,29 @@ final class FunctionClassStringTemplateTest extends TestCase
                         return takesCallable([$c, \'hidden\']);
                     }',
                 'error_message' => 'InvalidArgument',
+            ],
+            'unionBoundedTemplateClassStringArrayCallableVariadicExtraArgMismatch' => [
+                'code' => '<?php
+                    class A {
+                        public static function rest(int $i): int { return $i; }
+                    }
+                    class B {
+                        public static function rest(int ...$i): int { return $i[0] ?? 0; }
+                    }
+
+                    /** @param callable(int, string): int $f */
+                    function takesTwo(callable $f): int {
+                        return $f(1, \'x\');
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function variadicMismatch(string $c): int {
+                        return takesTwo([$c, \'rest\']);
+                    }',
+                'error_message' => 'InvalidScalarArgument',
             ],
         ];
     }

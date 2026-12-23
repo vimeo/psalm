@@ -6,6 +6,7 @@ namespace Psalm\Internal\Type\Comparator;
 
 use Psalm\Codebase;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\TypeVisitor\TypeLocalizer;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TCallableObject;
@@ -15,7 +16,6 @@ use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TObject;
-use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Atomic\TUnknownClassString;
 use Psalm\Type\Union;
@@ -112,33 +112,9 @@ final class ClassLikeStringComparator
     {
         $union_bound = $class_string->getEffectiveUnionBound();
 
-        if ($union_bound === null) {
-            return [];
-        }
-
-        $bound_class_strings = [];
-
-        foreach ($union_bound->getAtomicTypes() as $bound_part) {
-            if ($bound_part instanceof TNamedObject) {
-                $bound_class_strings[] = new TClassString(
-                    $bound_part->value,
-                    $bound_part,
-                    false,
-                    $class_string->is_interface,
-                    $class_string->is_enum,
-                    $class_string->from_docblock,
-                );
-            } elseif ($bound_part instanceof TTemplateParam) {
-                $bound_class_strings[] = TTemplateParamClass::ofTemplate(
-                    $bound_part,
-                    $class_string->from_docblock,
-                    $class_string->is_interface,
-                    $class_string->is_enum,
-                );
-            }
-        }
-
-        return $bound_class_strings;
+        return $union_bound === null
+            ? []
+            : TypeLocalizer::getClassStringsOf($union_bound->getAtomicTypes(), $class_string);
     }
 
     /**
@@ -236,38 +212,6 @@ final class ClassLikeStringComparator
             return false;
         }
 
-        if ($container_union_bound !== null || $input_union_bound !== null) {
-            $fake_container_union = $container_union_bound ?? new Union([
-                $container_type_part instanceof TClassString && $container_type_part->as_type
-                    ? $container_type_part->as_type
-                    : new TNamedObject(
-                        $container_type_part instanceof TClassString
-                            ? $container_type_part->as
-                            : $container_type_part->value,
-                    ),
-            ]);
-
-            $fake_input_union = $input_union_bound ?? new Union([
-                $input_type_part instanceof TClassString && $input_type_part->as_type
-                    ? $input_type_part->as_type
-                    : new TNamedObject(
-                        $input_type_part instanceof TClassString
-                            ? $input_type_part->as
-                            : $input_type_part->value,
-                    ),
-            ]);
-
-            return UnionTypeComparator::isContainedBy(
-                $codebase,
-                $fake_input_union,
-                $fake_container_union,
-                false,
-                false,
-                $atomic_comparison_result,
-                $allow_interface_equality,
-            );
-        }
-
         $fake_container_object = $container_type_part instanceof TClassString
             && $container_type_part->as_type
             ? $container_type_part->as_type
@@ -285,6 +229,18 @@ final class ClassLikeStringComparator
                     ? $input_type_part->as
                     : $input_type_part->value,
             );
+
+        if ($container_union_bound !== null || $input_union_bound !== null) {
+            return UnionTypeComparator::isContainedBy(
+                $codebase,
+                $input_union_bound ?? new Union([$fake_input_object]),
+                $container_union_bound ?? new Union([$fake_container_object]),
+                false,
+                false,
+                $atomic_comparison_result,
+                $allow_interface_equality,
+            );
+        }
 
         $isContainedBy = AtomicTypeComparator::isContainedBy(
             $codebase,

@@ -978,7 +978,6 @@ final class UnionTypeComparator
             }
 
             if ($input_part instanceof TTemplateParamClass
-                && $input_part->getEffectiveUnionBound() !== null
                 && !array_any(
                     $container_parts,
                     static fn(Atomic $container_part): bool => $container_part instanceof TTypeVariable
