@@ -6405,6 +6405,10 @@ final class ArrayFunctionCallTest extends TestCase
                         public int $id = 1;
                     }
 
+                    final class ExtendsStdClass extends stdClass {
+                        public int $id = 1;
+                    }
+
                     /** @var list<object{id: int}|array{name: string}> $objects */
                     $objects = [];
                     $a = array_column($objects, "name");
@@ -6416,6 +6420,9 @@ final class ArrayFunctionCallTest extends TestCase
                     /** @var array{Bag|null} $bags */
                     $bags = [null];
                     $c = array_column($bags, "name");
+
+                    $with_dynamic_properties = array_column([new Bag], "name");
+                    $extends_std_class = array_column([new ExtendsStdClass], "name");
 
                     /** @param list<object{id: int}> $rows */
                     function byAnyColumn(array $rows, string $column): void {
@@ -6435,6 +6442,8 @@ final class ArrayFunctionCallTest extends TestCase
                     '$a===' => 'list<mixed>',
                     '$b===' => 'list<mixed>',
                     '$c===' => 'list<mixed>',
+                    '$with_dynamic_properties===' => 'list<mixed>',
+                    '$extends_std_class===' => 'list<mixed>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.2',

@@ -39,6 +39,7 @@ use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
+use stdClass;
 
 use function array_all;
 use function array_any;
@@ -532,6 +533,7 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
 
         return $codebase->interfaceExists($row->value)
             || $codebase->methodExists(new MethodIdentifier($row->value, '__isset'))
+            || $codebase->classExtends($row->value, stdClass::class)
             || $codebase->classlikes->getStorageFor($row->value)
                 ?->hasAttributeIncludingParents('AllowDynamicProperties', $codebase);
     }
