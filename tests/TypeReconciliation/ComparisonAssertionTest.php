@@ -1002,6 +1002,18 @@ final class ComparisonAssertionTest extends TestCase
                         if ($t !== []) {}
                     }',
             ],
+            'templateOfATemplateOfArrayComparedWithAnEmptyArrayIsNotRedundant' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @template U of T
+                     * @param U $u
+                     */
+                    function f($u): void {
+                        if ($u === []) {}
+                        if ($u !== []) {}
+                    }',
+            ],
             'identicalToAnEmptyArray' => [
                 'code' => '<?php
                     function f(array $a): void {

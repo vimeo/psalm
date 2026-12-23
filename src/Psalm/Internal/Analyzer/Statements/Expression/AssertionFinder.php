@@ -45,6 +45,7 @@ use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\PatternCharacters;
 use Psalm\Internal\Type\PatternGroups;
+use Psalm\Internal\Type\SimpleAssertionReconciler;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\DocblockTypeContradiction;
 use Psalm\Issue\InvalidDocblock;
@@ -4255,7 +4256,7 @@ final class AssertionFinder
                 // never identical and the type is left alone
                 if ($codebase
                     && $var_type
-                    && !$var_type->isArray()
+                    && !SimpleAssertionReconciler::withTemplatesAsTheirBounds($var_type)->isArray()
                     && UnionTypeComparator::canExpressionTypesBeIdentical($codebase, Type::getEmptyArray(), $var_type)
                 ) {
                     $is_array = new IsType(new Atomic\TArray([Type::getArrayKey(), Type::getMixed()]));
