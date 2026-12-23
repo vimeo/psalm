@@ -187,7 +187,7 @@ final class FunctionLikeDocblockScanner
             }
 
             // the null of `?A` and `A|null` can't be thrown
-            foreach (array_filter($throw_names, static fn(array $names): bool => $names !== ['null'])
+            foreach (array_filter($throw_names, static fn(array $names): bool => !in_array('null', $names, true))
                 ?: $throw_names as $intersected_names
             ) {
                 // a template stands for the classes of its bound, each thrown on its own
@@ -259,7 +259,7 @@ final class FunctionLikeDocblockScanner
      * @return list<non-empty-list<string>>
      * @psalm-external-mutation-free
      */
-    private static function getThrownNames(array $tokens, int &$offset = 0): array
+    private static function getThrownNames(array $tokens, int &$offset = 0, bool $in_parentheses = false): array
     {
         $union = [];
         // the intersection types of the part of the union being read
@@ -278,7 +278,7 @@ final class FunctionLikeDocblockScanner
                 continue;
             } elseif ($token === '(') {
                 ++$offset;
-                $groups = self::intersectThrownNames($groups, self::getThrownNames($tokens, $offset));
+                $groups = self::intersectThrownNames($groups, self::getThrownNames($tokens, $offset, true));
                 // an unclosed parenthesis ends with the type
                 $offset = min($offset, $count - 1);
             } elseif ($token === '|' || $token === '&' || $token === ')') {
@@ -292,7 +292,7 @@ final class FunctionLikeDocblockScanner
                     $groups = [[]];
                 }
 
-                if ($token === ')') {
+                if ($token === ')' && $in_parentheses) {
                     break;
                 }
             } elseif ($token !== '?') {

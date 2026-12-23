@@ -283,8 +283,16 @@ final class ThrowsAnnotationTest extends TestCase
                 interface MarkerB {}
                 class MarkedError extends Exception implements MarkerA {}
 
-                /** @psalm-type Marker = MarkerA|MarkerB */
+                /**
+                 * @psalm-type Marker = MarkerA|MarkerB
+                 * @psalm-type Nullable = MarkerA|null
+                 */
                 final class A {
+                    /** @throws Nullable&Throwable */
+                    public function nullable(): void {
+                        throw new MarkedError();
+                    }
+
                     /** @throws Marker&Throwable */
                     public function alias(): void {
                         throw new MarkedError();
@@ -331,6 +339,11 @@ final class ThrowsAnnotationTest extends TestCase
 
                 /** @throws (Error */
                 function e(): void {
+                    throw new Error();
+                }
+
+                /** @throws ParentError)|Error */
+                function f(): void {
                     throw new Error();
                 }'),
         );
