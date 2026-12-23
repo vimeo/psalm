@@ -32649,6 +32649,30 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'writeThroughAReferenceOfAnotherNameToAnItemOfGlobals' => [
+                'code' => '<?php
+                    function write(): void {
+                        $other = &$GLOBALS["value"];
+                        $other = (string) $_GET["a"];
+                    }
+                    function read(): void {
+                        global $value;
+                        echo (string) $value;
+                    }
+                    write();
+                    read();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'staticVariableWrittenAfterExtract' => [
+                'code' => '<?php
+                    function f(array $a): void {
+                        extract($a);
+                        static $s = "";
+                        echo (string) $s;
+                        $s = (string) $_GET["a"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'writeThroughAReferenceToAnItemOfGlobals' => [
                 'code' => '<?php
                     function write(): void {

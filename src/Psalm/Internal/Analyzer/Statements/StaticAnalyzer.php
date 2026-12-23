@@ -106,26 +106,24 @@ final class StaticAnalyzer
                 );
             }
 
-            if ($context->check_variables) {
-                $context->vars_in_scope[$var_id] = self::bindToStaticVariable(
-                    $statements_analyzer,
-                    $context,
-                    $var,
-                    $var_id,
-                    $type,
-                );
-                $context->vars_possibly_in_scope[$var_id] = true;
-                $context->assigned_var_ids[$var_id] = (int) $stmt->getAttribute('startFilePos');
-                $statements_analyzer->byref_uses[$var_id] = true;
+            $context->vars_in_scope[$var_id] = self::bindToStaticVariable(
+                $statements_analyzer,
+                $context,
+                $var,
+                $var_id,
+                $type,
+            );
+            $context->vars_possibly_in_scope[$var_id] = true;
+            $context->assigned_var_ids[$var_id] = (int) $stmt->getAttribute('startFilePos');
+            $statements_analyzer->byref_uses[$var_id] = true;
 
-                $location = new CodeLocation($statements_analyzer, $var);
+            $location = new CodeLocation($statements_analyzer, $var);
 
-                $statements_analyzer->registerVariable(
-                    $var_id,
-                    $location,
-                    $context->branch_point,
-                );
-            }
+            $statements_analyzer->registerVariable(
+                $var_id,
+                $location,
+                $context->branch_point,
+            );
         }
     }
 
