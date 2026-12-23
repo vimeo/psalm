@@ -496,7 +496,7 @@ final class HighOrderFunctionArgHandler
      *
      * @param HighOrderFunctionArgInfo::TYPE_* $type
      * @param bool $exact_static whether `static` is the class itself, not a subclass of it
-     * @param array<string, non-empty-array<string, Union>> $class_template_types those the arguments of `new` bind
+     * @param array<string, array<string, Union>> $class_template_types those the arguments of `new` bind
      * @param bool $is_analysed_alone see HighOrderFunctionArgInfo::$is_analysed_alone
      */
     private static function fromMethod(
