@@ -66171,6 +66171,11 @@ return array (
     0 => 'mixed',
     'value' => 'mixed',
   ),
+  'redis::_digest' => 
+  array (
+    0 => 'mixed',
+    'value' => 'mixed',
+  ),
   'redis::_pack' => 
   array (
     0 => 'mixed',
@@ -66251,6 +66256,22 @@ return array (
     'end=' => 'int',
     'bybit=' => 'mixed',
   ),
+  'redis::bitrangeintarray' => 
+  array (
+    0 => 'mixed',
+    'key' => 'mixed',
+    'start' => 'mixed',
+    'end' => 'mixed',
+    'options=' => 'mixed',
+  ),
+  'redis::bless' => 
+  array (
+    0 => 'mixed',
+    'command' => 'mixed',
+    'key=' => 'mixed',
+    'directive=' => 'mixed',
+    'options=' => 'mixed',
+  ),
   'redis::blmove' => 
   array (
     0 => 'mixed',
@@ -66259,6 +66280,16 @@ return array (
     'wherefrom' => 'mixed',
     'whereto' => 'mixed',
     'timeout' => 'mixed',
+  ),
+  'redis::blmovem' => 
+  array (
+    0 => 'mixed',
+    'src' => 'mixed',
+    'dst' => 'mixed',
+    'wherefrom' => 'mixed',
+    'whereto' => 'mixed',
+    'timeout' => 'mixed',
+    'options=' => 'mixed',
   ),
   'redis::blmpop' => 
   array (
@@ -66423,11 +66454,22 @@ return array (
     0 => 'int',
     'key' => 'array<array-key, string>',
   ),
+  'redis::delex' => 
+  array (
+    0 => 'mixed',
+    'key' => 'mixed',
+    'options=' => 'mixed',
+  ),
   'redis::delifeq' => 
   array (
     0 => 'mixed',
     'key' => 'mixed',
     'value' => 'mixed',
+  ),
+  'redis::digest' => 
+  array (
+    0 => 'mixed',
+    'key' => 'mixed',
   ),
   'redis::discard' => 
   array (
@@ -66556,6 +66598,15 @@ return array (
     0 => 'mixed',
     'operation' => 'mixed',
     '...args=' => 'mixed',
+  ),
+  'redis::gcra' => 
+  array (
+    0 => 'mixed',
+    'key' => 'mixed',
+    'maxBurst' => 'mixed',
+    'requestsPerPeriod' => 'mixed',
+    'period' => 'mixed',
+    'tokens=' => 'mixed',
   ),
   'redis::geoadd' => 
   array (
@@ -66795,6 +66846,14 @@ return array (
     'key' => 'mixed',
     'member' => 'mixed',
   ),
+  'redis::himport' => 
+  array (
+    0 => 'mixed',
+    'op' => 'mixed',
+    'hash=' => 'mixed',
+    'fieldset=' => 'mixed',
+    'fields=' => 'mixed',
+  ),
   'redis::hincrby' => 
   array (
     0 => 'int',
@@ -66934,6 +66993,13 @@ return array (
     'key' => 'string',
     'value' => 'float',
   ),
+  'redis::increx' => 
+  array (
+    0 => 'mixed',
+    'key' => 'mixed',
+    'value=' => 'mixed',
+    'options=' => 'mixed',
+  ),
   'redis::info' => 
   array (
     0 => 'array<array-key, mixed>',
@@ -66985,6 +67051,15 @@ return array (
     'dst' => 'mixed',
     'wherefrom' => 'mixed',
     'whereto' => 'mixed',
+  ),
+  'redis::lmovem' => 
+  array (
+    0 => 'mixed',
+    'src' => 'mixed',
+    'dst' => 'mixed',
+    'wherefrom' => 'mixed',
+    'whereto' => 'mixed',
+    'options=' => 'mixed',
   ),
   'redis::lmpop' => 
   array (
@@ -67073,6 +67148,12 @@ return array (
   array (
     0 => 'bool',
     'key_values' => 'array<array-key, mixed>',
+  ),
+  'redis::msetex' => 
+  array (
+    0 => 'mixed',
+    'key_vals' => 'mixed',
+    'expiry=' => 'mixed',
   ),
   'redis::msetnx' => 
   array (
@@ -67218,6 +67299,10 @@ return array (
     'command' => 'string',
     '...args=' => 'mixed',
   ),
+  'redis::reconnect' => 
+  array (
+    0 => 'mixed',
+  ),
   'redis::rename' => 
   array (
     0 => 'bool',
@@ -67321,6 +67406,12 @@ return array (
     0 => 'array<array-key, mixed>',
     'key' => 'string',
     '...other_keys=' => 'string',
+  ),
+  'redis::sdiffcard' => 
+  array (
+    0 => 'mixed',
+    'keys' => 'mixed',
+    'options=' => 'mixed',
   ),
   'redis::sdiffstore' => 
   array (
@@ -67558,6 +67649,12 @@ return array (
     'key' => 'string',
     '...other_keys=' => 'string',
   ),
+  'redis::sunioncard' => 
+  array (
+    0 => 'mixed',
+    'keys' => 'mixed',
+    'options=' => 'mixed',
+  ),
   'redis::sunionstore' => 
   array (
     0 => 'int',
@@ -67726,6 +67823,14 @@ return array (
     'group' => 'string',
     'ids' => 'array<array-key, mixed>',
   ),
+  'redis::xackdel' => 
+  array (
+    0 => 'mixed',
+    'key' => 'mixed',
+    'group' => 'mixed',
+    'ids' => 'mixed',
+    'mode=' => 'mixed',
+  ),
   'redis::xadd' => 
   array (
     0 => 'mixed',
@@ -67762,6 +67867,13 @@ return array (
     0 => 'mixed',
     'key' => 'string',
     'ids' => 'array<array-key, mixed>',
+  ),
+  'redis::xdelex' => 
+  array (
+    0 => 'mixed',
+    'key' => 'mixed',
+    'ids' => 'mixed',
+    'mode=' => 'mixed',
   ),
   'redis::xgroup' => 
   array (
@@ -68252,6 +68364,26 @@ return array (
     'pattern=' => 'mixed',
     'count=' => 'mixed',
   ),
+  'redisblessscaniterator::current' => 
+  array (
+    0 => 'mixed',
+  ),
+  'redisblessscaniterator::key' => 
+  array (
+    0 => 'mixed',
+  ),
+  'redisblessscaniterator::next' => 
+  array (
+    0 => 'mixed',
+  ),
+  'redisblessscaniterator::rewind' => 
+  array (
+    0 => 'mixed',
+  ),
+  'redisblessscaniterator::valid' => 
+  array (
+    0 => 'mixed',
+  ),
   'rediscluster::__construct' => 
   array (
     0 => 'void',
@@ -68264,6 +68396,11 @@ return array (
     'context=' => 'mixed',
   ),
   'rediscluster::_compress' => 
+  array (
+    0 => 'mixed',
+    'value' => 'mixed',
+  ),
+  'rediscluster::_digest' => 
   array (
     0 => 'mixed',
     'value' => 'mixed',
@@ -68354,6 +68491,23 @@ return array (
     'end=' => 'int',
     'bybit=' => 'mixed',
   ),
+  'rediscluster::bitrangeintarray' => 
+  array (
+    0 => 'mixed',
+    'key' => 'mixed',
+    'start' => 'mixed',
+    'end' => 'mixed',
+    'options=' => 'mixed',
+  ),
+  'rediscluster::bless' => 
+  array (
+    0 => 'mixed',
+    'command' => 'mixed',
+    'key=' => 'mixed',
+    'directive=' => 'mixed',
+    'options=' => 'mixed',
+    'key_or_address=' => 'mixed',
+  ),
   'rediscluster::blmove' => 
   array (
     0 => 'mixed',
@@ -68362,6 +68516,16 @@ return array (
     'wherefrom' => 'mixed',
     'whereto' => 'mixed',
     'timeout' => 'mixed',
+  ),
+  'rediscluster::blmovem' => 
+  array (
+    0 => 'mixed',
+    'src' => 'mixed',
+    'dst' => 'mixed',
+    'wherefrom' => 'mixed',
+    'whereto' => 'mixed',
+    'timeout' => 'mixed',
+    'options=' => 'mixed',
   ),
   'rediscluster::blmpop' => 
   array (
@@ -68493,11 +68657,22 @@ return array (
     0 => 'int',
     'key' => 'array<array-key, string>',
   ),
+  'rediscluster::delex' => 
+  array (
+    0 => 'mixed',
+    'key' => 'mixed',
+    'options=' => 'mixed',
+  ),
   'rediscluster::delifeq' => 
   array (
     0 => 'mixed',
     'key' => 'mixed',
     'value' => 'mixed',
+  ),
+  'rediscluster::digest' => 
+  array (
+    0 => 'mixed',
+    'key' => 'mixed',
   ),
   'rediscluster::discard' => 
   array (
@@ -68597,6 +68772,15 @@ return array (
     0 => 'bool',
     'key_or_address' => 'array{0: string, 1: int}|string',
     'async=' => 'bool',
+  ),
+  'rediscluster::gcra' => 
+  array (
+    0 => 'mixed',
+    'key' => 'mixed',
+    'maxBurst' => 'mixed',
+    'requestsPerPeriod' => 'mixed',
+    'period' => 'mixed',
+    'tokens=' => 'mixed',
   ),
   'rediscluster::geoadd' => 
   array (
@@ -68808,6 +68992,14 @@ return array (
     'key' => 'mixed',
     'member' => 'mixed',
   ),
+  'rediscluster::himport' => 
+  array (
+    0 => 'mixed',
+    'op' => 'mixed',
+    'hash' => 'mixed',
+    'fieldset=' => 'mixed',
+    'fields=' => 'mixed',
+  ),
   'rediscluster::hincrby' => 
   array (
     0 => 'int',
@@ -68948,6 +69140,13 @@ return array (
     'key' => 'string',
     'value' => 'float',
   ),
+  'rediscluster::increx' => 
+  array (
+    0 => 'mixed',
+    'key' => 'mixed',
+    'value=' => 'mixed',
+    'options=' => 'mixed',
+  ),
   'rediscluster::info' => 
   array (
     0 => 'array<array-key, mixed>',
@@ -69003,6 +69202,15 @@ return array (
     'dst' => 'mixed',
     'wherefrom' => 'mixed',
     'whereto' => 'mixed',
+  ),
+  'rediscluster::lmovem' => 
+  array (
+    0 => 'mixed',
+    'src' => 'mixed',
+    'dst' => 'mixed',
+    'wherefrom' => 'mixed',
+    'whereto' => 'mixed',
+    'options=' => 'mixed',
   ),
   'rediscluster::lmpop' => 
   array (
@@ -69074,6 +69282,12 @@ return array (
   array (
     0 => 'bool',
     'key_values' => 'array<array-key, mixed>',
+  ),
+  'rediscluster::msetex' => 
+  array (
+    0 => 'mixed',
+    'key_vals' => 'mixed',
+    'expiry=' => 'mixed',
   ),
   'rediscluster::msetnx' => 
   array (
@@ -69186,6 +69400,10 @@ return array (
     'command' => 'string',
     '...args=' => 'mixed',
   ),
+  'rediscluster::reconnect' => 
+  array (
+    0 => 'mixed',
+  ),
   'rediscluster::rename' => 
   array (
     0 => 'bool',
@@ -69277,6 +69495,12 @@ return array (
     0 => 'list<string>',
     'key' => 'string',
     '...other_keys=' => 'string',
+  ),
+  'rediscluster::sdiffcard' => 
+  array (
+    0 => 'mixed',
+    'keys' => 'mixed',
+    'options=' => 'mixed',
   ),
   'rediscluster::sdiffstore' => 
   array (
@@ -69435,6 +69659,12 @@ return array (
     0 => 'list<string>',
     'keys' => 'array<array-key, string>',
   ),
+  'rediscluster::sunioncard' => 
+  array (
+    0 => 'mixed',
+    'keys' => 'mixed',
+    'options=' => 'mixed',
+  ),
   'rediscluster::sunionstore' => 
   array (
     0 => 'int',
@@ -69562,6 +69792,13 @@ return array (
     'member' => 'mixed',
     'options=' => 'mixed',
   ),
+  'rediscluster::wait' => 
+  array (
+    0 => 'mixed',
+    'key_or_address' => 'mixed',
+    'numreplicas' => 'mixed',
+    'timeout' => 'mixed',
+  ),
   'rediscluster::waitaof' => 
   array (
     0 => 'mixed',
@@ -69582,6 +69819,14 @@ return array (
     'key' => 'string',
     'group' => 'string',
     'ids' => 'array<array-key, mixed>',
+  ),
+  'rediscluster::xackdel' => 
+  array (
+    0 => 'mixed',
+    'key' => 'mixed',
+    'group' => 'mixed',
+    'ids' => 'mixed',
+    'mode=' => 'mixed',
   ),
   'rediscluster::xadd' => 
   array (
@@ -69618,6 +69863,13 @@ return array (
     0 => 'mixed',
     'key' => 'string',
     'ids' => 'array<array-key, mixed>',
+  ),
+  'rediscluster::xdelex' => 
+  array (
+    0 => 'mixed',
+    'key' => 'mixed',
+    'ids' => 'mixed',
+    'mode=' => 'mixed',
   ),
   'rediscluster::xgroup' => 
   array (
