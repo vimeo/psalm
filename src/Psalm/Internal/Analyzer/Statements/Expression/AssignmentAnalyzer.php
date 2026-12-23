@@ -140,6 +140,7 @@ use function end;
 use function implode;
 use function is_int;
 use function is_string;
+use function preg_match;
 use function reset;
 use function spl_object_id;
 use function str_contains;
@@ -2042,7 +2043,7 @@ final class AssignmentAnalyzer
 
     /**
      * The variable $var_id becomes another one, which holds $new_type: what it was bound to keeps its value, and what
-     * is known of its items and properties is gone
+     * is known of its items and properties is gone. See releaseBinding() when what it becomes a reference to is unknown
      */
     public static function releaseVariable(
         StatementsAnalyzer $statements_analyzer,
@@ -2064,6 +2065,8 @@ final class AssignmentAnalyzer
     /**
      * What $var_id, of type $type if it is set, holds once bound by reference or by `global`, which creates it as null
      * when it is not set. A superglobal is read as set.
+     *
+     * @psalm-pure
      */
     public static function createAsNull(Union $type, string $var_id): Union
     {
@@ -2264,11 +2267,13 @@ final class AssignmentAnalyzer
                 $lhs_var_id,
                 $statements_analyzer->codebase->analysis_php_version_id,
             );
+        }
 
-            if ($taint_flow_graph = $statements_analyzer->getTaintFlowGraphWithSuppressed()) {
-                $context->by_ref_param_out_nodes[$lhs_var_id]
-                    = GlobalAnalyzer::getGlobalNode($taint_flow_graph, substr($lhs_var_id, 1));
-            }
+        if (preg_match('/^\$GLOBALS\[\'(\w+)\'\]$/D', $rhs_var_id, $matches) === 1
+            && ($taint_flow_graph = $statements_analyzer->getTaintFlowGraphWithSuppressed())
+        ) {
+            $context->by_ref_param_out_nodes[$lhs_var_id]
+                = GlobalAnalyzer::getGlobalNode($taint_flow_graph, $matches[1]);
         }
 
         $context->detachReferencesTo($lhs_var_id);

@@ -390,6 +390,7 @@ final class ScopeTest extends TestCase
                     $connection = null;
                     $cache = [];
                     $debug = false;
+                    $handle = false;
                     $config = ["level" => 0];
                     $db = new Db();
                     function init(): void {
@@ -399,6 +400,13 @@ final class ScopeTest extends TestCase
                         $debug = true;
                         $config["level"] = 1;
                         $db->prepare("x");
+                    }
+                    function connect(): void { global $handle; $handle = new Db(); }
+                    /** @return Db|false */
+                    function getHandle() {
+                        global $handle;
+                        connect();
+                        return $handle instanceof Db ? $handle : false;
                     }
                     function run(): string {
                         global $connection, $cache, $debug, $config, $db;
@@ -455,6 +463,67 @@ final class ScopeTest extends TestCase
                                 if ($o !== 1) { echo "neither"; }
                             }
                         }
+                    }',
+            ],
+            'globalBoundTwiceKeepsWhatIsKnown' => [
+                'code' => '<?php
+                    final class A { public ?string $p = null; }
+                    /** @global A $a */
+                    function again(): int {
+                        global $a;
+                        if ($a->p === null) { return 0; }
+                        global $a;
+                        return strlen($a->p);
+                    }
+                    /** @global A $a */
+                    function inALoop(int $i): int {
+                        global $a;
+                        if ($a->p === null) { return 0; }
+                        $length = 0;
+                        while ($i--) {
+                            global $a;
+                            $length += strlen($a->p);
+                        }
+                        return $length;
+                    }
+                    /** @global A $a */
+                    function inABranch(bool $b): int {
+                        global $a;
+                        if ($a->p === null) { return 0; }
+                        if ($b) {
+                            global $a;
+                        }
+                        return strlen($a->p);
+                    }
+                    function value(): int {
+                        global $v;
+                        $v = "a";
+                        global $v;
+                        return strlen($v);
+                    }',
+            ],
+            'globalBoundAgainOnceUnset' => [
+                'code' => '<?php
+                    /** @global string $s */
+                    function f(bool $b): string {
+                        global $s;
+                        if ($b) {
+                            unset($s);
+                        }
+                        global $s;
+                        return $s;
+                    }',
+            ],
+            'staticAfterExtract' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $a */
+                    function f(array $a, string $s): int {
+                        extract($a);
+                        /** @var int $s */
+                        static $s = 0;
+                        $s++;
+                        $f = function () use ($s): int { return $s; };
+                        return $f();
                     }',
             ],
             'globalKeepsWhatIsKnownOfOtherVariables' => [
