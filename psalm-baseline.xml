@@ -964,12 +964,6 @@
       <code><![CDATA[self::$forVariableUse]]></code>
     </RedundantPropertyInitializationCheck>
   </file>
-  <file src="src/Psalm/Internal/Diff/ClassStatementsDiffer.php">
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$a->stmts]]></code>
-      <code><![CDATA[$b->stmts]]></code>
-    </RiskyTruthyFalsyComparison>
-  </file>
   <file src="src/Psalm/Internal/FileManipulation/ClassDocblockManipulator.php">
     <ImpureStaticProperty>
       <code><![CDATA[self::$manipulators]]></code>
