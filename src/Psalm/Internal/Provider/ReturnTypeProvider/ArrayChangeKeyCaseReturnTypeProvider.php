@@ -7,6 +7,7 @@ namespace Psalm\Internal\Provider\ReturnTypeProvider;
 use Override;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Type\StringRefinement;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
@@ -16,8 +17,10 @@ use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNonEmptyArray;
+use Psalm\Type\Atomic\TString;
 use Psalm\Type\Union;
 
+use function in_array;
 use function is_int;
 use function preg_match;
 use function strtolower;
@@ -102,7 +105,10 @@ final class ArrayChangeKeyCaseReturnTypeProvider implements FunctionReturnTypePr
         }
 
         if ($array->isEmptyArray()
-            || !$array->type_params[0]->hasLiteralString()
+            || !(
+                $array->type_params[0]->hasLiteralString()
+                || (in_array(false, $cases, true) && $array->type_params[0]->hasLowercaseString())
+            )
         ) {
             return null;
         }
@@ -210,6 +216,22 @@ final class ArrayChangeKeyCaseReturnTypeProvider implements FunctionReturnTypePr
     {
         $key_types = [];
         foreach ($key_type->getAtomicTypes() as $atomic_type) {
+            // a lowercase string key has another case when the keys are not lowercased
+            $refinements = $atomic_type instanceof TString && !$atomic_type instanceof TLiteralString
+                ? StringRefinement::get($atomic_type)
+                : null;
+
+            if ($refinements !== null
+                && ($refinements & StringRefinement::LOWERCASE) !== 0
+                && in_array(false, $lower_cases, true)
+            ) {
+                $key_types[] = StringRefinement::getType(
+                    $refinements & ~StringRefinement::LOWERCASE,
+                    $atomic_type->from_docblock,
+                ) ?? new TString($atomic_type->from_docblock);
+                continue;
+            }
+
             if (!$atomic_type instanceof TLiteralString) {
                 $key_types[] = $atomic_type;
                 continue;
