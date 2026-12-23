@@ -1254,6 +1254,169 @@ final class FunctionTemplateTest extends TestCase
                         );
                     }',
             ],
+            'closureGivenToAConstructorBeforeTheArgumentBindingItsClassTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Each {
+                        /**
+                         * @param callable(T): void $callback
+                         * @param list<T> $items
+                         */
+                        public function __construct(callable $callback, array $items) {
+                            foreach ($items as $item) {
+                                $callback($item);
+                            }
+                        }
+                    }
+
+                    new Each(function ($x): void { echo strlen($x); }, ["a"]);
+                    new Each(callback: function ($x): void { echo strlen($x); }, items: ["a"]);
+                    new Each(items: ["a"], callback: function ($x): void { echo strlen($x); });
+                    new Each(fn($x) => print(strlen($x)), ["a"]);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureGivenToAnInheritedConstructorBeforeTheArgumentBindingItsClassTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Each {
+                        /**
+                         * @param callable(T): void $callback
+                         * @param list<T> $items
+                         */
+                        public function __construct(callable $callback, array $items) {
+                            foreach ($items as $item) {
+                                $callback($item);
+                            }
+                        }
+                    }
+
+                    /**
+                     * @template U
+                     * @extends Each<U>
+                     */
+                    final class Child extends Each {}
+
+                    /** @extends Each<int> */
+                    final class OfInts extends Each {
+                        /** @param list<int> $ints */
+                        public function __construct(array $ints) {
+                            parent::__construct(function ($x): void { echo $x + 1; }, $ints);
+                        }
+                    }
+
+                    /** @psalm-consistent-constructor */
+                    class Root {
+                        /**
+                         * @template V
+                         * @param callable(V): void $callback
+                         * @param V $item
+                         */
+                        public function __construct(callable $callback, $item) {
+                            $callback($item);
+                        }
+
+                        public static function make(): static {
+                            return new static(function ($x): void { echo strlen($x); }, "a");
+                        }
+                    }
+
+                    new Child(function ($x): void { echo strlen($x); }, ["a"]);
+                    new /** @extends Each<string> */ class(function ($x): void { echo strlen($x); }, ["a"])
+                        extends Each {};',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureGivenToAConstructorBeforeAnArgumentOfATypeTheClassFixes' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Each {
+                        /**
+                         * @param callable(T): void $callback
+                         * @param list<T> $items
+                         */
+                        public function __construct(callable $callback, array $items) {
+                            foreach ($items as $item) {
+                                $callback($item);
+                            }
+                        }
+                    }
+
+                    /** @extends Each<int|string> */
+                    final class OfKeys extends Each {}
+
+                    new OfKeys(
+                        function ($x): void {
+                            /** @psalm-check-type-exact $x = int|string */
+                            echo $x;
+                        },
+                        ["a"],
+                    );',
+            ],
+            'closureGivenToAConstructorBeforeAnArgumentThatBindsNothing' => [
+                'code' => '<?php
+                    /** @template T of int|string */
+                    final class Each {
+                        /**
+                         * @param callable(T): void $callback
+                         * @param list<T> $items
+                         */
+                        public function __construct(callable $callback, array $items) {
+                            foreach ($items as $item) {
+                                $callback($item);
+                            }
+                        }
+                    }
+
+                    new Each(
+                        function ($x): void {
+                            /** @psalm-check-type-exact $x = int|string */
+                            echo $x;
+                        },
+                        [],
+                    );',
+            ],
+            'closureGivenToAConstructorBeforeAnAssigningArgumentIsAnalysedFirst' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Lazy {
+                        /**
+                         * @param callable(T): void $callback
+                         * @param T $item
+                         */
+                        public function __construct(callable $callback, $item) {
+                            $callback($item);
+                        }
+                    }
+
+                    $x = "a";
+                    new Lazy(
+                        function (int $i) use ($x): void {
+                            /** @psalm-check-type-exact $x = "a" */
+                            echo $x . $i;
+                        },
+                        $x = 1,
+                    );',
+            ],
+            'closureTypedByTheTemplatesOfAConstructorAndOfItsClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Pair {
+                        /**
+                         * @template U
+                         * @param T $first
+                         * @param callable(T, U): void $callback
+                         * @param U $second
+                         */
+                        public function __construct($first, callable $callback, $second) {
+                            $callback($first, $second);
+                        }
+                    }
+
+                    new Pair("a", function ($x, $y): void { echo strlen($x) + $y; }, 1);',
+            ],
             'closureReturningTheTemplateOfItsParamKeepsItWidenedByTheLaterArgument' => [
                 'code' => '<?php
                     /**
@@ -11688,6 +11851,24 @@ final class FunctionTemplateTest extends TestCase
                     $ints = [];
 
                     map(fn($i) => $i->foo(), $ints);',
+                'error_message' => 'InvalidMethodCall',
+            ],
+            'closureGivenToAConstructorBeforeTheArgumentBindingItsClassTemplateIsChecked' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Each {
+                        /**
+                         * @param callable(T): void $callback
+                         * @param list<T> $items
+                         */
+                        public function __construct(callable $callback, array $items) {
+                            foreach ($items as $item) {
+                                $callback($item);
+                            }
+                        }
+                    }
+
+                    new Each(function ($x): void { $x->foo(); }, [1]);',
                 'error_message' => 'InvalidMethodCall',
             ],
             'offsetOfATemplateWithoutOffsetsIsStillPossiblyInvalidOutsideOfIsset' => [

@@ -506,7 +506,10 @@ final class ArgumentsAnalyzer
 
         if ($method_id === 'array_map') {
             $args = array_reverse($args, true);
-        } elseif ($function_params !== null && $template_result !== null && $template_result->template_types !== []) {
+        } elseif ($function_params !== null
+            && $template_result !== null
+            && ($template_result->template_types !== [] || $template_result->constructed_class !== null)
+        ) {
             $args = self::withClosuresAfterTheArgumentsBindingTheirParams(
                 $statements_analyzer,
                 $context,
@@ -1718,10 +1721,11 @@ final class ArgumentsAnalyzer
     }
 
     /**
-     * A closure given to a constructor takes its params from the class templates the arguments before it bound, as
-     * from the templates of a function: they are bound from the arguments only once the whole call is checked
+     * A closure given to a constructor takes its params from the templates of the class and of the constructor that the
+     * arguments analysed before it bound, as from the templates of a function: they are bound from the arguments only
+     * once the whole call is checked
      *
-     * @param array<int, PhpParser\Node\Arg> $args
+     * @param array<int, PhpParser\Node\Arg> $args in the order of their analysis
      * @param array<int, FunctionLikeParameter> $function_params
      */
     private static function withClassTemplatesOfAConstructor(
@@ -1744,15 +1748,21 @@ final class ArgumentsAnalyzer
             ?? $constructed_class;
         $storage = $codebase->classlike_storage_provider->get($declaring_class);
 
-        if ($storage->template_types === null || $storage->template_types === []) {
+        $template_types = $storage->template_types ?? [];
+
+        foreach ($storage->methods['__construct']->template_types ?? [] as $template_name => $types_by_entity) {
+            $template_types[$template_name] = ($template_types[$template_name] ?? []) + $types_by_entity;
+        }
+
+        if ($template_types === []) {
             return $template_result;
         }
 
         $result = clone $template_result;
-        $result->template_types = $storage->template_types;
+        $result->template_types = $template_types;
 
         foreach ($args as $offset => $arg) {
-            if ($offset >= $argument_offset) {
+            if ($offset === $argument_offset) {
                 break;
             }
 
