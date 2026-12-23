@@ -1194,7 +1194,9 @@ final class FilterUtils
             $fallback_params[1] = $filter_element($fallback_params[1]);
         }
 
-        return TKeyedArray::make($properties, $array->class_strings, $fallback_params, $array->is_list);
+        $filtered = TKeyedArray::make($properties, $array->class_strings, $fallback_params, $array->is_list);
+
+        return $filtered instanceof TKeyedArray && $array->isNonEmpty() ? $filtered->setNonEmpty() : $filtered;
     }
 
     /**

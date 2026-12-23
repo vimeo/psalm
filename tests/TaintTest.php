@@ -5118,6 +5118,74 @@ final class TaintTest extends TestCase
         );
     }
 
+    /**
+     * @return array<string, array{string, bool}>
+     * @psalm-pure
+     */
+    public static function providerSinksOfInheritedMethods(): array
+    {
+        $cases = [
+            'a static method two subclasses inherit' => '<?php
+                class Base {
+                    /** @psalm-taint-sink html $html */
+                    public static function render(string $html): void {} // TaintedHtml
+
+                    public static function show(): void {
+                        static::render((string) $_GET["html"]);
+                    }
+                }
+
+                class A extends Base {}
+                class B extends Base {}',
+            'an override two subclasses inherit' => '<?php
+                class Base {
+                    public function render(string $html): void {}
+                }
+
+                class Child extends Base {
+                    /** @psalm-taint-sink html $html */
+                    public function render(string $html): void {} // TaintedHtml
+                }
+
+                class A extends Child {}
+                class B extends Child {}
+
+                function show(Base $base): void {
+                    $base->render((string) $_GET["html"]);
+                }',
+            'an override with a sink of its own' => '<?php
+                class Base {
+                    /** @psalm-taint-sink html $html */
+                    public function render(string $html): void {} // TaintedHtml
+                }
+
+                class A extends Base {}
+
+                class B extends Base {
+                    /** @psalm-taint-sink html $html */
+                    public function render(string $html): void {} // TaintedHtml
+                }
+
+                function show(Base $base): void {
+                    $base->render((string) $_GET["html"]);
+                }',
+        ];
+
+        $provider = [];
+        foreach ($cases as $name => $code) {
+            $provider[$name] = [$code, false];
+            $provider[$name . ' TrackingUnusedVariables'] = [$code, true];
+        }
+
+        return $provider;
+    }
+
+    #[DataProvider('providerSinksOfInheritedMethods')]
+    public function testSinkOfAMethodSubclassesInheritIsReportedOnce(string $code, bool $track_unused_variables): void
+    {
+        $this->assertTaintIssuesOfTheComments($code, $track_unused_variables, '8.0');
+    }
+
     public function testTaintFlowsFromTheLeftHandSideOfAPipe(): void
     {
         $this->testConfig->throw_exception = false;

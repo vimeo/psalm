@@ -228,20 +228,17 @@ final class DataFlowNode implements Stringable
 
     /**
      * What the virtual calls of a method on a class give a parameter of it, which goes to the parameter of the
-     * overrides of the classes extending it: shared by all those calls, so it has no location. The calls
-     * specialized to their location have one of their own, which only goes to the overrides.
+     * overrides of the classes extending it: shared by all those calls, so it has no location.
      *
      * @psalm-pure
      */
     public static function getForDispatch(
         string $cased_method_id,
         int $argument_offset,
-        bool $specialized_calls = false,
         ?string $argument_name = null,
         bool $any_following = false,
     ): self {
-        $label = ($specialized_calls ? 'specialized ' : '') . 'dispatch of ' . $cased_method_id
-            . '#' . ($argument_offset + 1);
+        $label = 'dispatch of ' . $cased_method_id . '#' . ($argument_offset + 1);
         // the names of arguments are case-sensitive
         $arguments = $argument_name !== null
             ? ' (' . $argument_name . ':)'

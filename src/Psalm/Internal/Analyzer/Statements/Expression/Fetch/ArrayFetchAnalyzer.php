@@ -2585,14 +2585,11 @@ final class ArrayFetchAnalyzer
         }
 
         if ($keeps_keys) {
-            $shape = TKeyedArray::make(
+            $shape = $type->setIsCallable(false)->withItems(
                 $properties,
-                $type->class_strings,
                 $type->fallback_params === null || $existing_keys !== null
                     ? $type->fallback_params
                     : [$type->fallback_params[0], Type::combineUnionTypes($type->fallback_params[1], $value_type)],
-                $type->is_list,
-                $type->from_docblock,
             );
 
             return $shape instanceof TKeyedArray ? $shape->setNonEmpty() : null;
