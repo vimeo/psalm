@@ -180,7 +180,6 @@ final class FileDiffTest extends TestCase
         $b_stmts = StatementsProvider::parseStatements(
             $b,
             7_04_00,
-            existing_file_contents: $a,
             existing_statements: $a_stmts_copy,
             file_changes: $file_changes,
         );
