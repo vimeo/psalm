@@ -966,6 +966,11 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         PhpParser\Node\FunctionLike $stmt,
         Context $context,
     ): bool {
+        // the mark only holds for the call ArgumentsAnalyzer just gave the closure to: any other analysis of the node
+        // may give it to another callee, or to none
+        $immediately_invoked = $stmt->getAttribute(self::IMMEDIATELY_INVOKED_ATTRIBUTE) === true;
+        $stmt->setAttribute(self::IMMEDIATELY_INVOKED_ATTRIBUTE, false);
+
         if ($stmt instanceof PhpParser\Node\Expr\Closure) {
             self::analyzeClosureUses($statements_analyzer, $stmt, $context);
         }
@@ -1016,7 +1021,8 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
 
         $byref_vars = [];
         $code_use_graph = $statements_analyzer->codebase->code_use_graph;
-        $escapes = $stmt->getAttribute(self::IMMEDIATELY_INVOKED_ATTRIBUTE) !== true;
+        // calling a generator only makes the generator: its body runs when that is iterated, maybe after the call
+        $escapes = !$immediately_invoked || $closure_analyzer->getFunctionLikeStorage($statements_analyzer)->has_yield;
         if ($escapes) {
             $code_use_graph->enterEscapingCode();
         }

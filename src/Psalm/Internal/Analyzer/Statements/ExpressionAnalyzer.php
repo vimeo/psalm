@@ -469,6 +469,8 @@ final class ExpressionAnalyzer
             // immediately
             $code_use_graph = $statements_analyzer->codebase->code_use_graph;
             $escapes = $stmt->getAttribute(ClosureAnalyzer::IMMEDIATELY_INVOKED_ATTRIBUTE) !== true;
+            // the mark only holds for the call ArgumentsAnalyzer just gave the callable to (see ClosureAnalyzer)
+            $stmt->setAttribute(ClosureAnalyzer::IMMEDIATELY_INVOKED_ATTRIBUTE, false);
             if ($escapes) {
                 $code_use_graph->enterEscapingCode();
             }

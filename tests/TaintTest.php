@@ -37415,6 +37415,50 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'privateCliHelperCalledFromAnImmediatelyInvokedGeneratorClosure' => [
+                'code' => '<?php
+                    final class Command {
+                        /**
+                         * @psalm-cli-only
+                         * @return list<Generator>
+                         */
+                        public static function run(): array {
+                            return array_map(static function (int $i): Generator {
+                                yield $i;
+                                self::show();
+                            }, [1, 2]);
+                        }
+
+                        private static function show(): void {
+                            echo (string) $_GET["file"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'privateCliHelperCalledFromAClosureAlsoGivenToAnUnknownMethod' => [
+                'code' => '<?php
+                    final class Retry {
+                        /** @param-immediately-invoked-callable $action */
+                        public function run(Closure $action): void {
+                            $action();
+                        }
+                    }
+
+                    final class Later {}
+
+                    final class Command {
+                        /** @psalm-cli-only */
+                        public static function run(Later|Retry $runner): void {
+                            /** @psalm-suppress PossiblyUndefinedMethod */
+                            $runner->run(static fn () => self::show());
+                        }
+
+                        private static function show(): void {
+                            echo (string) $_GET["file"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'privateCliHelperCalledFromAClosureReturnedByAnImmediatelyInvokedCallback' => [
                 'code' => '<?php
                     final class Command {

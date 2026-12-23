@@ -229,7 +229,7 @@ called later, Psalm takes a callable as called immediately only when it is known
 
 A closure, an arrow function or a first-class callable given directly to such a parameter runs in the code calling the
 function, which tells what a [private method only command-line code calls](../security_analysis/index.md#command-line-code)
-prints:
+prints. A generator closure doesn't: calling it only makes the generator, whose body runs when it is iterated.
 
 ```php
 <?php
