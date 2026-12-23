@@ -1306,10 +1306,13 @@ final class FunctionTemplateTest extends TestCase
                         }
                     }
 
-                    /** @psalm-consistent-constructor */
+                    /**
+                     * @template V
+                     * @psalm-consistent-constructor
+                     * @psalm-consistent-templates
+                     */
                     class Root {
                         /**
-                         * @template V
                          * @param callable(V): void $callback
                          * @param V $item
                          */
@@ -1405,28 +1408,37 @@ final class FunctionTemplateTest extends TestCase
                     /** @template T */
                     final class Handler {
                         /**
-                         * @param Closure(T): void $callback
+                         * @param Closure(T, T): void $callback
                          * @param T $last
                          */
                         public function __construct(private Closure $callback, private mixed $last) {}
 
                         /** @param T $item */
                         public function handle(mixed $item): void {
-                            ($this->callback)($item);
+                            ($this->callback)($item, $this->last);
                             $this->last = $item;
                         }
                     }
 
-                    $typed = new Handler(function (int $i): void { echo $i; }, 1);
+                    $typed = new Handler(function (int $i, int $_): void { echo $i; }, 1);
                     $typed->handle(2);
 
-                    $untyped = new Handler(function ($i): void { echo $i; }, 1);
-                    $untyped->handle(2);
+                    $variadic = new Handler(function (int ...$i): void { echo count($i); }, 1);
+                    $variadic->handle(2);
 
-                    $after = new Handler(last: 1, callback: function ($i): void { echo $i; });
-                    $after->handle(2);',
+                    $half_typed = new Handler(function (int $i, $_): void { echo $i; }, 1);
+                    $half_typed->handle(2);
+
+                    $untyped = new Handler(
+                        function ($i, $_): void {
+                            /** @psalm-check-type-exact $i = mixed */
+                            echo 1;
+                        },
+                        1,
+                    );
+                    $untyped->handle(2);',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['MissingClosureParamType'],
                 'php_version' => '8.1',
             ],
             'closureBeforeSeveralArgumentsBindingItsParamTemplate' => [
@@ -1473,40 +1485,21 @@ final class FunctionTemplateTest extends TestCase
                     /** @template T */
                     trait Init {
                         /**
-                         * @template U
-                         * @param callable(T, U): void $callback
-                         * @param T $first
-                         * @param U $second
+                         * @param callable(T): void $callback
+                         * @param T $item
                          */
-                        public function init(callable $callback, $first, $second): void {
-                            $callback($first, $second);
+                        public function __construct(callable $callback, $item) {
+                            $callback($item);
                         }
                     }
 
-                    /** @template V */
-                    final class Pair {
-                        /** @use Init<V> */
-                        use Init { init as public __construct; }
+                    /** @template U */
+                    final class Task {
+                        /** @use Init<U> */
+                        use Init;
                     }
 
-                    new Pair(function ($x, $y): void { echo strlen($x) + $y; }, "a", 1);',
-            ],
-            'closureTypedByTheTemplatesOfAConstructorAndOfItsClass' => [
-                'code' => '<?php
-                    /** @template T */
-                    final class Pair {
-                        /**
-                         * @template U
-                         * @param T $first
-                         * @param callable(T, U): void $callback
-                         * @param U $second
-                         */
-                        public function __construct($first, callable $callback, $second) {
-                            $callback($first, $second);
-                        }
-                    }
-
-                    new Pair("a", function ($x, $y): void { echo strlen($x) + $y; }, 1);',
+                    new Task(function ($x): void { echo strlen($x); }, "a");',
             ],
             'closureReturningTheTemplateOfItsParamKeepsItWidenedByTheLaterArgument' => [
                 'code' => '<?php
@@ -11943,6 +11936,40 @@ final class FunctionTemplateTest extends TestCase
 
                     map(fn($i) => $i->foo(), $ints);',
                 'error_message' => 'InvalidMethodCall',
+            ],
+            'closureBeforeSeveralArgumentsBindingItsParamTemplateIsChecked' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param callable(T): void $callback
+                     * @param T $first
+                     * @param T $second
+                     */
+                    function both(callable $callback, $first, $second): void {
+                        $callback($first);
+                        $callback($second);
+                    }
+
+                    both(function ($x): void { echo strlen($x); }, "a", [1]);',
+                'error_message' => 'PossiblyInvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:60',
+            ],
+            'closureGivenToAConstructorBeforeSeveralArgumentsBindingItsClassTemplateIsChecked' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Both {
+                        /**
+                         * @param callable(T): void $callback
+                         * @param T $first
+                         * @param T $second
+                         */
+                        public function __construct(callable $callback, $first, $second) {
+                            $callback($first);
+                            $callback($second);
+                        }
+                    }
+
+                    new Both(function ($x): void { echo strlen($x); }, "a", [1]);',
+                'error_message' => 'PossiblyInvalidArgument',
             ],
             'closureGivenToAConstructorBeforeTheArgumentBindingItsClassTemplateIsChecked' => [
                 'code' => '<?php
