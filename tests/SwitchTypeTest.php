@@ -676,6 +676,28 @@ final class SwitchTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'variableIsDefinedAfterASwitchWhoseOtherCasesJumpBackBeforeIt' => [
+                'code' => '<?php
+                    function f(int $i): int {
+                        $n = "a";
+                        start:
+                        switch ($i) {
+                            case 1:
+                                $y = 1;
+                                break;
+                            case 2:
+                                $n = 5;
+                                goto start;
+                            default:
+                                if (rand(0, 1)) {
+                                    goto start;
+                                }
+                                throw new Exception();
+                        }
+                        /** @psalm-check-type-exact $n = "a"|5 */
+                        return $y;
+                    }',
+            ],
             'switchWhoseConditionsWriteThroughAReferenceOrAGlobalDoesNotNarrowIt' => [
                 'code' => '<?php
                     function getInt(): ?int { return rand(0, 1) ? 5 : null; }
