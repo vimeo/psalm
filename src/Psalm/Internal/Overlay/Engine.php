@@ -40,7 +40,7 @@ final class Engine
      * @param array<string, array<string, array{o: int, s: array<int, string>}>> $baseline
      * @param list<string> $registry_files files whose functions and constants the scan registered globally
      * @param list<string> $not_checked the passes over the whole project the configuration runs
-     * @param list<string> $not_modelled the names of the plugins: what their hooks read is not known
+     * @param list<string> $not_modelled the names of the plugins that may read more than they declare
      * @param bool $taint whether the configuration runs a taint analysis
      * @param Closure(): ProjectAnalyzer $rebootstrap a new, configured, unscanned ProjectAnalyzer
      */
@@ -105,6 +105,15 @@ final class Engine
                 throw new OverlayFailure(
                     OverlayFailure::INVALID_OVERLAY,
                     $path . ' configures the analysis: it cannot be overlaid',
+                );
+            }
+
+            // the plugin would read the contents on disk
+            $plugin = $config->getPluginFileReads()->getOwner($path);
+            if ($plugin !== null) {
+                throw new OverlayFailure(
+                    OverlayFailure::UNSUPPORTED,
+                    $path . ' is read by the plugin ' . $plugin . ': its overlay is not supported yet',
                 );
             }
 

@@ -13,6 +13,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Internal\Mcp\SharedSession;
 use Psalm\Internal\Mcp\Worker;
 use Psalm\Internal\VersionUtils;
+use Psalm\Tests\Config\Plugin\FactsPlugin;
 use Psalm\Tests\Config\Plugin\FileHooksPlugin;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
@@ -41,6 +42,7 @@ use function fread;
 use function fwrite;
 use function getenv;
 use function getmypid;
+use function is_dir;
 use function is_file;
 use function is_resource;
 use function json_decode;
@@ -235,6 +237,29 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
 
         $output = $this->callTool('psalm_check', ['paths' => ['src']]);
         $this->assertStringContainsString('No issues found in 1 file.', $output);
+    }
+
+    public function testAChangedFileThatAPluginReadsIsLoadedAgain(): void
+    {
+        $this->initPsalm();
+        $config = (string) file_get_contents(self::$tmpDir . '/psalm.xml');
+        $plugins = '<plugins>' . FactsPlugin::DECLARATION . '</plugins></psalm>';
+        file_put_contents(self::$tmpDir . '/psalm.xml', str_replace('</psalm>', $plugins, $config));
+        file_put_contents(self::$tmpDir . '/src/Old.php', "<?php\nnamespace Acme\\SampleProject;\nfinal class Old {}\n");
+        file_put_contents(self::$tmpDir . '/src/UsesOld.php', "<?php\nnamespace Acme\\SampleProject;\nnew Old();\n");
+        mkdir(self::$tmpDir . '/facts');
+        $check = ['paths' => ['src/UsesOld.php']];
+
+        try {
+            $this->startServer();
+            $this->assertStringContainsString('No issues found', $this->callTool('psalm_check', $check));
+
+            file_put_contents(self::$tmpDir . '/facts/deprecated.txt', 'Acme\SampleProject\Old');
+            $this->assertStringContainsString('DeprecatedClass', $this->callTool('psalm_check', $check));
+        } finally {
+            @unlink(self::$tmpDir . '/facts/deprecated.txt');
+            rmdir(self::$tmpDir . '/facts');
+        }
     }
 
     public function testAChangedBaselineIsLoadedAgain(): void
@@ -1440,6 +1465,7 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         $this->initPsalm();
         $file = self::$tmpDir . '/src/FileWithErrors.php';
         $contents = str_replace("return 'bar';", 'return 12345;', (string) file_get_contents($file));
+        $report_path = sys_get_temp_dir() . '/psalm-mcp-0123456789abcdef/check-1.json';
         [$language_server, $pipes] = $this->startLanguageServer($file, $contents);
 
         try {
@@ -1451,7 +1477,6 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
             $client = SharedSession::connect($path);
             $this->assertNotNull($client);
 
-            $report_path = sys_get_temp_dir() . '/psalm-mcp-0123456789abcdef/check-1.json';
             // more than the socket holds
             for ($i = 0; $i < 20; $i++) {
                 $client->send(json_encode([
@@ -1470,13 +1495,17 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
             $this->assertStringContainsString('"id":2', $this->readFromLanguageServer($pipes[1], '"id":2'));
 
             $client->disconnect();
-            unlink($report_path);
-            rmdir(dirname($report_path));
         } finally {
             proc_terminate($language_server);
             fclose($pipes[0]);
             fclose($pipes[1]);
             proc_close($language_server);
+            // the checks still queued write the report again until the server stops, a check it started even after
+            $this->waitFor(static function () use ($report_path): bool {
+                @unlink($report_path);
+
+                return @rmdir(dirname($report_path)) || !is_dir(dirname($report_path));
+            });
         }
     }
 

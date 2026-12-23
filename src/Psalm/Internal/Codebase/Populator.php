@@ -2067,13 +2067,7 @@ final class Populator
             while ($pending) {
                 $current_storage = array_pop($pending);
 
-                $scopes = MixinLookup::getScopes(
-                    $this->classlike_storage_provider,
-                    $this->classlikes,
-                    $current_storage,
-                );
-
-                foreach ($scopes as $scope) {
+                foreach (MixinLookup::getScopes($this->classlikes, $current_storage) as $scope) {
                     foreach ($scope->getMixins() as $mixin) {
                         if (!$mixin instanceof TNamedObject) {
                             continue;
@@ -2236,7 +2230,7 @@ final class Populator
     ): void {
         if ($parent_storage->yield && !$storage->yield) {
             $storage->yield = $parent_storage->yield;
-            $storage->declaring_yield_fqcn ??= $parent_storage->name;
+            $storage->declaring_yield_fqcn = $parent_storage->declaring_yield_fqcn ?? $parent_storage->name;
         }
         if ($parent_storage->template_types) {
             $storage->template_extended_params[$parent_storage->name] = [];

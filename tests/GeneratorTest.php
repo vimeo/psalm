@@ -687,6 +687,61 @@ final class GeneratorTest extends TestCase
                 ],
                 'ignored_issues' => ['MissingReturnType', 'MissingClosureReturnType', 'MixedAssignment'],
             ],
+            'theValueOfAYieldOfAGeneratorSentStatic' => [
+                'code' => '<?php
+                    class A {
+                        const NAME = "a";
+
+                        /** @return Generator<int, int, static, void> */
+                        public function sentStatic(): Generator {
+                            $x = yield 1;
+                            echo $x->name();
+                        }
+
+                        /** @return Generator<int, int, self::NAME, void> */
+                        public function sentConstant(): Generator {
+                            $x = yield 1;
+                            /** @psalm-check-type-exact $x = "a" */;
+                        }
+
+                        public function name(): string {
+                            return "a";
+                        }
+                    }
+
+                    trait T1 {
+                        /** @return Generator<int, int, static, void> */
+                        public function inTrait(): Generator {
+                            $x = yield 1;
+                            echo $x->inUser();
+                        }
+                    }
+
+                    final class B {
+                        use T1;
+
+                        public function inUser(): string {
+                            return "b";
+                        }
+                    }',
+            ],
+            'theValueOfAYieldOfAGeneratorSentStaticHasTheTemplatesOfTheClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public $value) {}
+
+                        /** @return Generator<int, int, static, T> */
+                        public function next(): Generator {
+                            $sent = yield 1;
+                            return $sent->value;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'theValueOfAYieldInATraitMethodIsWhatIsSentToTheGenerator' => [
                 'code' => '<?php
                     trait T1 {
@@ -1182,6 +1237,20 @@ final class GeneratorTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'yieldFromOfAnOuterGeneratorSentStatic' => [
+                'code' => '<?php
+                    class A {
+                        /** @return Generator<int, string, A, void> */
+                        public function inner(): Generator {
+                            yield "a";
+                        }
+
+                        /** @return Generator<int, string, static, void> */
+                        public function outer(): Generator {
+                            yield from $this->inner();
+                        }
+                    }',
             ],
             'yieldFromInAFunctionWithoutADeclaredReturnType' => [
                 'code' => '<?php

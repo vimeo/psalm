@@ -624,6 +624,32 @@ final class SimpleAssertionReconciler extends Reconciler
                         $types[$atomic_type->getKey()] = $atomic_type;
                         return new Union($types);
                     }
+
+                    // `T of mixed` may be wrapped in another template, e.g. the one of a conditional return type
+                    if ($assertion_type instanceof TNull
+                        && self::getTemplateBound($atomic_type)->hasMixed()
+                    ) {
+                        $bound_failed_reconciliation = Reconciler::RECONCILIATION_OK;
+                        $narrowed_as = self::reconcile(
+                            $assertion,
+                            $codebase,
+                            $atomic_type->as,
+                            null,
+                            $negated,
+                            null,
+                            $suppressed_issues,
+                            $bound_failed_reconciliation,
+                            $inside_loop,
+                        );
+                        unset($types[$k]);
+                        $atomic_type = $atomic_type->replaceAs(
+                            $narrowed_as && !$narrowed_as->isNever()
+                                ? $narrowed_as
+                                : new Union([$assertion_type]),
+                        );
+                        $types[$atomic_type->getKey()] = $atomic_type;
+                        return new Union($types);
+                    }
                 }
             }
         }
@@ -748,7 +774,7 @@ final class SimpleAssertionReconciler extends Reconciler
     /**
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    private static function getNonEmptyShape(TKeyedArray $shape): Atomic
+    public static function getNonEmptyShape(TKeyedArray $shape): Atomic
     {
         return $shape->isNonEmpty() || $shape->is_list || $shape->fallback_params !== null
             ? $shape->setNonEmpty()

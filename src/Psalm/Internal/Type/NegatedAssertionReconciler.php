@@ -93,7 +93,7 @@ final class NegatedAssertionReconciler extends Reconciler
         $existing_var_type = ClosedInheritanceToUnion::map($existing_var_type, $codebase);
 
         if ($assertion instanceof DoesNotHaveArrayValue) {
-            return ArrayValueAssertionReconciler::reconcileDoesNotHaveArrayValue(
+            return ArrayValueAssertionReconciler::reconcile(
                 $assertion,
                 $existing_var_type,
                 $statements_analyzer,
@@ -289,14 +289,14 @@ final class NegatedAssertionReconciler extends Reconciler
             $late_static_assertion = $assertion_type instanceof TNamedObject && $assertion_type->is_static;
 
             $is_direct_hit = $subclass_of === null
-                && (!$same_key_type
-                    // the key of an array, an iterable or a generic object doesn't tell its type params apart
-                    || ($same_key_type::class === $assertion_type::class
-                        && !$assertion_type instanceof TArray
-                        && !$assertion_type instanceof TKeyedArray
-                        && !$assertion_type instanceof TIterable
-                        && !$assertion_type instanceof TGenericObject
-                        && !$assertion_type instanceof TObjectWithProperties)
+                && $same_key_type !== null
+                // the key of an array, an iterable or a generic object doesn't tell its type params apart
+                && (($same_key_type::class === $assertion_type::class
+                    && !$assertion_type instanceof TArray
+                    && !$assertion_type instanceof TKeyedArray
+                    && !$assertion_type instanceof TIterable
+                    && !$assertion_type instanceof TGenericObject
+                    && !$assertion_type instanceof TObjectWithProperties)
                     || AtomicTypeComparator::isContainedBy($codebase, $same_key_type, $assertion_type))
                 && (!$late_static_assertion || self::isLateStatic($same_key_type))
                 && $existing_var_type->removeType($assertion_type->getKey());
@@ -493,7 +493,7 @@ final class NegatedAssertionReconciler extends Reconciler
                 $ignored_failed_reconciliation = Reconciler::RECONCILIATION_OK;
                 $result_type = self::reconcile(
                     $statements_analyzer,
-                    $held_type instanceof TNull || $held_type instanceof TTrue || $held_type instanceof TFalse
+                    $held_type instanceof TNull || $held_type instanceof TBool
                         ? new IsNotType($held_type)
                         : new IsNotIdentical($held_type),
                     $result_type,
