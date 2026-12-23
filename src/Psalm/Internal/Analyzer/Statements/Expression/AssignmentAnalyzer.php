@@ -651,10 +651,8 @@ final class AssignmentAnalyzer
 
         $was_in_assignment = $context->inside_assignment;
 
-        // the keys of an array item are evaluated before the value, so a variable a key assigns is set in the value
-        $keys = $assign_value !== null && $assign_var instanceof PhpParser\Node\Expr\ArrayDimFetch
-            ? self::getKeysEvaluatedFirst($assign_var)
-            : [];
+        // PHP evaluates these before the value, which sees the variables they write
+        $keys = $assign_value !== null ? self::getKeysEvaluatedFirst($assign_var) : [];
 
         if (!$keys) {
             $loop_var_id = $context->loop_scope !== null
@@ -745,17 +743,45 @@ final class AssignmentAnalyzer
     }
 
     /**
-     * The keys (and what the root array is fetched from) of an array item that PHP evaluates before the value, in
-     * source order, when one of them assigns something. A variable key is only read when the item is written.
+     * What PHP evaluates of the target of an assignment before the value, in source order: the keys, the dynamic names
+     * and the call the target is reached from. The variables, items and properties holding the target are only read
+     * when it is written, and a variable key too. Constant keys are left out: they write nothing.
      *
      * @return list<PhpParser\Node\Expr>
+     * @psalm-capabilities read-props
      */
-    private static function getKeysEvaluatedFirst(PhpParser\Node\Expr\ArrayDimFetch $assign_var): array
+    private static function getKeysEvaluatedFirst(PhpParser\Node $target): array
     {
-        $keys = IncDecExpressionAnalyzer::getOperands($assign_var);
-        $assignment = (new PhpParser\NodeFinder())->findFirst($keys, ExpressionIdentifier::isVarWrite(...));
+        if ($target instanceof PhpParser\Node\Expr\Variable) {
+            $keys = [];
+            $key = $target->name;
+        } elseif ($target instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+            $keys = self::getKeysEvaluatedFirst($target->var);
+            $key = $target->dim;
+        } elseif ($target instanceof PhpParser\Node\Expr\PropertyFetch) {
+            $keys = self::getKeysEvaluatedFirst($target->var);
+            $key = $target->name;
+        } elseif ($target instanceof PhpParser\Node\Expr\StaticPropertyFetch) {
+            $keys = self::getKeysEvaluatedFirst($target->class);
+            $key = $target->name;
+        } else {
+            // the items of a destructuring are evaluated after the value
+            return $target instanceof PhpParser\Node\Expr && !$target instanceof PhpParser\Node\Expr\List_
+                ? [$target]
+                : [];
+        }
 
-        return $assignment === null ? [] : $keys;
+        if ($key instanceof PhpParser\Node\Expr
+            && !($key instanceof PhpParser\Node\Expr\Variable && is_string($key->name))
+            && !$key instanceof PhpParser\Node\Scalar\String_
+            && !$key instanceof PhpParser\Node\Scalar\Int_
+            && !$key instanceof PhpParser\Node\Expr\ConstFetch
+            && !$key instanceof PhpParser\Node\Expr\ClassConstFetch
+        ) {
+            $keys[] = $key;
+        }
+
+        return $keys;
     }
 
     /**
@@ -799,6 +825,7 @@ final class AssignmentAnalyzer
 
         $base_assign_value = $assign_value;
         $value_goes_to_general_use = false;
+        $base_value_keys = [];
 
         // A foreach has already evaluated its iterable and supplied the type of the item.
         while ($base_assign_value instanceof PhpParser\Node\Expr\Assign
@@ -806,6 +833,7 @@ final class AssignmentAnalyzer
         ) {
             $value_goes_to_general_use = $value_goes_to_general_use
                 || self::isGeneralUseTarget($base_assign_value->var);
+            $base_value_keys = [...$base_value_keys, ...self::getKeysEvaluatedFirst($base_assign_value->var)];
             $base_assign_value = $base_assign_value->expr;
         }
 
@@ -813,6 +841,13 @@ final class AssignmentAnalyzer
 
         if ($base_assign_value !== null && $base_assign_value !== $assign_value) {
             $was_inside_general_use = $context->inside_general_use;
+            $context->inside_general_use = true;
+
+            foreach ($base_value_keys as $key) {
+                ExpressionAnalyzer::analyze($statements_analyzer, $key, $context);
+            }
+
+            $context->inside_general_use = $was_inside_general_use;
 
             // the value reaches every target of the chain, and one we don't know the data flow of is a dead-end usage
             if ($value_goes_to_general_use || self::isGeneralUseTarget($assign_var)) {
@@ -826,8 +861,8 @@ final class AssignmentAnalyzer
             $assign_value_type = $statements_analyzer->node_data->getType($base_assign_value)
                 ?->setProperties(self::NOT_FROM_A_PROPERTY) ?? $assign_value_type;
 
-            // PHP evaluates it once: the assignments it is nested in don't analyse it again
-            $evaluated_base_value = [$base_assign_value];
+            // PHP evaluates them once: the assignments they are nested in don't analyse them again
+            $evaluated_base_value = [...$base_value_keys, $base_assign_value];
             $statements_analyzer->node_data->markEvaluated($evaluated_base_value);
         }
 
