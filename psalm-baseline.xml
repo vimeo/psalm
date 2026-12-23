@@ -1374,11 +1374,6 @@
       <code><![CDATA[self::$shouldAddNewLineBetweenAnnotations]]></code>
     </ImpureStaticProperty>
   </file>
-  <file src="src/Psalm/Internal/Scanner/PhpStormMetaScanner.php">
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[!$resolved_name]]></code>
-    </RiskyTruthyFalsyComparison>
-  </file>
   <file src="src/Psalm/Internal/Stubs/Generator/ClassLikeStubGenerator.php">
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$method_storage->cased_name]]></code>
