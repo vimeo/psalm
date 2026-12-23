@@ -137,6 +137,7 @@ $one = assertType('1', 1);
 assertType('int', $one); // AssertTypeMismatch: Expected int, actual 1
 ```
 
+- `assertType('list<int>', $x)` replaces `/** @psalm-check-type-exact $x = list<int> */`.
 - Call it by its name. Psalm may miss a call through a variable or a string without telling you.
 - `@psalm-type` aliases don't work in the expected type.
 
