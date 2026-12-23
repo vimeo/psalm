@@ -2797,6 +2797,13 @@ final class Populator
                 if (isset($storage->declaring_method_ids[$aliased_method_name])) {
                     $implementing_method_id = $storage->declaring_method_ids[$aliased_method_name];
 
+                    // PHP gives an enum these methods, whatever its traits declare
+                    if ($storage->is_enum
+                        && in_array($implementing_method_id->fq_class_name, ['UnitEnum', 'BackedEnum'], true)
+                    ) {
+                        continue;
+                    }
+
                     $implementing_class_storage = $this->classlike_storage_provider->get(
                         $implementing_method_id->fq_class_name,
                     );
