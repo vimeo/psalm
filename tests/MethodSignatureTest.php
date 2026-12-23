@@ -2573,6 +2573,101 @@ final class MethodSignatureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'traitMethodUnderAnAliasFittingTheParent' => [
+                'code' => '<?php
+                    class P {
+                        public function wider(int $a): void {}
+                        private function hidden(int $a): void {}
+                        public function redeclared(int $a): void {}
+                        public function __construct(int $a) {}
+                    }
+
+                    trait T {
+                        public function f(int|string $a, int $b = 1): void {}
+                        public function g(string $a): void {}
+                        public function init(string $a, string $b): void {}
+                    }
+
+                    class C extends P {
+                        use T { f as wider; g as hidden; g as redeclared; init as __construct; }
+
+                        public function redeclared(int $a): void {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'aliasTheParentGivesToAMethodOfATraitTheChildUsesToo' => [
+                'code' => '<?php
+                    trait T { public function f(self $x): void {} }
+                    class P { use T { f as g; } }
+                    class C extends P {
+                        use T;
+
+                        public function f(P $x): void {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'selfInATraitTheParentUsesToo' => [
+                'code' => '<?php
+                    trait T {
+                        public function __construct(?self $x = null) {}
+                        public function givesSelf(): self { return $this; }
+                        public function redeclared(self $x): void {}
+                        private function hidden(self $x): void {}
+                    }
+
+                    class P { use T; }
+
+                    class C extends P {
+                        use T;
+
+                        public function redeclared(P $x): void {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'selfInAnOverrideReturningWhatTheTraitMethodOfTheParentDoes' => [
+                'code' => '<?php
+                    trait T {
+                        public function f(): self { return $this; }
+
+                        /** @return list<self> */
+                        public function documented(): array { return []; }
+                    }
+
+                    class P { use T; }
+
+                    class C extends P {
+                        use T;
+
+                        public function f(): P { return $this; }
+
+                        /** @return list<P> */
+                        public function documented(): array { return []; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'methodAnnotationOfATraitMethodTheParentUsesToo' => [
+                'code' => '<?php
+                    trait T {
+                        /** @param static $x */
+                        public function f(P $x): self { return $this; }
+                    }
+
+                    class P { use T; }
+
+                    /** @method C f(P $x) */
+                    class C extends P { use T; }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'selfAndParentInATraitAreThoseOfTheParentUsingIt' => [
                 'code' => '<?php
                     class Q {}
@@ -4027,6 +4122,106 @@ final class MethodSignatureTest extends TestCase
                     abstract class P { use T; }
                     class C extends P { public function f(C $x): void {} }',
                 'error_message' => 'Argument 1 of C::f has wrong type \'C\', expecting \'P\' as defined by T::f',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'traitMethodUnderAnAliasWithADifferentParamType' => [
+                'code' => '<?php
+                    class P { public function g(int $a): void {} }
+                    trait T { public function f(string $a): void {} }
+                    class C extends P { use T { f as g; } }',
+                'error_message' => 'Argument 1 of T::f has wrong type \'string\', expecting \'int\' as defined by P::g',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'traitMethodUnderTheSecondAliasOfANestedTraitWithADifferentReturnType' => [
+                'code' => '<?php
+                    class P { public function h(): int { return 1; } }
+                    trait T { public function f(): string { return ""; } }
+                    trait U { use T { f as g; f as h; } }
+                    class C extends P { use U; }',
+                'error_message' => 'Method T::f with return type \'string\' is different to return type \'int\' of inherited method P::h',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'traitMethodLessVisibleUnderAnAlias' => [
+                'code' => '<?php
+                    class P { public function g(int $a): void {} }
+                    trait T { public function f(int $a): void {} }
+                    class C extends P { use T { f as protected g; } }',
+                'error_message' => 'OverriddenMethodAccess',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'traitMethodUnderAnAliasOfAFinalMethod' => [
+                'code' => '<?php
+                    class P { final public function g(): void {} }
+                    trait T { public function f(): void {} }
+                    class C extends P { use T { f as g; } }',
+                'error_message' => 'Method P::g is declared final and cannot be overridden',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'traitConstructorUnderAnAliasWithMoreParams' => [
+                'code' => '<?php
+                    class P {
+                        /** @return void */
+                        public function g(int $a) {}
+                    }
+
+                    trait T { public function __construct(int $a, int $b) {} }
+
+                    class C extends P { use T { __construct as g; } }',
+                'error_message' => 'Method T::__construct has more required parameters than parent method P::g',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'selfInAMethodOfATraitTheParentUsesToo' => [
+                'code' => '<?php
+                    trait T { public function f(self $x): void {} }
+                    class P { use T; }
+                    class C extends P { use T; }',
+                'error_message' => 'Argument 1 of T::f has wrong type \'C\', expecting \'P\' as defined by T::f',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'selfInAnOverrideOfAMethodOfATraitTheParentUsesToo' => [
+                'code' => '<?php
+                    trait T { public function f(self $x): void {} }
+                    class P { use T; }
+                    class C extends P {
+                        use T;
+
+                        public function f(self $x): void {}
+                    }',
+                'error_message' => 'Argument 1 of C::f has wrong type \'C\', expecting \'P\' as defined by T::f',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'documentedSelfInAnOverrideOfAMethodOfATraitTheParentUsesToo' => [
+                'code' => '<?php
+                    trait T {
+                        /** @param list<self> $x */
+                        public function f(array $x): void {}
+                    }
+
+                    class P { use T; }
+
+                    class C extends P {
+                        use T;
+
+                        /** @param list<self> $x */
+                        public function f(array $x): void {}
+                    }',
+                'error_message' => 'Argument 1 of C::f has the more specific type \'list<C>\', expecting \'list<P>\' as defined by T::f',
+            ],
+            'parentInAMethodOfATraitTheParentUsesToo' => [
+                'code' => '<?php
+                    class Q {}
+                    trait T { public function f(parent $x): void {} }
+                    class P extends Q { use T; }
+                    class C extends P { use T; }',
+                'error_message' => 'Argument 1 of T::f has wrong type \'P\', expecting \'Q\' as defined by T::f',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

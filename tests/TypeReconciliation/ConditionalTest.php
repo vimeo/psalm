@@ -3472,6 +3472,62 @@ final class ConditionalTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.2',
             ],
+            'nullsafeChainCoalescedWithNullAssertsTheReceiver' => [
+                'code' => '<?php
+                    final class B {
+                        public ?int $p = 1;
+                        public ?B $n = null;
+                        public function m(?B $_b = null): ?int { return rand(0, 1) ? 1 : null; }
+                        public function run(): void {}
+                    }
+                    function make(): ?B { return rand(0, 1) ? new B : null; }
+                    function notNull(?B $b): void {
+                        if (($b?->m() ?? null) !== null) {
+                            $b->run();
+                        }
+                    }
+                    function leavingIfNull(?B $b): void {
+                        if (($b?->m() ?? null) === null) {
+                            return;
+                        }
+                        $b->run();
+                    }
+                    function identical(?B $b): void {
+                        if (($b?->m() ?? null) === 1) {
+                            $b->run();
+                        }
+                    }
+                    function typeCheck(?B $b): void {
+                        if (is_int($b?->m() ?? null)) {
+                            $b->run();
+                        }
+                    }
+                    function everyReceiver(?B $b): void {
+                        if (($b?->n?->m() ?? null) !== null) {
+                            $b->n->run();
+                        }
+                    }
+                    function assigned(?B $b): void {
+                        if (($x = $b?->m() ?? null) !== null) {
+                            $b->run();
+                            echo $x + 1;
+                        }
+                    }
+                    function assignedReceiver(): void {
+                        if ((($b = make())?->m() ?? null) !== null) {
+                            $b->run();
+                        }
+                    }
+                    function matched(?B $b): void {
+                        match ($b?->m() ?? null) {
+                            1 => $b->run(),
+                            default => null,
+                        };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'typeCheckOfANullsafeFetchSaysNothingOfTheReceiverWhereItIsFalse' => [
                 'code' => <<<'PHP'
                     <?php
@@ -14056,6 +14112,82 @@ final class ConditionalTest extends TestCase
                 'error_message' => 'PossiblyNullPropertyFetch',
                 'error_levels' => [],
                 'php_version' => '8.2',
+            ],
+            'nullsafeChainCoalescedWithNullKeepsTheReceiverNullableWhereItIsNull' => [
+                'code' => '<?php
+                    final class B {
+                        public function m(): ?int { return rand(0, 1) ? 1 : null; }
+                        public function run(): void {}
+                    }
+                    function f(?B $b): void {
+                        if (($b?->m() ?? null) === null) {
+                            $b->run();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeChainCoalescedWithNullKeepsTheReceiverNullableWhereItDiffersFromAValue' => [
+                'code' => '<?php
+                    final class B {
+                        public function m(): ?int { return rand(0, 1) ? 1 : null; }
+                        public function run(): void {}
+                    }
+                    function f(?B $b): void {
+                        if (($b?->m() ?? null) !== 1) {
+                            $b->run();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeChainCoalescedWithANullableKeepsTheReceiverNullable' => [
+                'code' => '<?php
+                    final class B {
+                        public function m(): ?int { return rand(0, 1) ? 1 : null; }
+                        public function run(): void {}
+                    }
+                    function f(?B $b, ?int $o): void {
+                        if (($b?->m() ?? $o) !== null) {
+                            $b->run();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'typeCheckOfANullsafeChainCoalescedWithANullableKeepsTheReceiverNullable' => [
+                'code' => '<?php
+                    final class B {
+                        public function m(): ?int { return rand(0, 1) ? 1 : null; }
+                        public function run(): void {}
+                    }
+                    function f(?B $b, ?int $o): void {
+                        if (is_int($b?->m() ?? $o)) {
+                            $b->run();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeChainCoalescedWithNullThatReassignsItsReceiverDoesNotAssertIt' => [
+                'code' => '<?php
+                    final class B {
+                        public function m(?B $_b = null): ?int { return rand(0, 1) ? 1 : null; }
+                        public function run(): void {}
+                    }
+                    function make(): ?B { return rand(0, 1) ? new B : null; }
+                    function f(?B $b): void {
+                        if (($b?->m($b = make()) ?? null) !== null) {
+                            $b->run();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'typeCheckOfANullsafeCallReassigningItsReceiverDoesNotAssertIt' => [
                 'code' => '<?php

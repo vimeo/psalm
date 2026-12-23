@@ -3112,13 +3112,8 @@ final class AssertionFinder
         }
 
         $argument = $conditional->getArgs()[0]->value;
-        $chain = $argument;
 
-        while ($chain instanceof PhpParser\Node\Expr\Assign) {
-            $chain = $chain->expr;
-        }
-
-        if (self::getReceiversOfNullsafeLinks($chain) === []) {
+        if (self::getReceiversOfNullsafeLinks(FormulaGenerator::getChainWithItsValue($argument)) === []) {
             return null;
         }
 
