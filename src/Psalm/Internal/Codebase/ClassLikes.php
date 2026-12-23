@@ -934,7 +934,7 @@ final class ClassLikes
 
                 self::checkClassMustBeFinal($project_analyzer, $classlike_storage);
                 $this->findPossibleMethodParamTypes($classlike_storage);
-            } elseif (!$classlike_storage->trait_used) {
+            } elseif (!isset($codebase->analyzer->used_traits[$fq_class_name_lc])) {
                 continue;
             }
 
