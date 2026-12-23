@@ -330,10 +330,98 @@ final public const FOO_BAR = 15;
                     }
 
                     class C extends A {
-                        const FOO = 16;
+                        const BAR = 16;
 
                         public function bar() : void {
-                            echo self::FOO;
+                            echo self::BAR;
+                        }
+                    }',
+                'migrations' => [
+                    'Ns\A::FOO' => 'Ns\A::BAR',
+                ],
+            ],
+            'renameClassConstantOverriddenThroughInterfaces' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    interface I {
+                        const FOO = 1;
+                    }
+
+                    interface J extends I {
+                        const FOO = 2;
+                    }
+
+                    class A implements J {
+                        const FOO = 3;
+                    }
+
+                    enum E: int implements I {
+                        const FOO = 4;
+                        case One = 1;
+                    }
+
+                    echo I::FOO . J::FOO . A::FOO . E::FOO;',
+                'output' => '<?php
+                    namespace Ns;
+
+                    interface I {
+                        const BAR = 1;
+                    }
+
+                    interface J extends I {
+                        const BAR = 2;
+                    }
+
+                    class A implements J {
+                        const BAR = 3;
+                    }
+
+                    enum E: int implements I {
+                        const BAR = 4;
+                        case One = 1;
+                    }
+
+                    echo I::BAR . J::BAR . A::BAR . E::BAR;',
+                'migrations' => [
+                    'Ns\A::FOO' => 'Ns\A::BAR',
+                ],
+            ],
+            'renamePrivateClassConstantLeavesTheOneOfTheChildClass' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        private const FOO = 1;
+
+                        public function get(): int {
+                            return self::FOO;
+                        }
+                    }
+
+                    class B extends A {
+                        const FOO = 2;
+
+                        public function getOwn(): int {
+                            return self::FOO;
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        private const BAR = 1;
+
+                        public function get(): int {
+                            return self::BAR;
+                        }
+                    }
+
+                    class B extends A {
+                        const FOO = 2;
+
+                        public function getOwn(): int {
+                            return self::FOO;
                         }
                     }',
                 'migrations' => [
