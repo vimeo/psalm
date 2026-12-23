@@ -12310,6 +12310,13 @@ final class TaintTest extends TestCase
                             return;
                         }
                         fsockopen($url, 80);
+                    }
+
+                    function fetchHostReadInTheCondition(): void {
+                        $url = trim((string) $_GET["next"]);
+                        if (preg_match("#^(api\.example\.com|cdn\.example\.com)$#", (string) parts($url, PHP_URL_HOST))) {
+                            fsockopen($url, 80);
+                        }
                     }',
             ],
             'matchingAnotherListOfHostsIsADifferentCondition' => [
