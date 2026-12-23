@@ -2405,6 +2405,74 @@ final class ReferenceConstraintTest extends TestCase
                 'error_levels' => ['MixedArrayAccess', 'MixedPropertyFetch'],
                 'php_version' => '8.3',
             ],
+            'staticVariableWhoseObjectIsWrittenThroughACopyIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function f(): int {
+                        static $value = (object) ["a" => 1];
+
+                        if (rand(0, 1)) {
+                            return $value->a;
+                        }
+
+                        $copy = $value; $copy->a = "a";
+
+                        return 0;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => ['MixedArrayAccess', 'MixedPropertyFetch', 'MixedAssignment', 'MixedPropertyAssignment'],
+                'php_version' => '8.3',
+            ],
+            'staticVariableWhoseObjectIsWrittenInAClosureIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function f(): int {
+                        static $value = (object) ["a" => 1];
+
+                        if (rand(0, 1)) {
+                            return $value->a;
+                        }
+
+                        (function () use ($value): void { $value->a = "a"; })();
+
+                        return 0;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => ['MixedArrayAccess', 'MixedPropertyFetch', 'MixedAssignment', 'MixedPropertyAssignment'],
+                'php_version' => '8.3',
+            ],
+            'staticVariableWhoseObjectIsPassedInAnArrayIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function f(): int {
+                        static $value = (object) ["a" => 1];
+
+                        if (rand(0, 1)) {
+                            return $value->a;
+                        }
+
+                        array_map(function (object $o): void { $o->a = "a"; }, [$value]);
+
+                        return 0;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => ['MixedArrayAccess', 'MixedPropertyFetch', 'MixedAssignment', 'MixedPropertyAssignment'],
+                'php_version' => '8.3',
+            ],
+            'staticVariableWhoseItemIsAnObjectWrittenThroughACopyIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function f(): int {
+                        static $value = [(object) ["a" => 1]];
+
+                        if (rand(0, 1)) {
+                            return $value[0]->a;
+                        }
+
+                        $copy = $value[0]; $copy->a = "a";
+
+                        return 0;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => ['MixedArrayAccess', 'MixedPropertyFetch', 'MixedAssignment', 'MixedPropertyAssignment'],
+                'php_version' => '8.3',
+            ],
             'staticVariableThatIsExtractedIsNotOfTheTypeOfItsInitializer' => [
                 'code' => '<?php
                     function f(): int {
