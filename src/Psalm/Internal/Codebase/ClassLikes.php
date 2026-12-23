@@ -929,7 +929,11 @@ final class ClassLikes
                             $classlike_storage->suppressed_issues,
                         );
                     }
-                    $this->checkMethodParamReferences($classlike_storage);
+
+                    // the uses of the params are only recorded then
+                    if ($codebase->find_unused_variables) {
+                        $this->checkMethodParamReferences($classlike_storage);
+                    }
                 }
 
                 self::checkClassMustBeFinal($project_analyzer, $classlike_storage);
