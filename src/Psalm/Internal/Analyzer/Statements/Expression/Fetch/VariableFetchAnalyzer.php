@@ -11,6 +11,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\NativeClassTaintAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\Statements\UnsetAnalyzer;
@@ -160,7 +161,10 @@ final class VariableFetchAnalyzer
         }
 
         $this_type = $context->vars_in_scope['$this'];
-        $statements_analyzer->node_data->setType($stmt, $this_type);
+        $statements_analyzer->node_data->setType(
+            $stmt,
+            self::addSharedContainerNodes($statements_analyzer, $stmt, $this_type),
+        );
 
         if ($statements_analyzer->codebase->store_node_types && !$context->collect_initializations) {
             $statements_analyzer->codebase->analyzer->addNodeType(
@@ -311,7 +315,11 @@ final class VariableFetchAnalyzer
         $type = self::addDataFlowToVariable($statements_analyzer, $stmt, $var_name, $type, $context);
 
         $context->vars_in_scope[$var_name] = $type;
-        $statements_analyzer->node_data->setType($stmt, self::getReadType($type, $context, $array_assignment));
+        $read_type = self::getReadType($type, $context, $array_assignment);
+        $statements_analyzer->node_data->setType(
+            $stmt,
+            self::addSharedContainerNodes($statements_analyzer, $stmt, $read_type),
+        );
 
         if ($context->check_variables
             && !$context->inside_isset
@@ -390,6 +398,20 @@ final class VariableFetchAnalyzer
         if ($closure) {
             $closure->signalling_by_ref_capture = false;
         }
+    }
+
+    /**
+     * A builtin container the variable holds may be written elsewhere (see
+     * NativeClassTaintAnalyzer::getSharedContainerNodes()): reading it as a whole reads that too
+     */
+    private static function addSharedContainerNodes(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\Variable $stmt,
+        Union $type,
+    ): Union {
+        $shared_nodes = NativeClassTaintAnalyzer::getSharedContainerNodes($statements_analyzer, $stmt, $type);
+
+        return $shared_nodes === [] ? $type : $type->addParentNodes($shared_nodes);
     }
 
     /**

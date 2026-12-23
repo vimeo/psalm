@@ -268,6 +268,17 @@ final class DataFlowNode implements Stringable
     }
 
     /**
+     * The elements of the builtin containers of the family of $class_name that the program may share (see
+     * NativeClassTaintAnalyzer::getSharedContainerNodes()), for the whole program as a static property's
+     *
+     * @psalm-pure
+     */
+    public static function getForContainerElements(string $class_name): self
+    {
+        return self::make(strtolower($class_name) . ' elements', $class_name . ' elements', null);
+    }
+
+    /**
      * What the global variable $name holds, for the whole program as a static property's: what any function-like
      * writes to it through `global` or $GLOBALS, any other may read. A null $name stands for the globals written by
      * a name not known statically, which may be any of them.

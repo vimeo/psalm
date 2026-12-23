@@ -23,6 +23,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\NativeClassTaintAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ReturnsThisAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\MethodCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
@@ -1384,7 +1385,16 @@ final class ForeachAnalyzer
         // only taints: the variable use graph keeps the origins of mixed keys and values to report them
         $graph = $statements_analyzer->taint_flow_graph;
 
-        if (!$graph || !$iterator_type->parent_nodes) {
+        if (!$graph) {
+            return [$key_type, $value_type];
+        }
+
+        $iterator_nodes = [
+            ...$iterator_type->parent_nodes,
+            ...NativeClassTaintAnalyzer::getSharedContainerNodes($statements_analyzer, $expr, $iterator_type),
+        ];
+
+        if ($iterator_nodes === []) {
             return [$key_type, $value_type];
         }
 
@@ -1422,7 +1432,7 @@ final class ForeachAnalyzer
         $graph->addNode($key_node);
         $graph->addNode($value_node);
 
-        foreach ($iterator_type->parent_nodes as $parent_node) {
+        foreach ($iterator_nodes as $parent_node) {
             $graph->addPath($parent_node, $key_node, 'arraykey-fetch');
             $graph->addPath($parent_node, $value_node, 'arrayvalue-fetch');
         }

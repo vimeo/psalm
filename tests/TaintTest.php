@@ -16055,11 +16055,41 @@ final class TaintTest extends TestCase
             ],
             'dontTaintAContainerWithWhatAnotherOneHolds' => [
                 'code' => '<?php // --taint-analysis
-                    $tainted = new SplQueue();
-                    $tainted->enqueue((string) $_GET["a"]);
-                    $safe = new SplQueue();
-                    $safe->enqueue("safe");
-                    echo (string) $safe->dequeue();',
+                    function show(): void {
+                        $tainted = new SplQueue();
+                        $tainted->enqueue((string) $_GET["a"]);
+                        $safe = new SplQueue();
+                        $safe->enqueue("safe");
+                        echo (string) $safe->dequeue();
+                    }',
+            ],
+            'dontTaintALocalContainerWithWhatASharedOneHolds' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param ArrayObject<string, string> $shared */
+                    function fill(ArrayObject $shared): void {
+                        $shared["a"] = (string) $_GET["a"];
+                    }
+
+                    function show(): void {
+                        $local = new ArrayObject();
+                        $local["a"] = "safe";
+                        foreach ($local as $value) {
+                            echo (string) $value;
+                        }
+                        echo (string) $local["a"];
+                    }',
+            ],
+            'dontTaintTheOtherOffsetsOfASharedContainer' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param ArrayObject<string, string> $container */
+                    function fill(ArrayObject $container): void {
+                        $container["a"] = (string) $_GET["a"];
+                    }
+
+                    /** @param ArrayObject<string, string> $container */
+                    function show(ArrayObject $container): void {
+                        echo (string) $container["b"];
+                    }',
             ],
             'dontTaintTheOtherOffsetsOfAContainer' => [
                 'code' => '<?php // --taint-analysis
@@ -24489,6 +24519,101 @@ final class TaintTest extends TestCase
                     $bag = new Bag();
                     $bag->offsetSet("a", (string) $_GET["a"]);
                     echo (string) $bag->offsetGet("a");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAContainerAFunctionItIsPassedToFills' => [
+                'code' => '<?php
+                    /** @param ArrayObject<string, string> $container */
+                    function fill(ArrayObject $container): void {
+                        $container["x"] = (string) $_GET["x"];
+                    }
+
+                    function show(): void {
+                        $container = new ArrayObject();
+                        fill($container);
+                        echo (string) $container["x"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAContainerWrittenThroughAnAlias' => [
+                'code' => '<?php
+                    function show(): void {
+                        $container = new ArrayObject();
+                        $alias = $container;
+                        $alias["x"] = (string) $_GET["x"];
+                        echo (string) $container["x"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAReturnedContainerWrittenByTheCaller' => [
+                'code' => '<?php
+                    final class Registry {
+                        /** @var ?ArrayObject<string, string> */
+                        private static ?ArrayObject $container = null;
+
+                        /** @return ArrayObject<string, string> */
+                        public static function get(): ArrayObject {
+                            $container = new ArrayObject();
+                            self::$container ??= $container;
+                            return $container;
+                        }
+                    }
+
+                    function fill(): void {
+                        Registry::get()["x"] = (string) $_GET["x"];
+                    }
+
+                    function show(): void {
+                        $container = Registry::get();
+                        echo implode(",", iterator_to_array($container));
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAContainerStoredInAPropertyAndWrittenAfterwards' => [
+                'code' => '<?php
+                    final class Holder {
+                        /** @var ?SplQueue<string> */
+                        public static ?SplQueue $queue = null;
+                    }
+
+                    function fill(): void {
+                        $queue = new SplQueue();
+                        Holder::$queue = $queue;
+                        $queue->enqueue((string) $_GET["x"]);
+                    }
+
+                    function show(): void {
+                        $queue = Holder::$queue;
+                        if ($queue !== null) {
+                            foreach ($queue as $value) {
+                                echo $value;
+                            }
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAContainerAClosureCapturingItFills' => [
+                'code' => '<?php
+                    function show(): void {
+                        $container = new ArrayObject();
+                        $fill = function () use ($container): void {
+                            $container->offsetSet("x", (string) $_GET["x"]);
+                        };
+                        $fill();
+                        echo (string) $container->offsetGet("x");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAContainerAnArrowFunctionCapturingItFills' => [
+                'code' => '<?php
+                    function show(): void {
+                        $container = new SplObjectStorage();
+                        $fill = fn(object $key): null => $container->attach($key, (string) $_GET["x"]);
+                        $fill(new stdClass());
+                        foreach ($container as $key) {
+                            echo (string) $container->getInfo();
+                        }
+                    }',
                 'error_message' => 'TaintedHtml',
             ],
             'taintTheContainerABuiltinMethodFillsThroughCallUserFunc' => [
