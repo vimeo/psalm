@@ -603,7 +603,7 @@ final class MethodCallPurityAnalyzer
             && $method_storage->isMutationFree()
             && $call_is_mutation_free
         ) {
-            if ($codebase->find_unused_variables
+            if ($codebase->reportsUselessCode()
                 && !$context->inside_conditional
                 && !$context->inside_general_use
                 && !$context->inside_throw

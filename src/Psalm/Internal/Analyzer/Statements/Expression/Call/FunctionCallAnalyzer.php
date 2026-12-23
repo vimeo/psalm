@@ -3405,7 +3405,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         if (!$context->collect_initializations
             && ($context->isExternalMutationFree()
-                || $codebase->find_unused_variables
+                || $codebase->reportsUselessCode()
                 || !$config->remember_property_assignments_after_call
                 || ($statements_analyzer->getSource() instanceof FunctionLikeAnalyzer
                     && $statements_analyzer->getSource()->track_mutations))
@@ -3499,7 +3499,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 && !$has_other_callees
                 && $mutations === Capabilities::NONE
                 && !$function_call_info->function_storage?->assertions
-                && $codebase->find_unused_variables
+                && $codebase->reportsUselessCode()
                 && !$context->inside_conditional
                 && !$context->inside_unset
                 && !self::isGivenAClosureWritingByReference($stmt->getArgs())
