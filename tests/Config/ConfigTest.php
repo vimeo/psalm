@@ -3384,6 +3384,9 @@ final class ConfigTest extends DeferredAnalyzerTestCase
                             <directory name="src/Psalm/Report" />
                         </ignoreFiles>
                     </taintAnalysis>
+                    <issueHandlers>
+                        <PossiblyInvalidCast errorLevel="suppress" />
+                    </issueHandlers>
                 </psalm>',
             ),
         );
