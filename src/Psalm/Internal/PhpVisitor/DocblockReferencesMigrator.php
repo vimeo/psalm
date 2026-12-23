@@ -70,7 +70,7 @@ final class DocblockReferencesMigrator extends NodeVisitorAbstract
     private array $type_names;
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     private function __construct(
         private readonly Codebase $codebase,
@@ -105,7 +105,8 @@ final class DocblockReferencesMigrator extends NodeVisitorAbstract
         }
 
         if ($node instanceof Stmt\ClassLike || $node instanceof FunctionLike) {
-            $this->type_names[] = self::getTemplateNames($node->getDocComment()) + end($this->type_names);
+            $this->type_names[] = self::getTemplateNames($node->getDocComment())
+                + (end($this->type_names) ?: []);
         }
 
         foreach ($node->getComments() as $comment) {
@@ -117,6 +118,9 @@ final class DocblockReferencesMigrator extends NodeVisitorAbstract
         return null;
     }
 
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
     #[Override]
     public function leaveNode(Node $node): null
     {
@@ -167,8 +171,10 @@ final class DocblockReferencesMigrator extends NodeVisitorAbstract
         );
 
         foreach ($references as $reference) {
-            [$name, $offset] = $reference[1];
-            $this->migrateName($name, $start + $offset, true);
+            if (isset($reference[1])) {
+                [$name, $offset] = $reference[1];
+                $this->migrateName($name, $start + $offset, true);
+            }
         }
 
         foreach (DocComment::parsePreservingLength($docblock, true)->tags as $tag => $declarations) {
@@ -209,7 +215,10 @@ final class DocblockReferencesMigrator extends NodeVisitorAbstract
             default => null,
         };
 
-        if ($before_type === null || preg_match($before_type, $declaration, $matches) !== 1) {
+        if ($before_type === null
+            || preg_match($before_type, $declaration, $matches) !== 1
+            || !isset($matches[0])
+        ) {
             return [];
         }
 
@@ -230,7 +239,9 @@ final class DocblockReferencesMigrator extends NodeVisitorAbstract
         $params = '(?<params>\((?:' . self::QUOTED . '|[^()\'"]|(?&params))*+\))';
         $name = '(?:^|[\s&])(?!(?:im)?(?:pure-)?(?:callable|Closure)\b)[a-zA-Z_\x80-\xff][\w\x80-\xff]*\s*';
 
-        if (preg_match('/' . $name . $params . '/', $declaration, $matches, PREG_OFFSET_CAPTURE) !== 1) {
+        if (preg_match('/' . $name . $params . '/', $declaration, $matches, PREG_OFFSET_CAPTURE) !== 1
+            || !isset($matches[0])
+        ) {
             return [];
         }
 
@@ -238,7 +249,7 @@ final class DocblockReferencesMigrator extends NodeVisitorAbstract
         $ranges = [0 => $end];
 
         if (preg_match('/\G\s*:\s*/', $declaration, $matches, 0, $end) === 1) {
-            $offset = $end + strlen($matches[0]);
+            $offset = $end + strlen($matches[0] ?? '');
             $ranges[$offset] = self::getTypeLength(substr($declaration, $offset));
         }
 
@@ -311,13 +322,14 @@ final class DocblockReferencesMigrator extends NodeVisitorAbstract
 
         $new_fq_class_name = $this->codebase->class_transforms[strtolower($fq_class_name)] ?? $fq_class_name;
 
-        if ($name[0] === '\\') {
+        if (str_starts_with($name, '\\')) {
             $new_name = '\\' . $new_fq_class_name;
         } else {
+            $class_name = end($this->class_names);
             [$namespace, $uses_flipped] = ClassLikes::getMigratedNames(
                 $this->codebase,
                 $this->source,
-                end($this->class_names) ?: null,
+                $class_name === false ? null : $class_name,
             );
             $uses = [];
 
