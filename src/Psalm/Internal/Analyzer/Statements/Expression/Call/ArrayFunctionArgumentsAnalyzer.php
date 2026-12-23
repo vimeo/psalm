@@ -1376,21 +1376,14 @@ final class ArrayFunctionArgumentsAnalyzer
                 foreach ($function_id_parts as $function_id_part) {
                     [$callable_fq_class_name, $method_name] = explode('::', $function_id_part);
 
-                    switch ($callable_fq_class_name) {
-                        case 'self':
-                        case 'static':
-                        case 'parent':
-                            $container_class = $statements_analyzer->getFQCLN();
+                    $callable_fq_class_name = CallableStringResolver::getClassInScope(
+                        $codebase,
+                        $callable_fq_class_name,
+                        $context->self,
+                    );
 
-                            if ($callable_fq_class_name === 'parent') {
-                                $container_class = $statements_analyzer->getParentFQCLN();
-                            }
-
-                            if (!$container_class) {
-                                continue 2;
-                            }
-
-                            $callable_fq_class_name = $container_class;
+                    if ($callable_fq_class_name === null) {
+                        continue;
                     }
 
                     if (!$codebase->classOrInterfaceExists($callable_fq_class_name, null, $context)) {
@@ -1981,7 +1974,12 @@ final class ArrayFunctionArgumentsAnalyzer
             ]);
         }
 
-        return CallableTypeComparator::getCallableFromAtomic(
+        return CallableTypeComparator::getRelativeCallable(
+            $statements_analyzer->codebase,
+            $callback_atomic,
+            null,
+            $context->self,
+        ) ?? CallableTypeComparator::getCallableFromAtomic(
             $statements_analyzer->codebase,
             $callback_atomic,
             null,
