@@ -956,6 +956,55 @@ final class BinaryOperationTest extends TestCase
         );
     }
 
+    public function testCoalesceOfACallThatGivesNothingOrIsNeverNullIsReported(): void
+    {
+        Config::getInstance()->throw_exception = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Queue {
+                    public function ackVoid(): void {}
+
+                    public function ackBool(): bool {
+                        return true;
+                    }
+
+                    public function ackNullable(): ?bool {
+                        return null;
+                    }
+                }
+
+                function ackVoid(Queue $queue): bool {
+                    return $queue->ackVoid() ?? true;
+                }
+
+                function ackBool(Queue $queue): bool {
+                    return $queue->ackBool() ?? true;
+                }
+
+                function ackNullable(Queue $queue): bool {
+                    return $queue->ackNullable() ?? true;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+
+        self::assertSame(
+            [
+                '15: TypeDoesNotContainType: Type null for $queue->ackVoid() is always null, so its negation can '
+                    . 'never be true',
+                '19: RedundantCondition: Type bool for $queue->ackBool() is never null',
+                '19: TypeDoesNotContainNull: Cannot resolve types for $queue->ackBool() - bool does not contain null',
+            ],
+            array_map(
+                static fn(IssueData $issue): string =>
+                    $issue->line_from . ': ' . $issue->type . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile('somefile.php'),
+            ),
+        );
+    }
+
     public function testPluginsSeeAnOperationThatIsAnOperandOfAnother(): void
     {
         $hook = new class implements BeforeExpressionAnalysisInterface, AfterExpressionAnalysisInterface {
