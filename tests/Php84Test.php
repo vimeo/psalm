@@ -232,6 +232,25 @@ final class Php84Test extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'readOfAPropertyWithAGetHookIsNotTheValueAssigned' => [
+                'code' => '<?php
+                    final class User {
+                        public string $name = "" {
+                            get => ucfirst($this->name);
+                        }
+                    }
+
+                    $user = new User();
+                    $user->name = "bob";
+                    if ($user->name === "Bob") {
+                        echo "capitalized";
+                    }',
+                'assertions' => [
+                    '$user->name===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'propertyHookBodies' => [
                 'code' => '<?php
                     final class Foo {
