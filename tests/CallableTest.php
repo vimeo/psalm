@@ -2719,6 +2719,28 @@ final class CallableTest extends TestCase
                         /** @psalm-check-type-exact $other = int */;
                     }',
             ],
+            'callableObjectShapeOfAnInterfaceHasTheDeclaredSignature' => [
+                'code' => '<?php
+                    interface I {
+                        public function __invoke(int $i): int|string;
+                    }
+
+                    /**
+                     * @param object{a: int}&I&callable-object(int): int $o
+                     * @return callable(int): int
+                     */
+                    function f(object $o): callable {
+                        $called = $o(1);
+                        $invoked = $o->__invoke(1);
+                        /** @psalm-check-type-exact $called = int */;
+                        /** @psalm-check-type-exact $invoked = int */;
+
+                        return $o;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'callableCanBeIdenticalToAnObjectShape' => [
                 'code' => '<?php
                     /** @param object{a: int} $o */
@@ -10042,6 +10064,23 @@ final class CallableTest extends TestCase
                         takesIntToString($o);
                     }',
                 'error_message' => 'InvalidArgument',
+            ],
+            'objectShapeOfAClassReturnedAsAnotherCallable' => [
+                'code' => '<?php
+                    class Open {
+                        public function __invoke(string $s): int {
+                            return strlen($s);
+                        }
+                    }
+
+                    /**
+                     * @param object{a: int}&Open&callable-object $o
+                     * @return callable(int): string
+                     */
+                    function f(object $o): callable {
+                        return $o;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
             ],
             'invokeOfACallableObjectShapeOfAClass' => [
                 'code' => '<?php

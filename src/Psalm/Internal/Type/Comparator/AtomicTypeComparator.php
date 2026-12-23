@@ -381,6 +381,20 @@ final class AtomicTypeComparator
             return false;
         }
 
+        if ($container_type_part instanceof TCallable
+            && $input_type_part instanceof TObjectWithProperties
+            && ($called_member = CallableTypeComparator::getCalledMember($codebase, $input_type_part)) !== null
+        ) {
+            return self::isContainedBy(
+                $codebase,
+                $called_member,
+                $container_type_part,
+                $allow_interface_equality,
+                $allow_float_int_equality,
+                $atomic_comparison_result,
+            );
+        }
+
         if (($container_type_part instanceof TCallable
             && $input_type_part->isCallableType()
             )
