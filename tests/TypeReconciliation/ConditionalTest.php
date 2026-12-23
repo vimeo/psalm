@@ -1815,6 +1815,27 @@ final class ConditionalTest extends TestCase
                         }
                     }',
             ],
+            'clauseOfTheSkippedBranchIsKeptInALoopWhenTheBranchAssignmentMakesItTrue' => [
+                'code' => '<?php
+                    $x = [
+                        ["type" => "other"],
+                        ["type" => "foo", "title" => "Foo!"],
+                        ["type" => "bar"],
+                    ];
+
+                    $result = null;
+                    foreach ($x as $item) {
+                        if ($item["type"] === "foo" || $item["type"] === "bar" && $result === null) {
+                            $result = [
+                                "title" => $item["title"] ?? "",
+                                "items" => [],
+                            ];
+                        }
+                        if ($item["type"] === "bar") {
+                            $result["items"][] = $item;
+                        }
+                    }',
+            ],
             'clauseOfTheSkippedTernaryBranchIsKeptWhenTheBranchAssignmentMakesItTrue' => [
                 'code' => '<?php
                     function processFoo(?stdClass $foo): void {
