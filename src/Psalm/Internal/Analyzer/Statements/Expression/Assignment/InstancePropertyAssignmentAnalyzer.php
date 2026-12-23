@@ -2571,11 +2571,11 @@ final class InstancePropertyAssignmentAnalyzer
             }
         }
 
-        // a write from outside the hooks of a property with a set hook goes through that hook: the property is
-        // not the value assigned
+        // a write from outside the hooks of a property with a set hook goes through that hook, and a read through
+        // its get hook: the property is not the value assigned
         $set_hook_write = $interface_setter
             || ($property_storage !== null
-                && $property_storage->hook_set !== null
+                && ($property_storage->hook_set !== null || $property_storage->hook_get !== null)
                 && !Properties::isInHookOf($statements_analyzer, $declaring_property_class, $prop_name));
 
         $read_type = null;
