@@ -178,7 +178,7 @@ final class EncapsulatedStringAnalyzer
         } elseif (count($stmt->parts) === 1 && $single_part_type !== null) {
             // e.g. "$int" is the same string as (string) $int
             $stmt_type = $single_part_type->setParentNodes($parent_nodes);
-        } elseif ($literal_prefixes_extendable) {
+        } elseif ($literal_prefixes_extendable && $literal_prefixes !== []) {
             // every part is a known literal string, so all of the string is
             $literal_types = [];
 
