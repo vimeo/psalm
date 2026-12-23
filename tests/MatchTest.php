@@ -640,6 +640,50 @@ final class MatchTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'matchWithBuiltinsImportedUnderAnotherName' => [
+                'code' => '<?php
+                    namespace App;
+
+                    use function count as size;
+                    use function gettype as typeName;
+
+                    function double(int|string $value): int {
+                        return match (typeName($value)) {
+                            "integer" => $value * 2,
+                            "string" => \strlen($value),
+                        };
+                    }
+
+                    /**
+                     * @param list<int> $values
+                     * @return non-empty-list<int>
+                     */
+                    function filled(array $values): array {
+                        return match (size($values)) {
+                            0 => [1],
+                            default => $values,
+                        };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'matchWithAFunctionOfTheNamespaceNamedAsABuiltin' => [
+                'code' => '<?php
+                    namespace App;
+
+                    function gettype(int|string $value): bool { return $value === 1; }
+
+                    function f(int|string $value): int {
+                        return match (gettype($value)) {
+                            true => 1,
+                            false => 2,
+                        };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'MatchWithCount' => [
                 'code' => '<?php
                     /**
