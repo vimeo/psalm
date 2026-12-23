@@ -5280,6 +5280,46 @@ final class IssetTest extends TestCase
                         echo $o->x->b ?? 0;
                     }',
             ],
+            'shapeHeldByAnObjectShapeStaysNonNullWhenItsNarrowedPropertyIsWritten' => [
+                'code' => '<?php
+                    /** @param object{a: ?int, b: ?int} $o */
+                    function writeA(object $o): void {
+                        $o->a = null;
+                    }
+
+                    /** @param object{x: ?object{a: ?int, b: ?int}, y: ?int} $o */
+                    function joinOnTheInnerShape(object $o): void {
+                        if ($o->x === null || $o->x->a === null) {
+                            return;
+                        }
+
+                        if ($o->x->b !== null) {
+                            echo $o->x->b;
+                        }
+
+                        writeA($o->x);
+                        /** @psalm-check-type-exact $o = object{x: object{a: ?int, b: ?int}, y: ?int} */
+                    }
+
+                    /** @param object{x: ?object{a: ?int, b: ?int}, y: ?int} $o */
+                    function joinOnTheOuterShape(object $o): void {
+                        if ($o->x === null || $o->x->a === null) {
+                            return;
+                        }
+
+                        if ($o->y !== null) {
+                            echo $o->y;
+                        }
+
+                        writeA($o->x);
+                        needsX($o);
+                    }
+
+                    /** @param object{x: object{b: ?int}} $o */
+                    function needsX(object $o): void {
+                        echo $o->x->b ?? 0;
+                    }',
+            ],
             'narrowedPropertyOfObjectShapeIsKeptByAPureCall' => [
                 'code' => '<?php
                     /** @param object{a: ?int, b: ?int} $o */
@@ -8130,7 +8170,9 @@ final class IssetTest extends TestCase
                     function requiresBaz(object $foo): void {
                         echo $foo->bar->baz;
                     }',
-                'error_message' => 'InvalidArgument',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:41 - Argument 1 of'
+                    . ' requiresBaz expects object{bar:object{baz:string}}, but parent type object{bar:object{baz?:string}}'
+                    . ' provided',
             ],
             'issetNarrowingOfNestedObjectShapeIsForgottenAfterAssigningTheInnerProperty' => [
                 'code' => '<?php
@@ -8146,7 +8188,9 @@ final class IssetTest extends TestCase
                     function requiresBaz(object $foo): void {
                         echo $foo->bar->baz;
                     }',
-                'error_message' => 'InvalidArgument',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:41 - Argument 1 of'
+                    . ' requiresBaz expects object{bar:object{baz:string}}, but parent type object{bar:object{baz?:string}}'
+                    . ' provided',
             ],
             'issetNarrowingOfObjectShapeIsForgottenAfterUnset' => [
                 'code' => '<?php
