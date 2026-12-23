@@ -4380,12 +4380,16 @@ final class MixinAnnotationTest extends TestCase
                     /**
                      * @param Host<A&Box<string>> $class_first
                      * @param Host<Box<string>&A> $class_last
+                     * @param Host<object{foo: int}&A> $shape_first
+                     * @param Host<iterable<int>&A> $iterable_first
                      * @param HostInterface<A&Box<string>> $interface
                      * @param class-string<Host<Box<string>&A>> $class_string
                      */
                     function f(
                         Host $class_first,
                         Host $class_last,
+                        Host $shape_first,
+                        Host $iterable_first,
                         HostInterface $interface,
                         string $class_string,
                     ): void {
@@ -4396,6 +4400,9 @@ final class MixinAnnotationTest extends TestCase
                         $get2 = $class_last->get();
                         $count2 = $class_last->count;
                         $a3 = $interface->a();
+                        $a4 = $shape_first->a();
+                        $count4 = $shape_first->count;
+                        $a5 = $iterable_first->a();
                         $get3 = $interface->get();
                         $make = $class_string::make();
                         /** @psalm-check-type-exact $a1 = int */
@@ -4405,6 +4412,9 @@ final class MixinAnnotationTest extends TestCase
                         /** @psalm-check-type-exact $get2 = string */
                         /** @psalm-check-type-exact $count2 = int */
                         /** @psalm-check-type-exact $a3 = int */
+                        /** @psalm-check-type-exact $a4 = int */
+                        /** @psalm-check-type-exact $count4 = int */
+                        /** @psalm-check-type-exact $a5 = int */
                         /** @psalm-check-type-exact $get3 = string */
                         /** @psalm-check-type-exact $make = int */
                     }',
@@ -4508,12 +4518,14 @@ final class MixinAnnotationTest extends TestCase
                      * @template U of Reader
                      * @template V of U
                      * @template W of Reader&Tagged
+                     * @template Y of object{foo: int}&Reader
                      * @param Host<U> $u
                      * @param Host<V> $v
                      * @param Host<W> $w
                      * @param Host<U&Tagged> $x
+                     * @param Host<Y> $y
                      */
-                    function f(Host $u, Host $v, Host $w, Host $x): void
+                    function f(Host $u, Host $v, Host $w, Host $x, Host $y): void
                     {
                         $read_u = $u->read();
                         $count_u = $u->count;
@@ -4522,6 +4534,7 @@ final class MixinAnnotationTest extends TestCase
                         $tag_w = $w->tag();
                         $read_x = $x->read();
                         $tag_x = $x->tag();
+                        $read_y = $y->read();
                         /** @psalm-check-type-exact $read_u = int */
                         /** @psalm-check-type-exact $count_u = int */
                         /** @psalm-check-type-exact $read_v = int */
@@ -4529,6 +4542,7 @@ final class MixinAnnotationTest extends TestCase
                         /** @psalm-check-type-exact $tag_w = string */
                         /** @psalm-check-type-exact $read_x = int */
                         /** @psalm-check-type-exact $tag_x = string */
+                        /** @psalm-check-type-exact $read_y = int */
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
