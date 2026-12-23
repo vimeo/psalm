@@ -12,6 +12,7 @@ use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
 use Psalm\Internal\Analyzer\IssueData;
+use Psalm\Internal\Perf\Collector;
 use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
@@ -19,6 +20,8 @@ use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 use function array_column;
 use function array_filter;
 use function array_map;
+use function implode;
+use function ksort;
 use function sort;
 use function str_starts_with;
 
@@ -1389,6 +1392,182 @@ final class PropertyTypeTest extends TestCase
         }
 
         self::assertContains('InvalidScalarArgument:10', $issues);
+    }
+
+    public function testMethodOfAnIgnoredFileThatCannotReachThisIsNotFollowedFromTheConstructor(): void
+    {
+        $this->testConfig->throw_exception = false;
+
+        $parent_path = self::getIgnoredFilePath();
+        $this->addFile($parent_path, '<?php
+            abstract class Command {
+                protected string $name;
+                protected int $notSet;
+
+                public function __construct() {
+                    $this->init($this->describe());
+                }
+
+                private function init(string $name): void {
+                    $this->validate($name);
+                    $this->name = $name;
+                }
+
+                private function validate(string $name): void {
+                    if ($name === "") {
+                        throw new InvalidArgumentException();
+                    }
+                }
+
+                private function describe(): string {
+                    return static::class;
+                }
+            }
+        ');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            final class A extends Command {}
+            final class B extends Command {}
+        ');
+
+        // each reading of the clock is 10 ms after the previous one, so that every pass is long enough to be listed
+        $now_ns = 0;
+        Collector::setClock(static function () use (&$now_ns): int {
+            return $now_ns += 10_000_000;
+        });
+        Collector::start(null, []);
+
+        try {
+            $this->analyzeFile($file_path, new Context());
+
+            $result = Collector::finish(0, 0);
+        } finally {
+            Collector::reset();
+            Collector::setClock(null);
+        }
+
+        self::assertNotNull($result);
+
+        $passes = [];
+        foreach ($result['hot']['functions'] as $function) {
+            if ($function['pass'] === 'initializations' && str_starts_with($function['id'], 'Command::')) {
+                $passes[$function['id']] = $function['passes'];
+            }
+        }
+
+        ksort($passes);
+
+        self::assertSame(['Command::__construct' => 2, 'Command::init' => 2], $passes);
+
+        self::assertSame(
+            ['PropertyNotSetInConstructor:2', 'PropertyNotSetInConstructor:3'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    private static function getIgnoredFilePath(): string
+    {
+        return self::$src_dir_path . implode(DIRECTORY_SEPARATOR, ['Psalm', 'Internal', 'Stubs', 'parent.php']);
+    }
+
+    #[DataProvider('providerMethodsOfAnIgnoredFileThatTheConstructorDependsOn')]
+    public function testMethodOfAnIgnoredFileThatTheConstructorDependsOnIsFollowed(string $parent_code): void
+    {
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        $this->addFile(self::getIgnoredFilePath(), $parent_code);
+
+        $this->addFile(self::$src_dir_path . 'initSides.php', '<?php $this->sides = 4;');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            final class Square extends Shape {}
+        ');
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame([], IssueBuffer::getIssuesDataForFile($file_path));
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function providerMethodsOfAnIgnoredFileThatTheConstructorDependsOn(): iterable
+    {
+        yield 'throws' => ['<?php
+            abstract class Shape {
+                protected int $sides;
+
+                public function __construct() {
+                    if (rand(0, 1)) {
+                        $this->sides = 4;
+
+                        return;
+                    }
+
+                    $this->fail();
+                }
+
+                private function fail(): void {
+                    throw new LogicException();
+                }
+            }
+        '];
+
+        yield 'callsAMethodStatically' => ['<?php
+            abstract class Shape {
+                protected int $sides;
+
+                public function __construct() {
+                    $this->init();
+                }
+
+                private function init(): int {
+                    self::initSides();
+                    return 1;
+                }
+
+                private function initSides(): void {
+                    $this->sides = 4;
+                }
+            }
+        '];
+
+        yield 'includesAFile' => ['<?php
+            abstract class Shape {
+                protected int $sides;
+
+                public function __construct() {
+                    $this->init();
+                }
+
+                private function init(): void {
+                    include dirname(__DIR__, 3) . "/initSides.php";
+                }
+            }
+        '];
+
+        yield 'promotesAProperty' => ['<?php
+            abstract class Base {
+                public function __construct(protected int $sides) {
+                    return;
+                }
+            }
+
+            abstract class Shape extends Base {
+                protected int $area;
+
+                public function __construct() {
+                    parent::__construct(4);
+                    $this->area = $this->sides;
+                }
+            }
+        '];
     }
 
     public function testCodeAfterAnInvalidStaticPropertyAssignmentIsAnalyzed(): void
@@ -7985,6 +8164,41 @@ final class PropertyTypeTest extends TestCase
                             $this->b = strlen($this->a);
                         }
                     }',
+            ],
+            'privateMethodOfAParentConstructorNamedAsAPrivateOneOfTheChild' => [
+                'code' => <<<'PHP'
+                    <?php
+                    abstract class Shape {
+                        protected int $sides;
+                        public function __construct() { $this->init(); }
+                        private function init(): void { $this->sides = 4; }
+                    }
+
+                    final class Square extends Shape {
+                        public function reset(): int { $this->init(); return $this->sides; }
+                        private function init(): void {}
+                    }
+                    PHP,
+            ],
+            'privateMethodOfATraitOfAParentNamedAsAPrivateOneOfTheChild' => [
+                'code' => <<<'PHP'
+                    <?php
+                    trait HasSides {
+                        private function boot(): void { $this->init(); }
+                        private function init(): void { $this->sides = 4; }
+                    }
+
+                    abstract class Shape {
+                        use HasSides;
+                        protected int $sides;
+                        public function __construct() { $this->boot(); }
+                    }
+
+                    final class Square extends Shape {
+                        public function reset(): int { $this->init(); return $this->sides; }
+                        private function init(): void {}
+                    }
+                    PHP,
             ],
             'constructorAssignsAPrivatePropertyOfATraitFirst' => [
                 'code' => '<?php
