@@ -798,6 +798,28 @@ final class InArrayTest extends TestCase
                         }
                     }',
             ],
+            'notInAnArrayOfTrueAndFalseIsNotABool' => [
+                'code' => '<?php
+                    function test(string|bool $a, ?bool $b, ?bool $c): void {
+                        if (!in_array($a, [true, false], true)) {
+                            /** @psalm-check-type-exact $a = string */
+                            echo $a;
+                        }
+
+                        if (!in_array($b, [false, true], true)) {
+                            /** @psalm-check-type-exact $b = null */
+                            echo $b;
+                        }
+
+                        if (!in_array($c, [null, true], true)) {
+                            /** @psalm-check-type-exact $c = false */
+                            echo $c;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'inArrayTrueNonStrictKeepsEnumInArray' => [
                 'code' => '<?php
                     enum Suit {
@@ -1450,6 +1472,17 @@ final class InArrayTest extends TestCase
                         throw new \Exception();
                     }',
                 'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29 - Operand of type false is always falsy',
+            ],
+            'boolIsAlwaysInAnArrayOfTrueAndFalse' => [
+                'code' => '<?php
+                    function test(bool $a): void {
+                        if (in_array($a, [true, false], true)) {
+                            echo "always";
+                        }
+                    }',
+                'error_message' => 'RedundantCondition',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'inArrayDetectType' => [
                 'code' => '<?php
