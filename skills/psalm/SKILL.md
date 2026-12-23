@@ -57,7 +57,10 @@ vendor/bin/psalm --no-progress --output-format=compact src/Foo.php src/Bar.php
 ```
 
 - A run on single files is for iterating: only a full run reports unused code (`UnusedClass`,
-  `PossiblyUnusedMethod`, …) and taint paths that cross files.
+  `PossiblyUnusedMethod`, …) and taint paths that cross files. Issues Psalm finds in a trait or parent
+  the files use directly are reported as in a full run: those of project files always, those of
+  `vendor/` unless `psalm.xml` sets `hideExternalErrors="true"`; a file reached only through another
+  may be missed. `hideAllErrorsExceptPassedFiles="true"` keeps only the passed files.
   `--no-taint-analysis` speeds up these runs; the final run goes without it.
 - Exit code `0`: no issues. `2`: issues found. `1`: Psalm itself failed (bad config, crash): read the
   message, it says nothing about the code. Judge a run by its exit code, read straight after the command:

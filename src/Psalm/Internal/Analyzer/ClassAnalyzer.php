@@ -203,6 +203,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
      */
     private bool $uses_missing_trait = false;
 
+    /** The owner of the issues of the constructor of a trait the class uses, if it has one (see IssueOwner) */
+    private ?IssueOwner $trait_constructor_issue_owner = null;
+
     /**
      * @var array<string, Union>
      */
@@ -2387,6 +2390,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             );
 
             $constructor_source = $constructor_analyzer->getSource();
+            $owns_issues = false;
             if ($constructor_source instanceof TraitAnalyzer) {
                 $constructor_node = $constructor_analyzer->getFunctionLikeNode();
                 ClosureAnalyzer::resetInferredParamTypesInRange(
@@ -2395,14 +2399,22 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     $constructor_node->getStartFilePos(),
                     $constructor_node->getEndFilePos(),
                 );
+
+                $owns_issues = IssueBuffer::setIssueOwner($this->trait_constructor_issue_owner);
             }
 
-            $constructor_analyzer->analyze(
-                $method_context,
-                new NodeDataProvider(),
-                $global_context,
-                true,
-            );
+            try {
+                $constructor_analyzer->analyze(
+                    $method_context,
+                    new NodeDataProvider(),
+                    $global_context,
+                    true,
+                );
+            } finally {
+                if ($owns_issues) {
+                    IssueBuffer::unsetIssueOwner();
+                }
+            }
 
             // what the statements that weren't analysed assign isn't known
             if ($method_context->constructor_exits->analysis_stopped) {
@@ -2534,17 +2546,35 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 }
             }
 
+            $suppressed_issues = $storage->suppressed_issues + $this->getSuppressedIssues();
+            $class_location = $storage->location ?: $storage->stmt_location;
+
             foreach ($uninitialized_typed_properties as $id => $uninitialized_property) {
                 if ($uninitialized_property->location) {
-                    IssueBuffer::maybeAdd(
-                        new MissingConstructor(
-                            $class_storage->name . ' has an uninitialized property ' . $id .
-                                ', but no constructor',
-                            $uninitialized_property->location,
-                            $class_storage->name . '::' . $id,
-                        ),
-                        $storage->suppressed_issues + $this->getSuppressedIssues(),
+                    $issue = new MissingConstructor(
+                        $class_storage->name . ' has an uninitialized property ' . $id . ', but no constructor',
+                        $uninitialized_property->location,
+                        $class_storage->name . '::' . $id,
                     );
+
+                    $declaring_class_storage = $classlike_storage_provider->get(explode('::$', $id)[0]);
+
+                    // the class lacks the constructor, not the one declaring the property, unless a stub or the
+                    // runtime declares that one: Psalm can't see what its constructor initializes
+                    if ($class_location
+                        && strtolower($declaring_class_storage->name) !== $fq_class_name_lc
+                        && $declaring_class_storage->user_defined
+                        && !$declaring_class_storage->stubbed
+                    ) {
+                        $issue->owner = new IssueOwner(
+                            $class_location,
+                            $class_storage->name,
+                            $suppressed_issues,
+                            $id . ' is declared here',
+                        );
+                    }
+
+                    IssueBuffer::maybeAdd($issue, $issue->owner === null ? $suppressed_issues : []);
                 }
             }
         }
@@ -2832,6 +2862,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         ?MethodAnalyzer &$constructor_analyzer = null,
         ?TraitAnalyzer $previous_trait_analyzer = null,
         array $using_traits = [],
+        ?CodeLocation $class_use_location = null,
     ): void {
         $codebase = $this->getCodebase();
 
@@ -2995,47 +3026,63 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 );
             }
 
-            foreach ($trait_node->stmts as $trait_stmt) {
-                if ($trait_stmt instanceof PhpParser\Node\Stmt\ClassMethod) {
-                    $analyze_trait_method = fn(): ?MethodAnalyzer => $this->analyzeClassMethod(
-                        $trait_stmt,
-                        $storage,
-                        $trait_analyzer,
-                        $class_context,
-                        $global_context,
-                    );
+            $owns_issues = $this->ownIssuesOfTrait(
+                $codebase,
+                $fq_trait_name_resolved,
+                $trait_name,
+                $class_use_location,
+            );
 
-                    $has_nodes_of_its_own = $codebase->taint_flow_graph !== null
-                        && TraitMethodClassDependence::dependsOnClass(
+            try {
+                foreach ($trait_node->stmts as $trait_stmt) {
+                    if ($trait_stmt instanceof PhpParser\Node\Stmt\ClassMethod) {
+                        $analyze_trait_method = fn(): ?MethodAnalyzer => $this->analyzeClassMethod(
                             $trait_stmt,
-                            $trait_node,
-                            $trait_storage,
                             $storage,
+                            $trait_analyzer,
+                            $class_context,
+                            $global_context,
                         );
 
-                    $trait_method_analyzer = $has_nodes_of_its_own
-                        ? InheritedMethodTaints::analyzeTraitBody($storage->name, $analyze_trait_method)
-                        : $analyze_trait_method();
+                        $has_nodes_of_its_own = $codebase->taint_flow_graph !== null
+                            && TraitMethodClassDependence::dependsOnClass(
+                                $trait_stmt,
+                                $trait_node,
+                                $trait_storage,
+                                $storage,
+                            );
 
-                    if ($trait_stmt->name->name === '__construct') {
-                        // the class doesn't have this one when it has another constructor, and a constructor it has
-                        // under an alias is not its constructor
-                        if ($trait_method_analyzer !== null && $trait_method_analyzer->name_in_class === null) {
-                            $constructor_analyzer = $trait_method_analyzer;
+                        $trait_method_analyzer = $has_nodes_of_its_own
+                            ? InheritedMethodTaints::analyzeTraitBody($storage->name, $analyze_trait_method)
+                            : $analyze_trait_method();
+
+                        if ($trait_stmt->name->name === '__construct') {
+                            // the class doesn't have this one when it has another constructor, and a constructor it
+                            // has under an alias is not its constructor
+                            if ($trait_method_analyzer !== null && $trait_method_analyzer->name_in_class === null) {
+                                $constructor_analyzer = $trait_method_analyzer;
+                                // the initialisation pass analyses it again
+                                $this->trait_constructor_issue_owner = IssueBuffer::getIssueOwner();
+                            }
                         }
+                    } elseif ($trait_stmt instanceof PhpParser\Node\Stmt\TraitUse) {
+                        $this->analyzeTraitUse(
+                            $trait_aliases,
+                            $trait_stmt,
+                            $project_analyzer,
+                            $storage,
+                            $class_context,
+                            $global_context,
+                            $constructor_analyzer,
+                            $trait_analyzer,
+                            $using_traits + [$fq_trait_name_lc => true],
+                            $class_use_location ?? new CodeLocation($this, $trait_name, null, true),
+                        );
                     }
-                } elseif ($trait_stmt instanceof PhpParser\Node\Stmt\TraitUse) {
-                    $this->analyzeTraitUse(
-                        $trait_aliases,
-                        $trait_stmt,
-                        $project_analyzer,
-                        $storage,
-                        $class_context,
-                        $global_context,
-                        $constructor_analyzer,
-                        $trait_analyzer,
-                        $using_traits + [$fq_trait_name_lc => true],
-                    );
+                }
+            } finally {
+                if ($owns_issues) {
+                    IssueBuffer::unsetIssueOwner();
                 }
             }
 
@@ -3452,9 +3499,12 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $start = $comments[0]->getStartFilePos();
         }
 
+        // the issues of a method from outside the project that its class owns are in the file of the class, where its
+        // range doesn't find them
         if ($codebase->diff_methods
             && $method_already_analyzed
             && !$class_context->collect_initializations
+            && IssueBuffer::getIssueOwner() === null
         ) {
             $project_analyzer = $source->getProjectAnalyzer();
 

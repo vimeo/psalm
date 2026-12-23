@@ -8,6 +8,7 @@ use Psalm\CodeLocation\Raw;
 use Psalm\Exception\CodeException;
 use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\IssueData;
+use Psalm\Internal\Analyzer\IssueOwner;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\BaselineMatcher;
 use Psalm\Internal\Codebase\ClassLikes;
@@ -181,6 +182,9 @@ final class IssueBuffer
     /** The group of the issues being added, see setIssueGroup() */
     private static ?string $issue_group = null;
 
+    /** The class the issues being added may be about, see setIssueOwner() */
+    private static ?IssueOwner $issue_owner = null;
+
     /**
      * The issue reported for each group, by issue type, group and message
      *
@@ -219,8 +223,15 @@ final class IssueBuffer
         ++self::$accepted_issue_count;
         $e->group_key ??= self::$issue_group;
 
+        if (self::$issue_owner !== null
+            && $e->owner === null
+            && self::$issue_owner->owns($e, ProjectAnalyzer::getInstance()->getCodebase())
+        ) {
+            $e->owner = self::$issue_owner;
+        }
+
         if (self::$accepted_issue_files !== null) {
-            self::$accepted_issue_files[$e->getFilePath()] = true;
+            self::$accepted_issue_files[$e->getReportedLocation()->file_path] = true;
         }
 
         $raised_issue_keys = array_pop(self::$raised_issue_keys);
@@ -379,13 +390,18 @@ final class IssueBuffer
         $config = Config::getInstance();
 
         $issue_type = self::getClassName($e);
-        $file_path = $e->getFilePath();
+        $file_path = $e->getReportedLocation()->file_path;
 
         if (!$e instanceof ConfigIssue && !$config->reportIssueInFile($issue_type, $file_path)) {
             return null;
         }
 
-        if (self::isCoveredBySuppression($e, $issue_type, $file_path, $suppressed_issues)) {
+        // the suppressions of the owner first: those of the code the issue was found in may include them, but count
+        // them as used in another file
+        if (($e->owner !== null
+                && self::isCoveredBySuppression($e, $issue_type, $file_path, $e->owner->suppressed_issues))
+            || self::isCoveredBySuppression($e, $issue_type, $e->getFilePath(), $suppressed_issues)
+        ) {
             return null;
         }
 
@@ -525,23 +541,25 @@ final class IssueBuffer
             throw new CodeException(
                 $issue_type
                     . ' - ' . $e->getShortLocationWithPrevious()
-                    . ':' . $e->code_location->getColumn()
+                    . ':' . $e->getReportedLocation()->getColumn()
                     . ' - ' . $message,
             );
         }
 
+        $location = $e->getReportedLocation();
+
         $is_new = str_starts_with($issue_type, 'Tainted')
             || !self::alreadyEmitted(self::getEmittedKey(
                 $issue_type,
-                $e->code_location->file_name,
-                $e->code_location->getLineNumber(),
-                $e->code_location->getColumn(),
+                $location->file_name,
+                $location->getLineNumber(),
+                $location->getColumn(),
                 $e->dupe_key ?? $e->message,
             ));
 
         if ($is_new
             && self::addIssueData(
-                $e->getFilePath(),
+                $location->file_path,
                 self::toIssueData(
                     $e,
                     $is_error ? IssueData::SEVERITY_ERROR : IssueData::SEVERITY_INFO,
@@ -656,6 +674,43 @@ final class IssueBuffer
         self::$issue_group = $group_key;
 
         return $previous_group_key;
+    }
+
+    /**
+     * Makes $owner the owner of the issues added until unsetIssueOwner() that it owns (see IssueOwner::owns()): they
+     * are reported at it. An owner set already stays, for the code its code leads to.
+     *
+     * @internal
+     * @return bool whether $owner is the owner now, so that the caller must unset it
+     * @psalm-capabilities read-globals|write-globals
+     */
+    public static function setIssueOwner(?IssueOwner $owner): bool
+    {
+        if ($owner === null || self::$issue_owner !== null) {
+            return false;
+        }
+
+        self::$issue_owner = $owner;
+
+        return true;
+    }
+
+    /**
+     * @internal
+     * @psalm-capabilities write-globals
+     */
+    public static function unsetIssueOwner(): void
+    {
+        self::$issue_owner = null;
+    }
+
+    /**
+     * @internal
+     * @psalm-capabilities read-globals
+     */
+    public static function getIssueOwner(): ?IssueOwner
+    {
+        return self::$issue_owner;
     }
 
     /**
@@ -1168,6 +1223,8 @@ final class IssueBuffer
 
     /**
      * @param  array<string,array<string,array{o:int, s:array<int, string>}>>  $issue_baseline
+     * @param  ?list<string> $baseline_paths the paths of the run, for a run on some paths: the unused entries of
+     *                                       the baseline are reported for the files under them only
      */
     public static function finish(
         ProjectAnalyzer $project_analyzer,
@@ -1175,6 +1232,7 @@ final class IssueBuffer
         float $start_time,
         bool $add_stats = false,
         array $issue_baseline = [],
+        ?array $baseline_paths = null,
     ): void {
         $report_options = $project_analyzer->stdout_report_options;
 
@@ -1222,7 +1280,7 @@ final class IssueBuffer
         self::$baselined_issue_counts = [];
 
         if ($issue_baseline !== []) {
-            $issues_data = self::applyBaseline($codebase, $issues_data, $issue_baseline);
+            $issues_data = self::applyBaseline($codebase, $issues_data, $issue_baseline, $baseline_paths);
         }
 
         if ($codebase->config->find_unused_issue_handler_suppression && $is_full && !$codebase->diff_run) {
@@ -1388,10 +1446,15 @@ final class IssueBuffer
      *
      * @param array<string, list<IssueData>> $issues_data
      * @param array<string,array<string,array{o:int, s:array<int, string>}>> $issue_baseline
+     * @param ?list<string> $baseline_paths see finish()
      * @return array<string, list<IssueData>>
      */
-    private static function applyBaseline(Codebase $codebase, array $issues_data, array $issue_baseline): array
-    {
+    private static function applyBaseline(
+        Codebase $codebase,
+        array $issues_data,
+        array $issue_baseline,
+        ?array $baseline_paths,
+    ): array {
         $baselined_issue_counts = [];
 
         foreach ($issues_data as $file_issues) {
@@ -1415,6 +1478,16 @@ final class IssueBuffer
 
         if (!$codebase->config->find_unused_baseline_entry) {
             return $issues_data;
+        }
+
+        // a run on some paths can't tell whether the issues of the other files are gone, though the whole baseline
+        // applies to the issues it finds in them, such as those of a trait the given files use
+        if ($baseline_paths !== null) {
+            $issue_baseline = BaselineMatcher::getEntriesOfPaths(
+                $issue_baseline,
+                $codebase->config->base_dir,
+                $baseline_paths,
+            );
         }
 
         // a run of some files can't tell whether these issues are gone

@@ -1413,7 +1413,6 @@ final class ProjectAnalyzer
 
             if (isset($files_to_check[$path])) {
                 $this->check_paths_files[] = $path;
-                $this->config->hide_external_errors = $this->config->isInProjectDirs($path);
             }
         }
 

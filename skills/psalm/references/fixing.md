@@ -69,6 +69,10 @@ From narrowest to widest:
 Suppressing an `Unused*` issue silences the report only; code reachable only through that symbol is still
 reported.
 
+An issue at a `use` statement or an `extends` clause whose reference points into `vendor/` is about the class
+(a member a vendor trait needs, a property a vendor constructor reads): fix the class, or suppress it on the
+class docblock.
+
 `--find-unused-psalm-suppress` reports suppressions that no longer hide anything.
 
 ## Baseline

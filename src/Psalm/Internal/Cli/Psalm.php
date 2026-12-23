@@ -14,7 +14,6 @@ use Psalm\Exception\ConfigCreationException;
 use Psalm\Exception\ConfigException;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
-use Psalm\Internal\BaselineMatcher;
 use Psalm\Internal\CacheMode;
 use Psalm\Internal\CliUtils;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
@@ -608,9 +607,9 @@ final class Psalm
                     $config,
                     $current_dir,
                     $path_to_config,
-                    $paths_to_check,
                     $issue_baseline,
                 ),
+                $paths_to_check,
             );
         } else {
             self::autoGenerateConfig($project_analyzer, $current_dir, $init_source_dir, $vendor_dir);
@@ -1463,7 +1462,6 @@ final class Psalm
      * The baseline of the report: the one read before the analysis, or the one that --set-baseline or
      * --update-baseline writes
      *
-     * @param ?list<string> $paths_to_check
      * @param array<string,array<string,array{o:int, s: list<string>}>> $issue_baseline
      * @return array<string,array<string,array{o:int, s: list<string>}>>
      */
@@ -1472,7 +1470,6 @@ final class Psalm
         Config $config,
         string $current_dir,
         ?string $path_to_config,
-        ?array $paths_to_check,
         array $issue_baseline,
     ): array {
         $baseline_file = $config->error_baseline ?? '';
@@ -1487,10 +1484,6 @@ final class Psalm
 
         if (!$issue_baseline && $baseline_file !== '' && !isset($options['ignore-baseline'])) {
             $issue_baseline = self::readBaselineFile($baseline_file);
-        }
-
-        if ($paths_to_check !== null) {
-            $issue_baseline = BaselineMatcher::getEntriesOfPaths($issue_baseline, $config->base_dir, $paths_to_check);
         }
 
         return $issue_baseline;

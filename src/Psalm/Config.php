@@ -3016,8 +3016,9 @@ final class Config
             return false;
         }
 
+        // a file of the project is not external: a run on some files reports its issues as a full run does
         if (!self::canReportIssuesOfFile($project_analyzer, $file_path)
-            && ($this->hide_external_errors
+            && (($this->hide_external_errors && !$this->isInProjectDirs($file_path))
                 || !$this->isRequiredByReportedFile($project_analyzer, $file_path))
         ) {
             return false;
@@ -3269,7 +3270,7 @@ final class Config
         }
 
         if ($reporting_level === null) {
-            $reporting_level = $this->getReportingLevelForFile($issue_type, $e->getFilePath());
+            $reporting_level = $this->getReportingLevelForFile($issue_type, $e->getReportedLocation()->file_path);
         }
 
         // For plugin issues outside the Psalm\Issue\ namespace, getReportingLevelForFile()
@@ -3291,7 +3292,10 @@ final class Config
 
             // the default level of the parent says nothing about this issue, which has its own
             if ($parent_issue_type !== null && isset($this->issue_handlers[$parent_issue_type])) {
-                $reporting_level = $this->getReportingLevelForFile($parent_issue_type, $e->getFilePath());
+                $reporting_level = $this->getReportingLevelForFile(
+                    $parent_issue_type,
+                    $e->getReportedLocation()->file_path,
+                );
             }
         }
 
