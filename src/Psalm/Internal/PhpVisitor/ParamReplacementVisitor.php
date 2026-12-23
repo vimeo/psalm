@@ -85,7 +85,7 @@ final class ParamReplacementVisitor extends PhpParser\NodeVisitorAbstract
                     $parsed_docblock->tags[$tag_name][$param_tag['offset']] = (string) preg_replace(
                         '/\$' . $this->old_name . '(?![\w\x80-\xff])/',
                         '$' . $this->new_name,
-                        $parsed_docblock->tags[$tag_name][$param_tag['offset']],
+                        $param_tag['text'],
                     );
                     $replaced = true;
                 }
