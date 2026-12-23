@@ -5433,6 +5433,24 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'FirstClassCallable:NamedFunction:SignatureTakingTheArguments' => [
+                'code' => '<?php
+                    function query(mixed $query): void {
+                        $closure = pg_query(...);
+                        $closure($query);
+                        $closure("SELECT 1");
+                    }
+
+                    $compare = version_compare(...);
+                    $order = $compare("5.0.0", "7.0.0");
+                    $is_equal = $compare("5.0.0", "7.0.0", "==");',
+                'assertions' => [
+                    '$order' => 'int',
+                    '$is_equal' => 'bool',
+                ],
+                'ignored_issues' => ['MixedArgument'],
+                'php_version' => '8.1',
+            ],
             'FirstClassCallable:InstanceMethod:InheritedReturnType' => [
                 'code' => '<?php
                     interface Counter {
