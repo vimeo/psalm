@@ -870,7 +870,7 @@ final class FormulaGenerator
                 $operand,
                 $other_operand,
             ]) {
-                if (AssertionFinder::getReceiversOfNullsafeLinks(self::withoutAssignment($operand)) !== []
+                if (AssertionFinder::getReceiversOfNullsafeLinks(self::getChainWithItsValue($operand)) !== []
                     && self::excludesNull($conditional, $other_operand, $holds, $source->node_data)
                 ) {
                     $chain = $operand;
@@ -898,9 +898,15 @@ final class FormulaGenerator
         $receiver_ids = [];
 
         // `($x = $a?->p) !== null` checks the chain that is assigned, and the assignment may change a receiver
-        if ($chain instanceof PhpParser\Node\Expr\Assign) {
+        $chain_with_its_value = self::getChainWithItsValue($chain);
+
+        while ($chain instanceof PhpParser\Node\Expr\BinaryOp\Coalesce && $chain !== $chain_with_its_value) {
+            $chain = $chain->left;
+        }
+
+        if ($chain !== $chain_with_its_value) {
             $evaluated_after[] = $chain;
-            $chain = self::withoutAssignment($chain);
+            $chain = $chain_with_its_value;
         }
 
         while ($chain instanceof PhpParser\Node\Expr\ArrayDimFetch
@@ -998,17 +1004,21 @@ final class FormulaGenerator
     }
 
     /**
-     * The value an assignment gives, `$a?->p` for `$x = $a?->p`
+     * The expression whose value another one always has: `$a?->p` for `$x = $a?->p` and for `$a?->p ?? null`
      *
      * @psalm-capabilities read-props
      */
-    private static function withoutAssignment(PhpParser\Node\Expr $expr): PhpParser\Node\Expr
+    public static function getChainWithItsValue(PhpParser\Node\Expr $expr): PhpParser\Node\Expr
     {
-        while ($expr instanceof PhpParser\Node\Expr\Assign) {
-            $expr = $expr->expr;
+        while (true) {
+            if ($expr instanceof PhpParser\Node\Expr\Assign) {
+                $expr = $expr->expr;
+            } elseif ($expr instanceof PhpParser\Node\Expr\BinaryOp\Coalesce && self::isNullLiteral($expr->right)) {
+                $expr = $expr->left;
+            } else {
+                return $expr;
+            }
         }
-
-        return $expr;
     }
 
     /**
