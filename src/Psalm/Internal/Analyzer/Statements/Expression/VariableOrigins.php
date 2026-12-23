@@ -10,7 +10,9 @@ use PhpParser\Node\Expr\Variable;
 use PhpParser\Node\FunctionLike;
 use PhpParser\Node\Stmt;
 use PhpParser\NodeFinder;
+use Psalm\Internal\Provider\NodeDataProvider;
 
+use function array_any;
 use function array_map;
 use function is_string;
 use function strtolower;
@@ -22,27 +24,51 @@ final class VariableOrigins
 {
     private const ATTRIBUTE = 'variableOrigins';
 
+    private const PASSED_ATTRIBUTE = 'passedVariables';
+
     /**
      * The variables that hold the same kind of object all along: true for those the function-like only assigns objects
      * it creates to (and `$this` in a constructor), false for its parameters and the variables a closure captures when
      * it never assigns them (and `$this`). Something else may hold the objects too.
      *
+     * @param NodeDataProvider $node_data tells which arguments the calls analysed so far took by reference
      * @return array<string, bool>
      */
-    public static function get(FunctionLike $function): array
+    public static function get(FunctionLike $function, NodeDataProvider $node_data): array
     {
         /** @var array<string, bool>|null $origins */
         $origins = $function->getAttribute(self::ATTRIBUTE);
 
-        if ($origins !== null) {
-            return $origins;
+        if ($origins === null) {
+            $origins = self::find($function);
         }
 
+        /** @var array<string, non-empty-list<Variable>> $passed */
+        $passed = $function->getAttribute(self::PASSED_ATTRIBUTE, []);
+
+        foreach ($passed as $id => $variables) {
+            if (isset($origins[$id]) && array_any($variables, $node_data->isWrittenByReference(...))) {
+                unset($origins[$id]);
+            }
+        }
+
+        return $origins;
+    }
+
+    /**
+     * What the assignments of the function-like tell. The variables it passes to calls are kept apart: only the
+     * analysis of a call tells whether it takes them by reference.
+     *
+     * @return array<string, bool>
+     */
+    private static function find(FunctionLike $function): array
+    {
         $origins = [
             '$this' => $function instanceof Stmt\ClassMethod && strtolower($function->name->name) === '__construct',
         ];
 
         $assigned = [];
+        $passed = [];
 
         foreach ([...$function->getParams(), ...($function instanceof Expr\Closure ? $function->uses : [])] as $given) {
             if (!$given->var instanceof Variable || !is_string($given->var->name)) {
@@ -71,6 +97,14 @@ final class VariableOrigins
                 continue;
             }
 
+            if ($node instanceof Node\Arg) {
+                if ($node->value instanceof Variable && is_string($node->value->name)) {
+                    $passed['$' . $node->value->name][] = $node->value;
+                }
+
+                continue;
+            }
+
             foreach (self::getTargets($node) as $target) {
                 foreach (self::getAssignedVariables($target) as $id) {
                     $assigned[$id] = false;
@@ -87,6 +121,7 @@ final class VariableOrigins
         }
 
         $function->setAttribute(self::ATTRIBUTE, $origins);
+        $function->setAttribute(self::PASSED_ATTRIBUTE, $passed);
 
         return $origins;
     }
@@ -103,7 +138,8 @@ final class VariableOrigins
             || $node instanceof Stmt\Catch_
             || $node instanceof Stmt\Global_
             || $node instanceof Stmt\Static_
-            || ($node instanceof Node\ClosureUse && $node->byRef);
+            || $node instanceof Node\Arg
+            || (($node instanceof Node\ClosureUse || $node instanceof Node\ArrayItem) && $node->byRef);
     }
 
     /**
@@ -125,6 +161,7 @@ final class VariableOrigins
                 $node->vars,
             ),
             $node instanceof Node\ClosureUse => [$node->var],
+            $node instanceof Node\ArrayItem => [$node->value],
             default => [],
         };
     }
