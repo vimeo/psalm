@@ -258,7 +258,8 @@ final class ConstantTypeResolver
     }
 
     /**
-     * For psalm/plugin-symfony, which reads the arguments of attributes with it; Psalm uses resolveUnion()
+     * For the versions of psalm/plugin-symfony that don't use Codebase::getAttributeArgType() yet; Psalm uses
+     * resolveUnion()
      */
     public static function resolve(ClassLikes $classlikes, UnresolvedConstantComponent $c): Atomic
     {
