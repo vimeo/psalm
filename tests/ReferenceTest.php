@@ -1248,6 +1248,41 @@ final class ReferenceTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment'],
             ],
+            'itemOfAGlobalMayHoldAnotherValueWhenTheFunctionIsCalled' => [
+                'code' => '<?php
+                    $config = ["user" => null, "plugins" => [], "db" => ["port" => null], "name" => "a"];
+                    $rows = array_fill_keys(range(1, random_int(1, 9)), null);
+                    $list = [];
+                    foreach (range(1, random_int(1, 9)) as $_) {
+                        $list[] = null;
+                    }
+
+                    function f(): string {
+                        global $config, $rows, $list;
+                        /** @psalm-check-type-exact $config = array{user: mixed, plugins: mixed, db: array{port: mixed}, name: string} */;
+                        /** @psalm-check-type-exact $list = non-empty-list<mixed> */;
+
+                        if ($config["user"] !== null) {
+                            return "user";
+                        }
+
+                        if ($config["plugins"] !== []) {
+                            return "plugins";
+                        }
+
+                        if ($config["db"]["port"] !== null) {
+                            return "port";
+                        }
+
+                        return isset($rows[1]) ? "row" : "";
+                    }
+
+                    $config["user"] = "me";
+                    $config["plugins"][] = "p";
+                    $config["db"]["port"] = 3306;
+                    $rows[1] = "r";
+                    echo f();',
+            ],
             'globalReplacesAReferenceBoundInABranch' => [
                 'code' => '<?php
                     function f(bool $b, int $i): int {

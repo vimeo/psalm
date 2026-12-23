@@ -41962,6 +41962,423 @@ final class TaintTest extends TestCase
                     $admin->printName();',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintThePropertyOfASubclassWithWhatItGivesACallableOfTheMethodItOverrides' => [
+                'code' => '<?php
+                    interface Storage {
+                        public function setId(string $id): void;
+                    }
+                    class ArrayStorage implements Storage {
+                        protected string $id = "";
+                        public function setId(string $id): void {
+                            $this->id = $id;
+                        }
+                    }
+                    class FileStorage extends ArrayStorage {
+                        public function setId(string $id): void {
+                            if (!preg_match("/^[a-z]+$/D", $id)) {
+                                exit;
+                            }
+                            parent::setId($id);
+                        }
+                        public function reset(string $id): void {
+                            $set = parent::setId(...);
+                            $set($id);
+                        }
+                        public function destroy(): void {
+                            unlink("/tmp/" . $this->id);
+                        }
+                    }
+                    (new FileStorage())->reset((string) $_GET["id"]);',
+                'error_message' => 'TaintedFile',
+                'php_version' => '8.1',
+            ],
+            'taintThePropertyOfASubclassWithWhatACallOfTheMethodItOverridesInItsClassSets' => [
+                'code' => '<?php
+                    class ArrayStorage {
+                        protected string $id = "";
+                        public function setId(string $id): void {
+                            $this->id = $id;
+                        }
+                        public function reset(string $id): void {
+                            self::setId($id);
+                        }
+                    }
+                    class FileStorage extends ArrayStorage {
+                        public function setId(string $id): void {
+                            exit;
+                        }
+                        public function destroy(): void {
+                            unlink("/tmp/" . $this->id);
+                        }
+                    }
+                    function start(ArrayStorage $storage): void {
+                        $storage->reset((string) $_GET["id"]);
+                    }',
+                'error_message' => 'TaintedFile',
+            ],
+            'taintThePropertyOfASubclassWithWhatACallableOfTheMethodItOverridesInItsClassSets' => [
+                'code' => '<?php
+                    class ArrayStorage {
+                        protected string $id = "";
+                        public function setId(string $id): void {
+                            $this->id = $id;
+                        }
+                        public function reset(string $id): void {
+                            array_map(self::setId(...), [$id]);
+                        }
+                    }
+                    class FileStorage extends ArrayStorage {
+                        public function setId(string $id): void {
+                            exit;
+                        }
+                        public function destroy(): void {
+                            unlink("/tmp/" . $this->id);
+                        }
+                    }
+                    function start(ArrayStorage $storage): void {
+                        $storage->reset((string) $_GET["id"]);
+                    }',
+                'error_message' => 'TaintedFile',
+                'php_version' => '8.1',
+            ],
+            'taintThePropertyOfASubclassWithTheInputACallableOfTheMethodItOverridesReads' => [
+                'code' => '<?php
+                    class ArrayStorage {
+                        protected string $id = "";
+                        public function load(): void {
+                            $this->id = (string) $_GET["id"];
+                        }
+                    }
+                    class FileStorage extends ArrayStorage {
+                        public function load(): void {
+                            $load = parent::load(...);
+                            $load();
+                        }
+                        public function destroy(): void {
+                            unlink("/tmp/" . $this->id);
+                        }
+                    }',
+                'error_message' => 'TaintedFile',
+                'php_version' => '8.1',
+            ],
+            'taintThePropertyOfASubclassDeclaringAPrivateMethodOfItsParentAgain' => [
+                'code' => '<?php
+                    class ArrayStorage {
+                        protected string $id = "";
+                        private function store(string $id): void {
+                            $this->id = $id;
+                        }
+                        public function reset(string $id): void {
+                            $this->store($id);
+                        }
+                    }
+                    class FileStorage extends ArrayStorage {
+                        private function store(string $_id): void {
+                            exit;
+                        }
+                        public function other(): void {
+                            $this->store("a");
+                        }
+                        public function show(): void {
+                            echo $this->id;
+                        }
+                    }
+                    function start(ArrayStorage $storage): void {
+                        $storage->reset((string) $_GET["id"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintThePropertyOfASubclassWithTheInputAPrivateMethodItDeclaresAgainReads' => [
+                'code' => '<?php
+                    class ArrayStorage {
+                        protected string $id = "";
+                        private function load(): void {
+                            $this->id = (string) $_GET["id"];
+                        }
+                        public function boot(): void {
+                            $this->load();
+                        }
+                    }
+                    class FileStorage extends ArrayStorage {
+                        private function load(): void {
+                            exit;
+                        }
+                        public function other(): void {
+                            $this->load();
+                        }
+                        public function show(): void {
+                            echo $this->id;
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintThePropertyOfASubclassWithWhatNewStaticGivesItsConstructor' => [
+                'code' => '<?php
+                    class ArrayStorage {
+                        protected string $id = "";
+                        public function __construct(string $id) {
+                            $this->id = $id;
+                        }
+                        /** @psalm-suppress UnsafeInstantiation */
+                        public function with(string $id): static {
+                            return new static($id);
+                        }
+                    }
+                    class FileStorage extends ArrayStorage {
+                        public function __construct(string $id) {
+                            parent::__construct($id);
+                        }
+                        public function show(): void {
+                            echo $this->id;
+                        }
+                    }
+                    function start(ArrayStorage $storage): void {
+                        $storage->with((string) $_GET["id"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintThePropertyOfASubclassWithWhatNewStaticInAStaticMethodGivesItsConstructor' => [
+                'code' => '<?php
+                    class ArrayStorage {
+                        protected string $id = "";
+                        public function __construct(string $id) {
+                            $this->id = $id;
+                        }
+                        /** @psalm-suppress UnsafeInstantiation */
+                        public static function make(string $id): static {
+                            return new static($id);
+                        }
+                    }
+                    class FileStorage extends ArrayStorage {
+                        public function __construct(string $id) {
+                            parent::__construct($id);
+                        }
+                        public function show(): void {
+                            echo $this->id;
+                        }
+                    }
+                    FileStorage::make((string) $_GET["id"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintThePropertyOfASubclassWithWhatACallableOfItsOverrideThroughStaticGets' => [
+                'code' => '<?php
+                    class ArrayStorage {
+                        protected string $id = "";
+                        public function setId(string $id): void {
+                            $this->id = $id;
+                        }
+                        public function reset(string $id): void {
+                            array_map(static::setId(...), [$id]);
+                        }
+                    }
+                    class FileStorage extends ArrayStorage {
+                        public function setId(string $id): void {
+                            parent::setId($id);
+                        }
+                        public function show(): void {
+                            echo $this->id;
+                        }
+                    }
+                    function start(ArrayStorage $storage): void {
+                        $storage->reset((string) $_GET["id"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'taintThePropertyOfASubclassWithWhatACallableOfItsOverrideThroughThisGets' => [
+                'code' => '<?php
+                    class ArrayStorage {
+                        protected string $id = "";
+                        public function setId(string $id): void {
+                            $this->id = $id;
+                        }
+                        public function reset(string $id): void {
+                            array_map($this->setId(...), [$id]);
+                        }
+                    }
+                    class FileStorage extends ArrayStorage {
+                        public function setId(string $id): void {
+                            parent::setId($id);
+                        }
+                        public function show(): void {
+                            echo $this->id;
+                        }
+                    }
+                    function start(ArrayStorage $storage): void {
+                        $storage->reset((string) $_GET["id"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'taintThePropertyOfASubclassWithWhatItGivesTheMethodItOverridesOfAClassInAVariable' => [
+                'code' => '<?php
+                    class ArrayStorage {
+                        protected string $id = "";
+                        public function setId(string $id): void {
+                            $this->id = $id;
+                        }
+                    }
+                    class FileStorage extends ArrayStorage {
+                        public function setId(string $id): void {
+                            exit;
+                        }
+                        public function reset(string $id): void {
+                            $class = ArrayStorage::class;
+                            $class::setId($id);
+                        }
+                        public function show(): void {
+                            echo $this->id;
+                        }
+                    }
+                    (new FileStorage())->reset((string) $_GET["id"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintThePropertyOfASubclassWithWhatItsParentGivesTheMethodItOverridesOfAClassInAVariable' => [
+                'code' => '<?php
+                    class ArrayStorage {
+                        protected string $id = "";
+                        public function setId(string $id): void {
+                            $this->id = $id;
+                        }
+                        public function reset(string $id): void {
+                            $class = self::class;
+                            $class::setId($id);
+                        }
+                    }
+                    class FileStorage extends ArrayStorage {
+                        public function setId(string $id): void {
+                            exit;
+                        }
+                        public function show(): void {
+                            echo $this->id;
+                        }
+                    }
+                    function start(ArrayStorage $storage): void {
+                        $storage->reset((string) $_GET["id"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintThePropertyOfASubclassWithWhatItGivesTheMethodItOverridesOfAClassAlias' => [
+                'code' => '<?php
+                    class ArrayStorage {
+                        protected string $id = "";
+                        public function setId(string $id): void {
+                            $this->id = $id;
+                        }
+                    }
+                    class_alias(ArrayStorage::class, "OldStorage");
+                    class FileStorage extends ArrayStorage {
+                        public function setId(string $id): void {
+                            OldStorage::setId($id);
+                        }
+                        public function show(): void {
+                            echo $this->id;
+                        }
+                    }
+                    function start(ArrayStorage $storage): void {
+                        $storage->setId((string) $_GET["id"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintThePropertyOfASubclassWithTheExtraArgumentItGivesTheMethodItOverrides' => [
+                'code' => '<?php
+                    class ArrayStorage {
+                        protected string $id = "";
+                        public function set(): void {
+                            foreach (func_get_args() as $id) {
+                                $this->id = (string) $id;
+                            }
+                        }
+                    }
+                    class FileStorage extends ArrayStorage {
+                        public function set(): void {
+                            exit;
+                        }
+                        public function reset(string $id): void {
+                            parent::set("a", $id);
+                        }
+                        public function show(): void {
+                            echo $this->id;
+                        }
+                    }
+                    (new FileStorage())->reset((string) $_GET["id"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintThePropertyOfASubclassWithTheExtraArgumentItsParentGivesTheMethodItOverrides' => [
+                'code' => '<?php
+                    class ArrayStorage {
+                        protected string $id = "";
+                        public function set(): void {
+                            foreach (func_get_args() as $id) {
+                                $this->id = (string) $id;
+                            }
+                        }
+                        public function reset(string $id): void {
+                            self::set("a", $id);
+                        }
+                    }
+                    class FileStorage extends ArrayStorage {
+                        public function set(): void {
+                            exit;
+                        }
+                        public function show(): void {
+                            echo $this->id;
+                        }
+                    }
+                    function start(ArrayStorage $storage): void {
+                        $storage->reset((string) $_GET["id"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintThePropertyOfASubclassWithTheVariadicArgumentItsParentGivesTheMethodItOverrides' => [
+                'code' => '<?php
+                    class ArrayStorage {
+                        protected string $id = "";
+                        public function set(string ...$ids): void {
+                            foreach ($ids as $id) {
+                                $this->id = $id;
+                            }
+                        }
+                        public function reset(string $id): void {
+                            self::set("a", $id);
+                        }
+                    }
+                    class FileStorage extends ArrayStorage {
+                        public function set(string ...$_ids): void {
+                            exit;
+                        }
+                        public function show(): void {
+                            echo $this->id;
+                        }
+                    }
+                    function start(ArrayStorage $storage): void {
+                        $storage->reset((string) $_GET["id"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintThePropertyOfASubclassWithWhatAClosureOfTheMethodItOverridesCalledOnItSets' => [
+                'code' => '<?php
+                    class ArrayStorage {
+                        protected string $id = "";
+                        /** @return Closure(string): void */
+                        public function setter(): Closure {
+                            return function (string $id): void {
+                                $this->id = $id;
+                            };
+                        }
+                    }
+                    class FileStorage extends ArrayStorage {
+                        /** @return Closure(string): void */
+                        public function setter(): Closure {
+                            return function (string $_id): void {};
+                        }
+                        public function show(): void {
+                            echo $this->id;
+                        }
+                    }
+                    (new ArrayStorage())->setter()->call(new FileStorage(), (string) $_GET["id"]);',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintThePropertyASubclassDeclaresAgainWithWhatAParentMethodSets' => [
                 'code' => '<?php // --taint-analysis
                     abstract class Provider {
