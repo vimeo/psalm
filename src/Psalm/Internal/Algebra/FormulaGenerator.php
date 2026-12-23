@@ -2814,8 +2814,9 @@ final class FormulaGenerator
     }
 
     /**
-     * A comparison with null like $like, with $operand in place of the operand compared with null. It is where $operand
-     * is: the two comparisons `$a?->b !== null` expands to are not the same condition.
+     * A comparison with null like $like, with $operand in place of the operand compared with null. It has the position
+     * of $operand, as a condition without a variable is identified by its position: the two comparisons
+     * `f()?->b !== null` expands to are not the same condition.
      */
     private static function createNullComparison(
         PhpParser\Node\Expr\BinaryOp $like,
