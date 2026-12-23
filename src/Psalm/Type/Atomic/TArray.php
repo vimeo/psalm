@@ -8,6 +8,7 @@ use Override;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\TemplateResult;
+use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
 use Psalm\Type\Atomic;
 use Psalm\Type\Union;
@@ -58,6 +59,44 @@ class TArray extends Atomic
     public function getKey(bool $include_extra = true): string
     {
         return 'array';
+    }
+
+    /**
+     * @param  array<lowercase-string, string> $aliased_classes
+     */
+    #[Override]
+    public function toNamespacedString(
+        ?string $namespace,
+        array $aliased_classes,
+        ?string $this_class,
+        bool $use_phpdoc_format,
+    ): string {
+        [$key_type, $value_type] = $this->type_params;
+
+        if ($use_phpdoc_format) {
+            if ($value_type->isMixed() || $value_type->isNever()) {
+                return 'array';
+            }
+
+            $value_type_string = $value_type->toNamespacedString($namespace, $aliased_classes, $this_class, true);
+
+            // `[]` binds tighter than `|` and `&`: `(A&B)[]`, not `A&B[]`
+            return TypeTokenizer::hasTopLevelOperator($value_type_string, '|&')
+                ? '(' . $value_type_string . ')[]'
+                : $value_type_string . '[]';
+        }
+
+        // the key is left out when nothing is known of it, and so is the value then
+        if ($key_type->isArrayKey() && $value_type->isMixed()) {
+            return $this->value;
+        }
+
+        return $this->value . self::formatTypeParams(
+            $key_type->isArrayKey() ? [$value_type] : $this->type_params,
+            [],
+            static fn(Union $type_param): string =>
+                $type_param->toNamespacedString($namespace, $aliased_classes, $this_class, false),
+        );
     }
 
     /**

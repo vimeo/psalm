@@ -2111,6 +2111,29 @@ final class UnusedCodeTest extends TestCase
                         };
                     }',
             ],
+            'pureMethodCallNextToAYieldInAUsedExpressionIsUsed' => [
+                'code' => '<?php
+                    final class Name {
+                        /** @psalm-pure */
+                        public function get(): string {
+                            return "a";
+                        }
+                    }
+
+                    function take(string $a): void {
+                        echo $a;
+                    }
+
+                    /** @return Generator<int|string, string, string, void> */
+                    function generate(Name $name): Generator {
+                        take((yield "a") . $name->get());
+                        take((yield "k" => "a") . $name->get());
+                        yield (yield "a") . $name->get();
+                        throw new Exception((yield "a") . $name->get());
+                    }
+
+                    generate(new Name())->send("b");',
+            ],
             'usedResultOfAPureStaticMethodCall' => [
                 'code' => '<?php
                     final class Math
