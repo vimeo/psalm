@@ -1791,6 +1791,52 @@ final class AssignmentInConditionalTest extends TestCase
                         }
                     }',
             ],
+            'variableOnlyAnElseIfConditionAssignsHasItsTypeAfterTheIf' => [
+                'code' => '<?php
+                    /** @return int<0, 9> */
+                    function g(): int {
+                        return rand(0, 9);
+                    }
+
+                    $c = (bool) rand(0, 1);
+
+                    if ($c) {
+                    } elseif (($a = g()) > 3) {
+                    }
+                    $after = $a ?? null;
+
+                    if ($c) {
+                    } elseif (($b = g()) > 3) {
+                        $b = "body";
+                    }
+                    $assigned_by_the_body = $b ?? null;
+
+                    if ($c) {
+                    } elseif (($d = g()) > 3) {
+                    } else {
+                        $d = "else";
+                    }
+                    $assigned_by_the_else = $d ?? null;
+
+                    if ($c) {
+                    } elseif (($e = g()) > 3) {
+                    } elseif (($e = g() ? "yes" : "no") === "yes") {
+                    }
+                    $assigned_twice = $e ?? null;
+
+                    if ($c) {
+                    } elseif (rand(0, 1) && ($f = g()) > 3) {
+                        return;
+                    }
+                    $leaving = $f ?? null;',
+                'assertions' => [
+                    '$after===' => 'int<0, 9>|null',
+                    '$assigned_by_the_body===' => "'body'|int<0, 9>|null",
+                    '$assigned_by_the_else===' => "'else'|int<0, 9>|null",
+                    '$assigned_twice===' => "'no'|'yes'|int<0, 9>|null",
+                    '$leaving===' => 'int<0, 9>|null',
+                ],
+            ],
             'valueAssignedInAnElseIfConditionIsNotKeptWhenItsBodyLeaves' => [
                 'code' => '<?php
                     function f(int $n): void {
