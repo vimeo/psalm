@@ -357,7 +357,8 @@ final class AtomicTypeComparator
             return false;
         }
 
-        if ($input_type_part instanceof TNull) {
+        // null is compared with the types a conditional type stands for below, like other types are
+        if ($input_type_part instanceof TNull && !$container_type_part instanceof TConditional) {
             if ($container_type_part instanceof TNull) {
                 return true;
             }
@@ -376,7 +377,7 @@ final class AtomicTypeComparator
             return false;
         }
 
-        if ($container_type_part instanceof TNull) {
+        if ($container_type_part instanceof TNull && !$input_type_part instanceof TConditional) {
             return false;
         }
 
@@ -2093,6 +2094,7 @@ final class AtomicTypeComparator
         ];
 
         $failed_result = null;
+        $casts_to_string = false;
 
         foreach ($container_type_parts as $container_part) {
             if (!$container_part instanceof TGenericObject && !$container_part instanceof TIterable) {
@@ -2100,6 +2102,8 @@ final class AtomicTypeComparator
             }
 
             $part_failed_result = null;
+            $matching_offset = null;
+            $matching_result = null;
 
             foreach ($input_type_parts as $i => $input_part) {
                 $part_comparison_result = new TypeComparisonResult();
@@ -2115,9 +2119,15 @@ final class AtomicTypeComparator
                         $part_comparison_result,
                         $allow_interface_equality,
                     )) {
-                        $atomic_comparison_result?->addTypeVariableBounds($part_comparison_result);
+                        if (!$part_comparison_result->to_string_cast) {
+                            $matching_offset = $i;
+                            $matching_result = $part_comparison_result;
 
-                        continue 2;
+                            break;
+                        }
+
+                        $matching_offset ??= $i;
+                        $matching_result ??= $part_comparison_result;
                     }
 
                     continue;
@@ -2144,28 +2154,45 @@ final class AtomicTypeComparator
                     $part_comparison_result,
                     $allow_float_int_equality,
                 )) {
-                    if ($atomic_comparison_result) {
-                        $atomic_comparison_result->addTypeVariableBounds($part_comparison_result);
+                    // a part that fits without a __toString() cast is preferred, whatever their order
+                    if (!$part_comparison_result->to_string_cast) {
+                        $matching_offset = $i;
+                        $matching_result = $part_comparison_result;
 
-                        // the params the part is widened to, with the other parts kept
-                        $replacement = $part_comparison_result->replacement_atomic_type;
-
-                        if (!$atomic_comparison_result->replacement_atomic_type
-                            && ($replacement instanceof TNamedObject || $replacement instanceof TIterable)
-                        ) {
-                            $atomic_comparison_result->replacement_atomic_type = self::replaceIntersectionPart(
-                                $input_type_parts,
-                                $i,
-                                $replacement,
-                            );
-                        }
+                        break;
                     }
 
-                    continue 2;
+                    $matching_offset ??= $i;
+                    $matching_result ??= $part_comparison_result;
+
+                    continue;
                 }
 
                 $part_failed_result ??= new TypeComparisonResult();
                 $part_failed_result->mergeFailedPart($part_comparison_result);
+            }
+
+            if ($matching_result !== null && $matching_offset !== null) {
+                $casts_to_string = $casts_to_string || $matching_result->to_string_cast === true;
+
+                if ($atomic_comparison_result) {
+                    $atomic_comparison_result->addTypeVariableBounds($matching_result);
+
+                    // the params the part is widened to, with the other parts kept
+                    $replacement = $matching_result->replacement_atomic_type;
+
+                    if (!$atomic_comparison_result->replacement_atomic_type
+                        && ($replacement instanceof TNamedObject || $replacement instanceof TIterable)
+                    ) {
+                        $atomic_comparison_result->replacement_atomic_type = self::replaceIntersectionPart(
+                            $input_type_parts,
+                            $matching_offset,
+                            $replacement,
+                        );
+                    }
+                }
+
+                continue;
             }
 
             if (!$part_failed_result) {
@@ -2181,6 +2208,11 @@ final class AtomicTypeComparator
             $atomic_comparison_result?->mergeFailedPart($failed_result);
 
             return false;
+        }
+
+        // the comparison of the classes may have needed a cast in a part that another one makes useless
+        if ($atomic_comparison_result) {
+            $atomic_comparison_result->to_string_cast = $casts_to_string;
         }
 
         return true;
