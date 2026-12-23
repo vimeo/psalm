@@ -133,9 +133,7 @@ final class ConcatAnalyzer
 
     /**
      * Whether the left operand of the concatenation is a value in a string literal: a literal leaving a string
-     * literal open (`"[@id='" . $id`, not `"[@a='x'" . $id`), followed by a value that isn't built here from other
-     * parts, which could hold quotes of their own, and doesn't start with one. A string the concatenation is put after
-     * is assumed to leave no literal open, and a value a quote of the code is in the middle of isn't told apart.
+     * literal open followed by a value (see isQuotedValue())
      */
     public static function isQuotedOperand(
         StatementsAnalyzer $statements_analyzer,
@@ -143,13 +141,37 @@ final class ConcatAnalyzer
     ): bool {
         $left = $stmt->left;
 
-        if (!$left instanceof PhpParser\Node\Expr\BinaryOp\Concat
-            || $left->right instanceof PhpParser\Node\Expr\BinaryOp\Concat
-            || $left->right instanceof PhpParser\Node\Scalar\InterpolatedString
-            || ($left->right instanceof PhpParser\Node\Expr\FuncCall
-                && $left->right->name instanceof PhpParser\Node\Name
+        if (!$left instanceof PhpParser\Node\Expr\BinaryOp\Concat) {
+            return false;
+        }
+
+        $opening_type = $statements_analyzer->node_data->getType($left->left);
+
+        return $opening_type
+            && $opening_type->allStringLiterals()
+            && !$opening_type->isFromTypeVariable()
+            && self::isQuotedValue($statements_analyzer, self::getLiteralValues($opening_type), $left->right);
+    }
+
+    /**
+     * Whether $value, already analyzed, is in a string literal that all of $openings, the literal strings that can be
+     * before it, leave open (`"[@id='" . $id`, not `"[@a='x'" . $id`). A value built here from other parts could hold
+     * quotes of their own, or start with one. A string the whole is put after is assumed to leave no literal open, and
+     * a value a quote of the code is in the middle of isn't told apart.
+     *
+     * @param list<string> $openings
+     */
+    public static function isQuotedValue(
+        StatementsAnalyzer $statements_analyzer,
+        array $openings,
+        PhpParser\Node\Expr $value,
+    ): bool {
+        if ($value instanceof PhpParser\Node\Expr\BinaryOp\Concat
+            || $value instanceof PhpParser\Node\Scalar\InterpolatedString
+            || ($value instanceof PhpParser\Node\Expr\FuncCall
+                && $value->name instanceof PhpParser\Node\Name
                 && in_array(
-                    strtolower($left->right->name->toString()),
+                    strtolower($value->name->toString()),
                     ['sprintf', 'vsprintf', 'implode', 'join', 'str_replace', 'strtr', 'substr_replace'],
                     true,
                 ))
@@ -157,26 +179,20 @@ final class ConcatAnalyzer
             return false;
         }
 
-        $opening_type = $statements_analyzer->node_data->getType($left->left);
-        $value_type = $statements_analyzer->node_data->getType($left->right);
+        $value_type = $statements_analyzer->node_data->getType($value);
 
-        if (!$opening_type
-            || !$opening_type->allStringLiterals()
-            || $opening_type->isFromTypeVariable()
-            || !$value_type
-            || $value_type->allStringLiterals()
-        ) {
+        if (!$value_type || $value_type->allStringLiterals()) {
             return false;
         }
 
-        foreach (self::getLiteralValues($opening_type) as $opening) {
+        foreach ($openings as $opening) {
             if (self::getOpenLiteralQuote($opening) === null) {
                 return false;
             }
         }
 
         // a value starting with a quote of its own (`$value = "' or @b=" . $id`) ends the literal
-        $start = TaintStore::getKnownStart($statements_analyzer, $left->right);
+        $start = TaintStore::getKnownStart($statements_analyzer, $value);
 
         return $start === null || strpbrk($start, '\'"') === false;
     }
