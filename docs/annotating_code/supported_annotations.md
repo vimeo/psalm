@@ -834,7 +834,7 @@ class NormalClass {
 }
 ```
 
-On an interface, it requires each implementing class to extend the class, and an object of the interface has the public members of that class:
+On an interface, it requires each implementing class to extend the class, and an object of the interface has the public properties and instance methods of that class:
 
 ```php
 <?php

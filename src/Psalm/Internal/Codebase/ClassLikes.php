@@ -74,10 +74,12 @@ use ReflectionClass;
 use ReflectionProperty;
 use UnexpectedValueException;
 
+use function array_any;
 use function array_diff_key;
 use function array_filter;
 use function array_key_exists;
 use function array_keys;
+use function array_map;
 use function array_merge;
 use function array_values;
 use function count;
@@ -633,24 +635,27 @@ final class ClassLikes
     }
 
     /**
-     * The class each class implementing the interface extends: the one its `@psalm-require-extends` names, or that of
-     * an interface it extends
+     * The classes each class implementing the interface extends: those its `@psalm-require-extends` and those of the
+     * interfaces it extends name, without the ones another of them extends
      *
+     * @return list<string>
      * @psalm-mutation-free
      */
-    public function getRequiredParentClass(string $fq_interface_name): ?string
+    public function getRequiredParentClasses(string $fq_interface_name): array
     {
         $interface_name_lc = $this->getUnAliasedNameLc($fq_interface_name);
 
         if (!$this->classlike_storage_provider->has($interface_name_lc)) {
-            return null;
+            return [];
         }
 
         $storage = $this->classlike_storage_provider->get($interface_name_lc);
 
         if (!$storage->is_interface) {
-            return null;
+            return [];
         }
+
+        $required_classes = [];
 
         foreach ([$interface_name_lc, ...array_keys($storage->parent_interfaces)] as $name_lc) {
             $requirement = $this->classlike_storage_provider->has($name_lc)
@@ -660,11 +665,24 @@ final class ClassLikes
             if ($requirement !== null) {
                 $required_class = $this->getUnAliasedName($requirement);
 
-                return $this->classlike_storage_provider->has($required_class) ? $required_class : null;
+                if ($this->classlike_storage_provider->has($required_class)) {
+                    $required_classes[strtolower($required_class)] = $this->classlike_storage_provider
+                        ->get($required_class);
+                }
             }
         }
 
-        return null;
+        return array_values(array_map(
+            static fn(ClassLikeStorage $required): string => $required->name,
+            array_filter(
+                $required_classes,
+                static fn(ClassLikeStorage $required): bool => !array_any(
+                    $required_classes,
+                    static fn(ClassLikeStorage $other): bool
+                        => isset($other->parent_classes[strtolower($required->name)]),
+                ),
+            ),
+        ));
     }
 
     /**
@@ -678,26 +696,26 @@ final class ClassLikes
         $parts = [$object, ...$object->extra_types];
 
         foreach ($parts as $part) {
-            if (!$part instanceof TNamedObject
-                || ($required_class = $this->getRequiredParentClass($part->value)) === null
-            ) {
+            if (!$part instanceof TNamedObject) {
                 continue;
             }
 
-            foreach ($parts as $other_part) {
-                if ($other_part instanceof TNamedObject
-                    && $this->classlike_storage_provider->has($other_part->value)
-                    && ($other_part_storage = $this->classlike_storage_provider->get($other_part->value))
-                    && (strtolower($other_part_storage->name) === strtolower($required_class)
-                        || isset($other_part_storage->parent_classes[strtolower($required_class)]))
-                ) {
-                    continue 2;
+            foreach ($this->getRequiredParentClasses($part->value) as $required_class) {
+                foreach ($parts as $other_part) {
+                    if ($other_part instanceof TNamedObject
+                        && $this->classlike_storage_provider->has($other_part->value)
+                        && ($other_part_storage = $this->classlike_storage_provider->get($other_part->value))
+                        && (strtolower($other_part_storage->name) === strtolower($required_class)
+                            || isset($other_part_storage->parent_classes[strtolower($required_class)]))
+                    ) {
+                        continue 2;
+                    }
                 }
-            }
 
-            $required_object = new TNamedObject($required_class);
-            $object = $object->addIntersectionType($required_object);
-            $parts[] = $required_object;
+                $required_object = new TNamedObject($required_class);
+                $object = $object->addIntersectionType($required_object);
+                $parts[] = $required_object;
+            }
         }
 
         return $object;
