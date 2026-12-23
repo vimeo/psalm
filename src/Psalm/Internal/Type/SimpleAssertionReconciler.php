@@ -748,7 +748,7 @@ final class SimpleAssertionReconciler extends Reconciler
     /**
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    private static function getNonEmptyShape(TKeyedArray $shape): Atomic
+    public static function getNonEmptyShape(TKeyedArray $shape): Atomic
     {
         return $shape->isNonEmpty() || $shape->is_list || $shape->fallback_params !== null
             ? $shape->setNonEmpty()
