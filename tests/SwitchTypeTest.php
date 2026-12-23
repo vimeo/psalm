@@ -1072,6 +1072,111 @@ final class SwitchTypeTest extends TestCase
                         }
                     }',
             ],
+            'caseEndingWithAnInfiniteForThatLeavesTheSwitch' => [
+                'code' => '<?php
+                    function f(int $m): string {
+                        switch ($m) {
+                            case 1:
+                                for (;;) {
+                                    if (random_int(0, 1)) {
+                                        $x = "a";
+                                        break 2;
+                                    }
+                                    $x = 5;
+                                }
+                            case 2:
+                                $x = "b";
+                                break;
+                            default:
+                                $x = "c";
+                        }
+                        return $x;
+                    }',
+            ],
+            'caseEndingWithAnInfiniteWhileThatLeavesTheSwitch' => [
+                'code' => '<?php
+                    function f(int $m): string {
+                        switch ($m) {
+                            case 1:
+                                while (true) {
+                                    if (random_int(0, 1)) {
+                                        $x = "a";
+                                        break 2;
+                                    }
+                                    $x = 5;
+                                }
+                            case 2:
+                                $x = "b";
+                                break;
+                            default:
+                                $x = "c";
+                        }
+                        return $x;
+                    }',
+            ],
+            'caseEndingWithAnInfiniteDoWhileThatLeavesTheSwitch' => [
+                'code' => '<?php
+                    function f(int $m): string {
+                        switch ($m) {
+                            case 1:
+                                do {
+                                    if (random_int(0, 1)) {
+                                        $x = "a";
+                                        break 2;
+                                    }
+                                    $x = 5;
+                                } while (true);
+                            case 2:
+                                $x = "b";
+                                break;
+                            default:
+                                $x = "c";
+                        }
+                        return $x;
+                    }',
+            ],
+            'caseEndingWithAnInfiniteLoopThatLeavesTheSwitchOrReturns' => [
+                'code' => '<?php
+                    function f(int $m): string {
+                        switch ($m) {
+                            case 1:
+                                for (;;) {
+                                    if (random_int(0, 1)) {
+                                        $y = "a";
+                                        break 2;
+                                    }
+                                    if (random_int(0, 1)) {
+                                        return "z";
+                                    }
+                                }
+                            default:
+                                $y = "c";
+                        }
+                        return $y;
+                    }',
+            ],
+            'caseWithAnInfiniteLoopThatLeavesTheSwitchInAnIf' => [
+                'code' => '<?php
+                    /** @return "a"|"b"|"c" */
+                    function f(int $m, bool $b): string {
+                        switch ($m) {
+                            case 1:
+                                if ($b) {
+                                    while (true) {
+                                        $y = "a";
+                                        if (random_int(0, 1)) {
+                                            break 2;
+                                        }
+                                    }
+                                }
+                                $y = "b";
+                                break;
+                            default:
+                                $y = "c";
+                        }
+                        return $y;
+                    }',
+            ],
             'caseOfASwitchTrueIsComparedWhereTheCasesBeforeItDidNotMatch' => [
                 'code' => '<?php
                     final class O {

@@ -98,6 +98,7 @@ final class IfElseAnalyzer
                 $stmt->stmts,
                 null,
                 [],
+                is_analysed: false,
             );
 
             $has_leaving_statements = ScopeAnalyzer::leavesScope($final_actions);
