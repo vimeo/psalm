@@ -3823,7 +3823,11 @@ final class ConditionalTest extends TestCase
 
                         $result = DateTimeImmutable::createFromFormat(DATE_ATOM, $value);
 
-                        return $result === false ? null : $result;
+                        if ($result === false) {
+                            throw new InvalidArgumentException("not a date");
+                        }
+
+                        return $result;
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
