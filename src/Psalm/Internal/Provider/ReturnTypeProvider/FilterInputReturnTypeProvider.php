@@ -137,7 +137,7 @@ final class FilterInputReturnTypeProvider implements FunctionReturnTypeProviderI
 
         $var_name = $statements_analyzer->node_data->getType($args['var_name']->value);
 
-        if ($var_name?->isInt()) {
+        if ($var_name?->isInt(true)) {
             // for filter_input there can only be string array keys
             return $not_set_type;
         }
