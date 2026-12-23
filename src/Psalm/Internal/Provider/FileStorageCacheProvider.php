@@ -67,7 +67,7 @@ final class FileStorageCacheProvider
         return [
             $composerLock,
             ...$config->getPluginCacheDependencies(),
-            ...$config->getPluginInputs()->getCacheDependencies(),
+            ...$config->getPluginFileReads()->getCacheDependencies(),
             (int) $config->run_taint_analysis,
             ...Cache::hashFiles($dependent_files),
         ];

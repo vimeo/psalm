@@ -238,7 +238,7 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringContainsString('No issues found in 1 file.', $output);
     }
 
-    public function testAChangedInputOfAPluginIsLoadedAgain(): void
+    public function testAChangedFileThatAPluginReadsIsLoadedAgain(): void
     {
         $this->initPsalm();
         $config = (string) file_get_contents(self::$tmpDir . '/psalm.xml');

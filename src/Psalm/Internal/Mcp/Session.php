@@ -176,7 +176,7 @@ final class Session
         }
 
         // before the plugins read them, and in the language server before it is copied: isOutdated() compares with this
-        $this->config->getPluginInputs()->getCacheDependencies();
+        $this->config->getPluginFileReads()->getCacheDependencies();
     }
 
     /**
@@ -323,7 +323,7 @@ final class Session
             }
         }
 
-        if ($this->recordSetupFiles() || $this->config->arePluginInputsOutdated()) {
+        if ($this->recordSetupFiles() || $this->config->arePluginFileReadsOutdated()) {
             return true;
         }
 

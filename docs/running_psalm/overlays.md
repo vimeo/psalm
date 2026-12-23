@@ -119,7 +119,7 @@ An overlay of a file that a plugin named is refused, whether the plugin named ev
 ```bash
 vendor/bin/psalm --overlay=phpunit.xml=/tmp/phpunit.xml --output-format=json
 # exit 255
-# {"protocol":0,"error":{"kind":"unsupported","message":"/app/phpunit.xml is an input of the plugin psalm/phpunit: its overlay is not supported yet"}}
+# {"protocol":0,"error":{"kind":"unsupported","message":"/app/phpunit.xml is read by the plugin psalm/phpunit: its overlay is not supported yet"}}
 ```
 
 The custom scanners and checkers of [`<fileExtensions>`](configuration.md#fileextensions) are not listed.

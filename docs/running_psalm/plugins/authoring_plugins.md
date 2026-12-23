@@ -273,13 +273,13 @@ Only plugins enabled with `<pluginClass>` (or enabled automatically because the 
 Psalm does not see the files a plugin opens itself. After a change to one, the cache still holds what the plugin made of the old contents. Name these files, and Psalm keys its caches on them:
 
 ```php
-final class Plugin implements PluginEntryPointInterface, PluginInputsInterface
+final class Plugin implements PluginEntryPointInterface, PluginFileReadsInterface
 {
     #[Override]
-    public function getInputs(?SimpleXMLElement $config = null): PluginInputs
+    public function getFileReads(?SimpleXMLElement $config = null): PluginFileReads
     {
         // the plugin uses the first that exists: list every path it tries, not the one it finds
-        return PluginInputs::only(['phpunit.xml', 'phpunit.dist.xml', 'phpunit.xml.dist']);
+        return PluginFileReads::only(['phpunit.xml', 'phpunit.dist.xml', 'phpunit.xml.dist']);
     }
 }
 ```
@@ -287,13 +287,13 @@ final class Plugin implements PluginEntryPointInterface, PluginInputsInterface
 `only()` says that the plugin reads nothing else. Use `atLeast()` if it also reads files it cannot name:
 
 ```php
-return PluginInputs::atLeast(['bootstrap/app.php', 'config', '.env']); // it boots the application, which reads more
+return PluginFileReads::atLeast(['bootstrap/app.php', 'config', '.env']); // it boots the application, which reads more
 ```
 
 The files can depend on the config of the plugin:
 
 ```php
-public function getInputs(?SimpleXMLElement $config = null): PluginInputs
+public function getFileReads(?SimpleXMLElement $config = null): PluginFileReads
 {
     $files = [];
     foreach ($config->containerXml ?? [] as $containerXml) {
@@ -301,7 +301,7 @@ public function getInputs(?SimpleXMLElement $config = null): PluginInputs
         $files[] = dirname((string) $containerXml) . '/url_generating_routes.php';
     }
 
-    return PluginInputs::atLeast($files); // it also loads the Twig extensions of the project
+    return PluginFileReads::atLeast($files); // it also loads the Twig extensions of the project
 }
 ```
 
@@ -319,17 +319,17 @@ A path is relative to the directory of the config file (the directory Psalm runs
 The second argument stands for what is not a file:
 
 ```php
-return PluginInputs::only(['.env'], (string) getenv('APP_ENV'));
+return PluginFileReads::only(['.env'], (string) getenv('APP_ENV'));
 ```
 
-A file that the plugin chooses to read is an input, whoever opens it. What the events and storages of Psalm give is not:
+A file that the plugin chooses to read counts, whoever opens it. What the events and storages of Psalm give does not:
 
 ```php
-file_get_contents('phpunit.xml');              // an input
-$codebase->getFileContents('facts.txt');       // an input
-require 'bootstrap/app.php';                   // an input, like every file it reads
-new ReflectionClass(\App\Entity\User::class);  // src/Entity/User.php is an input
-$event->getStorage();                          // not an input
+file_get_contents('phpunit.xml');              // counts
+$codebase->getFileContents('facts.txt');       // counts
+require 'bootstrap/app.php';                   // counts, like every file it reads
+new ReflectionClass(\App\Entity\User::class);  // src/Entity/User.php counts
+$event->getStorage();                          // does not count
 ```
 
 | A file the plugin reads | After a change to it | [Overlay](../overlays.md) of it | `not_modelled` in the overlay answers |
@@ -338,13 +338,13 @@ $event->getStorage();                          // not an input
 | named in `atLeast()` | the caches start again | `unsupported` | lists the plugin |
 | not named | the caches stay | answers as if the plugin did not read the file | lists the plugin, unless it returned `only()` by mistake |
 
-Psalm calls `getInputs()` on every start, before `__invoke()`, and hashes the files it names. `**/*.twig` lists the whole project, `vendor` included: write `templates/**/*.twig`.
+Psalm calls `getFileReads()` on every start, before `__invoke()`, and hashes the files it names. `**/*.twig` lists the whole project, `vendor` included: write `templates/**/*.twig`.
 
-`psalm-mcp` calls `getInputs()` again before each answer, and loads the project again if an input changed. The language server does not: restart it after a change to an input.
+`psalm-mcp` calls `getFileReads()` again before each answer, and loads the project again if one of the files changed. The language server does not: restart it after such a change.
 
 Each change to a named file makes the next run scan the project again. Name the files the plugin takes its facts from, not the whole directory around them. Do not name a file that the plugin or a run of Psalm writes: the caches would start again on the next run, and a recording for overlays would be lost.
 
-Only plugins enabled with `<pluginClass>` (or enabled automatically because the project requires their library) can declare inputs. They require `psalm/psalm-plugin-api` `^0.5.9`.
+Only plugins enabled with `<pluginClass>` (or enabled automatically because the project requires their library) can declare the files they read. They require `psalm/psalm-plugin-api` `^0.5.9`.
 
 ## Reporting issues in files Psalm doesn't analyze
 

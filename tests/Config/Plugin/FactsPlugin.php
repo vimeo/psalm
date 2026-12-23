@@ -8,8 +8,8 @@ use Override;
 use Psalm\Plugin\EventHandler\AfterClassLikeVisitInterface;
 use Psalm\Plugin\EventHandler\Event\AfterClassLikeVisitEvent;
 use Psalm\Plugin\PluginEntryPointInterface;
-use Psalm\Plugin\PluginInputs;
-use Psalm\Plugin\PluginInputsInterface;
+use Psalm\Plugin\PluginFileReads;
+use Psalm\Plugin\PluginFileReadsInterface;
 use Psalm\PluginRegistrationSocket;
 use SimpleXMLElement;
 
@@ -21,7 +21,7 @@ use function str_contains;
  * Deprecates the classes that the files `facts/*.txt` of the project name, while Psalm scans them. The files it says it
  * reads are the `<input>` elements of its config.
  */
-final class FactsPlugin implements PluginEntryPointInterface, PluginInputsInterface, AfterClassLikeVisitInterface
+final class FactsPlugin implements PluginEntryPointInterface, PluginFileReadsInterface, AfterClassLikeVisitInterface
 {
     public const DECLARATION = '<pluginClass class="' . self::class . '"><input>facts/*.txt</input></pluginClass>';
 
@@ -32,14 +32,14 @@ final class FactsPlugin implements PluginEntryPointInterface, PluginInputsInterf
     }
 
     #[Override]
-    public function getInputs(?SimpleXMLElement $config = null): PluginInputs
+    public function getFileReads(?SimpleXMLElement $config = null): PluginFileReads
     {
         $files = [];
         foreach ($config->input ?? [] as $input) {
             $files[] = (string) $input;
         }
 
-        return PluginInputs::only($files);
+        return PluginFileReads::only($files);
     }
 
     #[Override]

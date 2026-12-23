@@ -43,7 +43,7 @@ use Psalm\Internal\GzipSerializer;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Lz4Serializer;
 use Psalm\Internal\Perf;
-use Psalm\Internal\PluginInputSet;
+use Psalm\Internal\PluginFileReadSet;
 use Psalm\Internal\Provider\AddRemoveTaints\HtmlFunctionTainter;
 use Psalm\Internal\Provider\AddRemoveTaints\JsonFunctionTainter;
 use Psalm\Internal\Provider\FileStorageProvider;
@@ -64,9 +64,9 @@ use Psalm\Issue\PropertyNotSetInConstructor;
 use Psalm\Issue\VariableIssue;
 use Psalm\Plugin\PluginEntryPointInterface;
 use Psalm\Plugin\PluginFileExtensionsInterface;
+use Psalm\Plugin\PluginFileReads;
+use Psalm\Plugin\PluginFileReadsInterface;
 use Psalm\Plugin\PluginFixableIssuesInterface;
-use Psalm\Plugin\PluginInputs;
-use Psalm\Plugin\PluginInputsInterface;
 use Psalm\Plugin\PluginInterface;
 use Psalm\Plugin\Shepherd;
 use Psalm\Progress\Progress;
@@ -976,10 +976,7 @@ final class Config
      */
     private array $plugins = [];
 
-    /** @var array<string, Throwable> plugin class => what loading it threw */
-    private array $plugin_load_failures = [];
-
-    private ?PluginInputSet $plugin_inputs = null;
+    private ?PluginFileReadSet $plugin_file_reads = null;
 
     /** @var list<string> */
     public array $config_warnings = [];
@@ -2543,57 +2540,51 @@ final class Config
     }
 
     /**
-     * The files the plugins say they read, asked once. A plugin that does not say is not constructed for it.
+     * The files the plugins say they read, asked once
+     *
+     * @internal
+     * @throws ConfigException if a plugin cannot be loaded or fails to answer
+     */
+    public function getPluginFileReads(): PluginFileReadSet
+    {
+        return $this->plugin_file_reads ??= new PluginFileReadSet($this->base_dir, $this->askPluginFileReads());
+    }
+
+    /**
+     * Whether a process that starts now would get another answer, or other contents, than this one had when it first
+     * asked for the contents
      *
      * @internal
      * @throws ConfigException if a plugin fails to answer
      */
-    public function getPluginInputs(): PluginInputSet
+    public function arePluginFileReadsOutdated(): bool
     {
-        return $this->plugin_inputs ??= new PluginInputSet($this->base_dir, $this->askPluginInputs());
+        return $this->getPluginFileReads()->isOutdated($this->askPluginFileReads());
     }
 
     /**
-     * Whether a process that starts now would get other inputs than this one had when it first asked for their contents
-     *
-     * @internal
-     * @throws ConfigException if a plugin fails to answer
+     * @return list<array{string, ?PluginFileReads}>
+     * @throws ConfigException if a plugin cannot be loaded or fails to answer
      */
-    public function arePluginInputsOutdated(): bool
-    {
-        return $this->getPluginInputs()->isOutdated($this->askPluginInputs());
-    }
-
-    /**
-     * @return list<array{string, ?PluginInputs}>
-     * @throws ConfigException if a plugin fails to answer
-     */
-    private function askPluginInputs(): array
+    private function askPluginFileReads(): array
     {
         $names = $this->getPluginNamesByKey();
         $declarations = [];
         foreach ($this->plugin_classes as ['class' => $class, 'config' => $plugin_config]) {
-            try {
-                $has_inputs = is_a($this->loadPluginClass(null, $class), PluginInputsInterface::class, true);
-            } catch (ConfigException) {
-                // loadPlugin() tries again, and reports it
-                $has_inputs = false;
-            }
-
-            $inputs = null;
-            $plugin = $has_inputs ? $this->loadPlugin(null, $class) : null;
-            if ($plugin instanceof PluginInputsInterface) {
+            $plugin = $this->loadPlugin(null, $class);
+            $reads = null;
+            if ($plugin instanceof PluginFileReadsInterface) {
                 try {
-                    $inputs = ErrorHandler::runProjectCode(
-                        'getting the inputs of the plugin ' . $class,
-                        static fn(): PluginInputs => $plugin->getInputs($plugin_config),
+                    $reads = ErrorHandler::runProjectCode(
+                        'getting the file reads of the plugin ' . $class,
+                        static fn(): PluginFileReads => $plugin->getFileReads($plugin_config),
                     );
                 } catch (Throwable $t) {
-                    throw new ConfigException('Failed to get the inputs of plugin ' . $class, 1_635_800_584, $t);
+                    throw new ConfigException('Failed to get the file reads of plugin ' . $class, 1_635_800_584, $t);
                 }
             }
 
-            $declarations[] = [$names['class:' . strtolower(ltrim($class, '\\'))], $inputs];
+            $declarations[] = [$names['class:' . strtolower(ltrim($class, '\\'))], $reads];
         }
 
         foreach ($this->plugin_paths as $path) {
@@ -2681,7 +2672,7 @@ final class Config
     public function processPluginFileExtensions(ProjectAnalyzer $projectAnalyzer): void
     {
         // a run without caches has not asked yet
-        $this->getPluginInputs();
+        $this->getPluginFileReads();
 
         $projectAnalyzer->progress->debug('Process plugin adjustments...' . PHP_EOL);
         $socket = new PluginFileExtensionsSocket($this);
@@ -2867,62 +2858,31 @@ final class Config
         if (isset($this->plugins[$pluginClassName])) {
             return $this->plugins[$pluginClassName];
         }
-        $class = $this->loadPluginClass($projectAnalyzer, $pluginClassName);
-        if ($this->plugin_inputs !== null && is_a($class, PluginInputsInterface::class, true)) {
-            throw new ConfigException(
-                'Failed to get the inputs of plugin ' . $class . ': an autoloader must find the class of a plugin that'
-                    . ' declares its inputs before the plugins are constructed',
-            );
-        }
         try {
-            return $this->plugins[$class] = new $class;
-        } catch (Throwable $e) {
-            throw new ConfigException('Failed to load plugin ' . $pluginClassName, 0, $e);
-        }
-    }
-
-    /**
-     * @return class-string<PluginInterface>
-     * @throws ConfigException
-     */
-    private function loadPluginClass(?ProjectAnalyzer $projectAnalyzer, string $pluginClassName): string
-    {
-        try {
-            // PHP cannot always include a file that threw again: what it threw the first time is the reason
-            if (isset($this->plugin_load_failures[$pluginClassName])) {
-                throw $this->plugin_load_failures[$pluginClassName];
-            }
-
-            try {
-                // Below will attempt to load plugins from the project directory first.
-                // Failing that, it will use registered autoload chain, which will load
-                // plugins from Psalm directory or phar file. If that fails as well, it
-                // will fall back to project autoloader. It may seem that the last step
-                // will always fail, but it's only true if project uses Composer autoloader
-                if (false !== $pluginclas_class_path = $this->getComposerFilePathForClassLike($pluginClassName)) {
-                    $projectAnalyzer?->progress->debug(
-                        'Loading plugin ' . $pluginClassName . ' via require' . PHP_EOL,
-                    );
-
-                    self::requirePath($pluginclas_class_path);
-                    $is_known = true;
-                } else {
-                    $is_known = self::pluginClassExists($pluginClassName);
-                }
-            } catch (Throwable $e) {
-                throw $this->plugin_load_failures[$pluginClassName] = $e;
-            }
-
-            if (!$is_known) {
-                throw new UnexpectedValueException(
-                    $pluginClassName . ' is not a known class:'
-                    . ' is the Composer package that provides it installed?',
+            // Below will attempt to load plugins from the project directory first.
+            // Failing that, it will use registered autoload chain, which will load
+            // plugins from Psalm directory or phar file. If that fails as well, it
+            // will fall back to project autoloader. It may seem that the last step
+            // will always fail, but it's only true if project uses Composer autoloader
+            if (false !== $pluginclas_class_path = $this->getComposerFilePathForClassLike($pluginClassName)) {
+                $projectAnalyzer?->progress->debug(
+                    'Loading plugin ' . $pluginClassName . ' via require' . PHP_EOL,
                 );
+
+                self::requirePath($pluginclas_class_path);
+            } else {
+                if (!self::pluginClassExists($pluginClassName)) {
+                    throw new UnexpectedValueException(
+                        $pluginClassName . ' is not a known class:'
+                        . ' is the Composer package that provides it installed?',
+                    );
+                }
             }
             if (!is_a($pluginClassName, PluginInterface::class, true)) {
                 throw new UnexpectedValueException($pluginClassName . ' is not a PluginInterface implementation');
             }
-            return $pluginClassName;
+            $this->plugins[$pluginClassName] = new $pluginClassName;
+            return $this->plugins[$pluginClassName];
         } catch (Throwable $e) {
             throw new ConfigException('Failed to load plugin ' . $pluginClassName, 0, $e);
         }

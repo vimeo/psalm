@@ -125,7 +125,7 @@ final class PsalmCacheKeyEndToEndTest extends TestCase
         $this->assertWarmIsCold([]);
     }
 
-    public function testAChangedInputOfAPluginIsSeen(): void
+    public function testAChangedFileThatAPluginReadsIsSeen(): void
     {
         $facts = $this->project . '/facts/deprecated.txt';
         $this->writeConfig('<plugins>' . FactsPlugin::DECLARATION . '</plugins>');

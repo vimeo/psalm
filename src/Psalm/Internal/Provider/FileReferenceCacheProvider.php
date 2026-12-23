@@ -41,7 +41,7 @@ final class FileReferenceCacheProvider
         // not left to the key of the storage caches, which can be in memory (--no-reflection-cache)
         $dependencies = $mode === CacheMode::Memory
             ? []
-            : [$composerLock, ...$config->getPluginInputs()->getCacheDependencies()];
+            : [$composerLock, ...$config->getPluginFileReads()->getCacheDependencies()];
         $this->cache = new Cache($config, 'file_reference', $dependencies, $mode);
     }
 

@@ -7,8 +7,8 @@ namespace Psalm\Tests;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase as BaseTestCase;
-use Psalm\Internal\PluginInputSet;
-use Psalm\Plugin\PluginInputs;
+use Psalm\Internal\PluginFileReadSet;
+use Psalm\Plugin\PluginFileReads;
 use Symfony\Component\Filesystem\Filesystem;
 
 use function dirname;
@@ -24,7 +24,7 @@ use function unlink;
 
 use const DIRECTORY_SEPARATOR;
 
-final class PluginInputSetTest extends BaseTestCase
+final class PluginFileReadSetTest extends BaseTestCase
 {
     private string $root;
 
@@ -33,7 +33,7 @@ final class PluginInputSetTest extends BaseTestCase
     #[Override]
     public function setUp(): void
     {
-        $this->root = (string) realpath(sys_get_temp_dir()) . DIRECTORY_SEPARATOR . uniqid('psalm-plugin-inputs-', true);
+        $this->root = (string) realpath(sys_get_temp_dir()) . DIRECTORY_SEPARATOR . uniqid('psalm-plugin-reads-', true);
         $this->project = $this->root . '/project';
         mkdir($this->project, 0777, true);
     }
@@ -47,11 +47,11 @@ final class PluginInputSetTest extends BaseTestCase
 
     /** None of the files exists */
     #[DataProvider('providePaths')]
-    public function testAPathNamesFiles(string $input, string $path, bool $is_input): void
+    public function testAPathNamesFiles(string $declared, string $path, bool $is_read): void
     {
-        $inputs = new PluginInputSet('/srv/project', [['acme/plugin', PluginInputs::only([$input])]]);
+        $reads = new PluginFileReadSet('/srv/project', [['acme/plugin', PluginFileReads::only([$declared])]]);
 
-        $this->assertSame($is_input ? 'acme/plugin' : null, $inputs->getOwner($path));
+        $this->assertSame($is_read ? 'acme/plugin' : null, $reads->getOwner($path));
     }
 
     /**
@@ -77,47 +77,47 @@ final class PluginInputSetTest extends BaseTestCase
         yield 'backslashes' => ['resources\\views\\*.php', '\\srv\\project\\resources\\views\\a.php', true];
     }
 
-    public function testTheInputsAreOutdatedOnceTheyChange(): void
+    public function testTheFilesAreOutdatedOnceTheyChange(): void
     {
         $file = $this->write('facts/a.txt', 'a');
         $modified = (int) filemtime($file);
-        $declarations = [['acme/plugin', PluginInputs::only(['facts/*.txt'], 'key')]];
-        $inputs = new PluginInputSet($this->project, $declarations);
-        $inputs->getCacheDependencies();
+        $declarations = [['acme/plugin', PluginFileReads::only(['facts/*.txt'], 'state')]];
+        $reads = new PluginFileReadSet($this->project, $declarations);
+        $reads->getCacheDependencies();
 
         $this->write('facts/other.md', '');
         touch($file, $modified - 60);
-        $this->assertFalse($inputs->isOutdated($declarations), 'nothing it reads changed');
+        $this->assertFalse($reads->isOutdated($declarations), 'nothing it reads changed');
 
         // the size and the modification time stay
         $this->write('facts/a.txt', 'b');
         touch($file, $modified - 60);
-        $this->assertTrue($inputs->isOutdated($declarations), 'a file changed');
+        $this->assertTrue($reads->isOutdated($declarations), 'a file changed');
 
         $this->write('facts/a.txt', 'a');
         $new_file = $this->write('facts/b.txt', '');
-        $this->assertTrue($inputs->isOutdated($declarations), 'a file appeared');
+        $this->assertTrue($reads->isOutdated($declarations), 'a file appeared');
 
         unlink($new_file);
-        $this->assertFalse($inputs->isOutdated($declarations), 'everything is as before');
+        $this->assertFalse($reads->isOutdated($declarations), 'everything is as before');
 
         unlink($file);
-        $this->assertTrue($inputs->isOutdated($declarations), 'a file disappeared');
+        $this->assertTrue($reads->isOutdated($declarations), 'a file disappeared');
 
         $this->write('facts/a.txt', 'a');
-        $other_key = [['acme/plugin', PluginInputs::only(['facts/*.txt'], 'other key')]];
-        $this->assertTrue($inputs->isOutdated($other_key), 'the key changed');
+        $other_state = [['acme/plugin', PluginFileReads::only(['facts/*.txt'], 'other state')]];
+        $this->assertTrue($reads->isOutdated($other_state), 'the other state changed');
     }
 
     public function testNotModelledAreThePluginsThatDoNotDeclareEverything(): void
     {
-        $inputs = new PluginInputSet($this->project, [
+        $reads = new PluginFileReadSet($this->project, [
             ['silent', null],
-            ['complete', PluginInputs::only([])],
-            ['partial', PluginInputs::atLeast(['config'])],
+            ['exhaustive', PluginFileReads::only([])],
+            ['partial', PluginFileReads::atLeast(['config'])],
         ]);
 
-        $this->assertSame(['partial', 'silent'], $inputs->getNotModelled());
+        $this->assertSame(['partial', 'silent'], $reads->getNotModelled());
     }
 
     public function testLinksAreFollowed(): void
@@ -128,11 +128,11 @@ final class PluginInputSetTest extends BaseTestCase
         }
         // leads back to the directory it is in
         symlink('.', $this->root . '/shared/loop');
-        $inputs = new PluginInputSet($this->project, [['acme/plugin', PluginInputs::only(['views'])]]);
+        $reads = new PluginFileReadSet($this->project, [['acme/plugin', PluginFileReads::only(['views'])]]);
 
-        $this->assertSame('acme/plugin', $inputs->getOwner((string) realpath($file)));
+        $this->assertSame('acme/plugin', $reads->getOwner((string) realpath($file)));
         // the declaration and one file
-        $this->assertCount(2, $inputs->getCacheDependencies());
+        $this->assertCount(2, $reads->getCacheDependencies());
     }
 
     private function write(string $path, string $contents): string

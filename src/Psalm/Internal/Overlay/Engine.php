@@ -109,11 +109,11 @@ final class Engine
             }
 
             // the plugin would read the contents on disk
-            $plugin = $config->getPluginInputs()->getOwner($path);
+            $plugin = $config->getPluginFileReads()->getOwner($path);
             if ($plugin !== null) {
                 throw new OverlayFailure(
                     OverlayFailure::UNSUPPORTED,
-                    $path . ' is an input of the plugin ' . $plugin . ': its overlay is not supported yet',
+                    $path . ' is read by the plugin ' . $plugin . ': its overlay is not supported yet',
                 );
             }
 

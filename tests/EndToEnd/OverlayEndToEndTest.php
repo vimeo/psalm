@@ -983,7 +983,7 @@ final class OverlayEndToEndTest extends TestCase
         $this->assertSame([0, $plugins], [$code, $envelope['not_modelled'] ?? null]);
     }
 
-    public function testAnInputOfAPluginCannotBeOverlaidAndItsChangeOutdatesTheRecording(): void
+    public function testAFileAPluginReadsCannotBeOverlaidAndItsChangeOutdatesTheRecording(): void
     {
         $facts = $this->project . '/facts/deprecated.txt';
         $this->writeFiles(['A.php' => self::A, 'B.php' => self::B]);
@@ -997,7 +997,7 @@ final class OverlayEndToEndTest extends TestCase
 
         $this->assertSame(
             ['unsupported', (string) realpath($facts)
-                . ' is an input of the plugin FactsPlugin: its overlay is not supported yet'],
+                . ' is read by the plugin FactsPlugin: its overlay is not supported yet'],
             $this->failure(['--overlay=facts/deprecated.txt=facts/deprecated.txt', ...$options]),
         );
 

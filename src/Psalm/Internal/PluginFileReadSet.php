@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal;
 
 use Psalm\Internal\Mcp\FileStates;
-use Psalm\Plugin\PluginInputs;
+use Psalm\Plugin\PluginFileReads;
 use Symfony\Component\Filesystem\Path;
 
 use function array_reverse;
@@ -33,12 +33,12 @@ use function strrchr;
 use function strtr;
 
 /**
- * What the enabled plugins say they read (see PluginInputsInterface). Nothing else interprets a declaration: the keys
- * of the caches, the overlays Psalm refuses and the plugins an answer lists as not modelled come from here.
+ * What the enabled plugins say they read (see PluginFileReadsInterface). Nothing else interprets a declaration: the
+ * keys of the caches, the overlays Psalm refuses and the plugins an answer lists as not modelled come from here.
  *
  * @internal
  */
-final class PluginInputSet
+final class PluginFileReadSet
 {
     /**
      * For each declaration, what its paths name: see compile()
@@ -54,7 +54,7 @@ final class PluginInputSet
     private ?array $cache_dependencies = null;
 
     /**
-     * @param list<array{string, ?PluginInputs}> $declarations the name of each plugin and what it declares. Two can
+     * @param list<array{string, ?PluginFileReads}> $declarations the name of each plugin and what it declares. Two can
      *     have the same name.
      */
     public function __construct(
@@ -63,8 +63,8 @@ final class PluginInputSet
         private readonly FileStates $file_states = new FileStates(),
     ) {
         $root = realpath($base_dir);
-        foreach ($declarations as $i => [, $inputs]) {
-            foreach ($inputs->files ?? [] as $file) {
+        foreach ($declarations as $i => [, $reads]) {
+            foreach ($reads->paths ?? [] as $file) {
                 // marks the wildcards, as the project directory can have the same characters in its name
                 $file = strtr($file, '*?', "\1\2");
                 $this->patterns[$i][] = self::compile(Path::makeAbsolute($file, $root === false ? $base_dir : $root));
@@ -81,8 +81,8 @@ final class PluginInputSet
     public function getNotModelled(): array
     {
         $plugins = [];
-        foreach ($this->declarations as [$plugin, $inputs]) {
-            if (!$inputs?->complete) {
+        foreach ($this->declarations as [$plugin, $reads]) {
+            if (!$reads?->exhaustive) {
                 $plugins[] = $plugin;
             }
         }
@@ -133,12 +133,12 @@ final class PluginInputSet
         }
 
         $dependencies = [];
-        foreach ($this->declarations as $i => [$plugin, $inputs]) {
-            if ($inputs === null) {
+        foreach ($this->declarations as $i => [$plugin, $reads]) {
+            if ($reads === null) {
                 continue;
             }
 
-            $dependencies[] = serialize([$plugin, $inputs->key, $inputs->files]);
+            $dependencies[] = serialize([$plugin, $reads->nonFileState, $reads->paths]);
             foreach ($this->getFiles()[$i] ?? [] as $file => $_) {
                 $this->file_states->record($file);
                 $dependencies[] = $file . "\0" . $this->file_states->getHash($file);
@@ -152,7 +152,7 @@ final class PluginInputSet
      * Whether the caches would get another key now than from the first call of getCacheDependencies(): a file changed,
      * appeared or disappeared, or a plugin declares something else
      *
-     * @param list<array{string, ?PluginInputs}> $declarations what the plugins declare now
+     * @param list<array{string, ?PluginFileReads}> $declarations what the plugins declare now
      */
     public function isOutdated(array $declarations): bool
     {
