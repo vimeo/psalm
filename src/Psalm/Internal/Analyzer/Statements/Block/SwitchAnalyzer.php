@@ -88,6 +88,7 @@ final class SwitchAnalyzer
                 $case->stmts,
                 $statements_analyzer->node_data,
                 $break_types,
+                is_analysed: false,
             );
 
             if (!in_array(ScopeAnalyzer::ACTION_NONE, $case_actions, true)) {
@@ -367,7 +368,7 @@ final class SwitchAnalyzer
         $context->has_returned = $all_options_returned && ($has_default || $switch_var_exhausted);
 
         if ($context->has_returned && $context->case_scope && in_array('leave', $case_exit_types->toArray(), true)) {
-            $context->case_scope->has_nested_switch_leaving_it = true;
+            $context->case_scope->has_nested_statement_leaving_it = true;
         }
 
         return null;

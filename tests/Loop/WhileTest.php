@@ -4012,6 +4012,60 @@ final class WhileTest extends TestCase
                         }
                     }',
             ],
+            'forEnteredOnlyByTheFirstPassOfTheLoopAroundIt' => [
+                'code' => '<?php
+                    /** @param list<list<int>> $ll */
+                    function f(array $ll): string {
+                        $r = null;
+                        $n = 3;
+                        foreach ($ll as $l) {
+                            foreach ($l as $_i) {
+                                for ($j = 0; $j < $n; $j++) {
+                                    return "";
+                                }
+                                $r = "a";
+                            }
+                            $n = 0;
+                        }
+                        return $r === null ? "none" : $r;
+                    }',
+            ],
+            'whileEnteredOnlyByTheFirstPassOfTheLoopAroundIt' => [
+                'code' => '<?php
+                    /** @param list<list<int>> $ll */
+                    function f(array $ll): string {
+                        $r = null;
+                        $n = 3;
+                        foreach ($ll as $l) {
+                            foreach ($l as $_i) {
+                                while ($n > 0) {
+                                    return "";
+                                }
+                                $r = "a";
+                            }
+                            $n = 0;
+                        }
+                        return $r === null ? "none" : $r;
+                    }',
+            ],
+            'foreachEnteredOnlyByTheFirstPassOfTheLoopAroundIt' => [
+                'code' => '<?php
+                    /** @param list<list<int>> $ll */
+                    function f(array $ll): string {
+                        $r = null;
+                        $n = [3];
+                        foreach ($ll as $l) {
+                            foreach ($l as $_i) {
+                                foreach ($n as $_j) {
+                                    return "";
+                                }
+                                $r = "a";
+                            }
+                            $n = [];
+                        }
+                        return $r === null ? "none" : $r;
+                    }',
+            ],
             'variableAssignedInTheRightOperandOfOrIsDefinedAfterTheLoop' => [
                 'code' => <<<'PHP'
                     <?php
@@ -4275,6 +4329,40 @@ final class WhileTest extends TestCase
                         echo $z;
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'forEnteredInOnlyOneClassUsingTheTrait' => [
+                'code' => '<?php
+                    trait T {
+                        /**
+                         * @param list<int> $l
+                         * @return null
+                         */
+                        public function f(array $l): ?string {
+                            $r = null;
+                            foreach ($l as $_i) {
+                                for ($j = 0; $j < $this->n; $j++) {
+                                    return null;
+                                }
+                                $r = "a";
+                            }
+                            return $r;
+                        }
+                    }
+
+                    final class A {
+                        use T;
+
+                        /** @var 3 */
+                        private int $n = 3;
+                    }
+
+                    final class B {
+                        use T;
+
+                        /** @var 0|3 */
+                        private int $n = 3;
+                    }',
+                'error_message' => 'InvalidReturnType',
             ],
             'whileTrueVariableUndefinedAtABreakIsPossiblyUndefined' => [
                 'code' => '<?php

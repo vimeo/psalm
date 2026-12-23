@@ -692,6 +692,61 @@ final class ReturnTypeTest extends TestCase
                         }
                     }',
             ],
+            'infiniteLoopWithAGotoToALabelInIt' => [
+                'code' => '<?php
+                    function f(): int {
+                        while (true) {
+                            again:
+                            if (random_int(0, 1)) {
+                                goto again;
+                            }
+                            return 1;
+                        }
+                    }',
+            ],
+            'infiniteLoopWithAGotoToALabelBeforeIt' => [
+                'code' => '<?php
+                    function f(): int {
+                        retry:
+                        while (true) {
+                            if (random_int(0, 1)) {
+                                goto retry;
+                            }
+                            return 1;
+                        }
+                    }',
+            ],
+            'infiniteLoopWithAGotoInAClosure' => [
+                'code' => '<?php
+                    function f(): int {
+                        while (true) {
+                            $f = function (int $a): int {
+                                again:
+                                $a++;
+                                if ($a < 3) {
+                                    goto again;
+                                }
+                                return $a;
+                            };
+                            if ($f(1) > 2) {
+                                return 1;
+                            }
+                        }
+                    }',
+            ],
+            'exitDoesNotRunTheFinally' => [
+                'code' => '<?php
+                    /** @return never */
+                    function stop(): void {
+                        try {
+                            exit;
+                        } finally {
+                            return;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
+            ],
             'switchBreakWithFallthroughDefaultStillReturns' => [
                 'code' => '<?php
                     function afterSwitch(int $value): int {
@@ -4694,6 +4749,17 @@ final class ReturnTypeTest extends TestCase
                         private string $x = "a";
                     }',
                 'error_message' => 'Not all code paths of T::f end in a return statement',
+            ],
+            'gotoAfterAReturn' => [
+                'code' => '<?php
+                    function f(bool $b): int {
+                        if ($b) {
+                            goto end;
+                        }
+                        return 1;
+                        end:
+                    }',
+                'error_message' => 'Not all code paths of f end in a return statement',
             ],
             'objectCastOfAnArrayIsNotAnotherClass' => [
                 'code' => '<?php

@@ -9,11 +9,13 @@ use PhpParser\NodeFinder;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\NodeTypeProvider;
 
+use function array_diff_key;
+use function array_intersect_key;
 use function array_key_last;
-use function array_keys;
 use function count;
 use function in_array;
 use function reset;
+use function str_starts_with;
 
 /**
  * @internal
@@ -27,10 +29,13 @@ final class ScopeAnalyzer
     public const ACTION_LEAVE_LOOP = 'LEAVE_LOOP';
     public const ACTION_NONE = 'NONE';
     public const ACTION_RETURN = 'RETURN';
+    /** the script ends or never goes on, without running any finally; the caller gets ACTION_END */
+    private const ACTION_STOP = 'STOP';
+    /** with the name of the label, as `GOTO:end` */
+    private const ACTION_GOTO = 'GOTO';
 
     /**
-     * Whether a goto is somewhere in the statements: it is no control action, but it leaves the code around it, so
-     * what follows a loop that has one is not known to be unreachable
+     * Whether a goto is somewhere in the statements, whatever the place of its label
      *
      * @param array<PhpParser\Node\Stmt> $stmts
      */
@@ -60,6 +65,9 @@ final class ScopeAnalyzer
      * @param bool $return_is_exit Exit and Throw statements are treated differently from return if this is false
      * @param bool $skip_impossible_else treat the missing else of an if whose conditions matched every value
      *                                   (see NodeDataProvider::isImplicitElseImpossible()) as leaving
+     * @param bool $is_analysed false before the statements are analysed: which loops they always enter and which
+     *                          switches always match is not known, or is what an earlier analysis said (another pass
+     *                          of a loop around them, another class using the trait)
      * @return list<string> the ACTION_* constants
      */
     public static function getControlActions(
@@ -68,8 +76,14 @@ final class ScopeAnalyzer
         array $break_types,
         bool $return_is_exit = true,
         bool $skip_impossible_else = false,
+        bool $is_analysed = true,
     ): array {
-        $actions = self::getActions($stmts, $nodes, count($break_types), $skip_impossible_else);
+        $actions = self::getActions($stmts, $nodes, count($break_types), $skip_impossible_else, $is_analysed);
+
+        if (isset($actions[self::ACTION_STOP])) {
+            unset($actions[self::ACTION_STOP]);
+            $actions[self::ACTION_END] = true;
+        }
 
         if ($return_is_exit && isset($actions[self::ACTION_RETURN])) {
             unset($actions[self::ACTION_RETURN]);
@@ -92,12 +106,29 @@ final class ScopeAnalyzer
             unset($actions[$break], $actions[$continue]);
         }
 
-        return array_keys($actions);
+        $control_actions = [];
+        $end_is_reached = false;
+
+        foreach ($actions as $action => $_) {
+            // the label may be right after the statements
+            if ($action === self::ACTION_NONE || str_starts_with($action, self::ACTION_GOTO . ':')) {
+                $end_is_reached = true;
+            } else {
+                $control_actions[] = $action;
+            }
+        }
+
+        if ($end_is_reached) {
+            $control_actions[] = self::ACTION_NONE;
+        }
+
+        return $control_actions;
     }
 
     /**
      * The ways out of the statements, with ACTION_NONE if their end is reached. A `break` or `continue` of one of the
-     * $depth loops and switches around them is `BREAK:n` or `CONTINUE:n`, 0 being the outermost one.
+     * $depth loops and switches around them is `BREAK:n` or `CONTINUE:n`, 0 being the outermost one, and a `goto` to a
+     * label that is not directly in them is `GOTO:label`.
      *
      * @param array<PhpParser\Node> $stmts
      * @return non-empty-array<string, true>
@@ -107,54 +138,74 @@ final class ScopeAnalyzer
         ?NodeDataProvider $nodes,
         int $depth,
         bool $skip_impossible_else,
+        bool $is_analysed,
     ): array {
         $actions = [];
+        $passed_labels = [];
+        $end_is_reached = true;
 
         foreach ($stmts as $stmt) {
+            if ($stmt instanceof PhpParser\Node\Stmt\Label) {
+                $goto = self::ACTION_GOTO . ':' . $stmt->name->name;
+                $passed_labels[$goto] = true;
+                $end_is_reached = $end_is_reached || isset($actions[$goto]);
+            }
+
+            if (!$end_is_reached) {
+                continue;
+            }
+
             $stmt_actions = match (true) {
                 $stmt instanceof PhpParser\Node\Stmt\Expression => self::getExpressionActions($stmt, $nodes),
                 $stmt instanceof PhpParser\Node\Stmt\Return_ => self::getReturnActions($stmt, $nodes),
                 $stmt instanceof PhpParser\Node\Stmt\If_
-                    => self::getIfActions($stmt, $nodes, $depth, $skip_impossible_else),
+                    => self::getIfActions($stmt, $nodes, $depth, $skip_impossible_else, $is_analysed),
                 $stmt instanceof PhpParser\Node\Stmt\Foreach_,
                 $stmt instanceof PhpParser\Node\Stmt\For_,
                 $stmt instanceof PhpParser\Node\Stmt\While_,
                 $stmt instanceof PhpParser\Node\Stmt\Do_
-                    => self::getLoopActions($stmt, $nodes, $depth, $skip_impossible_else),
+                    => self::getLoopActions($stmt, $nodes, $depth, $skip_impossible_else, $is_analysed),
                 $stmt instanceof PhpParser\Node\Stmt\Break_,
                 $stmt instanceof PhpParser\Node\Stmt\Continue_ => self::getJumpActions($stmt, $depth),
                 $stmt instanceof PhpParser\Node\Stmt\TryCatch
-                    => self::getTryActions($stmt, $nodes, $depth, $skip_impossible_else),
+                    => self::getTryActions($stmt, $nodes, $depth, $skip_impossible_else, $is_analysed),
                 $stmt instanceof PhpParser\Node\Stmt\Switch_
-                    => self::getSwitchActions($stmt, $nodes, $depth, $skip_impossible_else),
+                    => self::getSwitchActions($stmt, $nodes, $depth, $skip_impossible_else, $is_analysed),
                 $stmt instanceof PhpParser\Node\Stmt\Block
-                    => self::getActions($stmt->stmts, $nodes, $depth, $skip_impossible_else),
+                    => self::getActions($stmt->stmts, $nodes, $depth, $skip_impossible_else, $is_analysed),
+                $stmt instanceof PhpParser\Node\Stmt\Goto_ => [self::ACTION_GOTO . ':' . $stmt->name->name => true],
                 default => [self::ACTION_NONE => true],
             };
 
-            if (!isset($stmt_actions[self::ACTION_NONE])) {
-                return $actions + $stmt_actions;
-            }
-
+            $end_is_reached = isset($stmt_actions[self::ACTION_NONE]);
             unset($stmt_actions[self::ACTION_NONE]);
             $actions += $stmt_actions;
         }
 
-        $actions[self::ACTION_NONE] = true;
+        // a goto to one of them stays in the statements
+        $actions = array_diff_key($actions, $passed_labels);
 
-        return $actions;
+        if ($end_is_reached) {
+            $actions[self::ACTION_NONE] = true;
+        }
+
+        return $actions ?: [self::ACTION_STOP => true];
     }
 
     /**
      * @return non-empty-array<string, true>
+     * @psalm-capabilities read-props
      */
     private static function getExpressionActions(
         PhpParser\Node\Stmt\Expression $stmt,
         ?NodeDataProvider $nodes,
     ): array {
+        if ($stmt->expr instanceof PhpParser\Node\Expr\Exit_) {
+            return [self::ACTION_STOP => true];
+        }
+
         // a call of a function that always exits is an exit itself
-        $exits = $stmt->expr instanceof PhpParser\Node\Expr\Exit_
-            || $stmt->expr instanceof PhpParser\Node\Expr\Throw_
+        $exits = $stmt->expr instanceof PhpParser\Node\Expr\Throw_
             || $nodes?->getType($stmt->expr)?->isNever();
 
         return [$exits ? self::ACTION_END : self::ACTION_NONE => true];
@@ -162,6 +213,7 @@ final class ScopeAnalyzer
 
     /**
      * @return non-empty-array<string, true>
+     * @psalm-capabilities read-props
      */
     private static function getReturnActions(PhpParser\Node\Stmt\Return_ $stmt, ?NodeDataProvider $nodes): array
     {
@@ -173,6 +225,7 @@ final class ScopeAnalyzer
 
     /**
      * @return non-empty-array<string, true>
+     * @psalm-capabilities read-props
      */
     private static function getJumpActions(
         PhpParser\Node\Stmt\Break_|PhpParser\Node\Stmt\Continue_ $stmt,
@@ -197,15 +250,22 @@ final class ScopeAnalyzer
         ?NodeDataProvider $nodes,
         int $depth,
         bool $skip_impossible_else,
+        bool $is_analysed,
     ): array {
-        $actions = self::getActions($stmt->stmts, $nodes, $depth, $skip_impossible_else);
+        $actions = self::getActions($stmt->stmts, $nodes, $depth, $skip_impossible_else, $is_analysed);
 
         foreach ($stmt->elseifs as $elseif) {
-            $actions += self::getActions($elseif->stmts, $nodes, $depth, $skip_impossible_else);
+            $actions += self::getActions($elseif->stmts, $nodes, $depth, $skip_impossible_else, $is_analysed);
         }
 
         return $actions + match (true) {
-            $stmt->else !== null => self::getActions($stmt->else->stmts, $nodes, $depth, $skip_impossible_else),
+            $stmt->else !== null => self::getActions(
+                $stmt->else->stmts,
+                $nodes,
+                $depth,
+                $skip_impossible_else,
+                $is_analysed,
+            ),
             $skip_impossible_else && $nodes?->isImplicitElseImpossible($stmt) => [self::ACTION_END => true],
             default => [self::ACTION_NONE => true],
         };
@@ -219,13 +279,20 @@ final class ScopeAnalyzer
         ?NodeDataProvider $nodes,
         int $depth,
         bool $skip_impossible_else,
+        bool $is_analysed,
     ): array {
         $actions = [];
         $last_case_actions = [];
-        $always_enters_a_case = (bool) $stmt->getAttribute('allMatched', false);
+        $always_enters_a_case = $is_analysed && $stmt->getAttribute('allMatched', false);
 
         foreach ($stmt->cases as $case) {
-            $last_case_actions = self::getActions($case->stmts, $nodes, $depth + 1, $skip_impossible_else);
+            $last_case_actions = self::getActions(
+                $case->stmts,
+                $nodes,
+                $depth + 1,
+                $skip_impossible_else,
+                $is_analysed,
+            );
             $actions += $last_case_actions;
             $always_enters_a_case = $always_enters_a_case || !$case->cond;
         }
@@ -253,8 +320,9 @@ final class ScopeAnalyzer
         ?NodeDataProvider $nodes,
         int $depth,
         bool $skip_impossible_else,
+        bool $is_analysed,
     ): array {
-        $actions = self::getActions($stmt->stmts, $nodes, $depth + 1, $skip_impossible_else);
+        $actions = self::getActions($stmt->stmts, $nodes, $depth + 1, $skip_impossible_else, $is_analysed);
 
         $break = self::ACTION_BREAK . ':' . $depth;
         $continue = self::ACTION_CONTINUE . ':' . $depth;
@@ -267,17 +335,20 @@ final class ScopeAnalyzer
         $end_is_reached = $has_break
             || !(self::isConditionAlwaysTrue($stmt, $nodes)
                 || (!$reaches_the_condition
-                    && ($stmt instanceof PhpParser\Node\Stmt\Do_ || $stmt->getAttribute('alwaysEntered', false))))
-            || self::containsGoto($stmt->stmts);
+                    && ($stmt instanceof PhpParser\Node\Stmt\Do_
+                        || ($is_analysed && $stmt->getAttribute('alwaysEntered', false)))));
 
         if ($end_is_reached) {
             return $actions + [self::ACTION_NONE => true];
         }
 
         // a loop nothing leaves never ends
-        return $actions ?: [self::ACTION_END => true];
+        return $actions ?: [self::ACTION_STOP => true];
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private static function isConditionAlwaysTrue(
         PhpParser\Node\Stmt\Foreach_|PhpParser\Node\Stmt\For_|PhpParser\Node\Stmt\While_|PhpParser\Node\Stmt\Do_ $stmt,
         ?NodeDataProvider $nodes,
@@ -308,18 +379,29 @@ final class ScopeAnalyzer
         ?NodeDataProvider $nodes,
         int $depth,
         bool $skip_impossible_else,
+        bool $is_analysed,
     ): array {
-        $finally_actions = self::getActions($stmt->finally->stmts ?? [], $nodes, $depth, $skip_impossible_else);
+        $actions = self::getActions($stmt->stmts, $nodes, $depth, $skip_impossible_else, $is_analysed);
+
+        foreach ($stmt->catches as $catch) {
+            $actions += self::getActions($catch->stmts, $nodes, $depth, $skip_impossible_else, $is_analysed);
+        }
+
+        if (!$stmt->finally || $actions === [self::ACTION_STOP => true]) {
+            return $actions;
+        }
+
+        $finally_actions = self::getActions(
+            $stmt->finally->stmts,
+            $nodes,
+            $depth,
+            $skip_impossible_else,
+            $is_analysed,
+        );
 
         // a finally that always leaves replaces how the try and the catches leave
         if (!isset($finally_actions[self::ACTION_NONE])) {
-            return $finally_actions;
-        }
-
-        $actions = self::getActions($stmt->stmts, $nodes, $depth, $skip_impossible_else);
-
-        foreach ($stmt->catches as $catch) {
-            $actions += self::getActions($catch->stmts, $nodes, $depth, $skip_impossible_else);
+            return $finally_actions + array_intersect_key($actions, [self::ACTION_STOP => true]);
         }
 
         unset($finally_actions[self::ACTION_NONE]);
