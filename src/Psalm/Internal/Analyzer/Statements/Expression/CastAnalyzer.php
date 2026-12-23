@@ -41,6 +41,7 @@ use Psalm\Issue\RedundantCastGivenDocblockType;
 use Psalm\Issue\RiskyCast;
 use Psalm\Issue\UnrecognizedExpression;
 use Psalm\IssueBuffer;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\Scalar;
@@ -1426,7 +1427,7 @@ final class CastAnalyzer
      * What `(array)` gives for an object of a class declared in PHP code: an element for each property of the object,
      * the private ones of its parent classes included. The key of a protected property is its name prefixed with
      * "\0*\0", the key of a private one its name prefixed with "\0", the class and "\0". Null for a class built into
-     * PHP, whose objects may give what they hold instead (an ArrayObject its array).
+     * PHP other than an exception or error, or extending one.
      */
     private static function getArrayCastTypeOfObject(Codebase $codebase, TNamedObject $object_type): ?Atomic
     {
@@ -1447,10 +1448,21 @@ final class CastAnalyzer
         }
 
         $properties = [];
+        $has_unknown_properties = false;
 
         foreach ($class_storages as $storage) {
-            if ($storage === null || !$storage->user_defined) {
+            if ($storage === null) {
                 return null;
+            }
+
+            if (!$storage->user_defined) {
+                // other classes built into PHP may give what they hold instead (an ArrayObject its array)
+                if (!self::isBuiltInThrowableClass($storage)) {
+                    return null;
+                }
+
+                // its stub may leave properties out
+                $has_unknown_properties = true;
             }
 
             foreach ($storage->appearing_property_ids as $name => $property_id) {
@@ -1487,14 +1499,32 @@ final class CastAnalyzer
             }
         }
 
-        // an object of a class extending it may have more properties
-        $fallback_params = $class_storage->final ? null : [Type::getArrayKey(), Type::getMixed()];
+        $fallback_params = $has_unknown_properties
+            || GetObjectVarsReturnTypeProvider::mayHaveUndeclaredProperties($codebase, $class_storage)
+                ? [Type::getArrayKey(), Type::getMixed()]
+                : null;
 
         if ($properties === []) {
             return $fallback_params === null ? Type::getEmptyArrayAtomic() : new TArray($fallback_params);
         }
 
         return TKeyedArray::make($properties, null, $fallback_params);
+    }
+
+    /**
+     * Whether the class is Exception or Error, or a class built into PHP extending one: they have no other
+     * array cast than the one of a class declared in PHP code
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isBuiltInThrowableClass(ClassLikeStorage $storage): bool
+    {
+        $name_lc = strtolower($storage->name);
+
+        return $name_lc === 'exception'
+            || $name_lc === 'error'
+            || isset($storage->parent_classes['exception'])
+            || isset($storage->parent_classes['error']);
     }
 
     /**
