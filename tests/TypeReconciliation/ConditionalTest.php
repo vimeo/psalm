@@ -10451,6 +10451,65 @@ final class ConditionalTest extends TestCase
                         }
                     }',
             ],
+            'elseifConditionIsNarrowedByEveryEarlierCondition' => [
+                'code' => '<?php
+                    function twoVars(?string $a, ?string $b): int {
+                        if ($a === null && $b === null) {
+                            return 1;
+                        } elseif ($a === null) {
+                            return strlen($b);
+                        } elseif ($b === null) {
+                            return strlen($a);
+                        } elseif (strlen($a) > strlen($b)) {
+                            return 2;
+                        }
+                        return 3;
+                    }
+
+                    function knownBeforeTheIf(?string $a, bool $b, bool $c): int {
+                        if ($a === null && $b) {
+                            return 1;
+                        }
+                        if ($c) {
+                            return 2;
+                        } elseif (!$b) {
+                            return 3;
+                        } elseif (strlen($a) > 1) {
+                            return 4;
+                        }
+                        return 5;
+                    }',
+            ],
+            'earlierConditionsHoldAfterAnElseifTooComplicatedToNegate' => [
+                'code' => '<?php
+                    final class A {
+                        public ?A $n = null;
+                        public function foo(): void {}
+                    }
+
+                    function f(
+                        ?A $a, ?A $b, ?A $c, ?A $d, ?A $e, ?A $f, ?A $g, ?A $h, ?A $i, ?A $j, ?A $k, ?A $l, ?A $z
+                    ): void {
+                        if ($z === null) {
+                            echo 1;
+                        } elseif (($a === $b || $c === $d || $e === $f || $g === $h)
+                            && ($a === $c || $b === $d || $e === $g || $f === $h)
+                            && ($a === $i || $b === $j || $c === $k || $d === $l)
+                            && ($e === $i || $f === $j || $g === $k || $h === $l)
+                            && ($a === $j || $b === $k || $c === $l || $d === $i)
+                            && ($e === $j || $f === $k || $g === $l || $h === $i)
+                            && ($a === $l || $b === $i || $c === $j || $d === $k)
+                            && ($e === $l || $f === $i || $g === $j || $h === $k)
+                            && $i !== null
+                        ) {
+                            $i->foo();
+                        } elseif ($z->n === null) {
+                            $z->foo();
+                        } else {
+                            $z->foo();
+                        }
+                    }',
+            ],
             'implicitElseAfterLeavingElseifNarrowsByEveryCondition' => [
                 'code' => '<?php
                     /** @param int|string|null $v */
@@ -12646,6 +12705,26 @@ final class ConditionalTest extends TestCase
                             $b = g();
                         }
                         return $a === null ? strlen($b) : 3;
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'whatTheEarlierConditionsSayIsForgottenWhenAnElseIfAssignsTheVariable' => [
+                'code' => '<?php
+                    function g(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function f(?string $a, bool $b): int {
+                        if ($a === null && $b) {
+                            return 1;
+                        } elseif (!$b) {
+                            return 2;
+                        } elseif (($a = g()) === "a") {
+                            return 3;
+                        } elseif (strlen($a) > 1) {
+                            return 4;
+                        }
+                        return 5;
                     }',
                 'error_message' => 'PossiblyNullArgument',
             ],
