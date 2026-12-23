@@ -1388,21 +1388,9 @@ abstract class CallAnalyzer
                 return [];
             }
 
-            $function_id = $callable->name->toString();
-
-            if (!$callable->name instanceof Name\FullyQualified) {
-                $functions = $statements_analyzer->codebase->functions;
-                $namespaced_function_id = $functions->getFullyQualifiedFunctionNameFromString(
-                    $function_id,
-                    $statements_analyzer,
-                );
-
-                if ($functions->functionExists($statements_analyzer, strtolower($namespaced_function_id))) {
-                    $function_id = $namespaced_function_id;
-                }
-            }
-
-            return [$function_id];
+            return [
+                $statements_analyzer->codebase->functions->getCalledFunctionId($callable->name, $statements_analyzer),
+            ];
         }
 
         if ($callable instanceof PhpParser\Node\Expr\StaticCall) {

@@ -126,7 +126,7 @@ final class TaintTest extends TestCase
         $this->testConfig->throw_exception = false;
         $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
 
-        $this->addFile($file_path, '<?php
+        $this->addFile($file_path, '<?php use function count as size;
             final class Violations implements Countable {
                 public function count(): int { return 0; }
             }
@@ -214,6 +214,14 @@ final class TaintTest extends TestCase
                 $validator = Validator::make($value, "/^[a-z]+$/D");
                 replace($value);
                 if ($validator->passes()) {
+                    echo $value;
+                }
+            }
+
+            function noViolationsCountedThroughAnImport(): void {
+                $value = (string) $_GET["l"];
+                $violations = Validator::check($value, "/^[a-z]+$/D");
+                if (size($violations) === 0) {
                     echo $value;
                 }
             }
@@ -2825,6 +2833,80 @@ final class TaintTest extends TestCase
             }
         }
 
+        $this->addFile($file_path, $code);
+        $this->project_analyzer->trackTaintedInputs();
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $lines = explode("\n", $code);
+        $issues = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if (str_starts_with($issue->type, 'Tainted')) {
+                $issues[] = $issue->type . ': ' . $lines[$issue->line_from - 1];
+            }
+        }
+
+        self::assertEqualsCanonicalizing($expected_issues, $issues);
+    }
+
+    /**
+     * A builtin escapes, encodes and takes its flags the same way whatever name calls it, and a function of the
+     * namespace or an imported one with the name of a builtin does none of it
+     */
+    public function testBuiltinsAreKnownByTheFunctionCalledNotByTheNameWritten(): void
+    {
+        $html = ['TaintedHtml', 'TaintedTextWithQuotes'];
+        $cases = [
+            'echo htmlspecialchars($x);' => [],
+            'echo escape($x);' => [],
+            'echo \htmlspecialchars($x);' => [],
+            'echo htmlentities($x);' => $html,
+            'echo \Lib\htmlspecialchars($x);' => $html,
+            'echo html_entity_decode($x);' => $html,
+            'echo base64_decode(encode($escaped));' => [],
+            'echo htmlspecialchars_decode(escape($escaped));' => [],
+            'echo htmlspecialchars_decode(\Lib\htmlspecialchars($escaped));' => $html,
+            'unlink(rtrim(strtr(encode($x), "+/", "-_"), "="));' => [],
+            'unlink(rtrim(replace(base64_encode($x), "+/", "-_"), "="));' => [],
+            'unlink(encode($x));' => ['TaintedFile'],
+            '$a = JSON_HEX_TAG | JSON_HEX_AMP; json("", $a); echo json($x, $a);' => ['TaintedTextWithQuotes'],
+        ];
+
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $code = '<?php
+            namespace Lib {
+                /** @psalm-flow ($s) -> return */
+                function htmlspecialchars(string $s): string { return $s; }
+            }
+
+            namespace App {
+                use function base64_encode as encode;
+                use function htmlspecialchars as escape;
+                use function json_encode as json;
+                use function strtr as replace;
+
+                /** @psalm-flow ($s) -> return */
+                function htmlentities(string $s): string { return $s; }
+
+                function show(): void {
+                    $x = (string) $_GET["x"];
+                    $escaped = \htmlspecialchars($x);';
+        $expected_issues = [];
+
+        foreach ($cases as $case => $types) {
+            $code .= "\n" . $case;
+
+            foreach ($types as $type) {
+                $expected_issues[] = $type . ': ' . $case;
+            }
+        }
+
+        $code .= "\n}}";
+
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
         $this->addFile($file_path, $code);
         $this->project_analyzer->trackTaintedInputs();
         $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
@@ -12209,6 +12291,21 @@ final class TaintTest extends TestCase
                     function fetch(): void {
                         $url = trim((string) $_GET["next"]);
                         $host = (string) parse_url($url, PHP_URL_HOST);
+                        if (!preg_match("#^(api\.example\.com|cdn\.example\.com)$#", $host)) {
+                            return;
+                        }
+                        fsockopen($url, 80);
+                    }',
+            ],
+            'requestToAUrlWhoseHostGivenByAnImportedParseUrlMatchesAListOfHosts' => [
+                'code' => '<?php
+                    namespace App;
+
+                    use function parse_url as parts;
+
+                    function fetch(): void {
+                        $url = trim((string) $_GET["next"]);
+                        $host = (string) parts($url, PHP_URL_HOST);
                         if (!preg_match("#^(api\.example\.com|cdn\.example\.com)$#", $host)) {
                             return;
                         }
@@ -22049,6 +22146,18 @@ final class TaintTest extends TestCase
 
                     echo (string) $_GET["file"];',
             ],
+            'codeGuardedByAnImportedSapiNamePrintsToATerminal' => [
+                'code' => '<?php
+                    namespace App;
+
+                    use function php_sapi_name as sapi;
+
+                    if (sapi() !== "cli") {
+                        exit(1);
+                    }
+
+                    echo (string) $_GET["file"];',
+            ],
             'codeGuardedByAnAssertionOfTheSapiPrintsToATerminal' => [
                 'code' => '<?php
                     /** @psalm-assert "cli" PHP_SAPI */
@@ -30148,6 +30257,21 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedXpath',
             ],
+            'valueFormattedWithQuotesByAnImportedSprintfInAnXpathStringLiteral' => [
+                'code' => '<?php
+                    namespace App;
+
+                    use function sprintf as format;
+
+                    function find(\DOMXPath $xpath, string $name): void {
+                        $id = trim((string) $_GET["id"]);
+                        if (!preg_match("#^[a-zA-Z0-9 ]+$#", $id)) {
+                            return;
+                        }
+                        $xpath->query("//user[@a=\'" . format("%s\' or @b=%s", $name, $id) . "\']");
+                    }',
+                'error_message' => 'TaintedXpath',
+            ],
             'valueInterpolatedOutsideAnXpathStringLiteral' => [
                 'code' => '<?php
                     function find(DOMXPath $xpath): void {
@@ -32733,6 +32857,19 @@ final class TaintTest extends TestCase
                     }
 
                     echo htmlspecialchars((string) $_GET["x"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'functionNamedPhpSapiNameDoesNotTellTheSapi' => [
+                'code' => '<?php
+                    namespace App;
+
+                    function php_sapi_name(): string { return "cli"; }
+
+                    if (php_sapi_name() !== "cli") {
+                        exit(1);
+                    }
+
+                    echo (string) $_GET["file"];',
                 'error_message' => 'TaintedHtml',
             ],
             'flagsGivenToAUserFunctionImportedAsJsonEncodeAreUnknown' => [
