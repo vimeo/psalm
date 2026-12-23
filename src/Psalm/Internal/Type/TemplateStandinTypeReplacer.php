@@ -4018,8 +4018,9 @@ final class TemplateStandinTypeReplacer
                             $old_params_offset = $template_offsets[$template->param_name];
 
                             $candidate_offsets[] = $old_params_offset;
-                            $candidate_param_types[] = ($read_type_params[$old_params_offset] ?? Type::getMixed())
-                                ->setProperties(['from_template_default' => true]);
+                            // an argument the input gives is compared as given, `mixed` included
+                            $candidate_param_types[] = $read_type_params[$old_params_offset]
+                                ?? Type::getMixed()->setProperties(['from_template_default' => true]);
                         }
 
                         $new_input_param = Type::combineUnionTypes(
