@@ -1759,8 +1759,8 @@ final class FormulaGenerator
     }
 
     /**
-     * `$a ? $b : $c` as `($a && $b) || (!$a && $c)`, or as `$a && $b` where `$c` is never true, and `$a ?: $b` as
-     * `$a || $b`
+     * `$a ? $b : $c` as `($a && $b) || (!$a && $c)`, or as `$a && $b` where `$c` is never true, `$a ? true : false`
+     * as `$a`, and `$a ?: $b` as `$a || $b`
      */
     private static function expandTernary(
         PhpParser\Node\Expr $conditional,
@@ -1802,6 +1802,10 @@ final class FormulaGenerator
         $negated_cond = new VirtualBooleanNot($ternary->cond, $ternary->cond->getAttributes());
         $if_result = self::getConstantResult($ternary->if);
         $else_result = self::getConstantResult($ternary->else);
+
+        if ($if_result !== null && $else_result !== null && $if_result !== $else_result) {
+            return $if_result ? $ternary->cond : $negated_cond;
+        }
 
         if ($if_result === null || $else_result === null) {
             if ($if_result !== null) {

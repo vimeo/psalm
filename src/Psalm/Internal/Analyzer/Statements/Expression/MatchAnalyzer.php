@@ -13,6 +13,7 @@ use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
 use Psalm\Internal\Perf;
+use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\AtomicKind;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -43,6 +44,7 @@ use Psalm\Type\Union;
 
 use function array_all;
 use function array_any;
+use function array_diff_key;
 use function array_map;
 use function array_reverse;
 use function array_slice;
@@ -162,7 +164,9 @@ final class MatchAnalyzer
             return false;
         }
 
-        if (!$is_match_on_a_bool) {
+        if ($is_match_on_a_bool) {
+            self::recordPropertiesForgottenByConditions($statements_analyzer->node_data, $ternary, []);
+        } else {
             foreach ($stmt->arms as $arm) {
                 self::checkRepeatedValues($statements_analyzer, $arm->conds ?? [], $subject_type_before_arms);
             }
@@ -191,6 +195,41 @@ final class MatchAnalyzer
         $context->inside_call = $was_inside_call;
 
         return true;
+    }
+
+    /**
+     * The formula of a `match (true)` reads the conditions of its arms, not the ternaries and comparisons made here to
+     * analyse them: gives each condition the properties the evaluation of its node forgot (see
+     * AndAnalyzer::recordPropertiesForgottenBy()), but those that another part of the node, which has them already, did
+     *
+     * @param array<string, true> $forgotten what the evaluation of the node forgot
+     */
+    private static function recordPropertiesForgottenByConditions(
+        NodeDataProvider $node_data,
+        PhpParser\Node\Expr $node,
+        array $forgotten,
+    ): void {
+        if ($node instanceof VirtualTernary) {
+            $forgotten_by_else = $node_data->getVarIdsWrittenByCall($node->else);
+            self::recordPropertiesForgottenByConditions($node_data, $node->else, $forgotten_by_else);
+
+            $forgotten_by_if = $node->if === null ? [] : $node_data->getVarIdsWrittenByCall($node->if);
+            self::recordPropertiesForgottenByConditions(
+                $node_data,
+                $node->cond,
+                array_diff_key($forgotten, $forgotten_by_if, $forgotten_by_else),
+            );
+        } elseif ($node instanceof VirtualBooleanOr) {
+            $forgotten_by_right = $node_data->getVarIdsWrittenByCall($node->right);
+            self::recordPropertiesForgottenByConditions($node_data, $node->right, $forgotten_by_right);
+            self::recordPropertiesForgottenByConditions(
+                $node_data,
+                $node->left,
+                array_diff_key($forgotten, $forgotten_by_right),
+            );
+        } elseif ($node instanceof VirtualIdentical) {
+            $node_data->setVarIdsWrittenByCall($node->right, $forgotten);
+        }
     }
 
     /**
