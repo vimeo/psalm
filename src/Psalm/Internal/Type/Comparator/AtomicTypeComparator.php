@@ -1560,7 +1560,6 @@ final class AtomicTypeComparator
             $template = $template->getTemplateParam();
             $other = $other->getTemplateParam();
         } elseif ($template instanceof TTemplateParamClass
-            && $template->getEffectiveUnionBound() !== null
             && ($other instanceof TClassString || $other instanceof TLiteralClassString)
         ) {
             $bound_class_strings = ClassLikeStringComparator::expandUnionBound($template);
