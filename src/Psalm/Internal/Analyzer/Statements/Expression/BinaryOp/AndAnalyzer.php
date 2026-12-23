@@ -163,14 +163,11 @@ final class AndAnalyzer
 
         self::forgetWhatAssignmentsMadeStale($context, $left_context->vars_in_scope, $left_changed_var_ids);
 
-        // what the left side only assigns on some paths (in an arm of a ternary) may have changed too
-        foreach ($left_removed_vars as $var_id => $_) {
-            if (isset($context->vars_in_scope[$var_id], $left_context->vars_in_scope[$var_id])
-                && !isset($vars_assigned_in_left[$var_id])
-            ) {
-                $context->vars_in_scope[$var_id] = $left_context->vars_in_scope[$var_id];
-            }
-        }
+        self::updateVarsPossiblyAssignedInLeft(
+            $context,
+            $left_context,
+            array_diff_key($left_removed_vars, $vars_assigned_in_left),
+        );
 
         $simplified_clauses = Algebra::simplifyCNF(self::withoutReconciledExpressionClauses(
             array_merge($left_context->clauses, $left_clauses),
@@ -188,17 +185,12 @@ final class AndAnalyzer
 
         $changed_var_ids = [];
 
-        if ($left_type_assertions) {
-            $right_context = clone $context;
-            // what the left side guards (function_exists(), class_exists(), defined()...) holds for the right one
-            self::mergeSymbolAndFileChecks($right_context, $left_context);
-        } else {
-            $right_context = clone $left_context;
-
-            foreach ($vars_assigned_in_left as $var_id => $type) {
-                $right_context->vars_in_scope[$var_id] = $type;
-            }
-        }
+        $right_context = self::getRightContext(
+            $context,
+            $left_context,
+            $vars_assigned_in_left,
+            $left_type_assertions !== [],
+        );
 
         if ($pre_left_context !== null) {
             self::addVarsAssignedWhereLeftHolds($statements_analyzer, $stmt->left, $pre_left_context, $right_context);
@@ -352,6 +344,49 @@ final class AndAnalyzer
         }
 
         return true;
+    }
+
+    /**
+     * What the left side only assigns on some paths (in an arm of a ternary) may have changed too
+     *
+     * @param array<string, mixed> $possibly_assigned_vars
+     */
+    private static function updateVarsPossiblyAssignedInLeft(
+        Context $context,
+        Context $left_context,
+        array $possibly_assigned_vars,
+    ): void {
+        foreach ($possibly_assigned_vars as $var_id => $_) {
+            if (isset($context->vars_in_scope[$var_id], $left_context->vars_in_scope[$var_id])) {
+                $context->vars_in_scope[$var_id] = $left_context->vars_in_scope[$var_id];
+            }
+        }
+    }
+
+    /**
+     * @param array<string, Union> $vars_assigned_in_left
+     */
+    private static function getRightContext(
+        Context $context,
+        Context $left_context,
+        array $vars_assigned_in_left,
+        bool $left_asserts_types,
+    ): Context {
+        if ($left_asserts_types) {
+            $right_context = clone $context;
+            // what the left side guards (function_exists(), class_exists(), defined()...) holds for the right one
+            self::mergeSymbolAndFileChecks($right_context, $left_context);
+
+            return $right_context;
+        }
+
+        $right_context = clone $left_context;
+
+        foreach ($vars_assigned_in_left as $var_id => $type) {
+            $right_context->vars_in_scope[$var_id] = $type;
+        }
+
+        return $right_context;
     }
 
     /**

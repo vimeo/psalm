@@ -844,7 +844,7 @@ final class IfConditionalAnalyzer
     }
 
     /**
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function isAndOrOr(PhpParser\Node\Expr $expr): bool
     {
