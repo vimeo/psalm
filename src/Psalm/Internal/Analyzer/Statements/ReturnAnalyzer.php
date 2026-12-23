@@ -33,7 +33,6 @@ use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
-use Psalm\Internal\TypeVisitor\StaticConstantCollector;
 use Psalm\Issue\DeprecatedSyntax;
 use Psalm\Issue\HiddenGeneratorReturn;
 use Psalm\Issue\InvalidReturnStatement;
@@ -65,6 +64,7 @@ use function array_all;
 use function array_any;
 use function array_filter;
 use function array_map;
+use function array_pop;
 use function array_values;
 use function count;
 use function strtolower;
@@ -493,6 +493,7 @@ final class ReturnAnalyzer
     ): Union {
         $decided_return_type = self::withConditionalsOnNarrowedParamsDecided(
             $codebase,
+            $source,
             $declared_return_type,
             $storage,
             $context,
@@ -543,9 +544,12 @@ final class ReturnAnalyzer
     /**
      * A conditional return type on a parameter is decided by the type the parameter is narrowed to where the value is
      * returned, as a call with an argument of that type decides it
+     *
+     * @param FunctionLikeAnalyzer<*> $source
      */
     private static function withConditionalsOnNarrowedParamsDecided(
         Codebase $codebase,
+        FunctionLikeAnalyzer $source,
         Union $return_type,
         FunctionLikeStorage $storage,
         Context $context,
@@ -559,8 +563,11 @@ final class ReturnAnalyzer
         foreach ($storage->params as $offset => $function_param) {
             $var_id = '$' . $function_param->name;
 
-            // a parameter assigned to no longer holds the argument the conditional is on
-            if (!isset($context->vars_in_scope[$var_id]) || isset($context->possibly_assigned_var_ids[$var_id])) {
+            // a parameter assigned to, anywhere in the body, may no longer hold the argument the conditional is on
+            if (!isset($context->vars_in_scope[$var_id])
+                || isset($context->possibly_assigned_var_ids[$var_id])
+                || $source->isParamReassigned($function_param->name)
+            ) {
                 continue;
             }
 
@@ -598,53 +605,23 @@ final class ReturnAnalyzer
         $types = [];
         $decided = false;
 
-        foreach ($return_type->getAtomicTypes() as $atomic) {
-            if (!$atomic instanceof TConditional
-                || $atomic->subject_type !== null
-                || !isset($narrowed_params[$atomic->param_name][$atomic->defining_class])
-                || self::dependsOnStatic($atomic->conditional_type)
-            ) {
-                $types[] = $atomic;
-                continue;
-            }
+        $atomics = array_values($return_type->getAtomicTypes());
 
-            $replaced = TemplateInferredTypeReplacer::replace(new Union([$atomic]), $template_result, $codebase);
-            $branch = null;
+        // the branches taken may be conditionals on other parameters in turn
+        while (($atomic = array_pop($atomics)) !== null) {
+            $branches = $atomic instanceof TConditional && $atomic->subject_type === null
+                ? TemplateInferredTypeReplacer::getDecidedBranches($atomic, $template_result, $codebase)
+                : null;
 
-            foreach ([$atomic->if_type, $atomic->else_type] as $branch_type) {
-                if (TemplateInferredTypeReplacer::replace($branch_type, $template_result, $codebase)->getId()
-                    === $replaced->getId()
-                ) {
-                    $branch = $replaced;
-                }
-            }
-
-            if ($branch === null) {
+            if ($branches === null) {
                 $types[] = $atomic;
             } else {
-                $types = [...$types, ...$branch->getAtomicTypes()];
+                $atomics = [...$atomics, ...array_values($branches->getAtomicTypes())];
                 $decided = true;
             }
         }
 
-        return $decided ? $return_type->setTypes($types) : $return_type;
-    }
-
-    /**
-     * Whether a subclass may give $type another meaning: what it is depends on the class `static` stands for
-     *
-     * @psalm-pure
-     */
-    private static function dependsOnStatic(Union $type): bool
-    {
-        if ($type->hasTemplateOrStatic()) {
-            return true;
-        }
-
-        $collector = new StaticConstantCollector();
-        $collector->traverse($type);
-
-        return $collector->getConstants() !== [];
+        return $decided && $types !== [] ? $return_type->setTypes($types) : $return_type;
     }
 
     /**
