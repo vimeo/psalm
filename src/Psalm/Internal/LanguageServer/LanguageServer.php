@@ -327,12 +327,15 @@ final class LanguageServer extends Dispatcher
 
         $codebase->language_server = true;
 
-        if ($config->find_unused_variables) {
-            $codebase->reportUnusedVariables();
-        }
-
         if ($clientConfiguration->findUnusedCode) {
             $codebase->reportUnusedCode($clientConfiguration->findUnusedCode);
+        }
+
+        if ($config->find_unused_variables) {
+            $codebase->reportUnusedVariables();
+        } else {
+            // reportUnusedCode() turns it on
+            $codebase->find_unused_variables = false;
         }
 
         $project_analyzer = new ProjectAnalyzer(
