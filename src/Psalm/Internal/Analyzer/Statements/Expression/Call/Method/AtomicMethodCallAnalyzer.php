@@ -26,6 +26,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\MixinLookup;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
@@ -432,6 +433,14 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             );
 
             return;
+        }
+
+        if ($calls_invoke && $lhs_type_part instanceof TObjectWithProperties) {
+            $called_member = CallableTypeComparator::getCalledMember($codebase, $lhs_type_part);
+
+            if ($called_member instanceof TCallableObject) {
+                $lhs_type_part = $called_member;
+            }
         }
 
         if ($lhs_type_part instanceof TCallableObject) {
