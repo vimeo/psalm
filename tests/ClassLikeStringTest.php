@@ -2177,10 +2177,63 @@ final class ClassLikeStringTest extends TestCase
                         if (!is_subclass_of($x, B::class, $allow)) {
                             /** @psalm-check-type-exact $x = class-string<ChildB> */;
                         }
+                    }
+
+                    /**
+                     * @param class-string<B>|int $x
+                     * @param true $allow
+                     */
+                    function typedTrueAllowStringIsA(string|int $x, bool $allow): void {
+                        if (!is_a($x, B::class, $allow)) {
+                            /** @psalm-check-type-exact $x = int */;
+                        }
+                    }
+
+                    /**
+                     * @param ChildB|class-string<ChildB> $x
+                     * @param false $allow
+                     */
+                    function typedFalseAllowStringIsSubclassOf(object|string $x, bool $allow): void {
+                        if (!is_subclass_of($x, B::class, $allow)) {
+                            /** @psalm-check-type-exact $x = class-string<ChildB> */;
+                        }
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['DeprecatedFunction'],
                 'php_version' => '8.0',
+            ],
+            'negatedIsAOnTemplateBoundContainingTemplateParamClass' => [
+                'code' => '<?php
+                    class A {}
+                    class ChildA extends A {}
+                    class B {}
+
+                    /**
+                     * @template T of A|ChildA
+                     * @template U of class-string<T>|int
+                     * @param U $x
+                     */
+                    function removesFullyExcludedTemplateParamClassBound($x): int {
+                        if (!is_a($x, A::class, true)) {
+                            return $x;
+                        }
+
+                        return 0;
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @template U of class-string<T>|int
+                     * @param U $x
+                     * @return class-string<T>|null
+                     */
+                    function keepsPartiallyExcludedTemplateParamClassBound($x): ?string {
+                        if (!is_a($x, A::class, true) && is_string($x)) {
+                            return $x;
+                        }
+
+                        return null;
+                    }',
             ],
             'isAOfAnUnknownInterfaceIsPossibleForEachClassStringOfAUnion' => [
                 'code' => '<?php
@@ -3953,6 +4006,17 @@ final class ClassLikeStringTest extends TestCase
                         return $s;
                     }',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:31 - Invalid templated classname \'string\' in docblock for foo',
+            ],
+            'negatedIsAOnMatchingClassStringContradictsDocblock' => [
+                'code' => '<?php
+                    class A {}
+
+                    /** @param class-string<A> $s */
+                    function foo(string $s): void {
+                        if (!is_a($s, A::class, true)) {
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
             ],
         ];
     }

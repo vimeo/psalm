@@ -20,6 +20,7 @@ final class IsNotAClass extends Assertion
      * @param Atomic\TTemplateParamClass|Atomic\TNamedObject $type
      * @param bool $strict_subclass whether only the subclasses of the class pass (`is_subclass_of()`), not the class
      *                              itself
+     * @param bool $allow_string_certain whether the third argument is a known bool rather than an uncertain expression
      */
     public function __construct(
         public readonly Atomic $type,
