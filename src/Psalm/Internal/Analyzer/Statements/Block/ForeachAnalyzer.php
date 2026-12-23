@@ -2089,6 +2089,7 @@ final class ForeachAnalyzer
      * current() and key() return null past the end of the iterator, which a foreach never reaches
      *
      * @param ?Union $template_type the type the iterator is declared with, null if there is none
+     * @psalm-pure
      */
     private static function removeNullOfTheEnd(Union $type, ?Union $template_type): Union
     {
