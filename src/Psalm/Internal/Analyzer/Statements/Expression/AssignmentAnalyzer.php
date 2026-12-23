@@ -2044,12 +2044,14 @@ final class AssignmentAnalyzer
     /**
      * The variable $var_id becomes another one, which holds $new_type: what it was bound to keeps its value, and what
      * is known of its items and properties is gone. See releaseBinding() when what it becomes a reference to is unknown
+     *
+     * @param ?Union $new_type null when it may still be the same variable, whose items and properties are kept
      */
     public static function releaseVariable(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         string $var_id,
-        Union $new_type,
+        ?Union $new_type,
     ): void {
         FunctionLikeAnalyzer::unbindByRefParam($statements_analyzer->codebase, $context, $var_id);
 
@@ -2057,7 +2059,7 @@ final class AssignmentAnalyzer
         $context->removePossibleReference($var_id);
         unset($context->references_possibly_from_confusing_scope[$var_id]);
 
-        if ($old_type !== null) {
+        if ($old_type !== null && $new_type !== null) {
             $context->removeDescendents($var_id, $old_type, $new_type, $statements_analyzer);
         }
     }
@@ -2269,7 +2271,10 @@ final class AssignmentAnalyzer
             );
         }
 
-        if (preg_match('/^\$GLOBALS\[\'(\w+)\'\]$/D', $rhs_var_id, $matches) === 1
+        // at file scope, the variable is a global of its own
+        if (!$context->is_global
+            && $stmt->var instanceof PhpParser\Node\Expr\Variable
+            && preg_match('/^\$GLOBALS\[\'([a-zA-Z0-9_\x80-\xff]+)\'\]$/D', $rhs_var_id, $matches) === 1
             && ($taint_flow_graph = $statements_analyzer->getTaintFlowGraphWithSuppressed())
         ) {
             $context->by_ref_param_out_nodes[$lhs_var_id]
