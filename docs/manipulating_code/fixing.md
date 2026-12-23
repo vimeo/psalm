@@ -318,7 +318,7 @@ class Test {
 }
 ```
 
-and running `vendor/bin/psalter --issues=MissingPropertyType` then gives them types. Properties used in traits and readonly classes, and properties a subclass declares, are left as they are.
+and running `vendor/bin/psalter --issues=MissingPropertyType` then gives them types. Properties used in traits and readonly classes, properties a subclass declares, and those of a class that it or a subclass gives `__get()` or `__set()`, are left as they are.
 
 ### MismatchingDocblockParamType
 
