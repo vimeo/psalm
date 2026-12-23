@@ -2631,8 +2631,12 @@ final class FormulaGenerator
         }
     }
 
-    /** @psalm-mutation-free */
-    private static function bindsItemByReference(PhpParser\Node\Expr $target): bool
+    /**
+     * Whether a destructuring binds an item to a reference: `[&$a]`, `[[$a, &$b]]`
+     *
+     * @psalm-mutation-free
+     */
+    public static function bindsItemByReference(PhpParser\Node\Expr $target): bool
     {
         if ($target instanceof PhpParser\Node\Expr\List_ || $target instanceof PhpParser\Node\Expr\Array_) {
             foreach ($target->items as $item) {
