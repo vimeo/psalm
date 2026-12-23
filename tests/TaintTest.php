@@ -16149,6 +16149,21 @@ final class TaintTest extends TestCase
                     (new A())->run();
                     (new B())->go();',
             ],
+            'dontTaintAPrivateMethodNamedAsTheOneItsParentCallsOnAnObjectOfTheClass' => [
+                'code' => '<?php
+                    class A {
+                        public static function run(B $b): void { $b->m((string) $_GET["a"]); }
+                        private function m(string $x): void { strlen($x); }
+                    }
+
+                    class B extends A {
+                        private function m(string $x): void { echo $x; }
+                        public function go(): void { $this->m("safe"); }
+                    }
+
+                    A::run(new B());
+                    (new B())->go();',
+            ],
             'dontTaintAMethodNamedAsATraitMethodMadePrivateInItsParent' => [
                 'code' => '<?php
                     trait T {
@@ -25015,6 +25030,33 @@ final class TaintTest extends TestCase
                     }
 
                     B::run();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'privateMethodCalledOnASubclassWithAMethodOfTheSameName' => [
+                'code' => '<?php
+                    class A {
+                        public static function run(B $b): void { $b->m((string) $_GET["a"]); }
+                        private function m(string $x): void { echo $x; }
+                    }
+
+                    class B extends A {
+                        private function m(string $x): void { strlen($x); }
+                        public function go(): void { $this->m("safe"); }
+                    }
+
+                    A::run(new B());',
+                'error_message' => 'TaintedHtml',
+            ],
+            'privateStaticMethodCalledThroughASubclass' => [
+                'code' => '<?php
+                    class A {
+                        public static function run(): void { echo B::m((string) $_GET["a"]); }
+                        private static function m(string $x): string { return $x; }
+                    }
+
+                    class B extends A {}
+
+                    A::run();',
                 'error_message' => 'TaintedHtml',
             ],
             'callOfAPrivateTraitMethodMadePublicTaintsAnOverride' => [
