@@ -330,6 +330,8 @@ final class ArrayMultisortParamsProvider implements FunctionParamsProviderInterf
 
     /**
      * A shape whose known keys are strings, once sorted: the integer keys are among the others
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function renumberFallbackKeys(TKeyedArray $shape): Atomic
     {
