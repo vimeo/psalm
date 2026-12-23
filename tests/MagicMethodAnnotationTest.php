@@ -2213,6 +2213,11 @@ final class MagicMethodAnnotationTest extends TestCase
                      *     | null unionOnTheNextLine(int $a)
                      * @method returnTypeOnTheNextLine(int $a)
                      *     : int
+                     * @method shape(): array{
+                     *     a: int,
+                     *     // a comment
+                     *     b: string,
+                     * }
                      */
                     final class C {
                         public function __call(string $name, array $args) {
@@ -2227,12 +2232,14 @@ final class MagicMethodAnnotationTest extends TestCase
                     $a = C::typeOnTheNextLine(1);
                     $b = (new C())->union(1);
                     $c = (new C())->unionOnTheNextLine(1);
-                    $d = (new C())->returnTypeOnTheNextLine(1);',
+                    $d = (new C())->returnTypeOnTheNextLine(1);
+                    $e = (new C())->shape();',
                 'assertions' => [
                     '$a' => 'int',
                     '$b' => 'C|null',
                     '$c' => 'C|null',
                     '$d' => 'int',
+                    '$e' => 'array{a: int, b: string}',
                 ],
             ],
             'literalsKeepTheirSpaces' => [
@@ -4596,6 +4603,8 @@ final class MagicMethodAnnotationTest extends TestCase
                     /**
                      * @method int m(
                      *     int $a = 5, // it\'s the first
+                     *     // the second
+                     *
                      *     array $b = [
                      *         1, // one
                      *     ],
@@ -4609,7 +4618,7 @@ final class MagicMethodAnnotationTest extends TestCase
                     }
 
                     (new C())->m(1, [], "s");',
-                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:41 - Argument 3 of m expects int, but \'s\' provided',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:41 - Argument 3 of m expects int, but \'s\' provided',
             ],
             'defaultOfACallableTemplateIsNotTheOneOfTheMethodParam' => [
                 'code' => '<?php
