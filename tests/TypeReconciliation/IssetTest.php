@@ -7742,9 +7742,6 @@ final class IssetTest extends TestCase
                     final class Node {
                         public ?int $size = null;
 
-                        /** @var array<int, int> */
-                        public array $items = [];
-
                         public function next(mixed $_): Node {
                             return $this;
                         }
@@ -7769,9 +7766,6 @@ final class IssetTest extends TestCase
                 'code' => '<?php
                     final class Node {
                         public ?int $size = null;
-
-                        /** @var array<int, int> */
-                        public array $items = [];
 
                         public function next(mixed $_): Node {
                             return $this;
@@ -7798,9 +7792,6 @@ final class IssetTest extends TestCase
                 'code' => '<?php
                     final class Node {
                         public ?int $size = null;
-
-                        /** @var array<int, int> */
-                        public array $items = [];
 
                         public function next(mixed $_): Node {
                             return $this;
