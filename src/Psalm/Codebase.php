@@ -20,6 +20,7 @@ use LanguageServerProtocol\TextEdit;
 use PhpParser;
 use PhpParser\Node\Arg;
 use Psalm\CodeLocation\Raw;
+use Psalm\Exception\CircularReferenceException;
 use Psalm\Exception\UnanalyzedFileException;
 use Psalm\Exception\UnpopulatedClasslikeException;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
@@ -38,6 +39,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\Analyzer;
 use Psalm\Internal\Codebase\ClassLikes;
 use Psalm\Internal\Codebase\CodeUseGraph;
+use Psalm\Internal\Codebase\ConstantTypeResolver;
 use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\Functions;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
@@ -74,6 +76,7 @@ use Psalm\Issue\CodeIssue;
 use Psalm\Issue\InvalidDocblock;
 use Psalm\Progress\Progress;
 use Psalm\Progress\VoidProgress;
+use Psalm\Storage\AttributeArg;
 use Psalm\Storage\ClassConstantStorage;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\EnumCaseStorage;
@@ -1915,6 +1918,23 @@ final class Codebase
     public function getAllUnresolvedGlobalConstants(): array
     {
         return self::$unresolved_stubbed_constants;
+    }
+
+    /**
+     * The type of an argument of an attribute. Call it once the codebase is populated: before that, a constant of a
+     * class that is not scanned yet gives `mixed`, as does a constant that is undefined or refers to itself.
+     */
+    public function getAttributeArgType(AttributeArg $arg): Union
+    {
+        if ($arg->type instanceof Union) {
+            return $arg->type;
+        }
+
+        try {
+            return ConstantTypeResolver::resolveUnion($this->classlikes, $arg->type);
+        } catch (CircularReferenceException) {
+            return Type::getMixed();
+        }
     }
 
     public function fileExists(string $file_path): bool
