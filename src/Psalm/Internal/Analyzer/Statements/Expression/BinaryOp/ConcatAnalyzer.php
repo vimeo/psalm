@@ -64,6 +64,7 @@ use function in_array;
 use function preg_match;
 use function rtrim;
 use function str_replace;
+use function strcspn;
 use function strlen;
 use function strpbrk;
 use function strtolower;
@@ -156,8 +157,7 @@ final class ConcatAnalyzer
     /**
      * Whether $value, already analyzed, is in a string literal that all of $openings, the literal strings that can be
      * before it, leave open (`"[@id='" . $id`, not `"[@a='x'" . $id`). A value built here from other parts could hold
-     * quotes of their own, or start with one. A string the whole is put after is assumed to leave no literal open, and
-     * a value a quote of the code is in the middle of isn't told apart.
+     * quotes of their own, or start with one. A value a quote of the code is in the middle of isn't told apart.
      *
      * @param list<string> $openings
      */
@@ -198,16 +198,28 @@ final class ConcatAnalyzer
     }
 
     /**
-     * The quote of the string literal the text leaves open, if any
+     * The quote of the string literal the text leaves open, if any. Its first quote may end a literal opened before the
+     * text (`"' and @b="`): it only opens one after an operator, a parenthesis or a bracket, or at the start of a text
+     * that is only the start of a literal (`"'user-"`).
      *
      * @psalm-pure
      */
     private static function getOpenLiteralQuote(string $text): ?string
     {
+        $offset = strcspn($text, '\'"');
+        $before = rtrim(substr($text, 0, $offset));
+
+        if ($before === ''
+            ? strpbrk(substr($text, $offset), " \t\r\n=<>()[],|/") !== false
+            : strpbrk($before[-1], '=<>([,') === false
+        ) {
+            return null;
+        }
+
         $quote = null;
         $length = strlen($text);
 
-        for ($offset = 0; $offset < $length; $offset++) {
+        for (; $offset < $length; $offset++) {
             $character = $text[$offset];
 
             if ($quote === null && ($character === '\'' || $character === '"')) {
