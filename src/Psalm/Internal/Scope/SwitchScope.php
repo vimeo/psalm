@@ -107,6 +107,14 @@ final class SwitchScope
     public array $fall_through_negated_clauses = [];
 
     /**
+     * The variables that the analysis of the case conditions changed, those written out of sight included: through a
+     * reference, or a global by a call
+     *
+     * @var array<string, true>
+     */
+    public array $vars_changed_by_conditions = [];
+
+    /**
      * The offsets and properties known before the switch that a way out of a case to the code after it forgot (e.g.
      * a case assigned the variable they are keyed by)
      *

@@ -348,11 +348,7 @@ final class SwitchAnalyzer
             return [[], []];
         }
 
-        [$changed_var_ids, $has_call] = self::getVarsChangedByTheConditions(
-            $statements_analyzer,
-            $stmt,
-            $original_context,
-        );
+        [$changed_var_ids, $has_call] = self::getVarsChangedByTheConditions($statements_analyzer, $stmt);
 
         // one that also mentions a variable the conditions change relates the others to the value it had before
         $still_holds = static fn(Clause $clause): bool => !array_any(
@@ -368,7 +364,8 @@ final class SwitchAnalyzer
                 $negated_clauses,
                 static fn(Clause $clause): bool => !$clause->wedge && !array_any(
                     $clause->possibilities,
-                    static fn(array $_, string $var_id): bool => str_starts_with($var_id, '$__tmp_switch__'),
+                    static fn(array $_, string $var_id): bool => str_starts_with($var_id, '$__tmp_switch__')
+                        || FormulaGenerator::isChangedByAnyAssigned($var_id, $switch_scope->vars_changed_by_conditions),
                 ),
             ))
             : [];
@@ -403,6 +400,9 @@ final class SwitchAnalyzer
             // `isset($a['k'])` narrows `$a` too
             if ((isset($truths[$var_id]) || ($original_context->vars_in_scope[$var_id] ?? null) !== $type)
                 && !self::mayBeChangedByTheConditions($var_id, $changed_var_ids, $has_call)
+                // the types that no value is left for still tell that a case always matches
+                && ($type->isNever()
+                    || !FormulaGenerator::isChangedByAnyAssigned($var_id, $switch_scope->vars_changed_by_conditions))
             ) {
                 $types[$var_id] = $type;
             }
@@ -503,13 +503,12 @@ final class SwitchAnalyzer
     }
 
     /**
-     * @return array{array<string, true>, bool} the variables the case conditions may write, directly or through a
-     *     reference, and whether one of the conditions calls something
+     * @return array{array<string, true>, bool} the variables the case conditions assign or pass by reference, and
+     *     whether one of them calls something
      */
     private static function getVarsChangedByTheConditions(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Stmt\Switch_ $stmt,
-        Context $original_context,
     ): array {
         $assigned_var_ids = [];
         $has_call = false;
@@ -528,19 +527,6 @@ final class SwitchAnalyzer
 
             $has_call = $has_call
                 || $node_finder->findFirstInstanceOf($case->cond, PhpParser\Node\Expr\CallLike::class) !== null;
-        }
-
-        if ($has_call) {
-            // a global, or what the caller passed by reference
-            foreach ($original_context->references_to_external_scope as $var_id => $_) {
-                $assigned_var_ids[$var_id] = true;
-            }
-        }
-
-        foreach ($assigned_var_ids as $var_id => $_) {
-            foreach ($original_context->getVarsBoundTo($var_id) as $bound_var_id) {
-                $assigned_var_ids[$bound_var_id] = true;
-            }
         }
 
         return [$assigned_var_ids, $has_call];
