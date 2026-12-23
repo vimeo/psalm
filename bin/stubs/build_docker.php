@@ -59,6 +59,8 @@ const PINS = [
     '7.3' => ['event' => '3.2.0'],
     '7.4' => ['event' => '3.2.0'],
     '8.0' => ['event' => '3.2.0'],
+    // mongodb 2.6 requires PHP 8.2
+    '8.1' => ['mongodb' => '2.5.11'],
 ];
 
 const PIE_VERSION = '1.5.3';
