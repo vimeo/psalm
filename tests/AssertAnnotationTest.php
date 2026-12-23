@@ -6285,7 +6285,6 @@ final class AssertAnnotationTest extends TestCase
                     class Foo{}
 
                     /**
-                     * @param array<Foo> $foos
                      * @return array<Foo>
                      */
                     function foo(array $foos) : array {
@@ -6301,6 +6300,41 @@ final class AssertAnnotationTest extends TestCase
                      * @psalm-assert iterable<ExpectedType> $value
                      */
                     function allIsInstanceOf($value, $class): void {}',
+            ],
+            'assertionOfAnIterableOfIntsNarrowsAnArrayOrNull' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $var
+                     * @psalm-assert iterable<int> $var
+                     */
+                    function assertIterableOfInts($var): void {}
+
+                    /** @param list<int>|null $a */
+                    function f(?array $a, array $b): void {
+                        assertIterableOfInts($a);
+                        assertIterableOfInts($b);
+                        /** @psalm-check-type-exact $a = list<int> */;
+                        /** @psalm-check-type-exact $b = array<array-key, int> */;
+                    }',
+            ],
+            'templatedAssertionOfAnIterableOfASubclassNarrowsAnArrayOfItsParent' => [
+                'code' => '<?php
+                    class A {}
+                    final class B extends A {}
+
+                    /**
+                     * @template T of object
+                     * @param mixed $value
+                     * @param class-string<T> $class
+                     * @psalm-assert iterable<T> $value
+                     */
+                    function allIsInstanceOf($value, string $class): void {}
+
+                    /** @param array<A> $a */
+                    function f(array $a): void {
+                        allIsInstanceOf($a, B::class);
+                        /** @psalm-check-type-exact $a = array<array-key, B> */;
+                    }',
             ],
             'implicitReflectionPropertyAssertion' => [
                 'code' => '<?php
@@ -10100,6 +10134,33 @@ final class AssertAnnotationTest extends TestCase
                 'error_message' => 'TypeDoesNotContainType',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'assertionOfAnIterableOfIntsOnAListOfIntsIsRedundant' => [
+                'code' => '<?php
+                    $a = [1, 2, 4, 5];
+
+                    /**
+                     * @param mixed $var
+                     * @psalm-assert iterable<int> $var
+                     */
+                    function assertIterableOfInts($var): void {}
+
+                    assertIterableOfInts($a);',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:21 - Type list{1, 2, 4, 5} for $a is always iterable<mixed, int',
+            ],
+            'assertionOfAnArrayOfIntsOnADocblockListOfIntsIsRedundantGivenTheDocblock' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $var
+                     * @psalm-assert array<int> $var
+                     */
+                    function assertArrayOfInts($var): void {}
+
+                    /** @param list<int> $a */
+                    function f(array $a): void {
+                        assertArrayOfInts($a);
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:25',
             ],
             'assertIterableIntersectionOnAnIntersection' => [
                 'code' => '<?php
