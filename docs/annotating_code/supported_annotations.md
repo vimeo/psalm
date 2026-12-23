@@ -834,6 +834,30 @@ class NormalClass {
 }
 ```
 
+On an interface, it requires each implementing class to extend the class, and an object of the interface has the public members of that class:
+
+```php
+<?php
+abstract class DatabaseModel {
+  public function save(): bool {
+    return true;
+  }
+}
+
+/**
+ * @psalm-require-extends DatabaseModel
+ */
+interface SoftDeletes {}
+
+class Post extends DatabaseModel implements SoftDeletes {} // valid
+
+class Comment implements SoftDeletes {} // ExtensionRequirementViolation
+
+function delete(SoftDeletes $model): bool {
+  return $model->save(); // no issue
+}
+```
+
 ### `@psalm-require-implements`
 
 Behaves the same way as `@psalm-require-extends`, but for interfaces.
