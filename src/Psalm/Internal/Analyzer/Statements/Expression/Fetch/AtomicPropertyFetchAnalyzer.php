@@ -65,6 +65,7 @@ use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_flip;
 use function array_intersect_key;
 use function array_keys;
@@ -1631,8 +1632,9 @@ final class AtomicPropertyFetchAnalyzer
 
     /**
      * The part of an intersection starting with the interface $lhs_type_part whose property is read: of the classes
-     * the interface is intersected with, the one that declares the property wins, then an interface with a matching
-     * hook, then any other class. Null when nothing more is to be read.
+     * the interface is intersected with, the one that declares the property wins, then the interface when a mixin of
+     * it has a property no class has by `@property` either, then an interface with a matching hook, then any other
+     * class. Null when nothing more is to be read.
      *
      * @param array<Atomic> $intersection_types
      */
@@ -1651,6 +1653,20 @@ final class AtomicPropertyFetchAnalyzer
 
         if ($declaring_class_type !== null) {
             return $declaring_class_type;
+        }
+
+        $mixin_has_property = self::findMixinWithProperty($codebase, $lhs_type_part, $prop_name) !== null;
+
+        if ($mixin_has_property
+            && !array_any(
+                $intersection_types,
+                static fn(Atomic $type): bool => $type instanceof TNamedObject
+                    && $codebase->classExists($type->value)
+                    && isset($codebase->classlike_storage_provider->get($type->value)
+                        ->pseudo_property_get_types['$' . $prop_name]),
+            )
+        ) {
+            return $lhs_type_part;
         }
 
         $first_class_type = null;
@@ -1688,7 +1704,7 @@ final class AtomicPropertyFetchAnalyzer
 
         $interface_may_have_property = $is_enum_interface
             || $intersects_with_shape_property
-            || self::findMixinWithProperty($codebase, $lhs_type_part, $prop_name) !== null;
+            || $mixin_has_property;
 
         if (PropertyAccessAnalyzer::intersectsWithPhantomClass($context, $intersection_types)) {
             $pseudo_property_class = self::findClassWithPseudoProperty(
