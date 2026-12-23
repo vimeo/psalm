@@ -10,6 +10,7 @@ use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\SimpleNegatedAssertionReconciler;
 use Psalm\Internal\Type\TemplateBound;
+use Psalm\Internal\Type\TemplateKeyOrValueOf;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Storage\Assertion\Falsy;
@@ -46,7 +47,6 @@ use Psalm\Type\Atomic\TTemplateIndexedAccess;
 use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
-use Psalm\Type\Atomic\TTemplatePropertiesOf;
 use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\Atomic\TTypeVariable;
@@ -2088,13 +2088,7 @@ final class UnionTypeComparator
             // like key-of<T>: the properties of a template are known once it is
             if ($expand_template_projections
                 && ($atomic_type instanceof TKeyOf || $atomic_type instanceof TValueOf)
-                && array_any(
-                    $atomic_type->type->getAtomicTypes(),
-                    static fn(Atomic $atomic): bool => $atomic instanceof TTemplatePropertiesOf,
-                )
-                && ($bound = $atomic_type instanceof TKeyOf
-                    ? TKeyOf::getArrayKeyType($atomic_type->type)
-                    : TValueOf::getValueType($atomic_type->type, $codebase)) !== null
+                && ($bound = TemplateKeyOrValueOf::getPropertiesOfBound($atomic_type, $codebase)) !== null
             ) {
                 array_push($atomic_types, ...self::getTypeParts($codebase, $bound, true));
                 continue;

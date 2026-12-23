@@ -1295,13 +1295,7 @@ final class TemplateInferredTypeReplacer
     ): TKeyOf|TValueOf {
         $type = self::replace($atomic_type->type, $template_result, $codebase);
 
-        if ($type === $atomic_type->type) {
-            return $atomic_type;
-        }
-
-        return $atomic_type instanceof TKeyOf
-            ? new TKeyOf($type, $atomic_type->from_docblock)
-            : new TValueOf($type, $atomic_type->from_docblock);
+        return TemplateKeyOrValueOf::withType($atomic_type, $type);
     }
 
     /**
