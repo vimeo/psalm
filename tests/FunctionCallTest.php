@@ -4928,6 +4928,43 @@ final class FunctionCallTest extends TestCase
                     '$with_bounds===' => 'int<-5, 5>',
                 ],
             ],
+            'randWithMaxBelowMin' => [
+                'code' => '<?php
+                    /**
+                     * @param int<10, 20> $high
+                     * @param int<1, 5> $low
+                     * @param int<10, max> $unbounded
+                     */
+                    function f(int $high, int $low, int $unbounded): void {
+                        $literals = rand(10, 1);
+                        $ranges = rand($high, $low);
+                        $open = rand($unbounded, $low);
+                        if ($literals === 5) {
+                            echo "five";
+                        }
+                        /** @psalm-check-type-exact $literals = int<1, 10> */
+                        /** @psalm-check-type-exact $ranges = int<1, 20> */
+                        /** @psalm-check-type-exact $open = int<1, max> */
+                    }',
+            ],
+            'randWithUnionBounds' => [
+                'code' => '<?php
+                    /**
+                     * @param 1|2 $min
+                     * @param int<3, 5>|int<10, 20> $max
+                     * @param int<3, 5>|float $int_or_float
+                     */
+                    function f(int $min, int $max, int|float $int_or_float): void {
+                        $union = random_int($min, $max);
+                        /** @psalm-check-type-exact $union = int<1, 20> */
+                        /** @psalm-suppress InvalidScalarArgument */
+                        $not_only_int = random_int($min, $int_or_float);
+                        /** @psalm-check-type-exact $not_only_int = int<1, max> */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'stringFunctionsKeepANonEmptyString' => [
                 'code' => '<?php
                     /** @param non-empty-string $s */
