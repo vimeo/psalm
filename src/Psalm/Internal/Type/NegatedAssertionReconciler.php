@@ -350,19 +350,13 @@ final class NegatedAssertionReconciler extends Reconciler
                                     );
                                     if ($bound_classes !== null) {
                                         foreach ($bound_classes as $bound) {
-                                            $excluded = (!$late_static_assertion || self::isLateStatic($bound))
-                                                && ($subclass_of === null
-                                                    || !AssertionReconciler::mayBeOfTheClassItself(
-                                                        $codebase,
-                                                        new TClassString($bound->value, $bound),
-                                                        $subclass_of,
-                                                    ))
-                                                && AtomicTypeComparator::isContainedBy(
-                                                    $codebase,
-                                                    $bound,
-                                                    $object_assertion_type,
-                                                );
-                                            if (!$excluded) {
+                                            if (!self::isClassStringBoundExcluded(
+                                                $codebase,
+                                                $bound,
+                                                $object_assertion_type,
+                                                $subclass_of,
+                                                $late_static_assertion,
+                                            )) {
                                                 return true;
                                             }
                                         }
@@ -416,27 +410,15 @@ final class NegatedAssertionReconciler extends Reconciler
                             $has_reverse_match = false;
 
                             foreach ($bound_classes as $bound) {
-                                $forward_comparison_result = new TypeComparisonResult();
                                 $reverse_comparison_result = new TypeComparisonResult();
 
-                                if ((!$late_static_assertion || self::isLateStatic($bound))
-                                    && ($subclass_of === null
-                                        || !AssertionReconciler::mayBeOfTheClassItself(
-                                            $codebase,
-                                            new TClassString($bound->value, $bound),
-                                            $subclass_of,
-                                        ))
-                                    && AtomicTypeComparator::isContainedBy(
-                                        $codebase,
-                                        $bound,
-                                        $object_assertion_type,
-                                        false,
-                                        false,
-                                        $forward_comparison_result,
-                                    )
-                                    && !$forward_comparison_result->type_variable_lower_bounds
-                                    && !$forward_comparison_result->type_variable_upper_bounds
-                                ) {
+                                if (self::isClassStringBoundExcluded(
+                                    $codebase,
+                                    $bound,
+                                    $object_assertion_type,
+                                    $subclass_of,
+                                    $late_static_assertion,
+                                )) {
                                     continue;
                                 }
 
@@ -1039,5 +1021,40 @@ final class NegatedAssertionReconciler extends Reconciler
         }
 
         return null;
+    }
+
+    private static function isClassStringBoundExcluded(
+        Codebase $codebase,
+        TNamedObject $bound,
+        TNamedObject $object_assertion_type,
+        ?TNamedObject $subclass_of,
+        bool $late_static_assertion,
+    ): bool {
+        if ($late_static_assertion && !self::isLateStatic($bound)) {
+            return false;
+        }
+
+        if ($subclass_of !== null
+            && AssertionReconciler::mayBeOfTheClassItself(
+                $codebase,
+                new TClassString($bound->value, $bound),
+                $subclass_of,
+            )
+        ) {
+            return false;
+        }
+
+        $comparison_result = new TypeComparisonResult();
+
+        return AtomicTypeComparator::isContainedBy(
+            $codebase,
+            $bound,
+            $object_assertion_type,
+            false,
+            false,
+            $comparison_result,
+        )
+            && !$comparison_result->type_variable_lower_bounds
+            && !$comparison_result->type_variable_upper_bounds;
     }
 }
