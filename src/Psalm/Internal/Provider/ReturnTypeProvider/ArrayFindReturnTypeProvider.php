@@ -83,7 +83,6 @@ final class ArrayFindReturnTypeProvider implements FunctionReturnTypeProviderInt
                 $is_key ? ArrayAnalyzer::getReadKeyType($found_type) : $found_type,
                 $is_key ? 1 : 0,
                 !$is_key,
-                false,
             );
         }
 
