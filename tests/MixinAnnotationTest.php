@@ -406,6 +406,59 @@ final class MixinAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'propertyThatCannotBeReadOnTheMixinIsReadThroughTheGetter' => [
+                'code' => '<?php
+                    class Builder {
+                        protected string $from = "";
+                        private string $limit = "";
+                        public static string $count = "";
+
+                        public static function read(Car $car): int {
+                            return $car->limit;
+                        }
+                    }
+
+                    /** @mixin Builder */
+                    final class Car {
+                        public function __get(string $name): int {
+                            return strlen($name);
+                        }
+                    }
+
+                    $car = new Car();
+                    $from = $car->from;
+                    $from_again = $car->from;
+                    $limit = $car->limit;
+                    $count = $car->count;',
+                'assertions' => [
+                    '$from===' => 'int',
+                    '$from_again===' => 'int',
+                    '$limit===' => 'int',
+                    '$count===' => 'int',
+                ],
+            ],
+            'propertyTheMixinDocumentsIsReadWhateverHidesIt' => [
+                'code' => '<?php
+                    /** @property int $from */
+                    class Builder {
+                        protected string $from = "";
+                    }
+
+                    /** @mixin Builder */
+                    final class Car {
+                        public function __get(string $name): mixed {
+                            return strlen($name);
+                        }
+                    }
+
+                    $car = new Car();
+                    $from = $car->from;',
+                'assertions' => [
+                    '$from===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'ownMixinExtendsInheritedMixins' => [
                 'code' => '<?php
                     final class QueryBuilder
