@@ -213,6 +213,8 @@ final class PropertyAccessAnalyzer
 
     /**
      * Whether the property can't be read as one of the object from outside its class
+     *
+     * @psalm-capabilities read-props
      */
     private static function isUnreadable(Codebase $codebase, string $property_id): bool
     {
