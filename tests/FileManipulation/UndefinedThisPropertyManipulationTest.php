@@ -176,6 +176,37 @@ final class UndefinedThisPropertyManipulationTest extends FileManipulationTestCa
                 'issues_to_fix' => ['UndefinedThisPropertyAssignment'],
                 'safe_types' => true,
             ],
+            'dontDeclareAPropertyTheClassOrItsParentDeclaresStatic' => [
+                'input' => '<?php
+                    class P {
+                        protected static int $inherited = 0;
+                    }
+
+                    final class Test extends P {
+                        public static int $own = 0;
+
+                        public function set(): void {
+                            $this->own = 1;
+                            $this->inherited = 2;
+                        }
+                    }',
+                'output' => '<?php
+                    class P {
+                        protected static int $inherited = 0;
+                    }
+
+                    final class Test extends P {
+                        public static int $own = 0;
+
+                        public function set(): void {
+                            $this->own = 1;
+                            $this->inherited = 2;
+                        }
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['UndefinedThisPropertyAssignment'],
+                'safe_types' => true,
+            ],
             'dontDeclareAPropertyASubclassDeclares' => [
                 'input' => '<?php
                     abstract class Base {
