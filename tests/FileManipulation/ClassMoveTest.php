@@ -1709,6 +1709,123 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                     'Bar\Cat' => 'Two\Bahh',
                 ],
             ],
+            'renameImportedClassAndAClassOfTheNamespaceToTheSameShortName' => [
+                'input' => '<?php
+                    namespace Foo {
+                        use Bar\Bat;
+
+                        new Bat();
+                        new Dog();
+                    }
+                    namespace Foo {
+                        class Dog {}
+                    }
+                    namespace Bar {
+                        class Bat {}
+                    }',
+                'output' => '<?php
+                    namespace Foo {
+                        use Bar\Baz\Bahh;
+
+                        new Bahh();
+                        new \Foo\Bahh();
+                    }
+                    namespace Foo {
+                        class Bahh {}
+                    }
+                    namespace Bar\Baz {
+                        class Bahh {}
+                    }',
+                'migrations' => [
+                    'Bar\Bat' => 'Bar\Baz\Bahh',
+                    'Foo\Dog' => 'Foo\Bahh',
+                ],
+            ],
+            'renameImportedClassAndTheClassDeclaredNextToItToTheSameShortName' => [
+                'input' => '<?php
+                    namespace Foo {
+                        use Bar\Bat;
+
+                        class Cat {}
+
+                        new Bat();
+                    }
+                    namespace Bar {
+                        class Bat {}
+                    }',
+                'output' => '<?php
+                    namespace Foo {
+                        use Bar\Baz\Bahh as Bat;
+
+                        class Bahh {}
+
+                        new Bat();
+                    }
+                    namespace Bar\Baz {
+                        class Bahh {}
+                    }',
+                'migrations' => [
+                    'Bar\Bat' => 'Bar\Baz\Bahh',
+                    'Foo\Cat' => 'Foo\Bahh',
+                ],
+            ],
+            'moveImportedClassAndRenameAClassUnderIt' => [
+                'input' => '<?php
+                    namespace Foo {
+                        use Bar\Bat;
+
+                        new Bat();
+                        new Bat\Sub();
+                    }
+                    namespace Bar {
+                        class Bat {}
+                    }
+                    namespace Bar\Bat {
+                        class Sub {}
+                    }',
+                'output' => '<?php
+                    namespace Foo {
+                        use New\Bat;
+
+                        new Bat();
+                        new \Bar\Bat\Other();
+                    }
+                    namespace New {
+                        class Bat {}
+                    }
+                    namespace Bar\Bat {
+                        class Other {}
+                    }',
+                'migrations' => [
+                    'Bar\Bat' => 'New\Bat',
+                    'Bar\Bat\Sub' => 'Bar\Bat\Other',
+                ],
+            ],
+            'renameImportedClassWhoseNewNameInADocblockIsNotAscii' => [
+                'input' => '<?php
+                    namespace Foo {
+                        use Bar\Bat;
+
+                        /** @param Bähh $c */
+                        function doSomething(Bat $b, $c): void {}
+                    }
+                    namespace Bar {
+                        class Bat {}
+                    }',
+                'output' => '<?php
+                    namespace Foo {
+                        use Bar\Baz\Bähh as Bat;
+
+                        /** @param Bähh $c */
+                        function doSomething(Bat $b, $c): void {}
+                    }
+                    namespace Bar\Baz {
+                        class Bähh {}
+                    }',
+                'migrations' => [
+                    'Bar\Bat' => 'Bar\Baz\Bähh',
+                ],
+            ],
             'moveImportedClassWithTheClassesUnderIt' => [
                 'input' => '<?php
                     namespace Foo {
@@ -1728,7 +1845,7 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                         use New\Bat;
 
                         new Bat();
-                        new \New\Bat\Sub();
+                        new Bat\Sub();
                     }
                     namespace New {
                         class Bat {}
