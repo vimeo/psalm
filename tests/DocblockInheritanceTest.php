@@ -331,6 +331,68 @@ final class DocblockInheritanceTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'aVariadicParameterInheritsTheTypeOfTheParametersOfTheSameTypeItReplaces' => [
+                'code' => '<?php
+                    class P {
+                        /** @param list<int> $list */
+                        public function last(int $i, array $list): void {}
+
+                        /**
+                         * @param non-empty-string $a
+                         * @param non-empty-string $b
+                         */
+                        public function all(string $a, string $b): void {}
+                    }
+
+                    final class Q extends P {
+                        #[Override]
+                        public function last(int $i, array ...$lists): void {
+                            foreach ($lists as $list) {
+                                /** @psalm-check-type-exact $list = list<int> */
+                                echo count($list);
+                            }
+                        }
+
+                        #[Override]
+                        public function all(string ...$strings): void {
+                            foreach ($strings as $string) {
+                                /** @psalm-check-type-exact $string = non-empty-string */
+                                echo $string;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'anOverrideKeepsTheNativeTypeItAddsToAConditionalReturnTypeParameter' => [
+                'code' => '<?php
+                    class D {
+                        /** @param positive-int $x */
+                        public function f(int $x, string $y): void {}
+                    }
+
+                    interface I {
+                        /**
+                         * @param string $y
+                         * @return ($x is int ? void : void)
+                         */
+                        public function f(int|string $x, string $y);
+                    }
+
+                    final class E extends D implements I {
+                        #[Override]
+                        public function f(int|string $x, string $y): void {
+                            /** @psalm-check-type-exact $x = int<1, max>|string */
+                            echo $x;
+                        }
+                    }
+
+                    (new E())->f("a", "b");',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'anInheritedParameterTypeAcceptsTheDefaultValueOfTheOverride' => [
                 'code' => '<?php
                     class P {
@@ -426,6 +488,95 @@ final class DocblockInheritanceTest extends TestCase
                 'assertions' => [
                     '$bounded' => 'ArrayIterator[pure]<int, int>',
                     '$unbounded' => 'null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'aDefaultValueTheTemplateAcceptsIsNotAddedToTheInheritedParameterType' => [
+                'code' => '<?php
+                    interface P {
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @return T
+                         */
+                        public function unbounded($value);
+
+                        /**
+                         * @template T of int|string
+                         * @param T $value
+                         * @return T
+                         */
+                        public function bounded($value);
+
+                        /** @return ($many is true ? list<string> : string) */
+                        public function find(bool $many = false);
+                    }
+
+                    final class Q implements P {
+                        #[Override]
+                        public function unbounded($value = false) {
+                            return $value;
+                        }
+
+                        #[Override]
+                        public function bounded($value = 0) {
+                            return $value;
+                        }
+
+                        #[Override]
+                        public function find(bool $many = false) {
+                            return $many ? ["a"] : "a";
+                        }
+                    }
+
+                    $unbounded = (new Q())->unbounded("a");
+                    $bounded = (new Q())->bounded("a");
+                    $found = (new Q())->find();',
+                'assertions' => [
+                    '$unbounded===' => "'a'",
+                    '$bounded===' => "'a'",
+                    '$found' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'aByReferenceParameterInheritsTheOnlyOutTypeWhateverTheOrderOfTheInterfaces' => [
+                'code' => '<?php
+                    interface I1 {
+                        /** @param list<int> $list */
+                        public function f(array &$list): void;
+                    }
+
+                    interface I2 {
+                        /**
+                         * @param list<int> $list
+                         * @param-out list<string> $list
+                         */
+                        public function f(array &$list): void;
+                    }
+
+                    final class A implements I1, I2 {
+                        #[Override]
+                        public function f(array &$list): void {
+                            $list = ["x"];
+                        }
+                    }
+
+                    final class B implements I2, I1 {
+                        #[Override]
+                        public function f(array &$list): void {
+                            $list = ["x"];
+                        }
+                    }
+
+                    $a = [1];
+                    (new A())->f($a);
+                    $b = [1];
+                    (new B())->f($b);',
+                'assertions' => [
+                    '$a' => 'list<string>',
+                    '$b' => 'list<string>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.3',
@@ -1302,6 +1453,26 @@ final class DocblockInheritanceTest extends TestCase
 
                     (new Q())->limit(-1);',
                 'error_message' => 'Argument 1 of Q::limit expects int<0, max>, but -1 provided',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'aDefaultValueNamingACircularConstantIsNotAddedToTheInheritedParameterType' => [
+                'code' => '<?php
+                    class P {
+                        /** @param positive-int $limit */
+                        public function limit(int $limit): void {}
+                    }
+
+                    final class Q extends P {
+                        private const A = self::B;
+                        private const B = self::A;
+
+                        #[Override]
+                        public function limit(int $limit = self::A): void {}
+                    }
+
+                    (new Q())->limit(0);',
+                'error_message' => 'Argument 1 of Q::limit expects int<1, max>, but 0 provided',
                 'error_levels' => [],
                 'php_version' => '8.3',
             ],
