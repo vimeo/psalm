@@ -4132,8 +4132,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * Whether the body may give the parameter another value than the argument: by assigning or
-     * unsetting it, iterating into it, or capturing it by reference.
+     * Whether the body may give the parameter another value than the argument: by assigning,
+     * incrementing or unsetting it, iterating into it, or capturing it by reference.
      */
     public function isParamReassigned(string $param_name): bool
     {
@@ -4235,6 +4235,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 || $node instanceof PhpParser\Node\Expr\AssignOp
                 || $node instanceof PhpParser\Node\Stmt\Foreach_
                 || $node instanceof PhpParser\Node\Stmt\Unset_
+                || $node instanceof PhpParser\Node\Expr\PreInc
+                || $node instanceof PhpParser\Node\Expr\PreDec
+                || $node instanceof PhpParser\Node\Expr\PostInc
+                || $node instanceof PhpParser\Node\Expr\PostDec
                 || ($node instanceof PhpParser\Node\ClosureUse && $node->byRef),
         ) as $node) {
             if ($node instanceof PhpParser\Node\Stmt\Foreach_) {
@@ -4260,6 +4264,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             } elseif ($node instanceof PhpParser\Node\Expr\Assign
                 || $node instanceof PhpParser\Node\Expr\AssignRef
                 || $node instanceof PhpParser\Node\Expr\AssignOp
+                || $node instanceof PhpParser\Node\Expr\PreInc
+                || $node instanceof PhpParser\Node\Expr\PreDec
+                || $node instanceof PhpParser\Node\Expr\PostInc
+                || $node instanceof PhpParser\Node\Expr\PostDec
                 || $node instanceof PhpParser\Node\ClosureUse
             ) {
                 $targets[] = $node->var;
