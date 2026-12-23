@@ -1970,6 +1970,65 @@ final class FunctionClassStringTemplateTest extends TestCase
                         return $c::make();
                     }',
             ],
+            'unionBoundedTemplateClassStringNarrowedArrayCallable' => [
+                'code' => '<?php
+                    interface I {}
+                    class A {
+                        public static function make(): int { return 1; }
+                    }
+                    class B {
+                        public static function make(): int { return 2; }
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function narrowed(string $c): int {
+                        return is_a($c, I::class, true) ? call_user_func([$c, \'make\']) : 0;
+                    }',
+            ],
+            'unionBoundedTemplateClassStringArrayCallableOptionalParam' => [
+                'code' => '<?php
+                    class A {
+                        public static function add(int $i): int { return $i; }
+                    }
+                    class B {
+                        public static function add(int $i, int $j = 0): int { return $i + $j; }
+                    }
+
+                    /** @param callable(int): int $f */
+                    function takesCallable(callable $f): int {
+                        return $f(1);
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function optional(string $c): int {
+                        return takesCallable([$c, \'add\']);
+                    }',
+            ],
+            'unionBoundedTemplateClassStringMethodExists' => [
+                'code' => '<?php
+                    /** @psalm-consistent-constructor */
+                    class A {}
+                    /** @psalm-consistent-constructor */
+                    class B {}
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     * @return mixed
+                     */
+                    function withMethodExists(string $c) {
+                        if (method_exists($c, \'extra\')) {
+                            return $c::extra();
+                        }
+                        return null;
+                    }',
+            ],
         ];
     }
 
@@ -2790,6 +2849,30 @@ final class FunctionClassStringTemplateTest extends TestCase
                         return [$c, \'twice\'];
                     }',
                 'error_message' => 'InvalidReturnStatement',
+            ],
+            'unionBoundedTemplateClassStringArrayCallableNonPublic' => [
+                'code' => '<?php
+                    class A {
+                        private static function hidden(int $i): int { return $i; }
+                        public static function useHidden(): int { return self::hidden(1); }
+                    }
+                    class B {
+                        public static function hidden(int $i): int { return $i; }
+                    }
+
+                    /** @param callable(int): int $f */
+                    function takesCallable(callable $f): int {
+                        return $f(1);
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function notPublic(string $c): int {
+                        return takesCallable([$c, \'hidden\']);
+                    }',
+                'error_message' => 'InvalidArgument',
             ],
         ];
     }
