@@ -4823,9 +4823,13 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     {
         $constructor_id = null;
         $interfaces = [];
-        $parent_class = $codebase->classlike_storage_provider->get($fq_class_name)->parent_class;
 
-        while ($parent_class !== null && $codebase->classlike_storage_provider->has($parent_class)) {
+        // the closest parent comes first
+        foreach ($codebase->classlike_storage_provider->get($fq_class_name)->parent_classes as $parent_class) {
+            if (!$codebase->classlike_storage_provider->has($parent_class)) {
+                continue;
+            }
+
             $parent_storage = $codebase->classlike_storage_provider->get($parent_class);
             $parent_constructor_id = $parent_storage->declaring_method_ids['__construct'] ?? null;
 
@@ -4833,8 +4837,6 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $constructor_id = $parent_constructor_id;
                 $interfaces = $parent_storage->class_implements;
             }
-
-            $parent_class = $parent_storage->parent_class;
         }
 
         if ($constructor_id === null) {
