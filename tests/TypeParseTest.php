@@ -43,16 +43,19 @@ use ReflectionParameter;
 use Stringable;
 use Traversable;
 
+use function array_column;
 use function array_keys;
 use function array_map;
 use function function_exists;
 use function gc_collect_cycles;
+use function implode;
 use function is_int;
 use function mb_substr;
 use function print_r;
 use function serialize;
 use function str_repeat;
 use function stripos;
+use function strpos;
 use function unserialize;
 
 use const PHP_INT_MAX;
@@ -2713,6 +2716,57 @@ final class TypeParseTest extends TestCase
         );
     }
 
+    public function testTokensKeepSpacesOnRequest(): void
+    {
+        $type = 'array<int, \Foo>';
+
+        $without_spaces = TypeTokenizer::tokenize($type);
+        $with_spaces = TypeTokenizer::tokenize($type, false);
+
+        $this->assertSame('array<int,\Foo>', implode('', array_column($without_spaces, 0)));
+        $this->assertSame($type, implode('', array_column($with_spaces, 0)));
+        $this->assertSame($without_spaces, TypeTokenizer::tokenize($type));
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function typeAfterKeywordProvider(): iterable
+    {
+        yield 'is' => ['(T is Foo ? int : string)', 'Foo'];
+        yield 'is not' => ['(T is  not  Foo ? int : string)', 'Foo'];
+        yield 'as' => ['class-string-map<T as Foo, T>', 'Foo'];
+        yield 'of' => ['callable<T of Foo>(T): T', 'Foo'];
+        yield 'super' => ['callable<T super Foo>(T): T', 'Foo'];
+        yield 'the keyword itself' => ['(T is Foo ? int : string)', 'is'];
+        yield '$this' => ['(T is $this ? int : string)', '$this'];
+        yield 'literal' => ["(T is 'a' ? int : string)", "'a'"];
+    }
+
+    #[DataProvider('typeAfterKeywordProvider')]
+    public function testTokenAfterKeywordHasItsOffset(string $type, string $token): void
+    {
+        $this->assertContains([$token, strpos($type, $token)], TypeTokenizer::tokenize($type));
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function keywordWithoutTypeProvider(): iterable
+    {
+        yield 'at the end' => ['T is '];
+        yield 'before a parameter name' => ['(T is $x ? int : string)'];
+    }
+
+    #[DataProvider('keywordWithoutTypeProvider')]
+    public function testKeywordWithoutType(string $type): void
+    {
+        $this->expectExceptionObject(new TypeParseTreeException('Missing type after is'));
+        TypeTokenizer::getFullyQualifiedTokens($type, new Aliases());
+    }
+
     public function testBadFullStop(): void
     {
         $this->expectException(TypeParseTreeException::class);
@@ -4230,6 +4284,40 @@ final class TypeParseTest extends TestCase
         yield 'string|false' => ['string|false', 8_02_00, 'string|false', true];
         yield 'string|false before PHP 8.2' => ['string|false', 8_00_00, 'string|false', true];
         yield 'nullable false before PHP 8.2' => ['false|null', 8_01_00, 'bool|null', false];
+    }
+
+    /**
+     * @return iterable<string, array{string, int, bool}>
+     * @psalm-pure
+     */
+    public static function nativeDeclarationProvider(): iterable
+    {
+        foreach ([
+            'iterable' => [7_00_00, 7_01_00],
+            'void' => [7_00_00, 7_01_00],
+            'object' => [7_01_00, 7_02_00],
+            'false' => [7_04_00, 8_00_00],
+            'mixed' => [7_04_00, 8_00_00],
+            'never' => [8_00_00, 8_01_00],
+            'true' => [8_01_00, 8_02_00],
+        ] as $name => [$version_before, $version]) {
+            yield "$name before it is a native type" => [$name, $version_before, true];
+            yield "native $name" => [$name, $version, false];
+        }
+
+        yield 'null' => ['null', 7_00_00, false];
+        yield 'numeric' => ['numeric', 8_05_00, true];
+        yield 'resource' => ['resource', 8_05_00, true];
+        yield 'scalar' => ['scalar', 8_05_00, true];
+    }
+
+    #[DataProvider('nativeDeclarationProvider')]
+    public function testNativeDeclaration(string $name, int $php_version_id, bool $is_class): void
+    {
+        $type = Type::parseString($name, $php_version_id)->getSingleAtomic();
+
+        self::assertSame($is_class, $type instanceof TNamedObject);
+        self::assertNotInstanceOf(TNamedObject::class, Type::parseString($name)->getSingleAtomic());
     }
 
     public function testReplaceClassBoundingTheTemplateOfAClassString(): void

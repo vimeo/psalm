@@ -16,6 +16,7 @@ use function array_map;
 use function array_values;
 use function implode;
 use function range;
+use function str_repeat;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -355,6 +356,24 @@ final class UnusedVariableTest extends TestCase
 
                     echo Repository::load("a");',
             ],
+            'argumentsOfCloneWithAreUsed' => [
+                'code' => '<?php
+                    final class Foo {
+                        public int $x = 0;
+                    }
+                    function withX(Foo $foo, string $name): Foo {
+                        $x = 5;
+                        $copy = clone($foo, ["x" => $x]);
+                        $y = 6;
+                        $copy = clone($copy, [$name => $y]);
+                        $properties = ["x" => 7];
+                        $copy = clone($copy, $properties);
+                        return $copy;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.5',
+            ],
             'methodNameOfAStaticCallOnAStringIsUsed' => [
                 'code' => '<?php
                     function f(string $class): void {
@@ -535,6 +554,18 @@ final class UnusedVariableTest extends TestCase
                         };
                     }',
             ],
+            'objectAClosureIsCalledOnIsUsed' => [
+                'code' => '<?php
+                    final class A {
+                        public int $value = 1;
+                    }
+
+                    function f(Closure $closure, A $given): void {
+                        $a = new A();
+                        $closure->call($a);
+                        $closure->call($given);
+                    }',
+            ],
             'possiblyUndefinedVariableReadInAnArrowFunctionIsUsed' => [
                 'code' => '<?php
                     function f(bool $b): ?int {
@@ -547,6 +578,29 @@ final class UnusedVariableTest extends TestCase
 
                         return $f();
                     }',
+            ],
+            'variablesCapturedThroughAnArrowFunctionAreUsed' => [
+                'code' => '<?php
+                    function f(): Closure {
+                        $a = 1;
+                        $b = 2;
+                        $c = 3;
+                        $x = 4;
+
+                        return fn(): array => [
+                            fn(int $x): int => $x + $a,
+                            function () use ($b): int {
+                                return $b;
+                            },
+                            new class ($c) {
+                                public function __construct(public int $c) {}
+                            },
+                            $x,
+                        ];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'incrementInTheKeyOfAnArrayItemIsReadByTheValue' => [
                 'code' => '<?php
@@ -938,8 +992,8 @@ final class UnusedVariableTest extends TestCase
                         protected static string $bar;
 
                         public static function bar(): void {
-                            [self::$foo] = self::baz();
-                            ["k" => self::$bar] = self::qux();
+                            [self::$foo] = static::baz();
+                            ["k" => self::$bar] = static::qux();
                         }
 
                         /** @return array{string} */
@@ -1247,6 +1301,32 @@ final class UnusedVariableTest extends TestCase
 
                     echo $a;',
             ],
+            'variableOnlyReadByACoalesceInALoopThatAssignsItLater' => [
+                'code' => '<?php
+                    function text(): string {
+                        return rand(0, 1) ? "a" : "b";
+                    }
+
+                    function coalesce(): void {
+                        while (rand(0, 1)) {
+                            echo $x ?? "";
+
+                            if (rand(0, 1)) {
+                                $x = text();
+                            }
+                        }
+                    }
+
+                    function ternary(): void {
+                        while (rand(0, 1)) {
+                            echo isset($x) ? $x : "";
+
+                            if (rand(0, 1)) {
+                                $x = text();
+                            }
+                        }
+                    }',
+            ],
             'loopReassigned' => [
                 'code' => '<?php
                     $a = false;
@@ -1549,6 +1629,24 @@ final class UnusedVariableTest extends TestCase
                         echo (string) $GLOBALS["a"];
                     }
                     example();',
+            ],
+            'varOfAnotherVariableAboveStatic' => [
+                'code' => '<?php
+                    function f(int $value): void {
+                        $b = $value;
+                        /** @var positive-int $b */
+                        static $a = 1;
+                        echo $a, $b;
+                    }',
+            ],
+            'varOfAnotherVariableAboveGlobal' => [
+                'code' => '<?php
+                    function f(int $value): void {
+                        $b = $value;
+                        /** @var positive-int $b */
+                        global $argc;
+                        echo $argc, $b;
+                    }',
             ],
             'globalReadThroughGlobalsByAVariableName' => [
                 'code' => '<?php
@@ -2250,6 +2348,23 @@ final class UnusedVariableTest extends TestCase
                                 static::${$var};
                             }
                         }
+                    }',
+            ],
+            'usedAsStaticPropertyFetchOnAClassKnownByClassExists' => [
+                'code' => '<?php
+                    function foo(): void {
+                        if (class_exists("Foo")) {
+                            $var = "something";
+                            print_r(Foo::$$var);
+                        }
+                    }',
+            ],
+            'usedAsStaticPropertyFetchOnAClassString' => [
+                'code' => '<?php
+                    /** @param class-string $class */
+                    function foo(string $class): void {
+                        $var = "something";
+                        print_r($class::$$var);
                     }',
             ],
             'setInLoopThatsAlwaysEntered' => [
@@ -3849,6 +3964,11 @@ final class UnusedVariableTest extends TestCase
                 'ignored_issues' => ['RiskyTruthyFalsyComparison'],
                 'php_version' => '8.0',
             ],
+            'variableStartingALongConcatenation' => [
+                'code' => '<?php
+                    $a = rand();
+                    echo $a' . str_repeat(' . rand()', 110) . ';',
+            ],
             'concatWithUnknownProperty' => [
                 'code' => '<?php
                     /** @param array<string> $key */
@@ -4149,6 +4269,28 @@ final class UnusedVariableTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.3',
+            ],
+            'variableGivenToTheSetHookOfTheParent' => [
+                'code' => '<?php
+                    class Foo {
+                        public string $name = "a";
+                    }
+                    final class Bar extends Foo {
+                        public string $name {
+                            set {
+                                $trimmed = trim($value);
+                                parent::$name::set($trimmed);
+                            }
+                            get => parent::$name::get();
+                        }
+                    }
+
+                    $bar = new Bar();
+                    $bar->name = "b";
+                    echo $bar->name;',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
             ],
             'pipeUsesItsLeftHandSide' => [
                 'code' => '<?php
@@ -5556,6 +5698,45 @@ final class UnusedVariableTest extends TestCase
                         echo $a . $b;
                     }',
                 'error_message' => 'UnnecessaryVarAnnotation',
+            ],
+            'arrowFunctionUnusedParamAfterExtract' => [
+                'code' => '<?php
+                    function f(array $values): Closure {
+                        extract($values);
+
+                        return fn(int $unused): int => 1;
+                    }',
+                'error_message' => 'UnusedClosureParam',
+            ],
+            'variableHiddenByAParamOfAnArrowFunction' => [
+                'code' => '<?php
+                    function f(): int {
+                        $x = 1;
+                        $f = fn(int $x): int => $x;
+
+                        return $f(2);
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25',
+            ],
+            'variableHiddenByAParamOfAClosureInAnArrowFunction' => [
+                'code' => '<?php
+                    function f(): Closure {
+                        $x = 1;
+
+                        return fn(): Closure => function (int $x): int {
+                            return $x;
+                        };
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25',
+            ],
+            'variableHiddenByAParamOfAnArrowFunctionInAnArrowFunction' => [
+                'code' => '<?php
+                    function f(): Closure {
+                        $x = 1;
+
+                        return fn(): Closure => fn(int $x): int => $x;
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25',
             ],
             'arrowFunctionUnusedVariable' => [
                 'code' => '<?php

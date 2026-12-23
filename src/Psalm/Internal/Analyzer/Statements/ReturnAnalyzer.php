@@ -41,7 +41,6 @@ use Psalm\Issue\MixedReturnStatement;
 use Psalm\Issue\NoValue;
 use Psalm\Issue\NonVariableReferenceReturn;
 use Psalm\IssueBuffer;
-use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type;
@@ -146,6 +145,8 @@ final class ReturnAnalyzer
             $context->inside_return = $was_inside_return;
 
             if (!$analyzed) {
+                $statements_analyzer->node_data->setType($stmt, Type::getMixed());
+
                 return;
             }
 
@@ -1348,14 +1349,12 @@ final class ReturnAnalyzer
 
         $codebase = $statements_analyzer->codebase;
 
-        $event = new AddRemoveTaintsEvent($expr, $context, $statements_analyzer, $codebase);
-
         // what is removed from this returned expression only applies to this return, not to the function's other
         // returns or to its calls
-        $expr_removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
+        [$expr_added_taints, $expr_removed_taints] = $statements_analyzer->getHandlerTaints($expr, $context);
 
         // what is added to it makes the calls of the function a source (see taintUsingStorage())
-        $expr_added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event) & ~$expr_removed_taints;
+        $expr_added_taints &= ~$expr_removed_taints;
         $storage->returned_taints |= $expr_added_taints;
         $storage->added_taints |= $expr_added_taints;
 

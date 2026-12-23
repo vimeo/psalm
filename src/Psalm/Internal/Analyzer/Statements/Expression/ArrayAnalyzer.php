@@ -69,7 +69,6 @@ use function ctype_digit;
 use function filter_var;
 use function is_int;
 use function is_string;
-use function min;
 use function substr;
 
 use const FILTER_VALIDATE_INT;
@@ -210,7 +209,7 @@ final class ArrayAnalyzer
     ): TArray|TKeyedArray {
         // the items of a shape are all at keys of known value, and its implicit keys are valid
         if ($array_creation_info->can_create_objectlike && count($array_creation_info->property_types) !== 0) {
-            return self::getKeyedArrayType($array_creation_info, $array_creation_info->property_types, null);
+            return $array_creation_info->getKeyedArrayType($array_creation_info->property_types, null);
         }
 
         if ($array_creation_info->item_key_atomic_types === []
@@ -231,8 +230,7 @@ final class ArrayAnalyzer
 
         // if this array looks like an object-like array, let's return that instead
         if (count($array_creation_info->property_types) !== 0) {
-            return self::getKeyedArrayType(
-                $array_creation_info,
+            return $array_creation_info->getKeyedArrayType(
                 $array_creation_info->property_types,
                 [$item_key_type, $item_value_type],
             );
@@ -339,30 +337,6 @@ final class ArrayAnalyzer
         }
 
         return $has_bad_types ? TypeCombiner::combine($good_types, $codebase) : $item_key_type;
-    }
-
-    /**
-     * @param non-empty-array<int|string, Union> $property_types
-     * @param array{Union, Union}|null $fallback_params
-     * @psalm-capabilities read-props
-     */
-    private static function getKeyedArrayType(
-        ArrayCreationInfo $array_creation_info,
-        array $property_types,
-        ?array $fallback_params,
-    ): TArray|TKeyedArray {
-        $atomic_type = TKeyedArray::make(
-            $property_types,
-            $array_creation_info->class_strings,
-            $fallback_params,
-            $array_creation_info->all_list,
-        );
-
-        if (!$array_creation_info->can_be_empty && $atomic_type instanceof TKeyedArray) {
-            $atomic_type = $atomic_type->setNonEmpty();
-        }
-
-        return $atomic_type;
     }
 
     /**
@@ -501,9 +475,11 @@ final class ArrayAnalyzer
     }
 
     /**
+     * Whether a string of the key type may be an int in the array, as PHP casts `'5'`, with no int in the type
+     *
      * @psalm-pure
      */
-    private static function mayHideIntKey(Union $key_type): bool
+    public static function mayHideIntKey(Union $key_type): bool
     {
         $may_hide_int = false;
 
@@ -1044,49 +1020,12 @@ final class ArrayAnalyzer
                 $array_creation_info->class_strings[$item_key_value] = true;
             }
 
+            $negative_keys_count = $codebase->analysis_php_version_id >= 8_00_00;
             $item_is_list_item = is_int($item_key_value)
-                && $array_creation_info->addExplicitIntKey(
-                    $item_key_value,
-                    $codebase->analysis_php_version_id >= 8_00_00,
-                );
+                && $array_creation_info->addExplicitIntKey($item_key_value, $negative_keys_count);
 
-            // a key of unknown value that may be an integer moves the next implicit key to an unknown one
-            if ($item_key_value === null
-                && (UnionTypeComparator::canExpressionTypesBeIdentical($codebase, Type::getInt(), $key_type)
-                    || UnionTypeComparator::canExpressionTypesBeIdentical(
-                        $codebase,
-                        Type::getNumericString(),
-                        $key_type,
-                    ))
-                && ($min_key = self::getMinIntKey($key_type)) !== false
-            ) {
-                $array_creation_info->int_offset_known = false;
-
-                $negative_key_counts = !$array_creation_info->int_key_seen
-                    && $codebase->analysis_php_version_id >= 8_00_00;
-
-                if ($key_type->isInt()) {
-                    // the next implicit key is past this one
-                    if ($min_key === null) {
-                        $array_creation_info->int_offset_bounded = $array_creation_info->int_offset_bounded
-                            && !$negative_key_counts;
-                    } elseif ($negative_key_counts
-                        || !$array_creation_info->int_offset_bounded
-                        || $min_key > $array_creation_info->int_offset
-                    ) {
-                        $array_creation_info->int_offset = $min_key;
-                        $array_creation_info->int_offset_bounded = true;
-                    }
-
-                    $array_creation_info->int_key_seen = true;
-                } elseif ($negative_key_counts) {
-                    // the next implicit key is past this one if it is an integer
-                    if ($min_key === null) {
-                        $array_creation_info->int_offset_bounded = false;
-                    } elseif ($min_key < $array_creation_info->int_offset) {
-                        $array_creation_info->int_offset = $min_key;
-                    }
-                }
+            if ($item_key_value === null) {
+                $array_creation_info->addUnknownKey($codebase, $key_type, $negative_keys_count);
             }
 
             return [$item_key_value, $key_type, $item_is_list_item];
@@ -1200,37 +1139,6 @@ final class ArrayAnalyzer
             ]),
             $key_type,
         );
-    }
-
-    /**
-     * The least integer a key of type $key_type may be, null if it has no lower bound, or false if none of its values
-     * is an integer key (`'05'|'x'` stays a string)
-     *
-     * @psalm-pure
-     */
-    private static function getMinIntKey(Union $key_type): int|false|null
-    {
-        $min_key = false;
-
-        foreach ($key_type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof TLiteralInt) {
-                $int_key = $atomic_type->value;
-            } elseif ($atomic_type instanceof TIntRange && $atomic_type->min_bound !== null) {
-                $int_key = $atomic_type->min_bound;
-            } elseif ($atomic_type instanceof TLiteralString) {
-                $int_key = self::getLiteralArrayKeyInt($atomic_type->value);
-
-                if ($int_key === false) {
-                    continue;
-                }
-            } else {
-                return null;
-            }
-
-            $min_key = $min_key === false ? $int_key : min($min_key, $int_key);
-        }
-
-        return $min_key;
     }
 
     /**
@@ -1575,7 +1483,10 @@ final class ArrayAnalyzer
                 }
             }
 
-            $array_creation_info->addItemsAtUnknownKeys($key_type, $value_type);
+            $array_creation_info->addItemsAtUnknownKeys(
+                self::getRenumberedKeyType($key_type, $array_creation_info->getAppendedIntKeyType()),
+                $value_type,
+            );
         }
 
         if ($all_non_empty) {
@@ -1653,6 +1564,29 @@ final class ArrayAnalyzer
         }
 
         return false;
+    }
+
+    /**
+     * The type of the keys of an array once unpacked or merged: PHP renumbers the int keys
+     *
+     * @param TInt $appended_key_type the type of the new int keys
+     * @psalm-capabilities read-props|write-this-props
+     */
+    public static function getRenumberedKeyType(Union $key_type, TInt $appended_key_type): Union
+    {
+        $atomic_types = [];
+        $renumbered = false;
+
+        foreach ($key_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TInt && $atomic_type::class !== TInt::class) {
+                $atomic_type = $appended_key_type;
+                $renumbered = true;
+            }
+
+            $atomic_types[] = $atomic_type;
+        }
+
+        return $renumbered ? TypeCombiner::combine($atomic_types) : $key_type;
     }
 
     /**

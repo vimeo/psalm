@@ -56,11 +56,13 @@ use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
+use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_find;
 use function count;
 use function in_array;
@@ -80,7 +82,6 @@ final class AtomicStaticCallAnalyzer
         Atomic $lhs_type_part,
         bool $ignore_nullable_issues,
         bool &$moved_call,
-        bool &$has_mock,
         bool &$has_existing_method,
         bool &$args_analyzed,
         ?TemplateResult $inferred_template_result = null,
@@ -171,6 +172,7 @@ final class AtomicStaticCallAnalyzer
             }
 
             $fq_class_name = $typeof_type_atomic->value;
+            $intersection_types = $typeof_type_atomic->extra_types;
         } elseif ($lhs_type_part instanceof TLiteralClassString) {
             $fq_class_name = $lhs_type_part->value;
 
@@ -265,8 +267,6 @@ final class AtomicStaticCallAnalyzer
 
         $is_mock = ExpressionAnalyzer::isMock($fq_class_name);
 
-        $has_mock = $has_mock || $is_mock;
-
         if ($stmt->name instanceof PhpParser\Node\Identifier && !$is_mock) {
             $had_existing_method = $has_existing_method;
             $has_existing_method = false;
@@ -344,6 +344,7 @@ final class AtomicStaticCallAnalyzer
     }
 
     /**
+     * @param array<Atomic> $intersection_types
      * @psalm-suppress ComplexMethod to be refactored
      */
     private static function handleNamedCall(
@@ -434,6 +435,18 @@ final class AtomicStaticCallAnalyzer
                 $statements_analyzer,
                 null,
             ) ?? false;
+        }
+
+        // method_exists() found the method, in a child we don't know: a final class has none
+        if (!$naive_method_exists
+            && self::hasCheckedMethod($intersection_types, $method_name_lc)
+            && !self::hasFinalClass($codebase, $fq_class_name, $intersection_types)
+        ) {
+            $fake_method_exists = true;
+            $codebase->analyzer->addMixedMemberName(
+                $method_name_lc,
+                $context->calling_method_id ?? $statements_analyzer->getFileName(),
+            );
         }
 
         $args = $stmt->isFirstClassCallable() ? [] : $stmt->getArgs();
@@ -590,6 +603,16 @@ final class AtomicStaticCallAnalyzer
                 $codebase->analyzer->addMethodCallable($codebase, $method_id);
 
                 if ($naive_method_exists && !$found_method_and_class_storage) {
+                    if (ExistingAtomicStaticCallAnalyzer::migrateCall(
+                        $statements_analyzer,
+                        $stmt,
+                        $stmt_name,
+                        $context,
+                        $codebase->methods->getDeclaringMethodId($method_id),
+                    )) {
+                        $moved_call = true;
+                    }
+
                     self::checkStatic($statements_analyzer, $stmt, $context, $method_id);
 
                     ClassLikeAnalyzer::checkClassReferenceProhibitions(
@@ -612,7 +635,6 @@ final class AtomicStaticCallAnalyzer
                     ExistingAtomicStaticCallAnalyzer::checkAbstractCall(
                         $statements_analyzer,
                         $stmt,
-                        $context,
                         $method_id,
                         new CodeLocation($statements_analyzer, $stmt),
                     );
@@ -652,7 +674,7 @@ final class AtomicStaticCallAnalyzer
                 $closure = new TClosure(
                     $method_storage->params,
                     $method_storage->return_type,
-                    $method_storage->capabilities,
+                    self::getPseudoMethodClosureCapabilities($codebase, $method_id, $method_storage, $method_visible),
                 );
                 $method_template_types = $method_storage->template_types ?? [];
             } else {
@@ -793,6 +815,13 @@ final class AtomicStaticCallAnalyzer
             && $codebase->methods->getDeclaringMethodId($method_id, $with_pseudo)
             && self::checkStatic($statements_analyzer, $stmt, $context, $method_id)
         ) {
+            ExistingAtomicStaticCallAnalyzer::checkAbstractCall(
+                $statements_analyzer,
+                $stmt,
+                $method_id,
+                new CodeLocation($statements_analyzer, $stmt),
+            );
+
             // the forwarded instance call analyses the arguments
             $args_analyzed = true;
 
@@ -1046,6 +1075,8 @@ final class AtomicStaticCallAnalyzer
                 ) === false) {
                     return false;
                 }
+
+                $args_analyzed = true;
 
                 return true;
             }
@@ -1499,6 +1530,7 @@ final class AtomicStaticCallAnalyzer
                 $static_fq_class_name,
                 $static_class_storage,
                 $pseudo_method_storage->return_type,
+                $method_id,
             );
 
             $return_type_candidate = TypeExpander::expandUnion(
@@ -1537,6 +1569,45 @@ final class AtomicStaticCallAnalyzer
         return null;
     }
 
+    /**
+     * Whether a `method_exists()` check gave one of the types the method
+     *
+     * @param array<Atomic> $types
+     * @param lowercase-string $method_name_lc
+     * @psalm-pure
+     */
+    private static function hasCheckedMethod(array $types, string $method_name_lc): bool
+    {
+        return array_any(
+            $types,
+            static fn(Atomic $type): bool => $type instanceof TObjectWithProperties
+                && isset($type->methods[$method_name_lc]),
+        );
+    }
+
+    /**
+     * Whether one of the classes of an object can have no child
+     *
+     * @param array<Atomic> $intersection_types
+     * @psalm-capabilities read-props
+     */
+    private static function hasFinalClass(Codebase $codebase, string $fq_class_name, array $intersection_types): bool
+    {
+        foreach ([new TNamedObject($fq_class_name), ...$intersection_types] as $type) {
+            if (!$type instanceof TNamedObject || !$codebase->classlike_storage_provider->has($type->value)) {
+                continue;
+            }
+
+            $storage = $codebase->classlike_storage_provider->get($type->value);
+
+            if ($storage->final && !$storage->final_from_docblock) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static function handleNonObjectCall(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\StaticCall $stmt,
@@ -1556,6 +1627,23 @@ final class AtomicStaticCallAnalyzer
                     strtolower($stmt->name->name),
                     $context->calling_method_id ?: $statements_analyzer->getFileName(),
                 );
+
+                if (self::hasCheckedMethod(
+                    $lhs_type_part instanceof TTemplateParam ? $lhs_type_part->as->getAtomicTypes() : [$lhs_type_part],
+                    strtolower($stmt->name->name),
+                )) {
+                    if ($stmt->isFirstClassCallable()) {
+                        $statements_analyzer->node_data->setType(
+                            $stmt,
+                            Type::combineUnionTypes(
+                                $statements_analyzer->node_data->getType($stmt),
+                                Type::getClosure(),
+                            ),
+                        );
+                    }
+
+                    return;
+                }
             }
 
             IssueBuffer::maybeAdd(
@@ -1621,6 +1709,7 @@ final class AtomicStaticCallAnalyzer
             $called_fq_class_name,
             $class_storage,
             $closure,
+            $method_id,
         );
 
         $found_generic_params = ExistingAtomicStaticCallAnalyzer::collectClassTemplateParams(
@@ -1643,7 +1732,7 @@ final class AtomicStaticCallAnalyzer
         );
 
         if ($inferred_template_result) {
-            $template_result->lower_bounds += $inferred_template_result->lower_bounds;
+            $template_result->addMissingLowerBounds($inferred_template_result->lower_bounds);
         }
 
         return MethodCallReturnTypeFetcher::getFirstClassCallableType(
@@ -1831,6 +1920,41 @@ final class AtomicStaticCallAnalyzer
         }
 
         return $codebase->methods->getStorage($declaring_method_id)->capabilities;
+    }
+
+    /**
+     * What a call of the closure of a `@method static` does: it runs the method or the `__callStatic` behind it, and
+     * what the purity templates stand for
+     *
+     * @return CapabilitySet
+     * @psalm-capabilities read-props
+     */
+    private static function getPseudoMethodClosureCapabilities(
+        Codebase $codebase,
+        MethodIdentifier $method_id,
+        MethodStorage $pseudo_method_storage,
+        bool $method_visible,
+    ): int {
+        if ($pseudo_method_storage->purity_from_templates !== []) {
+            return $pseudo_method_storage->capabilities;
+        }
+
+        if (!$method_visible) {
+            return self::getCallStaticCapabilities($codebase, $method_id->fq_class_name);
+        }
+
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
+
+        $method_storage = $declaring_method_id !== null && $codebase->methods->hasStorage($declaring_method_id)
+            ? $codebase->methods->getStorage($declaring_method_id)
+            : null;
+
+        // the closure can't tell that what the method does depends on its arguments
+        return $method_storage !== null
+            && $method_storage->purity_from_templates === []
+            && $method_storage->conditional_capabilities === []
+                ? $method_storage->capabilities
+                : $pseudo_method_storage->capabilities;
     }
 
     /**

@@ -31,6 +31,15 @@ final class FileStorage
     public array $referenced_classlikes = [];
 
     /**
+     * The classes plugins queued for scanning when they got the class-likes of the file, with the arguments of
+     * Codebase::queueClassLikeForScanning(). The code of the file does not refer to them.
+     *
+     * @internal
+     * @var array<string, array{analyze_too: bool, store_failure: bool}>
+     */
+    public array $classlikes_queued_by_plugins = [];
+
+    /**
      * The extensions whose stubs declare the functions the code calls, the constants it fetches and the symbols its
      * strings name
      *
@@ -141,9 +150,10 @@ final class FileStorage
     public array $type_aliases = [];
 
     /**
-     * Every `@psalm-import-type` of the file: two classes may import an alias of the same name
+     * The `@psalm-import-type` of each class-like of the file, by its name: two classes may import an alias of the
+     * same name
      *
-     * @var list<LinkableTypeAlias>
+     * @var array<string, list<LinkableTypeAlias>>
      */
     public array $type_imports = [];
 

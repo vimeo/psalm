@@ -1002,6 +1002,84 @@ final class ThrowsAnnotationTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testThrowInAFinallyIsReported(): void
+    {
+        $this->assertSame(
+            [
+                'MissingThrowsDocblock 6: Failure is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+                'MissingThrowsDocblock 13: Failure is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+            ],
+            $this->analyzeThrows('<?php
+                class Failure extends Exception {}
+
+                function throwsInTheFinally(): void {
+                    try { echo 1; } finally {
+                        throw new Failure();
+                    }
+                }
+
+                function callsInTheFinally(): void {
+                    $a = 1;
+                    try { echo $a; } finally {
+                        documented();
+                        $a = 2;
+                    }
+                }
+
+                /** @throws Failure */
+                function documented(): void {
+                    try { echo 1; } finally {
+                        if (rand(0, 1)) {
+                            throw new Failure();
+                        }
+                    }
+                }
+
+                function caughtByTheTryAround(): void {
+                    try {
+                        try { echo 1; } finally {
+                            documented();
+                        }
+                    } catch (Failure $_) {
+                    }
+                }'),
+        );
+    }
+
+    public function testExceptionDiscardedByAFinallyThatAlwaysLeavesIsNotReported(): void
+    {
+        $this->assertSame(
+            [
+                'MissingThrowsDocblock 16: Failure is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+            ],
+            $this->analyzeThrows('<?php
+                class Failure extends Exception {}
+                class Other extends Exception {}
+
+                /** @throws Other */
+                function replaced(): void {
+                    try {
+                        throw new Failure();
+                    } finally {
+                        throw new Other();
+                    }
+                }
+
+                function sometimesReplaced(): void {
+                    try {
+                        throw new Failure();
+                    } finally {
+                        if (rand(0, 1)) {
+                            exit;
+                        }
+                    }
+                }'),
+        );
+    }
+
     public function testUndocumentedThrow(): void
     {
         $this->expectExceptionMessage('MissingThrowsDocblock');

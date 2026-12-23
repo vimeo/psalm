@@ -1,6 +1,6 @@
 # Overlay analysis
 
-Overlay analysis is experimental: the options, the exit statuses and the JSON output may change in any release.
+Overlay analysis is experimental: the options and the JSON output may change in any release. The [exit statuses](#what-counts-as-new) `0`, `2` and `255` keep their meaning.
 
 Overlay analysis answers one question: which issues would this project have if some files had other contents, that it does not have now? Mutation testing (a mutant either breaks the types or not), editors and coding agents ask it. The project files and what Psalm reads from the cache are never changed.
 
@@ -41,7 +41,7 @@ vendor/bin/psalm --overlay=src/A.php=/tmp/A.php --output-format=json
 
 ## What counts as new
 
-An issue is new when the analysis with the overlays has it more often than the analysis without them, comparing the file, the type and the message. The positions and the literal values a message quotes are left out. With `return "1";` already reported in `A::foo()`:
+An issue is new when the analysis with the overlays has it more often than the analysis without them, comparing the file, the type and the message. The positions and the literal values a message quotes are left out (and types, in the message of a plugin that quotes them after words Psalm's own messages do not use). With `return "1";` already reported in `A::foo()`:
 
 ```php
 return  "1";       // not new: the same issue on a moved or rewritten line
@@ -78,7 +78,7 @@ With `--output-format=json` a failure prints `{"protocol":0,"error":{"kind":"...
 
 ## Which files are analysed
 
-Psalm analyses the overlaid files, the files their changes can reach, and lists them in `analyzed_files`. A change inside a method body reaches the overlaid file, the classes inheriting from it, the users of its traits and the files including it. A changed visibility of a method also reaches its callers. Another change to existing declarations (a type, a parameter, a default value) also reaches the files that depend on the overlaid file according to the reference index. Added or removed declarations reach every project file, and so does a change to what a class is (its parent, its interfaces, its traits, its templates), to the signature of `__invoke()`, to the type or the visibility of a property, to a global constant, a class constant, an enum case, or a function of an autoload file (any function with `allFunctionsGlobal`). The last three and a removed or renamed class are analysed in a separate process. Passes over the whole project do not run, see [What an answer leaves out](#what-an-answer-leaves-out).
+Psalm analyses the overlaid files, the files their changes can reach, and lists them in `analyzed_files`. A change inside a method body reaches the overlaid file, the classes inheriting from it, the users of its traits and the files including it. A changed visibility of a method also reaches its callers. Another change to existing declarations (a type, a parameter, a default value) also reaches the files that depend on the overlaid file according to the reference index. Added or removed declarations reach every project file, and so does a change to what a class is (its parent, its interfaces, its traits, its templates), to the signature of `__invoke()`, to the type or the visibility of a property, to a global constant, a class constant, an enum case, or a function of an autoload file (any function with `allFunctionsGlobal`). The last three are analysed in a separate process, and so is a removed or renamed class, unless an autoload file declares it. Passes over the whole project do not run, see [What an answer leaves out](#what-an-answer-leaves-out).
 
 `--record-references` makes the normal run write a reference index into the cache, so the run needs a cache it writes to (no `--no-cache`, `--no-reference-cache` or `noCache="true"`). Overlay analysis needs the index, and refuses it when a project file, an extra file, a stub file, another file the run read outside `vendor`, `composer.json`, the `autoloader` file, a plugin file or the baseline differs from what the recording run found before it read them. A changed config (with the files it includes through XInclude) or `composer.lock` leaves no cache for the index. Overlay analysis writes nothing to the cache but compiled code of Psalm itself, which PHP adds to the `opcache` directory of the recording run. So it also refuses a cache that has nothing for its config and its version of Psalm (`references_not_recorded`), rather than parse the whole project into memory. Record with the baseline options the overlay runs use (`--use-baseline`, `--ignore-baseline`):
 
@@ -129,13 +129,9 @@ The custom scanners and checkers of [`<fileExtensions>`](configuration.md#fileex
 In these cases the exit status can be `0` although a normal run reports a new issue. The comment names the change in the overlay and what is missed:
 
 ```php
-// in a file Composer always loads ("files" in the autoload section)
-if (!class_exists('App\Old')) {
-    class_alias(\App\A::class, 'App\Old');  // removed: new \App\Old() stays valid
-}
-
-// in one such file, with const BASE = 1; in another
-const DOUBLE = BASE * 2;                   // BASE = 2: DOUBLE stays 2
+// in a file Composer always loads ("files" in the autoload section), whose own code does not change
+define('LEVEL', level());                  // level() returns 2: LEVEL stays 1
+const LIMIT = \App\Settings::LIMIT;        // Settings::LIMIT = 6: LIMIT stays 5
 
 // with public const X = 1; in class A
 enum E: int { case One = A::X; }           // A::X = 2: E::One->value === 1 stays valid
@@ -146,6 +142,12 @@ public function f(int $x = A::X)           // A::X = 2: f() still returns int
 ```
 
 The last two keep the value that `A::X` had when Psalm scanned them. In a method body, `A::X` has its new value.
+
+`LEVEL` and `LIMIT` keep the value they have in the process of Psalm. Code that compares them with the new value can also be reported although a normal run accepts it:
+
+```php
+return LIMIT === \App\Settings::LIMIT;     // Settings::LIMIT = 6: TypeDoesNotContainType, 5 is not 6
+```
 
 ## Several files, inline contents
 
@@ -158,7 +160,17 @@ echo '{"overlays": [{"path": "src/A.php", "contents": "<?php ..."}, {"path": "sr
 
 Relative paths are relative to the directory Psalm runs in.
 
-Overlays of files that do not exist yet, and `{"path": "...", "deleted": true}`, answer `unsupported` for now. Overlays of the config, the baseline, `composer.json`, `composer.lock`, the `autoloader` file, plugin files and stub files (preloaded or not) are `invalid_overlay`.
+`ORIGINAL` in `--overlay=ORIGINAL=REPLACEMENT` ends at the first equals sign with an existing file before it, so both paths can contain equals signs.
+
+Overlays of files that do not exist yet, and `{"path": "...", "deleted": true}`, answer `unsupported` for now. So does an overlay that removes a class of an autoload file next to a change that needs a separate process: that process would load the class again. Overlays of the config, the baseline, `composer.json`, `composer.lock`, the `autoloader` file, plugin files, stub files (preloaded or not) and files that Psalm does not scan are `invalid_overlay`.
+
+Psalm itself runs with the files Composer always loads as they are on disk. An overlay that changes a constant or a `class_alias()` there is `unsupported`, any other change is answered:
+
+```php
+const RETRIES = 3;                         // RETRIES = 4: unsupported
+class_alias(\App\A::class, 'App\Old');     // removed: unsupported
+function twice(int $i): int { return $i; } // return $i * 2: answered
+```
 
 ## Timeouts
 
@@ -168,7 +180,7 @@ Overlays of files that do not exist yet, and `{"path": "...", "deleted": true}`,
 
 The time runs until the caller has read the answer. If Psalm waits where PHP handles no signal (for a lock, for example), it is killed a second after the timeout: the exit status is then `255`, or the signal if Psalm did not have to restart PHP with other settings.
 
-Without pcntl (Windows), the deadline is PHP's time limit, which counts whole seconds: a run may take up to a second longer than its timeout, and a run that finishes past its timeout still exits with `timeout`.
+Without pcntl (Windows), the deadline is PHP's time limit, which counts whole seconds: a run may take up to a second longer than its timeout, and a run that finishes past its timeout still exits with `timeout`. On Linux without pcntl, that limit counts CPU time only, so the time Psalm waits is not included, and a signal to the command stops only its first process.
 
 ## Protocol versions
 

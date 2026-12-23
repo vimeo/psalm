@@ -806,6 +806,14 @@ final class CompletionTest extends TestCase
         $this->assertSame(['x:y as z', 'enum(A::B)', "a\nb:c as d", 'sql', 'case'], $texts);
     }
 
+    public function testCompletionOfThePropertiesOfAReflectedClass(): void
+    {
+        $this->assertCompletions(
+            'function f(Directory $directory): void { $directory->| }',
+            ['close()', 'handle', 'path', 'read()', 'rewind()'],
+        );
+    }
+
     public function testCompletionOfTheCasesOfAnEnum(): void
     {
         $enum = 'enum Suit {
@@ -1299,6 +1307,38 @@ final class CompletionTest extends TestCase
                     use Other\Strings;
                     Strings\implodeA|; }',
             ['\Bar\Strings\implodeAll'],
+        ];
+        yield 'a function imported with its casing' => [
+            '<?php
+                namespace App\Utils { function implodeAll(): void {} }
+                namespace Bar {
+                    use function App\Utils\implodeAll;
+                    implodeA|; }',
+            ['\App\Utils\implodeAll'],
+        ];
+        yield 'a function imported with an alias' => [
+            '<?php
+                namespace App\Utils { function joinAll(): void {} }
+                namespace Bar {
+                    use function App\Utils\joinAll as implodeAll;
+                    implodeA|; }',
+            ['\App\Utils\joinAll'],
+        ];
+        yield 'a function imported with another casing than the one typed' => [
+            '<?php
+                namespace App\Utils { function implodeAll(): void {} }
+                namespace Bar {
+                    use function App\Utils\implodeAll;
+                    ImplodeA|; }',
+            [],
+        ];
+        yield 'an imported function is not in the global namespace' => [
+            '<?php
+                namespace App\Utils { function implodeAll(): void {} }
+                namespace Bar {
+                    use function App\Utils\implodeAll;
+                    \implodeA|; }',
+            [],
         ];
         yield 'the uses of the second namespace of the file' => [
             '<?php

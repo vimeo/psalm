@@ -571,6 +571,97 @@ final class CallableTest extends TestCase
                     '$c===' => 'Closure[pure](Foo):1|callable-object',
                 ],
             ],
+            'callableArrayPassedToStrictCallMapKeepsItsArrayType' => [
+                'code' => '<?php
+                    declare(strict_types=1);
+
+                    final class Display
+                    {
+                        /** @param list<string> $fields @return list<string> */
+                        public function filterWith(array $fields): array
+                        {
+                            $pair = [$this, \'isShown\'];
+                            $fields = array_values(array_filter($fields, $pair));
+                            $pair[0]->other();
+                            return $fields;
+                        }
+
+                        public function other(): void {}
+
+                        private function isShown(string $field): bool {
+                            return $field !== \'\';
+                        }
+                    }',
+                'assertions' => [],
+            ],
+            'callableArrayPassedToUserCallableParamKeepsItsArrayType' => [
+                'code' => '<?php
+                    declare(strict_types=1);
+
+                    final class Display
+                    {
+                        public function run(): void
+                        {
+                            $pair = [$this, \'isShown\'];
+                            takesCallable($pair);
+                            $pair[0]->other();
+                        }
+
+                        public function other(): void {}
+
+                        public function isShown(string $field): bool {
+                            return $field !== \'\';
+                        }
+                    }
+
+                    /** @param callable(string):bool $c */
+                    function takesCallable(callable $c): void {}',
+                'assertions' => [],
+            ],
+            'callableArrayPassedToNonStrictCallMapKeepsItsArrayType' => [
+                'code' => '<?php
+                    final class Display
+                    {
+                        /** @param list<string> $fields @return list<string> */
+                        public function filterWith(array $fields): array
+                        {
+                            $pair = [$this, \'isShown\'];
+                            $fields = array_values(array_filter($fields, $pair));
+                            $pair[0]->other();
+                            return $fields;
+                        }
+
+                        public function other(): void {}
+
+                        private function isShown(string $field): bool {
+                            return $field !== \'\';
+                        }
+                    }',
+                'assertions' => [],
+            ],
+            'callableInvokableObjectPassedToCallableParamKeepsItsClass' => [
+                'code' => '<?php
+                    final class Invokable {
+                        public function __invoke(int $i): int { return $i; }
+                        public function other(): void {}
+                    }
+                    function takesCallable(callable $c): void {}
+                    function f(Invokable $o): void {
+                        takesCallable($o);
+                        $o->other();
+                    }',
+                'assertions' => [],
+            ],
+            'callableLiteralStringPassedToCallableParamKeepsItsLiteral' => [
+                'code' => '<?php
+                    function takesCallable(callable $c): void {}
+                    /** @var \'strlen\' $f */
+                    $f = \'strlen\';
+                    takesCallable($f);',
+                'assertions' => [
+                    '$f===' => "'strlen'",
+                ],
+            ],
             'isCallableKeepsALiteralNamingAUserFunction' => [
                 'code' => '<?php
                     function handle(int $x): int { return $x; }
@@ -629,6 +720,26 @@ final class CallableTest extends TestCase
                 'assertions' => [
                     '$result===' => 'int|null',
                 ],
+            ],
+            'isCallableKeepsALiteralNamingAFunctionFromTheRoot' => [
+                'code' => '<?php
+                    namespace Lib {
+                        function handle(int $x): int { return $x; }
+                    }
+
+                    namespace {
+                        /**
+                         * @param "\\\\ctype_alnum"|"\\\\Lib\\\\handle"|"\\\\nope" $name
+                         * @return "\\\\ctype_alnum"|"\\\\Lib\\\\handle"
+                         */
+                        function callableNames(string $name): string {
+                            if (is_callable($name)) {
+                                return $name;
+                            }
+
+                            return "\\\\ctype_alnum";
+                        }
+                    }',
             ],
             'callableArrayOfAMethodTag' => [
                 'code' => '<?php
@@ -2798,6 +2909,137 @@ final class CallableTest extends TestCase
                     '$strings' => 'list<string>',
                     '$ints' => 'list<int>',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callableOfAMethodWithATemplateNamedAsTheOneOfAParentClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Base {
+                        /**
+                         * @param mixed $value
+                         * @return Closure
+                         */
+                        abstract public function wrap($value = null);
+                    }
+
+                    /** @extends Base<string> */
+                    class Wrapper extends Base {
+                        /**
+                         * @template T
+                         * @param mixed $value
+                         * @return Closure(T): list<T>
+                         */
+                        public function wrap($value = null) {
+                            return static fn($item) => [$item];
+                        }
+                    }
+
+                    /**
+                     * @template A
+                     * @template B
+                     * @param list<A> $items
+                     * @param callable(A): B $callback
+                     * @return list<B>
+                     */
+                    function map(array $items, callable $callback): array {
+                        return array_map($callback, $items);
+                    }
+
+                    /** @param list<int> $items */
+                    function test(array $items, Wrapper $wrapper): void {
+                        $wrapped = map($items, $wrapper->wrap());
+                        /** @psalm-check-type-exact $wrapped = list<list<int>> */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callableOfAStaticMethodWithATemplateNamedAsTheOneOfAParentClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Base {
+                        /**
+                         * @param mixed $value
+                         * @return Closure
+                         */
+                        abstract public static function wrap($value = null);
+                    }
+
+                    /** @extends Base<string> */
+                    class Wrapper extends Base {
+                        /**
+                         * @template T
+                         * @param mixed $value
+                         * @return Closure(T): list<T>
+                         */
+                        public static function wrap($value = null) {
+                            return static fn($item) => [$item];
+                        }
+                    }
+
+                    /**
+                     * @template A
+                     * @template B
+                     * @param list<A> $items
+                     * @param callable(A): B $callback
+                     * @return list<B>
+                     */
+                    function map(array $items, callable $callback): array {
+                        return array_map($callback, $items);
+                    }
+
+                    /** @param list<int> $items */
+                    function test(array $items): void {
+                        $wrapped = map($items, Wrapper::wrap());
+                        /** @psalm-check-type-exact $wrapped = list<list<int>> */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'firstClassCallableOfAParentMethodWithATemplateNamedAsTheOneOfItsParentClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Base {
+                        /**
+                         * @param mixed $value
+                         * @return array
+                         */
+                        abstract public static function wrap($value = null);
+                    }
+
+                    /** @extends Base<string> */
+                    class Wrapper extends Base {
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @return list<T>
+                         */
+                        public static function wrap($value = null) {
+                            return [$value];
+                        }
+                    }
+
+                    /**
+                     * @template A
+                     * @template B
+                     * @param list<A> $items
+                     * @param callable(A): B $callback
+                     * @return list<B>
+                     */
+                    function map(array $items, callable $callback): array {
+                        return array_map($callback, $items);
+                    }
+
+                    class Child extends Wrapper {
+                        /** @param list<int> $items */
+                        public function test(array $items): void {
+                            $wrapped = map($items, parent::wrap(...));
+                            /** @psalm-check-type-exact $wrapped = list<list<int>> */;
+                        }
+                    }',
+                'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],

@@ -430,7 +430,6 @@ final class Methods
                     $function_callables,
                     $args,
                     $source->getNodeTypeProvider(),
-                    (string) $callmap_id,
                 );
 
                 assert($matching_callable->params !== null);
@@ -850,8 +849,11 @@ final class Methods
 
                         // `static` in it is left for the call to bind, to its receiver
                         return $attempted_intersection->setTypes(array_map(
-                            static fn(Atomic $atomic): Atomic => $atomic instanceof TNamedObject && $atomic->is_static
-                                ? $atomic->setIsStatic(true, false)
+                            static fn(Atomic $atomic): Atomic => $atomic instanceof TNamedObject
+                                ? self::unbindStatic($atomic->setIntersectionTypes(array_map(
+                                    self::unbindStatic(...),
+                                    $atomic->extra_types,
+                                )))
                                 : $atomic,
                             $attempted_intersection->getAtomicTypes(),
                         ));
@@ -1517,6 +1519,19 @@ final class Methods
 
         return $this->classlike_storage_provider->get($appearing_method_id->fq_class_name)
             ->inheriting_trait_methods[$appearing_method_id->method_name] ?? null;
+    }
+
+    /**
+     * @template T of Atomic
+     * @param T $type
+     * @return T
+     * @psalm-pure
+     */
+    private static function unbindStatic(Atomic $type): Atomic
+    {
+        return $type instanceof TNamedObject && $type->is_static
+            ? $type->setIsStatic(true, false)
+            : $type;
     }
 
     /**
