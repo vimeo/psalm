@@ -251,6 +251,58 @@ final class NestedTemplateTest extends TestCase
                     abstract class AnObjectDbRepositoryWrapper
                     extends DbRepositoryWrapper {}',
             ],
+            'intersectedTemplateIsTheTemplatesOfItsBound' => [
+                'code' => '<?php
+                    /**
+                     * @template V of object
+                     * @template U of V
+                     * @template T of U
+                     */
+                    abstract class Mapper {
+                        /**
+                         * @param T&Countable $t
+                         * @return U
+                         */
+                        public function first(object $t): object { return $t; }
+
+                        /**
+                         * @param Countable&T $t
+                         * @return V
+                         */
+                        public function last(object $t): object { return $t; }
+
+                        /**
+                         * @param T&Countable $t
+                         * @return U&Countable
+                         */
+                        public function intersected(object $t): object { return $t; }
+                    }
+
+                    /**
+                     * @template V of object
+                     * @template U of V
+                     * @template T of U
+                     * @param T&Countable $t
+                     * @return V
+                     */
+                    function map(object $t): object { return $t; }',
+            ],
+            'narrowedTemplateIsStillTheTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template U of object
+                     * @template T of U|int
+                     * @param T $t
+                     * @return T
+                     */
+                    function keep($t) {
+                        if (is_int($t)) {
+                            return $t;
+                        }
+
+                        return $t instanceof Countable ? $t : $t;
+                    }',
+            ],
             '4levelNestedTemplateAsFunctionParameter' => [
                 'code' => '<?php
                     /**
@@ -359,6 +411,21 @@ final class NestedTemplateTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'intersectedTemplateIsNotATemplateBoundToIt' => [
+                'code' => '<?php
+                    /**
+                     * @template U of object
+                     * @template T of U
+                     */
+                    abstract class Mapper {
+                        /**
+                         * @param U&Countable $u
+                         * @return T
+                         */
+                        public function map(object $u): object { return $u; }
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
             'nestedTemplateExtendsInvalid' => [
                 'code' => '<?php
                     namespace Foo;
