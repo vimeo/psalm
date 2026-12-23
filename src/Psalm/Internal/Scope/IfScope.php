@@ -139,11 +139,6 @@ final class IfScope
     public array $active_negated_types = [];
 
     /**
-     * @var array<string, bool>
-     */
-    public array $if_cond_changed_var_ids = [];
-
-    /**
      * @var list<Clause>
      */
     public array $negated_clauses = [];
