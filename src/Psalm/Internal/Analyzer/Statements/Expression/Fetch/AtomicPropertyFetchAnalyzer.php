@@ -643,7 +643,7 @@ final class AtomicPropertyFetchAnalyzer
                 ) {
                     $class_property_type = (Type::intersectUnionTypes(
                         $class_property_type,
-                        $intersection_type->properties[$prop_name],
+                        self::getShapePropertyReadType($intersection_type->properties[$prop_name]),
                         $codebase,
                     ) ?? $class_property_type)->setParentNodes($class_property_type->parent_nodes);
                 }
@@ -711,15 +711,7 @@ final class AtomicPropertyFetchAnalyzer
         TObjectWithProperties $shape,
         string $prop_name,
     ): Union {
-        $property_type = $shape->properties[$prop_name];
-
-        // an optional property reads as its type or null, the flag must not leak into the read value
-        if ($property_type->possibly_undefined) {
-            $property_type = $property_type->getBuilder()
-                ->addType(new TNull())
-                ->freeze()
-                ->setPossiblyUndefined(false);
-        }
+        $property_type = self::getShapePropertyReadType($shape->properties[$prop_name]);
 
         $stmt_type = Type::combineUnionTypes(
             TypeExpander::expandUnion(
@@ -741,6 +733,24 @@ final class AtomicPropertyFetchAnalyzer
         $statements_analyzer->node_data->setType($stmt, $stmt_type);
 
         return $stmt_type;
+    }
+
+    /**
+     * What a property of an object shape reads as: an optional one reads as its type or null, the flag must not leak
+     * into the read value
+     *
+     * @psalm-pure
+     */
+    private static function getShapePropertyReadType(Union $property_type): Union
+    {
+        if (!$property_type->possibly_undefined) {
+            return $property_type;
+        }
+
+        return $property_type->getBuilder()
+            ->addType(new TNull())
+            ->freeze()
+            ->setPossiblyUndefined(false);
     }
 
     public static function checkWriteOnlyVirtualPropertyRead(

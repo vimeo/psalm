@@ -12698,6 +12698,90 @@ final class PropertyTypeTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['UndefinedPropertyFetch'],
             ],
+            'objectShapeOfAPropertyWrittenAfterAConditionalUnsetHoldsTheWrittenType' => [
+                'code' => '<?php
+                    /** @param object{a: int, b: string} $o */
+                    function f(object $o, bool $c): void {
+                        if ($c) {
+                            unset($o->a);
+                        }
+                        $o->a = 42;
+                        /** @psalm-check-type-exact $o = object{a: 42, b: string} */
+                        takesShape($o);
+                    }
+
+                    /** @param object{a: int, b: string} $o */
+                    function inALoop(object $o, int $n): void {
+                        for ($i = 0; $i < $n; $i++) {
+                            unset($o->a);
+                        }
+                        $o->a = 42;
+                        takesShape($o);
+                    }
+
+                    /** @param object{a: int, b: string} $o */
+                    function writtenInABranchFirst(object $o, bool $c): void {
+                        unset($o->a);
+                        if ($c) {
+                            $o->a = 1;
+                        }
+                        $o->a = 42;
+                        takesShape($o);
+                    }
+
+                    /** @param object{a?: int, b: string} $o */
+                    function declaredOptional(object $o): void {
+                        $o->a = 42;
+                        takesShape($o);
+                    }
+
+                    /** @param object{a: int, b: string} $o */
+                    function byACall(object $o, bool $c): void {
+                        if ($c) {
+                            unset($o->a);
+                        }
+                        w($o);
+                        /** @psalm-check-type-exact $o = object{a: mixed, b: string} */
+                    }
+
+                    function w(object $o): void {
+                        $o->a = 1;
+                    }
+
+                    /** @param object{a: int, b: string} $o */
+                    function takesShape(object $o): void {}',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedPropertyFetch'],
+            ],
+            'shapeOfADeclaredPropertyAssignedAgainAfterItsUnsetHoldsTheAssignedType' => [
+                'code' => '<?php
+                    final class Foo {
+                        public int $a = 1;
+                        public ?string $b = null;
+                    }
+
+                    /** @param Foo&object{a: int, b: string} $f */
+                    function g(Foo $f): void {
+                        unset($f->b);
+                        $f->b = "again";
+                        /** @psalm-check-type-exact $f = Foo&object{a: int, b: \'again\'} */
+                        takesFooShape($f);
+                    }
+
+                    /** @param Foo&object{a: int, b: string} $f */
+                    function inABranch(Foo $f, bool $c): string {
+                        unset($f->b);
+                        if ($c) {
+                            $f->b = "again";
+                        }
+                        $b = $f->b;
+                        /** @psalm-check-type-exact $b = \'again\'|null */
+                        return $b ?? "";
+                    }
+
+                    /** @param Foo&object{a: int, b: string} $f */
+                    function takesFooShape(Foo $f): void {}',
+            ],
             'unsetPropertyOfAnObjectShapeInABranchIsCombined' => [
                 'code' => '<?php
                     /** @param object{a: int, b: string} $o */

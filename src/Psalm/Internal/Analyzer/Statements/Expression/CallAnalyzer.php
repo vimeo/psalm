@@ -683,9 +683,10 @@ abstract class CallAnalyzer
     }
 
     /**
-     * The type with what the property holds forgotten in the shapes of objects of a class that takes any property, as
-     * `(object) [...]` gives: such a shape records what the object held when it was created, which a write changes,
-     * to the type written when it is known
+     * The type with what the property holds forgotten in the object shapes that a write changes, replaced by the type
+     * written when it is known: a shape of an object of a class that takes any property, as `(object) [...]` gives,
+     * which records what the object held when it was created, and a shape whose property may be unset (`unset()`,
+     * `a?: int`), which a write sets
      *
      * @psalm-mutation-free
      */
@@ -700,19 +701,13 @@ abstract class CallAnalyzer
 
         foreach ($object_type->getAtomicTypes() as $atomic) {
             if ($atomic instanceof TObjectWithProperties && isset($atomic->properties[$name])) {
-                // a property `unset()` left out of the shape holds again what is written to it
-                $replace = $atomic->properties[$name]->isNever();
-
-                foreach ($atomic->getIntersectionTypes() as $intersection_type) {
-                    if ($replace) {
-                        break;
-                    }
-
-                    $replace = $intersection_type instanceof TNamedObject
-                        && $codebase->classlikes->isUniversalObjectCrate($intersection_type->value, $name);
-                }
-
-                if ($replace) {
+                if (self::mayBeUnset($atomic->properties[$name])
+                    || array_any(
+                        $atomic->getIntersectionTypes(),
+                        static fn(Atomic $intersection_type): bool => $intersection_type instanceof TNamedObject
+                            && $codebase->classlikes->isUniversalObjectCrate($intersection_type->value, $name),
+                    )
+                ) {
                     $properties = $atomic->properties;
                     $properties[$name] = $written_type ?? Type::getMixed();
                     $atomic = $atomic->setProperties($properties);
@@ -724,7 +719,7 @@ abstract class CallAnalyzer
                 foreach ($extra_types as $key => $extra_type) {
                     if ($extra_type instanceof TObjectWithProperties
                         && isset($extra_type->properties[$name])
-                        && $extra_type->properties[$name]->isNever()
+                        && self::mayBeUnset($extra_type->properties[$name])
                     ) {
                         $properties = $extra_type->properties;
                         $properties[$name] = $written_type ?? Type::getMixed();
@@ -740,6 +735,16 @@ abstract class CallAnalyzer
         }
 
         return $changed ? $object_type->setTypes($atomic_types) : $object_type;
+    }
+
+    /**
+     * Whether a property of an object shape may be unset, which a write to it changes
+     *
+     * @psalm-pure
+     */
+    private static function mayBeUnset(Union $property_type): bool
+    {
+        return $property_type->isNever() || $property_type->possibly_undefined;
     }
 
     /**
