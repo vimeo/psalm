@@ -68,6 +68,7 @@ use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 use ReflectionClass;
 use ReflectionProperty;
@@ -76,6 +77,7 @@ use UnexpectedValueException;
 use function array_diff_key;
 use function array_filter;
 use function array_key_exists;
+use function array_keys;
 use function array_merge;
 use function array_values;
 use function count;
@@ -628,6 +630,77 @@ final class ClassLikes
     public function interfaceExtends(string $interface_name, string $possible_parent): bool
     {
         return isset($this->getParentInterfaces($interface_name)[$this->getUnAliasedNameLc($possible_parent)]);
+    }
+
+    /**
+     * The class each class implementing the interface extends: the one its `@psalm-require-extends` names, or that of
+     * an interface it extends
+     *
+     * @psalm-mutation-free
+     */
+    public function getRequiredParentClass(string $fq_interface_name): ?string
+    {
+        $interface_name_lc = $this->getUnAliasedNameLc($fq_interface_name);
+
+        if (!$this->classlike_storage_provider->has($interface_name_lc)) {
+            return null;
+        }
+
+        $storage = $this->classlike_storage_provider->get($interface_name_lc);
+
+        if (!$storage->is_interface) {
+            return null;
+        }
+
+        foreach ([$interface_name_lc, ...array_keys($storage->parent_interfaces)] as $name_lc) {
+            $requirement = $this->classlike_storage_provider->has($name_lc)
+                ? $this->classlike_storage_provider->get($name_lc)->extension_requirement
+                : null;
+
+            if ($requirement !== null) {
+                $required_class = $this->getUnAliasedName($requirement);
+
+                return $this->classlike_storage_provider->has($required_class) ? $required_class : null;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * An object of an interface that requires its implementing classes to extend a class is an object of that class
+     * too: `SampleInterface&SomeClass`
+     *
+     * @psalm-mutation-free
+     */
+    public function withRequiredParentClass(TNamedObject $object): TNamedObject
+    {
+        $parts = [$object, ...$object->extra_types];
+
+        foreach ($parts as $part) {
+            if (!$part instanceof TNamedObject
+                || ($required_class = $this->getRequiredParentClass($part->value)) === null
+            ) {
+                continue;
+            }
+
+            foreach ($parts as $other_part) {
+                if ($other_part instanceof TNamedObject
+                    && $this->classlike_storage_provider->has($other_part->value)
+                    && ($other_part_storage = $this->classlike_storage_provider->get($other_part->value))
+                    && (strtolower($other_part_storage->name) === strtolower($required_class)
+                        || isset($other_part_storage->parent_classes[strtolower($required_class)]))
+                ) {
+                    continue 2;
+                }
+            }
+
+            $required_object = new TNamedObject($required_class);
+            $object = $object->addIntersectionType($required_object);
+            $parts[] = $required_object;
+        }
+
+        return $object;
     }
 
     /**

@@ -2018,6 +2018,7 @@ final class InstancePropertyAssignmentAnalyzer
             return null;
         }
 
+        $lhs_type_part = $codebase->classlikes->withRequiredParentClass($lhs_type_part);
         $intersection_types = $lhs_type_part->getIntersectionTypes() ?: [];
 
         $fq_class_name = $lhs_type_part->value;
