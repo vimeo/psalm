@@ -58,6 +58,9 @@ final class ElseIfAnalyzer
         Codebase $codebase,
         int $branch_point,
     ): ?bool {
+        // what the condition of the if reconciled isn't established where it is false
+        $else_context->reconciled_expression_clauses = [];
+
         $pre_cond_clauses = $else_context->clauses;
         $pre_cond_remove_vars = $else_context->parent_remove_vars;
         $pre_cond_vars_possibly_in_scope = $else_context->vars_possibly_in_scope;
@@ -131,6 +134,7 @@ final class ElseIfAnalyzer
         ) + $assigned_in_conditional_var_ids;
 
         self::forgetWhatWasSaidOfPreviousValues($else_context, $if_scope, $changed_var_ids + $changed_by_condition);
+        IfConditionalAnalyzer::narrowVarsWhereFalse($statements_analyzer, $if_conditional_scope, $else_context);
 
         // the else runs when every operand of an `||` was evaluated and falsy, so what they assigned is known there
         if ($pre_condition_context !== null) {

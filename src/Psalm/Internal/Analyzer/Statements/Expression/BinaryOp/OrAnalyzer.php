@@ -82,6 +82,7 @@ final class OrAnalyzer
         $pre_phantom_classes = $context->phantom_classes;
 
         $post_leaving_if_context = null;
+        $if_conditional_scope = null;
 
         $context->calculateClauseNegations();
         $pre_left_clauses = $context->clauses;
@@ -216,6 +217,10 @@ final class OrAnalyzer
         $changed_var_ids = [];
 
         $right_context = clone $context;
+
+        if ($if_conditional_scope !== null) {
+            IfConditionalAnalyzer::narrowVarsWhereFalse($statements_analyzer, $if_conditional_scope, $right_context);
+        }
 
         // the classes the right side is only reached for when they exist, and those of checks on the left whose
         // result GuardedClasses doesn't follow, which every check adds (the left context no longer has those of a

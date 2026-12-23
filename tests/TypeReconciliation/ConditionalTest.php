@@ -20,6 +20,7 @@ use function range;
 use function sort;
 use function str_ends_with;
 use function str_pad;
+use function str_repeat;
 use function strpos;
 
 use const DIRECTORY_SEPARATOR;
@@ -1952,6 +1953,74 @@ final class ConditionalTest extends TestCase
                             return;
                         }
                         echo $x;
+                    }',
+            ],
+            'varAssignedUnderConditionIsDefinedUnderTheSameConditionAfterAnOrAssignment' => [
+                'code' => '<?php
+                    function f(bool $b, bool $c, int $i): void {
+                        if ($b) {
+                            $x = 1;
+                        }
+                        if (!$b && !$c) {
+                            return;
+                        }
+                        $d = $c || $i > 0;
+                        if ($d) {
+                            if ($b) {
+                                echo $x;
+                            }
+                        }
+                    }',
+            ],
+            'varAssignedUnderConditionIsDefinedUnderTheSameConditionAfterAnIfWithAnOrCondition' => [
+                'code' => '<?php
+                    function f(bool $b, bool $c, int $i): void {
+                        if ($b) {
+                            $x = 1;
+                        }
+                        if (!$b && !$c) {
+                            return;
+                        }
+                        if ($c || $i > 0) {
+                            echo $i;
+                        }
+                        if ($i > 1) {
+                            if ($b) {
+                                echo $x;
+                            }
+                        }
+                    }',
+            ],
+            'varAssignedUnderConditionIsDefinedUnderTheSameConditionInAnElseifAfterAnOrCondition' => [
+                'code' => '<?php
+                    function f(bool $b, bool $c, int $i, int $j): void {
+                        if ($b) {
+                            $x = 1;
+                        }
+                        if (!$b && !$c) {
+                            return;
+                        }
+                        if (($c || $i > 0) && $j > 3) {
+                            echo $i;
+                        } elseif ($j > 1) {
+                            if ($b) {
+                                echo $x;
+                            }
+                        }
+                    }',
+            ],
+            'varNarrowedUnderAConditionIsNarrowedAfterAnOrAssignment' => [
+                'code' => '<?php
+                    function g(?string $a, ?string $z, int $i): void {
+                        if ($a === null && $z === null) {
+                            return;
+                        }
+                        $d = $a === null || $i > 0;
+                        if ($d) {
+                            if ($a === null) {
+                                echo strlen($z);
+                            }
+                        }
                     }',
             ],
             'getClassComparedToAClassStringConstantNarrowsToItsBound' => [
@@ -10970,6 +11039,151 @@ final class ConditionalTest extends TestCase
                         return 0;
                     }',
             ],
+            'elseKnowsVarAssignedInAnOrComparedWithABool' => [
+                'code' => '<?php
+                    function next_id(int $id): int { return $id + 1; }
+                    function ok(int $id): bool { return $id > 5; }
+                    function comparedWithTrue(?int $a): int {
+                        if (true === ($a === null || !ok($b = next_id($a)))) {
+                            return 0;
+                        }
+                        return $b;
+                    }
+                    function comparedWithFalse(?int $a): int {
+                        if (($a === null || !ok($b = next_id($a))) === false) {
+                            return $b;
+                        }
+                        return 0;
+                    }
+                    function differentFromTrue(?int $a): int {
+                        return ($a === null || !ok($b = next_id($a))) !== true ? $b : 0;
+                    }',
+            ],
+            'laterMatchArmKnowsVarAssignedInTheConditionOfAnEarlierOne' => [
+                'code' => '<?php
+                    function next_id(int $id): int { return $id + 1; }
+                    function ok(int $id): bool { return $id > 5; }
+                    function negatedAnd(?int $a): int {
+                        return match (true) {
+                            !($a !== null && ok($b = next_id($a))) => 0,
+                            default => $b,
+                        };
+                    }
+                    function matchFalse(?int $a): int {
+                        return match (false) {
+                            $a !== null && ok($b = next_id($a)) => 0,
+                            default => $b,
+                        };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'rightOfAndKnowsVarAssignedInNegatedOrOnItsLeft' => [
+                'code' => '<?php
+                    function next_id(int $id): int { return $id + 1; }
+                    function ok(int $id): bool { return $id > 5; }
+                    function negatedOr(?int $a): bool {
+                        return !($a === null || !ok($b = next_id($a))) && ok($b);
+                    }
+                    function negatedOrInTheMiddle(?int $a, bool $c): bool {
+                        return $c && !($a === null || !ok($b = next_id($a))) && $a > 3 && ok($b);
+                    }',
+            ],
+            'varAssignedInDeeplyNestedNegatedOrsIsAnalysedInReasonableTime' => [
+                'code' => '<?php
+                    function next_id(int $id): int { return $id + 1; }
+                    function ok(int $id): bool { return $id > 5; }
+                    function run(?int $a, int $b, bool ' . implode(', bool ', array_map(
+                    static fn(int $i): string => '$c' . $i,
+                    range(1, 20),
+                )) . '): bool {
+                        return ' . implode('', array_map(
+                    static fn(int $i): string => '!($c' . $i . ' || (',
+                    range(1, 20),
+                )) . '!($a === null || !ok($b = next_id($a)))' . str_repeat(' && ok($b)))', 20) . ' && ok($b);
+                    }',
+            ],
+            'varAssignedInNegatedOrsNestedInCallsIsAnalysedInReasonableTime' => [
+                'code' => '<?php
+                    function next_id(int $id): int { return $id + 1; }
+                    function ok(int $id): bool { return $id > 5; }
+                    function same(bool $b): bool { return $b; }
+                    function run(?int $a, int $b, bool ' . implode(', bool ', array_map(
+                    static fn(int $i): string => '$c' . $i,
+                    range(1, 20),
+                )) . '): bool {
+                        return ' . implode('', array_map(
+                    static fn(int $i): string => '!($c' . $i . ' || same(',
+                    range(1, 20),
+                )) . '!($a === null || !ok($b = next_id($a)))' . str_repeat(' && ok($b)))', 20) . ' && ok($b);
+                    }',
+            ],
+            'loopBodyKnowsVarAssignedInNegatedOrCondition' => [
+                'code' => '<?php
+                    function next_id(int $id): int { return $id + 1; }
+                    function ok(int $id): bool { return $id > 5; }
+                    function whileLoop(?int $a): int {
+                        $sum = 0;
+                        while (!($a === null || !ok($b = next_id($a)))) {
+                            $sum += $b;
+                            $a = $b > 9 ? null : $b;
+                        }
+                        return $sum;
+                    }
+                    function forLoop(?int $a): int {
+                        $sum = 0;
+                        for (; !($a === null || !ok($b = next_id($a))); $a = $b > 9 ? null : $b) {
+                            $sum += $b;
+                        }
+                        return $sum;
+                    }',
+            ],
+            'loopConditionOnAVarItAssignsIsNotRedundant' => [
+                'code' => '<?php
+                    final class Node {
+                        public int $v = 1;
+                        public function next(): ?Node { return rand(0, 1) ? $this : null; }
+                    }
+                    /** @param list<?Node> $nodes */
+                    function run(array $nodes): int {
+                        $sum = 0;
+                        while (!(($a = array_shift($nodes)) === null || ($b = $a->next()) === null)) {
+                            $sum += $a->v + $b->v;
+                        }
+                        return $sum;
+                    }',
+            ],
+            'varAssignedOnTheRightOfAnAndIsNotNullWhereTheAndIsFalse' => [
+                'code' => '<?php
+                    final class A { public int $v = 1; }
+                    function find(): ?A { return rand(0, 1) ? new A : null; }
+                    function rightOfOr(bool $c): bool {
+                        $a = new A;
+                        return ($c && ($a = find()) === null) || $a->v === 1;
+                    }
+                    function afterIf(bool $c): int {
+                        $a = new A;
+                        if ($c && ($a = find()) === null) {
+                            return 0;
+                        }
+                        return $a->v;
+                    }
+                    function inElseif(bool $c, bool $d): int {
+                        $a = new A;
+                        if ($d) {
+                            return 1;
+                        } elseif ($c && !($a = find())) {
+                            return 0;
+                        } else {
+                            return $a->v;
+                        }
+                    }
+                    function inTernary(bool $c): int {
+                        $a = new A;
+                        return $c && ($a = find()) === null ? 0 : $a->v;
+                    }',
+            ],
             'elseifBodyKnowsVarAssignedInNegatedOrCondition' => [
                 'code' => '<?php
                     function next_id(int $id): int { return $id + 1; }
@@ -13107,6 +13321,22 @@ final class ConditionalTest extends TestCase
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
             ],
+            'varAssignedUnderConditionIsPossiblyUndefinedUnderAnotherConditionAfterAnOrAssignment' => [
+                'code' => '<?php
+                    function f(bool $b, bool $c, int $i): void {
+                        if ($b) {
+                            $x = 1;
+                        }
+                        if (!$b && !$c) {
+                            return;
+                        }
+                        $d = $c || $i > 0;
+                        if ($d) {
+                            echo $x;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
             'varAssignedUnderConjunctionIsPossiblyUndefinedUnderOneOperand' => [
                 'code' => '<?php
                     function f(bool $b, bool $c): void {
@@ -15209,6 +15439,173 @@ final class ConditionalTest extends TestCase
                         }
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'bodyOfAnOrComparedWithTrueDoesNotKnowVarAssignedInIt' => [
+                'code' => '<?php
+                    function next_id(int $id): int { return $id + 1; }
+                    function ok(int $id): bool { return $id > 5; }
+                    function run(?int $a): int {
+                        if (true === ($a === null || !ok($b = next_id($a)))) {
+                            return $b;
+                        }
+                        return 0;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'elseOfAnOrOfAnIntComparedWithTrueDoesNotKnowVarAssignedInIt' => [
+                'code' => '<?php
+                    function next_id(int $id): int { return $id + 1; }
+                    function ok(int $id): bool { return $id > 5; }
+                    function run(int $m, ?int $a): int {
+                        if (true === ($m ?: ($a === null || !ok($b = next_id($a))))) {
+                            return 0;
+                        }
+                        return $b;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'rightOfAndDoesNotKnowVarAssignedInTheOrOnItsLeft' => [
+                'code' => '<?php
+                    function next_id(int $id): int { return $id + 1; }
+                    function ok(int $id): bool { return $id > 5; }
+                    function run(?int $a): bool {
+                        return ($a === null || !ok($b = next_id($a))) && ok($b);
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'rightOfAndDoesNotKnowVarAssignedInTheNegatedAndOnItsLeft' => [
+                'code' => '<?php
+                    function next_id(int $id): int { return $id + 1; }
+                    function ok(int $id): bool { return $id > 5; }
+                    function run(?int $a): bool {
+                        return !($a !== null && ok($b = next_id($a))) && ok($b);
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'nativeTypeOfVarAssignedInTheNegatedOrOnTheLeftOfAnAndIsNotADocblockType' => [
+                'code' => '<?php
+                    final class A { public function next(): ?A { return rand(0, 1) ? new A : null; } }
+                    function find(): ?A { return rand(0, 1) ? new A : null; }
+                    function run(?A $a): bool {
+                        return !($a === null || ($b = $a->next()) === null) && $b === null;
+                    }',
+                'error_message' => 'TypeDoesNotContainNull',
+            ],
+            'nativeTypeOfVarAssignedInTheNegatedOrOfALoopConditionIsNotADocblockType' => [
+                'code' => '<?php
+                    final class A { public function next(): ?A { return rand(0, 1) ? new A : null; } }
+                    function find(): ?A { return rand(0, 1) ? new A : null; }
+                    function run(?A $a): void {
+                        while (!($a === null || ($b = $a->next()) === null)) {
+                            if ($b === null) {
+                                echo "null";
+                            }
+                            $a = find();
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainNull',
+            ],
+            'nativeTypeOfVarAssignedInTheNegatedOrOfAnIfIsNotADocblockType' => [
+                'code' => '<?php
+                    final class A { public function next(): ?A { return rand(0, 1) ? new A : null; } }
+                    function find(): ?A { return rand(0, 1) ? new A : null; }
+                    function run(?A $a): void {
+                        if (!($a === null || ($b = $a->next()) === null)) {
+                            if ($b === null) {
+                                echo "null";
+                            }
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainNull',
+            ],
+            'loopBodyDoesNotKnowVarAssignedInTheOrOfItsCondition' => [
+                'code' => '<?php
+                    function next_id(int $id): int { return $id + 1; }
+                    function ok(int $id): bool { return $id > 5; }
+                    function run(?int $a): void {
+                        while ($a === null || ok($b = next_id($a))) {
+                            echo $b;
+                            $a = null;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'codeAfterALoopDoesNotKnowVarAssignedInNegatedOrCondition' => [
+                'code' => '<?php
+                    function next_id(int $id): int { return $id + 1; }
+                    function ok(int $id): bool { return $id > 5; }
+                    function run(?int $a): void {
+                        while (!($a === null || ok($b = next_id($a)))) {
+                            $a = null;
+                        }
+                        echo $b;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'varAssignedOnTheRightOfAnAndMayBeNullWhereAnotherOperandIsFalse' => [
+                'code' => '<?php
+                    final class A { public int $v = 1; }
+                    function find(): ?A { return rand(0, 1) ? new A : null; }
+                    function run(bool $c, bool $d): bool {
+                        $a = new A;
+                        return ($c && ($a = find()) === null && $d) || $a->v === 1;
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+            ],
+            'varAssignedOnTheRightOfAnAndMayBeNullWhereTheAndIsFalse' => [
+                'code' => '<?php
+                    final class A { public int $v = 1; }
+                    function find(): ?A { return rand(0, 1) ? new A : null; }
+                    function run(bool $c): bool {
+                        $a = new A;
+                        return ($c && ($a = find()) !== null) || $a->v === 1;
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+            ],
+            'varAssignedOnTheRightOfAnAndKeepsItsEarlierNullWhereTheAndIsFalse' => [
+                'code' => '<?php
+                    final class A { public int $v = 1; }
+                    function find(): ?A { return rand(0, 1) ? new A : null; }
+                    function run(bool $c, ?A $a): bool {
+                        return ($c && ($a = find()) === null) || $a->v === 1;
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+            ],
+            'varAssignedOnTheRightOfAnAndMayBeUndefinedWhereTheAndIsFalse' => [
+                'code' => '<?php
+                    final class A { public int $v = 1; }
+                    function find(): ?A { return rand(0, 1) ? new A : null; }
+                    function run(bool $c): bool {
+                        return ($c && ($a = find()) === null) || $a->v === 1;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'varAssignedOnTheRightOfAnAndMayBeNullAfterAnIfThatGoesOn' => [
+                'code' => '<?php
+                    final class A { public int $v = 1; }
+                    function find(): ?A { return rand(0, 1) ? new A : null; }
+                    function run(bool $c): int {
+                        $a = new A;
+                        if ($c && ($a = find()) === null) {
+                            echo "none";
+                        }
+                        return $a->v;
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+            ],
+            'varAssignedOnTheRightOfAnAndMayBeNullThroughAReference' => [
+                'code' => '<?php
+                    final class A { public int $v = 1; }
+                    function find(): ?A { return rand(0, 1) ? new A : null; }
+                    function run(bool $c): int {
+                        $a = new A;
+                        $r = &$a;
+                        if ($c && ($a = find()) !== null && ($r = find()) !== null) {
+                            return 1;
+                        }
+                        return $a->v;
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
             ],
             'orWhoseLeftSideIsAConjunctionAndRightSideReassignsAVariableKeepsTheLeftNullable' => [
                 'code' => '<?php

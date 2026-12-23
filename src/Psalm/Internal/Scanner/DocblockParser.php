@@ -26,7 +26,7 @@ use function str_replace;
 use function str_starts_with;
 use function strcspn;
 use function strlen;
-use function strpos;
+use function strspn;
 use function substr;
 use function substr_count;
 use function trim;
@@ -96,8 +96,6 @@ final class DocblockParser
 
         $special = [];
 
-        $first_line_padding = null;
-
         $last = false;
         foreach ($lines as $k => $line) {
             if (str_contains($line, '@') && preg_match('/^ *\*?\s*@\w/', $line)) {
@@ -117,16 +115,6 @@ final class DocblockParser
             $original_line_length = strlen($line);
             if ($has_r) {
                 $line = str_replace("\r", '', $line);
-            }
-
-            if ($first_line_padding === null) {
-                $asterisk_pos = strpos($line, '*');
-
-                if ($asterisk_pos === 0 || $asterisk_pos === 1) {
-                    $first_line_padding = '';
-                } elseif ($asterisk_pos > 1) {
-                    $first_line_padding = substr($line, 0, $asterisk_pos - 1);
-                }
             }
 
             if (str_contains($line, '@')
@@ -151,25 +139,45 @@ final class DocblockParser
 
                 unset($lines[$k]);
             } else {
-                // Strip the leading *, if present.
-                // technically only need to preg_replace('/^ *\*/', '', $lines[$k], 1)
-                // however it's slower and removing all spaces and * is fine
-                $lines[$k] = ltrim($line, ' *');
+                $lines[$k] = self::getDescriptionLine(
+                    substr($docblock, $line_offset, $original_line_length),
+                    $k === 0,
+                );
             }
 
             $line_offset += $original_line_length + 1;
         }
 
-        // the lines have no indentation left, only the empty ones around the description are to remove
-        $docblock = rtrim(ltrim(implode("\n", $lines), "\n"));
+        $description = rtrim(ltrim(implode("\n", $lines), "\n"));
 
-        $parsed = new ParsedDocblock($docblock, $special, $first_line_padding ?: '');
+        $parsed = new ParsedDocblock($description, $special);
 
         if ($special !== []) {
             self::resolveTags($parsed);
         }
 
         return $parsed;
+    }
+
+    /**
+     * The text after the `* ` of the line, with the indentation and the bullets it starts with
+     *
+     * @psalm-pure
+     */
+    private static function getDescriptionLine(string $line, bool $is_first): string
+    {
+        $start = strspn($line, " \t");
+        // `/**` is the border of the first line
+        $asterisks = $is_first ? 0 : strspn($line, '*', $start);
+        $start += $asterisks;
+
+        if ($asterisks !== 0 && substr($line, $start, 1) === ' ') {
+            ++$start;
+        }
+
+        $text = str_replace("\r", '', substr($line, $start));
+
+        return trim($text) === '' ? '' : $text;
     }
 
     private static function resolveTags(ParsedDocblock $docblock): void
