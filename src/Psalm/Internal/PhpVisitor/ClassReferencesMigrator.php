@@ -493,8 +493,6 @@ final class ClassReferencesMigrator extends NodeVisitorAbstract
 
     /**
      * Whether $name has the case of the import it goes through and of the class
-     *
-     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private function isWrittenLike(string $name, string $fq_class_name): bool
     {
