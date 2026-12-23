@@ -4934,18 +4934,39 @@ final class FunctionCallTest extends TestCase
                      * @param int<10, 20> $high
                      * @param int<1, 5> $low
                      * @param int<10, max> $unbounded
+                     * @param int<0, 7> $from_zero
                      */
-                    function f(int $high, int $low, int $unbounded): void {
+                    function f(int $high, int $low, int $unbounded, int $from_zero): void {
                         $literals = rand(10, 1);
                         $ranges = rand($high, $low);
                         $open = rand($unbounded, $low);
+                        $touching = rand($from_zero, 0);
+                        $same = rand(5, 5);
                         if ($literals === 5) {
                             echo "five";
                         }
                         /** @psalm-check-type-exact $literals = int<1, 10> */
                         /** @psalm-check-type-exact $ranges = int<1, 20> */
                         /** @psalm-check-type-exact $open = int<1, max> */
+                        /** @psalm-check-type-exact $touching = int<0, 7> */
+                        /** @psalm-check-type-exact $same = int<5, 5> */
                     }',
+            ],
+            'randWithNamedArguments' => [
+                'code' => '<?php
+                    /**
+                     * @param int<0, 5> $min
+                     * @param int<3, 10> $max
+                     */
+                    function f(int $min, int $max): void {
+                        $rand = rand(max: $max, min: $min);
+                        $random_int = random_int(max: $max, min: $min);
+                        /** @psalm-check-type-exact $rand = int<0, 10> */
+                        /** @psalm-check-type-exact $random_int = int<0, 10> */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'randWithUnionBounds' => [
                 'code' => '<?php
@@ -8425,7 +8446,7 @@ final class FunctionCallTest extends TestCase
                     $a = rand(rand(0, 1) ? 5 : 1, 10);
                 ',
                 'assertions' => [
-                    '$a===' => 'int<min, 10>',
+                    '$a===' => 'int<1, 10>',
                 ],
             ],
             'getClassMethodsIsAListOfNonFalsyStrings' => [
