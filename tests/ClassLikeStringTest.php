@@ -2087,6 +2087,93 @@ final class ClassLikeStringTest extends TestCase
                         $class::a();
                     }',
             ],
+            'negatedIsARemovesMatchingClassStringsFromUnion' => [
+                'code' => '<?php
+                    interface HasName {
+                        public static function name(): string;
+                    }
+                    class A {
+                        public static function a(): void {}
+                    }
+                    class B {}
+                    final class FinalC {}
+
+                    /** @param class-string<HasName>|class-string<A> $class */
+                    function interfaceInUnion(string $class): void {
+                        if (is_a($class, HasName::class, true)) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $class = class-string<A> */;
+                        $class::a();
+                    }
+
+                    /** @param A::class|B::class $class */
+                    function literalClassStrings(string $class): void {
+                        if (is_a($class, B::class, true)) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $class = A::class */;
+                    }
+
+                    /** @param class-string<A>|class-string<FinalC> $class */
+                    function finalClassInUnion(string $class): void {
+                        if (!is_a($class, FinalC::class, true)) {
+                            /** @psalm-check-type-exact $class = class-string<A> */;
+                        }
+                    }',
+            ],
+            'negatedIsSubclassOfRemovesSubclassClassStringsFromUnion' => [
+                'code' => '<?php
+                    class A {}
+                    class B {}
+                    class ChildB extends B {}
+
+                    /** @param class-string<A>|class-string<ChildB> $class */
+                    function removesSubclass(string $class): void {
+                        if (is_subclass_of($class, B::class)) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $class = class-string<A> */;
+                    }
+
+                    /** @param class-string<B>|class-string<ChildB> $class */
+                    function keepsClassItself(string $class): void {
+                        if (is_subclass_of($class, B::class)) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $class = class-string<B> */;
+                    }
+
+                    /** @param B::class|ChildB::class $class */
+                    function keepsLiteralClassItself(string $class): void {
+                        if (is_subclass_of($class, B::class)) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $class = B::class */;
+                    }',
+            ],
+            'negatedIsAAndIsSubclassOfWithoutAllowStringKeepClassStrings' => [
+                'code' => '<?php
+                    class B {}
+                    class ChildB extends B {}
+
+                    /** @param B|class-string<B> $x */
+                    function disallowStringIsA(object|string $x): void {
+                        if (!is_a($x, B::class, false)) {
+                            /** @psalm-check-type-exact $x = class-string<B> */;
+                        }
+                    }
+
+                    /** @param ChildB|class-string<ChildB> $x */
+                    function disallowStringIsSubclassOf(object|string $x): void {
+                        if (!is_subclass_of($x, B::class, false)) {
+                            /** @psalm-check-type-exact $x = class-string<ChildB> */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedFunction'],
+                'php_version' => '8.0',
+            ],
             'isAOfAnUnknownInterfaceIsPossibleForEachClassStringOfAUnion' => [
                 'code' => '<?php
                     class A {}
