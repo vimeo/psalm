@@ -8,7 +8,7 @@ use function array_key_first;
 use function explode;
 use function pathinfo;
 use function preg_match;
-use function str_replace;
+use function preg_replace;
 use function trim;
 
 use const PATHINFO_EXTENSION;
@@ -99,7 +99,7 @@ final class ParsedDocblock
 
                 foreach ($lines as $line) {
                     // the parser empties the lines that only have a `*`
-                    $line = str_replace("\n\n", "\n" . $left_padding . " *\n", $line);
+                    $line = (string) preg_replace('/\n(?=\n)/', "\n" . $left_padding . ' *', $line);
                     $doc_comment_text .= $left_padding . ' * @' . $type . ($line !== '' ? ' ' . $line : '') . "\n";
                 }
 

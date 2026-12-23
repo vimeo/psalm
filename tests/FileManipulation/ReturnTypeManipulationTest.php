@@ -1020,6 +1020,26 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['InvalidReturnType'],
                 'safe_types' => true,
             ],
+            'keepTheDescriptionOfAPrefixedReturnType' => [
+                'input' => '<?php
+                    /**
+                     * @return stdClass
+                     * @psalm-return ArrayObject the created object
+                     */
+                    function foo() {
+                        return new stdClass();
+                    }',
+                'output' => '<?php
+                    /**
+                     * @return stdClass the created object
+                     */
+                    function foo() {
+                        return new stdClass();
+                    }',
+                'php_version' => '5.6',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => true,
+            ],
             'fixInvalidReturnTypeWithWindowsLineEndings' => [
                 'input' => str_replace("\n", "\r\n", '<?php
                     /**
