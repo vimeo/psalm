@@ -1002,6 +1002,7 @@ final class MethodCallPurityAnalyzer
                 && !$method_storage->assertions
                 && !$method_storage->if_true_assertions
                 && !$result->has_unmemoizable_call
+                && ExpressionIdentifier::getRememberedMethodCallArgumentsId($stmt, $context, $codebase) !== null
             ) {
                 $stmt->setAttribute('memoizable', true);
 

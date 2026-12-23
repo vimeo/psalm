@@ -97,10 +97,12 @@ use function str_ends_with;
 use function str_replace;
 use function str_starts_with;
 use function strlen;
+use function strrpos;
 use function strtolower;
 use function substr;
 use function substr_replace;
 use function trim;
+use function var_export;
 
 use const PREG_UNMATCHED_AS_NULL;
 
@@ -2000,6 +2002,16 @@ final class FunctionLikeDocblockScanner
         $assertions = [];
 
         foreach ($docblock_assertions as $assertion) {
+            if (str_ends_with($assertion['param_name'], ')') && !str_ends_with($assertion['param_name'], '()')) {
+                $call_target = self::getCallTargetWithArgumentOffsets($storage, $location, $assertion['param_name']);
+
+                if ($call_target === null) {
+                    continue;
+                }
+
+                $assertion['param_name'] = $call_target;
+            }
+
             $assertion_type_parts = self::getAssertionParts(
                 $codebase,
                 $file_storage,
@@ -2055,6 +2067,46 @@ final class FunctionLikeDocblockScanner
         }
 
         return $assertions;
+    }
+
+    /**
+     * The target `$this->get($key, 'a')` of an assertion on what a method returns for some arguments, with `#<offset>`
+     * in place of each parameter among them, so a call can put its arguments there
+     * ({@see CallAnalyzer::getAssertionWithArguments()}), and each literal written as the id of a call writes it
+     */
+    private static function getCallTargetWithArgumentOffsets(
+        FunctionLikeStorage $storage,
+        CodeLocation $location,
+        string $target,
+    ): ?string {
+        $call_start = (int) strrpos($target, '(');
+        $arguments = [];
+
+        foreach (explode(',', substr($target, $call_start + 1, -1)) as $argument) {
+            $argument = trim($argument);
+
+            if (preg_match('/^\$(\w+)$/', $argument, $matches) === 1
+                && ($offset = $storage->getParamOffset($matches[1])) !== null
+            ) {
+                $arguments[] = '#' . $offset;
+            } elseif (preg_match('/^\d+$/', $argument) === 1) {
+                $arguments[] = (string) (int) $argument;
+            } elseif (preg_match('/^([\'"])([^-\[\]{}()$:,\'"\\\\]*)\1$/', $argument, $matches) === 1) {
+                // a string holding a character that separates the parts of an id is never in the id of a call
+                $arguments[] = var_export($matches[2], true);
+            } elseif (in_array(strtolower($argument), ['true', 'false', 'null'], true)) {
+                $arguments[] = strtolower($argument);
+            } else {
+                $storage->docblock_issues[] = new InvalidDocblock(
+                    'Assertion on $' . $target . ' needs each argument to be a parameter or a literal',
+                    $location,
+                );
+
+                return null;
+            }
+        }
+
+        return substr($target, 0, $call_start) . '(' . implode(', ', $arguments) . ')';
     }
 
     /**

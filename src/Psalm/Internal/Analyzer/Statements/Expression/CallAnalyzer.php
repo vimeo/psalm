@@ -122,6 +122,7 @@ use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
 use function strlen;
+use function strpos;
 use function strrpos;
 use function strtolower;
 use function substr;
@@ -2348,12 +2349,12 @@ abstract class CallAnalyzer
 
         $member = substr($var_id, strlen('$this->'));
 
-        if (str_ends_with($member, '()')) {
+        if (str_ends_with($member, ')')) {
             $self_class = $class_storage->name;
 
             return $codebase->methods->getMethodReturnType(
                 $codebase,
-                new MethodIdentifier($class_storage->name, strtolower(substr($member, 0, -2))),
+                new MethodIdentifier($class_storage->name, strtolower(substr($member, 0, (int) strpos($member, '(')))),
                 $self_class,
             );
         }
@@ -2408,19 +2409,24 @@ abstract class CallAnalyzer
                     $assertion->getUntemplatedCopy($template_result, $this_var_id, $codebase, $static_type),
                     $self_class,
                 ),
-                self::resolveStaticPropertyAssertionClasses(
-                    self::getAssertionsOnArgs(
-                        $assertions,
-                        $method_storage,
-                        $args,
-                        $statements_analyzer->node_data,
-                        $context->strict_types,
+                self::getAssertionsWithArguments(
+                    self::resolveStaticPropertyAssertionClasses(
+                        self::getAssertionsOnArgs(
+                            $assertions,
+                            $method_storage,
+                            $args,
+                            $statements_analyzer->node_data,
+                            $context->strict_types,
+                        ),
+                        $codebase,
+                        $context,
+                        $self_class,
+                        $static_class,
+                        $called_class,
                     ),
-                    $codebase,
+                    $args,
                     $context,
-                    $self_class,
-                    $static_class,
-                    $called_class,
+                    $codebase,
                 ),
             );
 
@@ -2430,6 +2436,76 @@ abstract class CallAnalyzer
                 $statements_analyzer->node_data->setIfFalseAssertions($stmt, $assertions);
             }
         }
+    }
+
+    /**
+     * @param list<Possibilities> $assertions
+     * @param list<PhpParser\Node\Arg> $args
+     * @return list<Possibilities>
+     * @psalm-capabilities read-props
+     */
+    private static function getAssertionsWithArguments(
+        array $assertions,
+        array $args,
+        Context $context,
+        Codebase $codebase,
+    ): array {
+        $assertions_with_arguments = [];
+
+        foreach ($assertions as $assertion) {
+            $assertion = self::getAssertionWithArguments($assertion, $args, $context, $codebase);
+
+            if ($assertion !== null) {
+                $assertions_with_arguments[] = $assertion;
+            }
+        }
+
+        return $assertions_with_arguments;
+    }
+
+    /**
+     * An assertion on what a method returns for some arguments (`$this->get(#0)`, see
+     * FunctionLikeDocblockScanner::getCallTargetWithArgumentOffsets()) with the arguments of the call in place of the
+     * parameters, or null when one of them can't stand in the id of the call
+     *
+     * @param list<PhpParser\Node\Arg> $args
+     * @psalm-capabilities read-props
+     */
+    public static function getAssertionWithArguments(
+        Possibilities $assertion,
+        array $args,
+        Context $context,
+        Codebase $codebase,
+    ): ?Possibilities {
+        $var_id = $assertion->var_id;
+
+        if (!is_string($var_id) || !str_contains($var_id, '#') || !str_ends_with($var_id, ')')) {
+            return $assertion;
+        }
+
+        $call_start = (int) strrpos($var_id, '(');
+        $arguments = [];
+
+        // the arguments of the call are literals without a comma or parameter offsets
+        foreach (explode(', ', substr($var_id, $call_start + 1, -1)) as $argument) {
+            if (str_starts_with($argument, '#')) {
+                $arg = $args[(int) substr($argument, 1)] ?? null;
+                $argument = $arg === null || $arg->unpack || $arg->name !== null
+                    ? null
+                    : ExpressionIdentifier::getRememberedMethodCallArgumentId($arg->value, $context, $codebase);
+
+                if ($argument === null) {
+                    return null;
+                }
+            }
+
+            $arguments[] = $argument;
+        }
+
+        return new Possibilities(
+            substr($var_id, 0, $call_start) . '(' . implode(', ', $arguments) . ')',
+            $assertion->rule,
+        );
     }
 
     /**
@@ -2605,6 +2681,17 @@ abstract class CallAnalyzer
         $assert_clauses = [];
 
         foreach ($var_assertions as $var_possibilities) {
+            $var_possibilities = self::getAssertionWithArguments(
+                $var_possibilities,
+                $args,
+                $context,
+                $statements_analyzer->codebase,
+            );
+
+            if ($var_possibilities === null) {
+                continue;
+            }
+
             $var_id = $var_possibilities->var_id;
             $assertion_var_id = null;
 

@@ -39,6 +39,7 @@ use function str_ends_with;
 use function str_starts_with;
 use function stripos;
 use function strlen;
+use function strpos;
 use function strtolower;
 use function substr;
 use function trim;
@@ -773,8 +774,10 @@ final class FunctionLikeDocblockParser
             $param_name_parts = explode('->', $line_parts[1]);
 
             foreach ($param_name_parts as $i => $param_name_part) {
-                if (str_ends_with($param_name_part, '()')) {
-                    $param_name_parts[$i] = strtolower($param_name_part);
+                if (str_ends_with($param_name_part, ')')) {
+                    $call_start = (int) strpos($param_name_part, '(');
+                    $param_name_parts[$i] = strtolower(substr($param_name_part, 0, $call_start))
+                        . substr($param_name_part, $call_start);
                 }
             }
 

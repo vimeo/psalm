@@ -2063,7 +2063,7 @@ final class AssertionFinder
 
         $exploded_id = explode('->', $assertion_var_id);
 
-        if (is_numeric($exploded_id[0]) && isset($exploded_id[1]) && !str_ends_with($assertion_var_id, '()')) {
+        if (is_numeric($exploded_id[0]) && isset($exploded_id[1]) && !str_ends_with($assertion_var_id, ')')) {
             return self::getAssertedArgumentPropertyVarId(
                 $expr,
                 $args,

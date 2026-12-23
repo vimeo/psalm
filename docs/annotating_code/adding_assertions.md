@@ -252,6 +252,38 @@ if( $result->hasException() ) {
 
 The assertion on `$this->getException()` only holds because Psalm knows `getException()` doesn't change the object, here because the class is annotated as [immutable](https://psalm.dev/docs/annotating_code/supported_annotations/#psalm-immutable). A final class, or a getter annotated `@psalm-capabilities read-props`, works too. Otherwise, enable [method call memoization](https://psalm.dev/docs/running_psalm/configuration/#memoizemethodcallresults) in the config file.
 
+An assertion can be about what a method returns for some arguments. They are parameters of the asserting method or
+literals, and the assertion holds for calls given the same values:
+
+```php
+<?php
+final class Translations {
+    /** @param array<string, string> $translations */
+    public function __construct(private array $translations) {}
+
+    /** @psalm-capabilities read-props */
+    public function get(string $locale): ?string {
+        return $this->translations[$locale] ?? null;
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     * @psalm-assert-if-true !null $this->get($locale)
+     */
+    public function has(string $locale): bool {
+        return isset($this->translations[$locale]);
+    }
+}
+
+function greet(Translations $translations, string $locale): string {
+    if ($translations->has($locale)) {
+        return $translations->get($locale); // string
+    }
+
+    return $translations->get('en') ?? 'Hello'; // ?string
+}
+```
+
 
 You can use `@psalm-this-out` to change the template arguments of a method after a method call, to reflect changes to the object's internal state.  
 You can also make assertions on the object's template arguments using `@psalm-if-this-is`.  

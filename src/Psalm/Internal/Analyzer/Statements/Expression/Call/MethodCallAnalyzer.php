@@ -179,10 +179,11 @@ final class MethodCallAnalyzer extends CallAnalyzer
 
         $result = new AtomicMethodCallAnalysisResult();
 
-        $method_var_id = $stmt->args === []
-            && $lhs_var_id
-            && $stmt->name instanceof PhpParser\Node\Identifier
-            ? $lhs_var_id . '->' . strtolower($stmt->name->name) . '()'
+        $method_arguments_id = $lhs_var_id && $stmt->name instanceof PhpParser\Node\Identifier
+            ? ExpressionIdentifier::getRememberedMethodCallArgumentsId($stmt, $context, $codebase)
+            : null;
+        $method_var_id = $method_arguments_id !== null && $stmt->name instanceof PhpParser\Node\Identifier
+            ? $lhs_var_id . '->' . strtolower($stmt->name->name) . $method_arguments_id
             : null;
 
         // a memoized call returns what the same call returned before, even if it may change what it returns next
@@ -457,7 +458,8 @@ final class MethodCallAnalyzer extends CallAnalyzer
     ): void {
         $can_memoize = $result->can_memoize && !$result->has_unmemoizable_call;
 
-        if (!$codebase->config->memoize_method_calls && !$can_memoize) {
+        // only a call that can be memoized is remembered with its arguments
+        if (($stmt->args !== [] || !$codebase->config->memoize_method_calls) && !$can_memoize) {
             return;
         }
 
