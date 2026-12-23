@@ -8137,6 +8137,52 @@ final class ArrayFunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $c = array<string, int> */;
                     }',
             ],
+            'arrayChangeKeyCaseOfLowercaseKeysIsLowercaseOnlyWhenTheKeysAreLowercased' => [
+                'code' => '<?php
+                    /**
+                     * @param array<lowercase-string, int> $lower
+                     * @param array<non-empty-lowercase-string, int> $nonEmptyLower
+                     * @param array<lowercase-string|int, int> $mixedKeys
+                     */
+                    function f(array $lower, array $nonEmptyLower, array $mixedKeys, int $case): void {
+                        $a = array_change_key_case($lower, CASE_UPPER);
+                        $b = array_change_key_case($nonEmptyLower, CASE_UPPER);
+                        $c = array_change_key_case($mixedKeys, CASE_UPPER);
+                        $d = array_change_key_case($lower, $case);
+                        $e = array_change_key_case($lower);
+                        $f = array_change_key_case($lower, CASE_LOWER);
+                        /** @psalm-check-type-exact $a = array<string, int> */;
+                        /** @psalm-check-type-exact $b = array<non-empty-string, int> */;
+                        /** @psalm-check-type-exact $c = array<int|string, int> */;
+                        /** @psalm-check-type-exact $d = array<string, int> */;
+                        /** @psalm-check-type-exact $e = array<lowercase-string, int> */;
+                        /** @psalm-check-type-exact $f = array<lowercase-string, int> */;
+                    }',
+            ],
+            'arrayChangeKeyCaseOfAShapeWithLowercaseFallbackKeysAndOfNumericKeys' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a: int, ...<lowercase-string, int>} $shape
+                     * @param array<lowercase-string&numeric-string, int> $numeric
+                     */
+                    function f(array $shape, array $numeric): void {
+                        $a = array_change_key_case($shape, CASE_UPPER);
+                        $b = array_change_key_case($numeric, CASE_UPPER);
+                        /** @psalm-check-type-exact $a = array{A: int, ...<string, int>} */;
+                        /** @psalm-check-type-exact $b = array<int|numeric-string, int> */;
+                    }',
+            ],
+            'arrayChangeKeyCaseToUppercaseOfLowercaseKeysMayHaveAnUppercaseKey' => [
+                'code' => '<?php
+                    /** @param array<lowercase-string, int> $lower */
+                    function f(array $lower): void {
+                        foreach (array_change_key_case($lower, CASE_UPPER) as $key => $_) {
+                            if ($key === "ABC") {
+                                echo "upper key";
+                            }
+                        }
+                    }',
+            ],
             'arrayChangeKeyCaseOfAShapeChangesItsKeys' => [
                 'code' => '<?php
                     /** @param non-empty-array $array */
@@ -10913,6 +10959,30 @@ final class ArrayFunctionCallTest extends TestCase
                         return $r[8];
                     }',
                 'error_message' => 'InvalidReturnStatement',
+            ],
+            'arrayChangeKeyCaseOfNonEmptyLowercaseKeysKeepsTheDocblockOriginOfTheKeys' => [
+                'code' => '<?php
+                    /** @param array<non-empty-lowercase-string, int> $lower */
+                    function f(array $lower): void {
+                        foreach (array_change_key_case($lower, CASE_UPPER) as $key => $_) {
+                            if ($key === "") {
+                                echo "empty";
+                            }
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'arrayChangeKeyCaseOfShapeFallbackKeysKeepsTheDocblockOriginOfTheKeys' => [
+                'code' => '<?php
+                    /** @param array{a: int, ...<non-empty-lowercase-string, int>} $shape */
+                    function f(array $shape): void {
+                        foreach (array_change_key_case($shape, CASE_UPPER) as $key => $_) {
+                            if ($key === "") {
+                                echo "empty";
+                            }
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'arrayMapOfAFirstClassCallableOfAFunctionThatChangesNothingIsRedundant' => [
                 'code' => '<?php
