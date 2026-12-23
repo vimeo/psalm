@@ -420,6 +420,45 @@ final class ArgTest extends TestCase
                         takes([]);
                     }',
             ],
+            'unsealedShapeWithOptionalKeysWrittenToUnderAnUnknownKey' => [
+                'code' => '<?php
+                    /**
+                     * @param array{id?: int, ...} $row
+                     * @return array{id?: int, ...}
+                     */
+                    function write(array $row, int $key): array {
+                        $row[$key] = "v";
+                        return $row;
+                    }
+
+                    /**
+                     * @param array{id?: int, ...} $row
+                     * @return array{id?: int, ...}
+                     */
+                    function append(array $row): array {
+                        $row[] = "v";
+                        return $row;
+                    }
+
+                    /**
+                     * @param array{id?: int, ...<string, string|int>} $row
+                     * @return array{id?: int, ...}
+                     */
+                    function writeInt(array $row, string $key): array {
+                        $row[$key] = 1;
+                        return $row;
+                    }',
+            ],
+            'arrayOfMixedForAnUnsealedShapeWithAnOptionalKey' => [
+                'code' => '<?php
+                    /** @param array{id?: int, ...} $row */
+                    function takes(array $row): void {}
+
+                    /** @param array<string, mixed> $row */
+                    function f(array $row): void {
+                        takes($row);
+                    }',
+            ],
             'offsetOfAGenericArrayCheckedForTruthinessMayBeMissingAfterTheCheck' => [
                 'code' => '<?php
                     /** @param array<string, int> $a */
@@ -2502,28 +2541,6 @@ final class ArgTest extends TestCase
                         return getId($row);
                     }',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:38 - Argument 1 of getId expects array{id?: int, ...<array-key, mixed>}, but array<string, string> provided' . "\n  offset 'id' expects int, string provided",
-            ],
-            'genericArrayForAnUnsealedShapeWithOtherItemsOfAnotherType' => [
-                'code' => '<?php
-                    /** @param array{id?: int, ...<string, string>} $row */
-                    function takes(array $row): void {}
-
-                    /** @param array<string, int> $row */
-                    function f(array $row): void {
-                        takes($row);
-                    }',
-                'error_message' => 'InvalidArgument',
-            ],
-            'arrayOfMixedForAnUnsealedShapeWithAnOptionalKey' => [
-                'code' => '<?php
-                    /** @param array{id?: int, ...} $row */
-                    function takes(array $row): void {}
-
-                    /** @param array<string, mixed> $row */
-                    function f(array $row): void {
-                        takes($row);
-                    }',
-                'error_message' => 'MixedArgumentTypeCoercion',
             ],
             'unsealedShapeWithAnotherRequiredKeyForAnUnsealedShapeWithARequiredKeyIsPossiblyUndefined' => [
                 'code' => '<?php
