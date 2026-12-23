@@ -20,6 +20,7 @@ use function range;
 use function sort;
 use function str_ends_with;
 use function str_pad;
+use function str_repeat;
 use function strpos;
 
 use const DIRECTORY_SEPARATOR;
@@ -10961,6 +10962,20 @@ final class ConditionalTest extends TestCase
                         return $c && !($a === null || !ok($b = next_id($a))) && $a > 3 && ok($b);
                     }',
             ],
+            'varAssignedInDeeplyNestedNegatedOrsIsAnalysedInReasonableTime' => [
+                'code' => '<?php
+                    function next_id(int $id): int { return $id + 1; }
+                    function ok(int $id): bool { return $id > 5; }
+                    function run(?int $a, int $b, bool ' . implode(', bool ', array_map(
+                    static fn(int $i): string => '$c' . $i,
+                    range(1, 20),
+                )) . '): bool {
+                        return ' . implode('', array_map(
+                    static fn(int $i): string => '!($c' . $i . ' || (',
+                    range(1, 20),
+                )) . '!($a === null || !ok($b = next_id($a)))' . str_repeat(' && ok($b)))', 20) . ' && ok($b);
+                    }',
+            ],
             'loopBodyKnowsVarAssignedInNegatedOrCondition' => [
                 'code' => '<?php
                     function next_id(int $id): int { return $id + 1; }
@@ -15231,6 +15246,42 @@ final class ConditionalTest extends TestCase
                         return !($a !== null && ok($b = next_id($a))) && ok($b);
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'nativeTypeOfVarAssignedInTheNegatedOrOnTheLeftOfAnAndIsNotADocblockType' => [
+                'code' => '<?php
+                    final class A { public function next(): ?A { return rand(0, 1) ? new A : null; } }
+                    function find(): ?A { return rand(0, 1) ? new A : null; }
+                    function run(?A $a): bool {
+                        return !($a === null || ($b = $a->next()) === null) && $b === null;
+                    }',
+                'error_message' => 'TypeDoesNotContainNull',
+            ],
+            'nativeTypeOfVarAssignedInTheNegatedOrOfALoopConditionIsNotADocblockType' => [
+                'code' => '<?php
+                    final class A { public function next(): ?A { return rand(0, 1) ? new A : null; } }
+                    function find(): ?A { return rand(0, 1) ? new A : null; }
+                    function run(?A $a): void {
+                        while (!($a === null || ($b = $a->next()) === null)) {
+                            if ($b === null) {
+                                echo "null";
+                            }
+                            $a = find();
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainNull',
+            ],
+            'nativeTypeOfVarAssignedInTheNegatedOrOfAnIfIsNotADocblockType' => [
+                'code' => '<?php
+                    final class A { public function next(): ?A { return rand(0, 1) ? new A : null; } }
+                    function find(): ?A { return rand(0, 1) ? new A : null; }
+                    function run(?A $a): void {
+                        if (!($a === null || ($b = $a->next()) === null)) {
+                            if ($b === null) {
+                                echo "null";
+                            }
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainNull',
             ],
             'loopBodyDoesNotKnowVarAssignedInTheOrOfItsCondition' => [
                 'code' => '<?php
