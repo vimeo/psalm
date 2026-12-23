@@ -1444,7 +1444,7 @@ final class TemplateStandinTypeReplacer
 
             if ($input_param->type_inferred && $input_param->signature_type === null) {
                 if ($template_types !== []) {
-                    $untyped_params_templates[] = $template_types;
+                    $untyped_params_templates[$offset] = $template_types;
                 }
 
                 continue;
@@ -1455,7 +1455,7 @@ final class TemplateStandinTypeReplacer
             }
         }
 
-        foreach ($untyped_params_templates as $template_types) {
+        foreach ($untyped_params_templates as $offset => $template_types) {
             foreach ($template_types as $template_type) {
                 if (isset($bound_by_typed_params[$template_type->param_name][$template_type->defining_class])) {
                     continue 2;
@@ -1464,8 +1464,16 @@ final class TemplateStandinTypeReplacer
                 $lower_bounds = $template_result->lower_bounds
                     [$template_type->param_name][$template_type->defining_class] ?? [];
 
+                // the arguments that bind the template are not compared yet: an unbound one is typed by its declared bound
                 if ($lower_bounds === []) {
-                    continue 2;
+                    $inferred_type = $input_type->params[$offset]->type ?? null;
+
+                    if ($inferred_type === null
+                        || $inferred_type->hasMixed()
+                        || $inferred_type->getId() === $template_type->as->getId()
+                    ) {
+                        continue 2;
+                    }
                 }
 
                 foreach ($lower_bounds as $lower_bound) {
