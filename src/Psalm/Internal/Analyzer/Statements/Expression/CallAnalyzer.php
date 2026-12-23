@@ -499,6 +499,7 @@ abstract class CallAnalyzer
             if ($arg_var_id !== null) {
                 $context->forgetMethodResultsDependingOn(
                     $arg_var_id . '->' . ParamPropertyMutationResolver::UNKNOWN_PROPERTY,
+                    $statements_analyzer->getCodebase(),
                 );
             }
         }
@@ -636,7 +637,7 @@ abstract class CallAnalyzer
 
             if ($name === ParamPropertyMutationResolver::UNKNOWN_PROPERTY) {
                 // a builtin changes what the methods return, not the properties user code declares
-                $context->forgetMethodResultsDependingOn($property_id);
+                $context->forgetMethodResultsDependingOn($property_id, $statements_analyzer->getCodebase());
                 continue;
             }
 
@@ -673,7 +674,7 @@ abstract class CallAnalyzer
                 );
             }
 
-            $context->forgetMethodResultsDependingOn($property_id);
+            $context->forgetMethodResultsDependingOn($property_id, $statements_analyzer->getCodebase());
 
             if ($context->inside_conditional) {
                 $context->assigned_var_ids[$property_id] ??= 0;

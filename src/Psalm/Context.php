@@ -2947,12 +2947,33 @@ final class Context
 
     /**
      * Forgets the results of the methods of the objects holding a property (`$a->b->c` is held by `$a` and `$a->b`)
-     * that are memoized, which can depend on what the property holds, once it is written
+     * that are memoized, which can depend on what the property holds, once it is written, and those of immutable
+     * objects holding mutable ones, which may read the object written
      */
-    public function forgetMethodResultsDependingOn(string $var_id): void
+    public function forgetMethodResultsDependingOn(string $var_id, ?Codebase $codebase = null): void
     {
         if (str_ends_with($var_id, ')')) {
             return;
+        }
+
+        // a variable or an item of an array is no state of an object
+        if ($codebase !== null && str_contains($var_id, '->')) {
+            $results_of_immutable_objects = [];
+
+            foreach ($this->vars_in_scope as $id => $_) {
+                if (preg_match('/^(.+)->[^>]+\(\)$/D', $id, $matches) === 1
+                    && isset($this->vars_in_scope[$matches[1]])
+                    && MethodCallPurityAnalyzer::mayReadMutableObjects($codebase, $this->vars_in_scope[$matches[1]])
+                ) {
+                    $results_of_immutable_objects[$id] = true;
+                }
+            }
+
+            if ($results_of_immutable_objects !== []) {
+                $this->forgetMemoizedResults(
+                    static fn(string $id): bool => isset($results_of_immutable_objects[$id]),
+                );
+            }
         }
 
         $offset = 0;

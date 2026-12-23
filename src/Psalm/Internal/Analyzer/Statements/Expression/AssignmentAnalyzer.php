@@ -1019,7 +1019,7 @@ final class AssignmentAnalyzer
         }
 
         if ($extended_var_id !== null) {
-            $context->forgetMethodResultsDependingOn($extended_var_id);
+            $context->forgetMethodResultsDependingOn($extended_var_id, $statements_analyzer->getCodebase());
             $context->forgetFunctionCallsDependingOn($extended_var_id);
 
             // the union of an array with another (`$a += $b`, `$a = $b + $a`) keeps the slots of its items; other
@@ -2966,7 +2966,7 @@ final class AssignmentAnalyzer
                     $by_ref_out_type,
                     $statements_analyzer,
                 );
-                $context->forgetMethodResultsDependingOn($property_var_id);
+                $context->forgetMethodResultsDependingOn($property_var_id, $statements_analyzer->getCodebase());
             }
 
             return;

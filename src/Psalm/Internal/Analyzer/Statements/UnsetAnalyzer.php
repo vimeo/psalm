@@ -214,7 +214,7 @@ final class UnsetAnalyzer
 
             FunctionLikeAnalyzer::unbindByRefParam($statements_analyzer->codebase, $context, $var_id);
 
-            $context->forgetMethodResultsDependingOn($var_id);
+            $context->forgetMethodResultsDependingOn($var_id, $statements_analyzer->getCodebase());
             $context->remove($var_id);
             $context->forgetFoundProperty($var_id);
             // unsetting `$o->{$p}` unsets one of the properties `$p` names
