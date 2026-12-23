@@ -12740,8 +12740,7 @@ final class TaintTest extends TestCase
                     }
 
                     function show(mysqli $db): void {
-                        $statement = $db->stmt_init();
-                        $statement->prepare("SELECT body AS text FROM posts");
+                        $statement = $db->prepare("SELECT body AS text FROM posts");
                         $statement->prepare("SELECT title AS text FROM posts");
                         $statement->execute();
                         $result = $statement->get_result();
@@ -30621,6 +30620,32 @@ final class TaintTest extends TestCase
                         if ($result instanceof mysqli_result) {
                             echo (string) ($result->fetch_assoc() ?? [])["body"];
                         }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'rowsReadByAnAnnotatedConstructorAreReadBack' => [
+                'code' => '<?php
+                    final class Posts {
+                        /**
+                         * @psalm-database-query $sql
+                         */
+                        public function __construct(string $sql) {}
+
+                        /**
+                         * @return array<string, string>
+                         * @psalm-database-fetch
+                         */
+                        public function fetch(): array {
+                            return [];
+                        }
+                    }
+
+                    function store(mysqli $db): void {
+                        $db->query("INSERT INTO posts (title, body) VALUES (\'x\', \'" . $db->real_escape_string($_POST["body"]) . "\')");
+                    }
+
+                    function show(): void {
+                        echo (new Posts("SELECT title, body FROM posts"))->fetch()["body"];
                     }',
                 'error_message' => 'TaintedHtml',
             ],
