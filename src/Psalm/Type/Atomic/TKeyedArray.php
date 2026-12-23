@@ -22,6 +22,7 @@ use Psalm\Type\Atomic;
 use Psalm\Type\Union;
 
 use function array_diff_key;
+use function array_intersect_key;
 use function array_key_first;
 use function array_map;
 use function array_values;
@@ -165,18 +166,6 @@ final class TKeyedArray extends Atomic
     }
 
     /**
-     * This shape, rebuilt from the keys of `$shape`, with what those keys don't say taken from `$shape`
-     *
-     * @internal
-     */
-    public function keepFlagsOf(self $shape): self
-    {
-        $kept = $this->setIsCallable($shape->is_callable)->setRefinesNativeArray($shape->refines_native_array);
-
-        return $shape->is_non_empty ? $kept->setNonEmpty() : $kept;
-    }
-
-    /**
      * @param list<TKeyedArray> $disjoint_shapes
      */
     public function setDisjointShapes(array $disjoint_shapes): self
@@ -299,19 +288,51 @@ final class TKeyedArray extends Atomic
      */
     public function setProperties(array $properties): self|TArray
     {
-        if ($properties === $this->properties) {
+        return $this->withItems($properties, $this->fallback_params);
+    }
+
+    /**
+     * The same array once its items are narrowed, replaced or written. It keeps what it says beside its items as far
+     * as they allow it, except its disjoint shapes. It stays callable while it has a callable's two items: a write,
+     * which may leave another value there, starts from `setIsCallable(false)`.
+     *
+     * @internal
+     * @param non-empty-array<string|int, Union> $properties
+     * @param array{Union, Union}|null $fallback_params
+     * @param array<string, bool> $added_class_strings
+     */
+    public function withItems(
+        array $properties,
+        ?array $fallback_params,
+        array $added_class_strings = [],
+    ): self|TArray {
+        if ($properties === $this->properties && $fallback_params === $this->fallback_params) {
             return $this;
         }
-        $never_array = self::getNeverArray($properties, $this->fallback_params, $this->from_docblock);
+        $never_array = self::getNeverArray($properties, $fallback_params, $this->from_docblock);
         if ($never_array) {
             return $never_array;
         }
         $cloned = clone $this->setDisjointShapes([]);
         if ($cloned->is_list) {
+            if ($fallback_params !== null) {
+                $fallback_params[0] = Type::getListKey();
+            }
             ksort($properties);
             $cloned->is_list = self::isSequentialList($properties);
         }
+        if ($cloned->class_strings !== null || $added_class_strings !== []) {
+            $cloned->class_strings
+                = array_intersect_key(($cloned->class_strings ?? []) + $added_class_strings, $properties) ?: null;
+        }
+        $cloned->is_callable = $cloned->is_callable
+            && $fallback_params === null
+            && count($properties) === 2
+            && isset($properties[0], $properties[1])
+            && !$properties[0]->possibly_undefined
+            && !$properties[1]->possibly_undefined;
         $cloned->properties = $properties;
+        $cloned->fallback_params = $fallback_params;
         return $cloned->setNextKey($cloned->next_key)->normalizeNonEmpty();
     }
 
