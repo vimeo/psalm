@@ -63,10 +63,12 @@ use Throwable;
 use function array_column;
 use function array_diff_key;
 use function array_filter;
+use function array_intersect_key;
 use function array_keys;
 use function array_map;
 use function array_shift;
 use function array_unshift;
+use function array_values;
 use function cli_set_process_title;
 use function explode;
 use function fwrite;
@@ -168,6 +170,13 @@ final class LanguageServer extends Dispatcher
      * @var array<string, string>
      */
     private array $analyzedFiles = [];
+
+    /**
+     * The issues that scanning each file raised, which only a scan of it again raises again
+     *
+     * @var array<string, list<IssueData>>
+     */
+    private array $scan_issues = [];
 
     /** Held by the analysis */
     private readonly Mutex $analysis_mutex;
@@ -444,6 +453,13 @@ final class LanguageServer extends Dispatcher
 
         $this->codebase->config->eventDispatcher->dispatchAfterCodebasePopulated(
             new AfterCodebasePopulatedEvent($this->codebase),
+        );
+        // they stay in the buffer for the shared session, which reports them before the first analysis
+        $this->scan_issues = IssueBuffer::getIssuesData();
+
+        $this->codebase->file_reference_provider->updateInheritingFiles(
+            $this->codebase,
+            $this->codebase->scanner->getScannedFiles(),
         );
 
         // PHP keeps the pages of the small values that the scan freed for values of their size, until the process ends
@@ -954,15 +970,24 @@ final class LanguageServer extends Dispatcher
         try {
             $this->logDebug('Doing Analysis', ['versions' => $versions]);
             $this->applyFindUnusedVariables();
+            // what an analysis that failed left there are no scan issues
+            IssueBuffer::clear();
             if ($this->analyzeAllMethods) {
                 $this->analyzeAllMethods = false;
                 $this->codebase->file_reference_provider->setAnalyzedMethods([]);
             }
+            // what scanning a file raised may depend on other files, so the files with scan issues are scanned
+            // again, and what this scan raises replaces them
             $this->codebase->reloadFiles(
                 $this->project_analyzer,
                 array_keys($files),
                 $force,
+                array_values(array_filter(
+                    array_keys($this->scan_issues),
+                    $this->codebase->file_storage_provider->has(...),
+                )),
             );
+            $this->scan_issues = IssueBuffer::clear();
 
             $this->logDebug("Reloading Files");
             $this->codebase->analyzer->analyzeFiles(
@@ -972,6 +997,7 @@ final class LanguageServer extends Dispatcher
                 in_copy: EventLoop::getDriver()->isRunning(),
             );
 
+            IssueBuffer::addIssues(array_intersect_key($this->scan_issues, $this->analyzedFiles));
             // without those of a file that was closed or saved meanwhile
             $this->emitVersionedIssues($this->analyzedFiles, $versions);
         } catch (Throwable $e) {
