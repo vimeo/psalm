@@ -3262,7 +3262,7 @@ final class SimpleAssertionReconciler extends Reconciler
         }
 
         if (count($type->properties) === 2 && isset($type->properties[0], $type->properties[1])) {
-            return self::getCallableShape($type, $type->properties);
+            return self::getCallableShape($type, [$type->properties[0], $type->properties[1]]);
         }
 
         // an array is callable when it holds two elements, the first naming a class or being an object and the second
@@ -3338,7 +3338,7 @@ final class SimpleAssertionReconciler extends Reconciler
             $items[] = $item;
         }
 
-        return isset($items[0], $items[1]) ? [$items[0], $items[1]] : null;
+        return count($items) === 2 ? $items : null;
     }
 
     private static function intersectCallableItem(
