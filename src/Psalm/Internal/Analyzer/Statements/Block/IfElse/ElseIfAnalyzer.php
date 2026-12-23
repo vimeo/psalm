@@ -58,6 +58,9 @@ final class ElseIfAnalyzer
         Codebase $codebase,
         int $branch_point,
     ): ?bool {
+        // what the condition of the if reconciled isn't established where it is false
+        $else_context->reconciled_expression_clauses = [];
+
         $pre_cond_clauses = $else_context->clauses;
         $pre_cond_remove_vars = $else_context->parent_remove_vars;
         $pre_cond_vars_possibly_in_scope = $else_context->vars_possibly_in_scope;

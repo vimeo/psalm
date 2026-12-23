@@ -1905,6 +1905,38 @@ final class ConditionalTest extends TestCase
                         }
                     }',
             ],
+            'varAssignedUnderConditionIsDefinedUnderTheSameConditionInAnElseifAfterAnOrCondition' => [
+                'code' => '<?php
+                    function f(bool $b, bool $c, int $i, int $j): void {
+                        if ($b) {
+                            $x = 1;
+                        }
+                        if (!$b && !$c) {
+                            return;
+                        }
+                        if (($c || $i > 0) && $j > 3) {
+                            echo $i;
+                        } elseif ($j > 1) {
+                            if ($b) {
+                                echo $x;
+                            }
+                        }
+                    }',
+            ],
+            'varNarrowedUnderAConditionIsNarrowedAfterAnOrAssignment' => [
+                'code' => '<?php
+                    function g(?string $a, ?string $z, int $i): void {
+                        if ($a === null && $z === null) {
+                            return;
+                        }
+                        $d = $a === null || $i > 0;
+                        if ($d) {
+                            if ($a === null) {
+                                echo strlen($z);
+                            }
+                        }
+                    }',
+            ],
             'getClassComparedToAClassStringConstantNarrowsToItsBound' => [
                 'code' => <<<'PHP'
                     <?php
