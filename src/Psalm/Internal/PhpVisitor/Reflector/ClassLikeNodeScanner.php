@@ -1249,7 +1249,6 @@ final class ClassLikeNodeScanner
                     $this->aliases,
                     $node,
                     $doc_comment,
-                    $doc_comment,
                     $entry,
                     $offset,
                     $purity_template_map,
