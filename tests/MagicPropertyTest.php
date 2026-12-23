@@ -1776,6 +1776,66 @@ final class MagicPropertyTest extends TestCase
                 'ignored_issues' => ['RedundantConditionGivenDocblockType', 'UnevaluatedCode'],
                 'php_version' => '8.1',
             ],
+            'magicGetReturnsTheTypesItsPropertiesDeclareForTheirNames' => [
+                'code' => '<?php
+                    /**
+                     * @property string $name
+                     * @property-read int $count
+                     * @property-write bool $flag
+                     */
+                    final class Magic {
+                        /** @var array<string, mixed> */
+                        private array $data = [];
+
+                        /**
+                         * @return mixed
+                         */
+                        public function __get(string $property) {
+                            if ($property === "name") {
+                                return "a";
+                            }
+
+                            if ($property === "count") {
+                                return 1;
+                            }
+
+                            if ($property === "flag") {
+                                return "written only";
+                            }
+
+                            if ($property === "undeclared") {
+                                return [];
+                            }
+
+                            return $this->data[$property] ?? null;
+                        }
+
+                        /** @param mixed $value */
+                        public function __set(string $property, $value): void {
+                            $this->data[$property] = $value;
+                        }
+                    }',
+            ],
+            'magicGetReturnForAPropertyNameAssignedToIsNotChecked' => [
+                'code' => '<?php
+                    /**
+                     * @property int $id
+                     */
+                    final class Magic {
+                        /**
+                         * @return mixed
+                         */
+                        public function __get(string $property) {
+                            if ($property === "id") {
+                                $property = "other";
+
+                                return $property;
+                            }
+
+                            return null;
+                        }
+                    }',
+            ],
             'magicGetNameKeepsItsClassStringType' => [
                 'code' => '<?php
                     interface MakeMe {
@@ -1853,9 +1913,9 @@ final class MagicPropertyTest extends TestCase
                      */
                     class A {
                         /** @param string $name */
-                        public function __get($name): ?string {
+                        public function __get($name): ?PropertyType {
                             if ($name === "foo") {
-                                return "hello";
+                                return new PropertyType();
                             }
 
                             return null;
@@ -3096,6 +3156,45 @@ final class MagicPropertyTest extends TestCase
                 'error_message' => 'PossiblyInvalidPropertyAssignmentValue',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'magicGetReturningAnotherTypeForAPropertyIsReported' => [
+                'code' => '<?php
+                    /**
+                     * @property string $test
+                     */
+                    final class Test {
+                        /**
+                         * @return mixed
+                         */
+                        public function __get(string $name) {
+                            if ($name === "test") {
+                                return false;
+                            }
+
+                            return null;
+                        }
+                    }',
+                'error_message' => 'MagicReturnTypeMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:40 - The type \'false\' returned by Test::__get for $test does not match the type \'string\' its @property declares',
+            ],
+            'magicGetReturningAnotherTypeForAReadOnlyPropertyInASwitchIsReported' => [
+                'code' => '<?php
+                    /**
+                     * @property-read int $count
+                     */
+                    final class Test {
+                        /**
+                         * @return mixed
+                         */
+                        public function __get(string $name) {
+                            switch ($name) {
+                                case "count":
+                                    return "many";
+                            }
+
+                            return null;
+                        }
+                    }',
+                'error_message' => 'MagicReturnTypeMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:44',
             ],
             'annotationWithoutGetter' => [
                 'code' => '<?php
