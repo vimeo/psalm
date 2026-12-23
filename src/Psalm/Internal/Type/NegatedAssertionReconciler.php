@@ -93,7 +93,7 @@ final class NegatedAssertionReconciler extends Reconciler
         $existing_var_type = ClosedInheritanceToUnion::map($existing_var_type, $codebase);
 
         if ($assertion instanceof DoesNotHaveArrayValue) {
-            return ArrayValueAssertionReconciler::reconcileDoesNotHaveArrayValue(
+            return ArrayValueAssertionReconciler::reconcile(
                 $assertion,
                 $existing_var_type,
                 $statements_analyzer,

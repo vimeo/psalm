@@ -998,6 +998,121 @@ final class InArrayTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'inArrayOfAShapeSaysThatItIsNotEmpty' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a?: int, b?: int} $sealed
+                     * @param array{a?: int, b?: int} $loose
+                     * @param array{a?: int, ...<string, int>} $open
+                     */
+                    function test(array $sealed, array $loose, array $open): void {
+                        if (in_array(1, $sealed, true)) {
+                            /** @psalm-check-type-exact $sealed = array{a: int, b?: int}|array{a?: int, b: int} */
+                            echo count($sealed);
+                        }
+
+                        if (in_array(1, $loose, false)) {
+                            /** @psalm-check-type-exact $loose = array{a: int, b?: int}|array{a?: int, b: int} */
+                            echo count($loose);
+                        }
+
+                        if (in_array(1, $open, true)) {
+                            /** @psalm-check-type-exact $open = non-empty-array{a?: int, ...<string, int>} */
+                            echo count($open);
+                        }
+                    }
+
+                    /**
+                     * @template T of array{a?: int, b?: int}
+                     * @param T $shape
+                     * @return non-empty-array<string, int>
+                     */
+                    function template(array $shape): array {
+                        return in_array(1, $shape, true) ? $shape : ["a" => 1];
+                    }',
+            ],
+            'inArrayOfAListDefinesTheKeysUpToTheFirstThatMayHoldTheValue' => [
+                'code' => '<?php
+                    /**
+                     * @param list{0?: "a", 1?: "b", 2?: "b"} $sealed
+                     * @param list{0?: "a", 1?: "b", ...<"b">} $open
+                     * @param list{0?: "a", 1?: "c", ...<"b">} $rest
+                     * @param list{0?: "a", 1?: "b"} $loose
+                     */
+                    function test(array $sealed, array $open, array $rest, array $loose): void {
+                        if (in_array("b", $sealed, true)) {
+                            /** @psalm-check-type-exact $sealed = list{0: "a", 1: "b", 2?: "b"} */
+                            echo $sealed[1];
+                        }
+
+                        if (in_array("b", $open, true)) {
+                            /** @psalm-check-type-exact $open = list{"a", "b", ...<"b">} */
+                            echo $open[1];
+                        }
+
+                        if (in_array("b", $rest, true)) {
+                            /** @psalm-check-type-exact $rest = list{"a", "c", ...<"b">} */
+                            echo $rest[1];
+                        }
+
+                        if (in_array("b", $loose, false)) {
+                            /** @psalm-check-type-exact $loose = list{0: "a", 1?: "b"} */
+                            echo $loose[0];
+                        }
+                    }',
+            ],
+            'notInArrayOfANonEmptyShapeKeepsItNonEmpty' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a?: 1|2, ...<string, 1|2>} $narrowed
+                     * @param array{a?: 1, b?: 2, ...<string, 2>} $keyRemoved
+                     * @param array{a?: 1, ...<string, 1|2>} $noKeyLeft
+                     * @param array{a?: 1, ...<string, 1|2>} $maybeEmpty
+                     * @param array{a?: 1, ...<string, 1>} $noValueLeft
+                     */
+                    function test(
+                        array $narrowed,
+                        array $keyRemoved,
+                        array $noKeyLeft,
+                        array $maybeEmpty,
+                        array $noValueLeft
+                    ): void {
+                        if ($narrowed && !in_array(1, $narrowed, true)) {
+                            /** @psalm-check-type-exact $narrowed = non-empty-array{a?: 2, ...<string, 2>} */
+                            echo count($narrowed);
+                        }
+
+                        if ($keyRemoved && !in_array(1, $keyRemoved, true)) {
+                            /** @psalm-check-type-exact $keyRemoved = non-empty-array{b?: 2, ...<string, 2>} */
+                            echo count($keyRemoved);
+                        }
+
+                        if ($noKeyLeft && !in_array(1, $noKeyLeft, true)) {
+                            /** @psalm-check-type-exact $noKeyLeft = non-empty-array<string, 2> */
+                            echo count($noKeyLeft);
+                        }
+
+                        if (!in_array(1, $maybeEmpty, true)) {
+                            /** @psalm-check-type-exact $maybeEmpty = array<string, 2> */
+                            echo count($maybeEmpty);
+                        }
+
+                        if ($noValueLeft && !in_array(1, $noValueLeft, true)) {
+                            /** @psalm-check-type-exact $noValueLeft = never */
+                            echo 1;
+                        }
+                    }',
+            ],
+            'inArrayOfATemplateBoundedByDisjointShapesPicksTheShape' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array{a: "x", b: 1}|array{a: "y", c: 2}
+                     * @param T $shape
+                     */
+                    function test(array $shape): int {
+                        return in_array("x", $shape, true) ? $shape["b"] : $shape["c"];
+                    }',
+            ],
             'inArrayCompoundNamedArgsAndVariableNeedle' => [
                 'code' => '<?php
                     /**
