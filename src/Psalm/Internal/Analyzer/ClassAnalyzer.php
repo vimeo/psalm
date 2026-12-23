@@ -129,7 +129,6 @@ use function array_filter;
 use function array_key_first;
 use function array_keys;
 use function array_map;
-use function array_pop;
 use function array_shift;
 use function array_unique;
 use function array_values;
@@ -141,7 +140,6 @@ use function implode;
 use function in_array;
 use function is_int;
 use function is_string;
-use function preg_match;
 use function preg_quote;
 use function preg_replace;
 use function reset;
@@ -150,9 +148,12 @@ use function str_contains;
 use function str_replace;
 use function str_starts_with;
 use function strlen;
+use function strpos;
+use function strrpos;
 use function strtolower;
 use function substr;
 use function substr_count;
+use function trim;
 use function var_export;
 
 /**
@@ -340,63 +341,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             );
         }
 
-        if ($codebase->alter_code && $class->name && $codebase->classes_to_move) {
-            if (isset($codebase->classes_to_move[strtolower($this->fq_class_name)])) {
-                $destination_class = $codebase->classes_to_move[strtolower($this->fq_class_name)];
-
-                $source_class_parts = explode('\\', $this->fq_class_name);
-                $destination_class_parts = explode('\\', $destination_class);
-
-                array_pop($source_class_parts);
-                array_pop($destination_class_parts);
-
-                $source_ns = implode('\\', $source_class_parts);
-                $destination_ns = implode('\\', $destination_class_parts);
-
-                if (strtolower($source_ns) !== strtolower($destination_ns)) {
-                    if ($storage->namespace_name_location) {
-                        $bounds = $storage->namespace_name_location->getSelectionBounds();
-
-                        $file_manipulations = [
-                            $this->getNamespaceMoveManipulation($bounds, $destination_ns),
-                        ];
-
-                        FileManipulationBuffer::add(
-                            $this->getFilePath(),
-                            $file_manipulations,
-                        );
-                    } elseif (!$source_ns) {
-                        $first_statement_pos = $this->getFileAnalyzer()->getFirstStatementOffset();
-
-                        if ($first_statement_pos === -1) {
-                            $first_statement_pos = (int) $class->getAttribute('startFilePos');
-                        }
-
-                        $file_manipulations = [
-                            new FileManipulation(
-                                $first_statement_pos,
-                                $first_statement_pos,
-                                'namespace ' . $destination_ns . ';' . "\n\n",
-                                true,
-                            ),
-                        ];
-
-                        FileManipulationBuffer::add(
-                            $this->getFilePath(),
-                            $file_manipulations,
-                        );
-                    }
-                }
-            }
-
-            $codebase->classlikes->handleClassLikeReferenceInMigration(
-                $codebase,
-                $this,
-                $class->name,
-                $this->fq_class_name,
-                null,
-            );
-        }
+        $this->migrateDeclaration($codebase);
 
         self::reportDocblockIssues($this, $storage, $suppressed_issues);
 
@@ -848,6 +793,75 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 new FileManipulation($idx, $idx, "#[\\Override]\n", true),
             ]);
         }
+    }
+
+    /**
+     * A declaration of a new untyped property of the class: on a line of its own after the member before its first
+     * property or method (after that member's trailing comment), or after the class's `{`. Null for an enum.
+     */
+    public function getPropertyDeclaration(string $property_name): ?FileManipulation
+    {
+        if (!$this->class instanceof PhpParser\Node\Stmt\Class_) {
+            return null;
+        }
+
+        $previous = null;
+
+        foreach ($this->class->stmts as $stmt) {
+            if ($stmt instanceof PhpParser\Node\Stmt\Property || $stmt instanceof PhpParser\Node\Stmt\ClassMethod) {
+                break;
+            }
+
+            $previous = $stmt;
+        }
+
+        if (!isset($stmt) || $stmt === $previous) {
+            return null;
+        }
+
+        $contents = $this->getCodebase()->file_provider->getContents($this->getFilePath());
+        $member_start = $stmt->getStartFilePos();
+        $comments = $stmt->getComments();
+        $first_start = $comments === [] ? $member_start : $comments[0]->getStartFilePos();
+
+        if ($previous !== null) {
+            $offset = $previous->getEndFilePos() + 1;
+        } else {
+            $offset = strrpos($contents, '{', $first_start - strlen($contents));
+
+            if ($offset === false) {
+                return null;
+            }
+
+            $offset++;
+        }
+
+        $line_start = strrpos($contents, "\n", $member_start - strlen($contents));
+        $line_start = $line_start === false ? 0 : $line_start + 1;
+        $indentation = substr($contents, $line_start, $member_start - $line_start);
+        $line_end = strpos($contents, "\n", $offset);
+        $rest_of_line = $line_end === false ? '' : trim(substr($contents, $offset, $line_end - $offset));
+
+        $declaration = 'public $' . $property_name . ';';
+
+        // the class's code goes on on the same line
+        if ($line_end === false
+            || trim($indentation) !== ''
+            || ($rest_of_line !== ''
+                && !str_starts_with($rest_of_line, '//')
+                && !(str_starts_with($rest_of_line, '#') && !str_starts_with($rest_of_line, '#['))
+            )
+        ) {
+            return new FileManipulation($offset, $offset, ' ' . $declaration);
+        }
+
+        return new FileManipulation(
+            $line_end,
+            $line_end,
+            $previous !== null
+                ? "\n\n" . $indentation . $declaration
+                : "\n" . $indentation . $declaration . "\n",
+        );
     }
 
     /**
@@ -2034,46 +2048,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $class_context->vars_in_scope['$this->' . $property_name] = $fleshed_out_type;
             }
         }
-    }
-
-    /**
-     * @param array{0: int, 1: int} $bounds
-     */
-    private function getNamespaceMoveManipulation(array $bounds, string $destination_ns): FileManipulation
-    {
-        if ($destination_ns === '') {
-            $file_path = $this->getFilePath();
-            $codebase = $this->getCodebase();
-
-            foreach ($codebase->getStatementsForFile($file_path) as $stmt) {
-                if (!$stmt instanceof PhpParser\Node\Stmt\Namespace_
-                    || !$stmt->name
-                    || $stmt->name->getStartFilePos() !== $bounds[0]
-                ) {
-                    continue;
-                }
-
-                // the global namespace has no "namespace X;" statement
-                if ($stmt->getAttribute('kind') === PhpParser\Node\Stmt\Namespace_::KIND_SEMICOLON
-                    && preg_match(
-                        '/\G(?:\s|\/\*.*?\*\/|(?:\/\/|#)[^\n]*\n)*;/s',
-                        $codebase->getFileContents($file_path),
-                        $semicolon,
-                        0,
-                        $bounds[1],
-                    ) === 1
-                    && isset($semicolon[0])
-                ) {
-                    return new FileManipulation(
-                        $stmt->getStartFilePos(),
-                        $bounds[1] + strlen($semicolon[0]),
-                        '',
-                    );
-                }
-            }
-        }
-
-        return new FileManipulation($bounds[0], $bounds[1], $destination_ns);
     }
 
     /**

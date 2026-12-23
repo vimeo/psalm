@@ -541,6 +541,8 @@ final class FunctionLikeDocblockScanner
                 $cased_function_id,
                 $file_storage,
             );
+
+            self::addAssertionsOfConditionalReturnType($storage, $docblock_info);
         }
 
         if ($docblock_info->description) {
@@ -1977,6 +1979,63 @@ final class FunctionLikeDocblockScanner
 
         if ($docblock_info->if_false_assertions) {
             $storage->if_false_assertions = $get_assertions($docblock_info->if_false_assertions);
+        }
+    }
+
+    /**
+     * A return type `($value is int ? true : false)` asserts what `@psalm-assert-if-true int $value` does, and
+     * `($value is int ? void : never)` what `@psalm-assert int $value` does, unless the docblock asserts on $value
+     */
+    private static function addAssertionsOfConditionalReturnType(
+        FunctionLikeStorage $storage,
+        FunctionDocblockComment $docblock_info,
+    ): void {
+        $conditional = $storage->return_type?->isSingleAtomic() ? $storage->return_type->getSingleAtomic() : null;
+
+        if (!$conditional instanceof TConditional
+            || $conditional->subject_type !== null
+            || !str_starts_with($conditional->param_name, 'TGeneratedFromParam')
+        ) {
+            return;
+        }
+
+        $offset = (int) substr($conditional->param_name, strlen('TGeneratedFromParam'));
+        $param = $storage->params[$offset] ?? null;
+
+        // what the function does to a reference, or how arguments are collected, is not what the condition is on
+        if ($param === null || $param->by_ref || $param->is_variadic) {
+            return;
+        }
+
+        // those inferred from the body of an assert*() function are replaced by the ones the docblock writes
+        $docblock_assertions = $docblock_info->assertions !== [] ? $storage->assertions : [];
+
+        foreach ([$docblock_assertions, $storage->if_true_assertions, $storage->if_false_assertions] as $rules) {
+            foreach ($rules as $rule) {
+                if ($rule->var_id === $offset || str_starts_with((string) $rule->var_id, $offset . ':')) {
+                    return;
+                }
+            }
+        }
+
+        $is_types = [];
+        $is_not_types = [];
+
+        foreach ($conditional->conditional_type->getAtomicTypes() as $atomic) {
+            $is_types[] = new IsType($atomic);
+            $is_not_types[] = new Possibilities($offset, [new IsNotType($atomic)]);
+        }
+
+        if ($conditional->if_type->isTrue() && $conditional->else_type->isFalse()) {
+            $storage->if_true_assertions[] = new Possibilities($offset, $is_types);
+            $storage->if_false_assertions = [...$storage->if_false_assertions, ...$is_not_types];
+        } elseif ($conditional->if_type->isFalse() && $conditional->else_type->isTrue()) {
+            $storage->if_true_assertions = [...$storage->if_true_assertions, ...$is_not_types];
+            $storage->if_false_assertions[] = new Possibilities($offset, $is_types);
+        } elseif ($conditional->if_type->isVoid() && $conditional->else_type->isNever()) {
+            $storage->assertions[] = new Possibilities($offset, $is_types);
+        } elseif ($conditional->if_type->isNever() && $conditional->else_type->isVoid()) {
+            $storage->assertions = [...$storage->assertions, ...$is_not_types];
         }
     }
 

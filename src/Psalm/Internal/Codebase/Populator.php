@@ -23,6 +23,7 @@ use Psalm\Internal\Type\TemplateDefaults;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeAlias\ClassTypeAlias;
+use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\ContainsClassLikeVisitor;
 use Psalm\Internal\TypeVisitor\ContainsTemplateExpressionVisitor;
@@ -1713,6 +1714,17 @@ final class Populator
         $this->inheritMethodsFromParent($storage, $trait_storage);
         $this->inheritPropertiesFromParent($storage, $trait_storage);
 
+        $constructor_id = $storage->declaring_method_ids['__construct'] ?? null;
+
+        // the class has the final constructor of the trait as if it declared it
+        if ($constructor_id !== null
+            && !isset($storage->methods['__construct'])
+            && $storage_provider->get($constructor_id->fq_class_name)
+                ->methods[$constructor_id->method_name]->final
+        ) {
+            $storage->preserve_constructor_signature = true;
+        }
+
         // the visibility a trait gives to the methods it uses from another one, unless the class changes it again,
         // declares the method itself or uses the one of another trait for it
         $trait_name_lc = strtolower($trait_storage->name);
@@ -1757,7 +1769,7 @@ final class Populator
 
     /**
      * @param array<string, array<string, Union>> $parent_extended_params
-     * @psalm-mutation-free
+     * @psalm-external-mutation-free
      */
     private static function extendType(
         Union $type,
@@ -1830,7 +1842,8 @@ final class Populator
             }
         }
 
-        return new Union($extended_types);
+        // two array shapes have the same key (`@extends Base<T|array{k: 1}>`)
+        return TypeCombiner::combine($extended_types);
     }
 
     private function populateDataFromParentClass(
@@ -2772,7 +2785,11 @@ final class Populator
                         ?? $declaring_method_storage?->visibility;
 
                     if (($declaring_method_storage === null
-                            || $declaring_visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE)
+                            || $declaring_visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE
+                            // a final constructor cannot be overridden even when it is private, unlike other methods
+                            || ($method_name_lc === '__construct'
+                                && $declaring_method_storage->final
+                                && !$declaring_method_storage->final_from_docblock))
                         && !(isset($storage->methods[$method_name_lc])
                             && self::isNativeMethodOfLaterVersion($declaring_class_storage, $declaring_method_id))
                     ) {
@@ -2794,6 +2811,13 @@ final class Populator
             foreach ($aliased_method_names as $aliased_method_name) {
                 if (isset($storage->declaring_method_ids[$aliased_method_name])) {
                     $implementing_method_id = $storage->declaring_method_ids[$aliased_method_name];
+
+                    // PHP gives an enum these methods, whatever its traits declare
+                    if ($storage->is_enum
+                        && in_array($implementing_method_id->fq_class_name, ['UnitEnum', 'BackedEnum'], true)
+                    ) {
+                        continue;
+                    }
 
                     $implementing_class_storage = $this->classlike_storage_provider->get(
                         $implementing_method_id->fq_class_name,

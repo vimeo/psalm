@@ -241,6 +241,26 @@ final class IntMaskComparisonTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'maskComparedWithAValueOfNoKnownType' => [
+                'code' => '<?php' . self::FLAG . '
+                    /**
+                     * @param int-mask-of<Flag::*> $m
+                     * @param array<string, int-mask-of<Flag::*>> $properties
+                     * @param array<string, mixed> $defaults
+                     */
+                    function isDefault(int $m, mixed $default, array $properties, array $defaults): bool {
+                        foreach ($defaults as $key => $value) {
+                            if (($properties[$key] ?? null) === $value) {
+                                unset($properties[$key]);
+                            }
+                        }
+
+                        return $m === $default || in_array($m, $defaults, true);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
             'matchOnEmptyAndFullSets' => [
                 'code' => '<?php' . self::FLAG . '
                     /** @param int-mask-of<Flag::*> $m */

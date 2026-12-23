@@ -166,6 +166,7 @@ final class TernaryAnalyzer
         $if_start_assigned_var_ids = $if_context->assigned_var_ids;
 
         $t_else_context = clone $context;
+        IfConditionalAnalyzer::narrowVarsWhereFalse($statements_analyzer, $if_conditional_scope, $t_else_context);
 
         // the else runs when every operand of an `||` was evaluated and falsy, so what they assigned is known there
         $else_rederived_var_ids = array_fill_keys(array_keys($reassigned_var_ids), 1)
@@ -183,9 +184,20 @@ final class TernaryAnalyzer
         }
 
         if ($stmt->if) {
+            $pre_if_vars_in_scope = $if_context->vars_in_scope;
+            $pre_if_remove_vars = $if_context->parent_remove_vars;
+
             if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->if, $if_context) === false) {
                 return false;
             }
+
+            AndAnalyzer::recordPropertiesForgottenBy(
+                $statements_analyzer,
+                $stmt->if,
+                $if_context,
+                $pre_if_vars_in_scope,
+                $pre_if_remove_vars,
+            );
 
             $context->cond_referenced_var_ids += $if_context->cond_referenced_var_ids;
         }
@@ -225,9 +237,20 @@ final class TernaryAnalyzer
             : $t_else_context->vars_in_scope;
         $else_start_assigned_var_ids = $t_else_context->assigned_var_ids;
 
+        $pre_else_vars_in_scope = $t_else_context->vars_in_scope;
+        $pre_else_remove_vars = $t_else_context->parent_remove_vars;
+
         if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->else, $t_else_context) === false) {
             return false;
         }
+
+        AndAnalyzer::recordPropertiesForgottenBy(
+            $statements_analyzer,
+            $stmt->else,
+            $t_else_context,
+            $pre_else_vars_in_scope,
+            $pre_else_remove_vars,
+        );
 
         // a branch that never finishes (throw, exit) leaves the other one as the only way past the ternary
         $if_type = $stmt->if ? $statements_analyzer->node_data->getType($stmt->if) : null;

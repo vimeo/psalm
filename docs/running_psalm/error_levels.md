@@ -112,6 +112,7 @@ These issues have very low false-positive rates and indicate definite problems. 
  - [UnresolvableConstant](issues/UnresolvableConstant.md)
  - [UnsupportedPropertyReferenceUsage](issues/UnsupportedPropertyReferenceUsage.md)
  - [UnusedBaselineEntry](issues/UnusedBaselineEntry.md)
+ - [UnusedExpression](issues/UnusedExpression.md)
  - [UnusedFunctionCall](issues/UnusedFunctionCall.md)
  - [UnusedIssueHandlerSuppression](issues/UnusedIssueHandlerSuppression.md)
  - [UnusedMethodCall](issues/UnusedMethodCall.md)

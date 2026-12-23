@@ -15,6 +15,7 @@ use Psalm\DocComment;
 use Psalm\Exception\DocblockParseException;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\FileManipulation;
+use Psalm\Internal\Analyzer\Statements\Block\BranchWrites;
 use Psalm\Internal\Analyzer\Statements\Block\DoAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\ForAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\ForeachAnalyzer;
@@ -30,6 +31,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAss
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ClassConstAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\DestructorAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
@@ -39,6 +41,7 @@ use Psalm\Internal\Analyzer\Statements\ReturnAnalyzer;
 use Psalm\Internal\Analyzer\Statements\StaticAnalyzer;
 use Psalm\Internal\Analyzer\Statements\UnsetAnalyzer;
 use Psalm\Internal\Analyzer\Statements\UnusedAssignmentRemover;
+use Psalm\Internal\Analyzer\Statements\UnusedExpressionAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
 use Psalm\Internal\Codebase\TaintFlowGraph;
@@ -83,6 +86,9 @@ use Psalm\Type\Union;
 use Throwable;
 use UnexpectedValueException;
 
+use function array_diff_assoc;
+use function array_diff_key;
+use function array_filter;
 use function array_intersect_key;
 use function array_map;
 use function array_replace;
@@ -210,6 +216,12 @@ final class StatementsAnalyzer extends SourceAnalyzer
      * @psalm-internal Psalm\Internal\Analyzer
      */
     public array $foreach_var_positions = [];
+
+    /** Whether a goto of these statements jumps back to a label before it */
+    private bool $has_jumps_back = false;
+
+    /** @var array<int, array{int, Context}> the offset of the label and the context at each goto that jumps back, by offset */
+    private array $jumps_back = [];
 
     private int $depth = 0;
 
@@ -524,6 +536,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
                 $this->last_stmt_start = $stmt->getStartFilePos();
 
+                if ($stmt instanceof PhpParser\Node\Stmt\Label) {
+                    $this->markJumpsBack($stmt, array_slice($stmts, $offset + 1));
+                }
+
                 try {
                     if (Perf\Collector::$enabled) {
                         $perf_start = Perf\Collector::statementStart();
@@ -595,6 +611,82 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 }
             }
         }
+    }
+
+    /**
+     * Marks the gotos in the statements after a label, and in their blocks, that jump back to it
+     *
+     * @param array<PhpParser\Node\Stmt> $stmts
+     */
+    private function markJumpsBack(PhpParser\Node\Stmt\Label $label, array $stmts): void
+    {
+        foreach ($stmts as $stmt) {
+            if ($stmt instanceof PhpParser\Node\Stmt\Goto_ && $stmt->name->name === $label->name->name) {
+                $stmt->setAttribute(ScopeAnalyzer::LABEL_OFFSET_ATTRIBUTE, $label->getStartFilePos());
+                $this->has_jumps_back = true;
+            }
+
+            $this->markJumpsBack($label, self::getNestedStatements($stmt));
+        }
+    }
+
+    /**
+     * The code after a statement is also reached after a goto in it jumped back to a label before it: the variables
+     * may hold what they were given before the goto, unless the statement assigns them again on the way to its end
+     *
+     * @param array<string, int> $parent_remove_vars the stamps before the statement
+     * @param array<string, mixed>|null $reassigned_var_ids null for the ones $context says the statement assigned
+     * @return bool whether a goto in the statement jumps back
+     */
+    public function addVarsOfJumpsBack(
+        PhpParser\Node\Stmt $stmt,
+        Context $context,
+        array $parent_remove_vars,
+        ?array $reassigned_var_ids = null,
+    ): bool {
+        $jumps_back = false;
+        $start = $stmt->getStartFilePos();
+        $end = $stmt->getEndFilePos();
+
+        foreach ($this->jumps_back as $offset => [$label_offset, $jump_context]) {
+            if ($offset < $start || $offset > $end || $label_offset > $start) {
+                continue;
+            }
+
+            $jumps_back = true;
+            $reassigned_var_ids ??= array_filter(
+                $context->assigned_var_ids,
+                static fn(int $assigned_at): bool => $assigned_at >= $start && $assigned_at <= $end,
+            );
+
+            foreach ($context->getItemsForgottenIn($jump_context, $parent_remove_vars) as $var_id) {
+                if (!BranchWrites::isItemOfAny($var_id, $reassigned_var_ids)) {
+                    $context->remove($var_id, false);
+                }
+            }
+
+            $changed_var_ids = array_diff_key(
+                array_diff_assoc($jump_context->parent_remove_vars, $parent_remove_vars),
+                $reassigned_var_ids,
+            );
+
+            foreach ($changed_var_ids as $var_id => $_) {
+                $context->removeVarFromConflictingClauses($var_id);
+
+                $type = $context->vars_in_scope[$var_id] ?? null;
+                $type_at_jump = $jump_context->vars_in_scope[$var_id] ?? null;
+
+                if ($type !== null && $type_at_jump !== null) {
+                    $context->vars_in_scope[$var_id] = Type::combineUnionTypes($type, $type_at_jump, $this->codebase);
+                } elseif ($type !== null || ($type_at_jump !== null && ExpressionIdentifier::isPlainVarId($var_id))) {
+                    $context->vars_in_scope[$var_id] = ($type ?? $type_at_jump)->setPossiblyUndefined(true);
+                }
+            }
+
+            $context->vars_possibly_in_scope += $jump_context->vars_possibly_in_scope;
+        }
+
+        return $jumps_back;
     }
 
     /**
@@ -1369,8 +1461,15 @@ final class StatementsAnalyzer extends SourceAnalyzer
             TraitAnalyzer::analyze($this, $stmt, $context);
         } elseif ($stmt instanceof PhpParser\Node\Stmt\ClassLike) {
             $this->analyzeNestedClassLike($stmt, $context, $global_context);
-        } elseif ($stmt instanceof PhpParser\Node\Stmt\Nop || $stmt instanceof PhpParser\Node\Stmt\Goto_) {
+        } elseif ($stmt instanceof PhpParser\Node\Stmt\Nop) {
             // do nothing
+        } elseif ($stmt instanceof PhpParser\Node\Stmt\Goto_) {
+            /** @var int|null $label_offset */
+            $label_offset = $stmt->getAttribute(ScopeAnalyzer::LABEL_OFFSET_ATTRIBUTE);
+
+            if ($label_offset !== null) {
+                $this->jumps_back[$stmt->getStartFilePos()] = [$label_offset, clone $context];
+            }
         } elseif ($stmt instanceof PhpParser\Node\Stmt\Label) {
             // a goto anywhere in the function may go to it
             if ($context->collect_initializations) {
@@ -1425,6 +1524,9 @@ final class StatementsAnalyzer extends SourceAnalyzer
         if ($this->getProjectAnalyzer()->debug_lines) {
             fwrite(STDERR, $this->getFilePath() . ':' . $stmt->getLine() . "\n");
         }
+
+        // the clauses an earlier statement's expression reconciled are established after it like the others
+        $context->reconciled_expression_clauses = [];
 
         $ignored_variable_property = $context->ignore_variable_property;
         $ignored_variable_method = $context->ignore_variable_method;
@@ -1566,6 +1668,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
     ): ?bool {
         TryAnalyzer::addThrownTypesToFinally($this, $stmt, $context);
         $result = null;
+        // copied only where it is needed: writing to an array that has a copy duplicates it
+        $parent_remove_vars = $this->has_jumps_back ? $context->parent_remove_vars : null;
 
         if ($stmt instanceof PhpParser\Node\Stmt\If_) {
             $result = IfElseAnalyzer::analyze($this, $stmt, $context);
@@ -1600,6 +1704,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
         } elseif ($stmt instanceof PhpParser\Node\Stmt\Expression) {
             $result = ExpressionAnalyzer::analyze($this, $stmt->expr, $context, false, $stmt);
 
+            if ($result !== false) {
+                UnusedExpressionAnalyzer::analyze($this, $stmt, $context);
+            }
+
             if ($result !== false && $stmt->expr instanceof PhpParser\Node\Expr\New_) {
                 $new_type = $this->node_data->getType($stmt->expr);
 
@@ -1630,11 +1738,20 @@ final class StatementsAnalyzer extends SourceAnalyzer
             return false;
         }
 
-        if ($stmt instanceof PhpParser\Node\Stmt\For_
+        $is_loop = $stmt instanceof PhpParser\Node\Stmt\For_
             || $stmt instanceof PhpParser\Node\Stmt\Foreach_
             || $stmt instanceof PhpParser\Node\Stmt\While_
-            || $stmt instanceof PhpParser\Node\Stmt\Do_
+            || $stmt instanceof PhpParser\Node\Stmt\Do_;
+
+        if ($parent_remove_vars !== null
+            && ($is_loop || $stmt instanceof PhpParser\Node\Stmt\If_ || $stmt instanceof PhpParser\Node\Stmt\Switch_)
+            && $this->addVarsOfJumpsBack($stmt, $context, $parent_remove_vars)
         ) {
+            // the code after it may have a label that another goto goes to
+            $context->has_returned = false;
+        }
+
+        if ($is_loop) {
             TryAnalyzer::addThrownTypesToFinally($this, $stmt, $context, true);
         }
 

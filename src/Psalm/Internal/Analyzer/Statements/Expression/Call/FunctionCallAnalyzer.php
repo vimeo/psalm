@@ -785,9 +785,12 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $context,
         );
 
-        if ($function_call_info->callable_ids === []) {
-            self::taintCallOfUnknownCallable($statements_analyzer, $stmt, $real_stmt);
-        }
+        self::taintCallOfUnknownCallable(
+            $statements_analyzer,
+            $stmt,
+            $real_stmt,
+            array_keys($function_call_info->callable_ids),
+        );
 
         FunctionCallReturnTypeFetcher::taintUnknownClosureParams(
             $statements_analyzer,
@@ -1063,11 +1066,15 @@ final class FunctionCallAnalyzer extends CallAnalyzer
      * A call of a closure the analysis doesn't know the target of, e.g. of one a function-like returned, gives what
      * the closure holds: what the closures it may be return (see ClosureAnalyzer::analyzeExpression()). Other callable
      * values hold more than what calling them gives, as the object of a callable array.
+     *
+     * @param list<non-empty-lowercase-string> $callable_ids the callables the callee may be that are known. The
+     *                                                       closure of a method may hold more too: its object.
      */
     private static function taintCallOfUnknownCallable(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\FuncCall $stmt,
         PhpParser\Node\Expr $real_stmt,
+        array $callable_ids,
     ): void {
         $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
 
@@ -1084,6 +1091,14 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             || !array_all(
                 $callable_type->getAtomicTypes(),
                 static fn(Atomic $atomic): bool => $atomic instanceof TClosure,
+            )
+            || ($callable_ids !== [] && !FunctionCallReturnTypeFetcher::mayBeUnknownCallable($callable_type))
+            || array_any(
+                $callable_ids,
+                static fn(string $callable_id): bool => FunctionCallReturnTypeFetcher::isMethodHeldWithItsObject(
+                    $statements_analyzer,
+                    $callable_id,
+                ),
             )
         ) {
             return;
@@ -3348,7 +3363,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     $statements_analyzer->removeMixedAssignments($context, $var_id);
                 }
 
-                if (isset($op_vars_in_scope[$var_id])) {
+                // the assert() that stands for a condition always runs
+                if (isset($op_vars_in_scope[$var_id]) && !$stmt->name instanceof VirtualFullyQualified) {
                     $op_vars_in_scope[$var_id] = $op_vars_in_scope[$var_id]->setProperties(['from_docblock' => true]);
                 }
             }
