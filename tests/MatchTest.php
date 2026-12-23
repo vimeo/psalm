@@ -162,6 +162,47 @@ final class MatchTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'matchTrueWhoseConditionBindsAReferenceIsNotReported' => [
+                'code' => '<?php
+                    function first(int|string $a): int {
+                        return match (true) {
+                            ($r = &$undefined) === null && is_int($a) => 1,
+                            is_string($a) => 2,
+                        };
+                    }
+
+                    function rebound(int|string $a, int|string $b): int {
+                        $ref = &$b;
+
+                        return match (true) {
+                            is_int($ref = &$a) => 1,
+                            is_string($a) => 2,
+                        };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'redundantConditionOfAMatchTrueWithoutADefaultArmIsNotReported' => [
+                'code' => '<?php
+                    function kind(int|string $a): int {
+                        return match (true) {
+                            $a !== null && is_int($a) => 1,
+                            is_string($a) => 2,
+                        };
+                    }
+
+                    /** @param int|string $a */
+                    function docblockKind($a): int {
+                        return match (true) {
+                            $a !== null && is_int($a) => 1,
+                            is_string($a) => 2,
+                        };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'matchOfAMixedSubjectWithoutADefaultArmIsNotReported' => [
                 'code' => '<?php
                     /** @param mixed $value */

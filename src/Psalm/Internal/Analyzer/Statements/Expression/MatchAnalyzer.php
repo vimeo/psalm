@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Analyzer\Statements\Expression;
 
 use PhpParser;
+use PhpParser\NodeFinder;
 use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Algebra;
@@ -152,6 +153,7 @@ final class MatchAnalyzer
             : null;
         $context_before_arms = $switch_var_id !== null && !$has_default ? clone $context : null;
         $vars_in_scope_before_arms = $context->vars_in_scope;
+        $references_before_arms = $context->references_in_scope;
 
         $v = ExpressionAnalyzer::analyze($statements_analyzer, $ternary, $context);
 
@@ -172,7 +174,13 @@ final class MatchAnalyzer
                 self::checkRepeatedValues($statements_analyzer, $arm->conds ?? [], $subject_type_before_arms);
             }
         } elseif (!$has_default && AssertionFinder::isBoolLiteral($stmt->cond, true)) {
-            self::checkConditionsAreExhaustive($statements_analyzer, $stmt, $context, $vars_in_scope_before_arms);
+            self::checkConditionsAreExhaustive(
+                $statements_analyzer,
+                $stmt,
+                $context,
+                $vars_in_scope_before_arms,
+                $references_before_arms,
+            );
         }
 
         if ($switch_var_id !== null && $context_before_arms !== null && $all_conds !== []) {
@@ -521,12 +529,14 @@ final class MatchAnalyzer
      * them all
      *
      * @param array<string, Union> $vars_in_scope_before_arms
+     * @param array<string, string> $references_before_arms
      */
     private static function checkConditionsAreExhaustive(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\Match_ $stmt,
         Context $context,
         array $vars_in_scope_before_arms,
+        array $references_before_arms,
     ): void {
         $none_of_the_conditions = null;
 
@@ -538,12 +548,18 @@ final class MatchAnalyzer
             }
         }
 
-        if ($none_of_the_conditions === null) {
+        // a condition binding a reference changes what the variables it and the following ones test refer to
+        if ($none_of_the_conditions === null
+            || (new NodeFinder())->findFirstInstanceOf($none_of_the_conditions, PhpParser\Node\Expr\AssignRef::class)
+        ) {
             return;
         }
 
         $none_of_the_conditions = new VirtualBooleanNot($none_of_the_conditions, $stmt->cond->getAttributes());
         $codebase = $statements_analyzer->codebase;
+
+        // the arms reported what the conditions make of the types already
+        $edits_before = IssueBuffer::startDiscardedRecording();
 
         $clauses = FormulaGenerator::getFormula(
             spl_object_id($none_of_the_conditions),
@@ -555,6 +571,8 @@ final class MatchAnalyzer
             false,
             false,
         );
+
+        IssueBuffer::stopDiscardedRecording($edits_before);
 
         $simplified_clauses = Algebra::simplifyCNF($clauses);
 
@@ -576,7 +594,7 @@ final class MatchAnalyzer
             $reconcilable_types,
             [],
             $vars_in_scope_before_arms,
-            $context->references_in_scope,
+            $references_before_arms,
             $changed_var_ids,
             [],
             $statements_analyzer,
