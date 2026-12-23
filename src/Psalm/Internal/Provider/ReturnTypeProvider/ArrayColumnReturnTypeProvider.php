@@ -29,10 +29,13 @@ use Psalm\Type\Atomic\TArrayKey;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
+use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
+use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
@@ -105,7 +108,7 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
                 $context,
                 $code_location,
                 $row_type,
-                [self::getColumnName($value_column), self::getColumnName($index_column)],
+                [...self::getColumnNames($value_column), ...self::getColumnNames($index_column)],
             );
         }
 
@@ -199,11 +202,13 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
                     return null;
                 }
 
-                $key = self::getColumnName($index['type']);
+                $keys = self::getColumnNames($index['type']);
 
-                if ($key === null) {
+                if (count($keys) !== 1) {
                     return null;
                 }
+
+                $key = $keys[0];
 
                 if ($index['type']->getSingleAtomic() instanceof TLiteralClassString) {
                     $class_strings[(string) $key] = true;
@@ -275,44 +280,52 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
     /**
      * @param TArray|TKeyedArray|null $row_shape null if nothing is known of the row
      * @return Column
-     * @psalm-mutation-free
+     * @psalm-capabilities read-props|write-this-props
      */
     private static function readColumn(?Atomic $row_shape, Union $column): array
     {
-        $name = self::getColumnName($column);
+        // a null column takes the whole row, even one without columns
+        if ($row_shape === null || !self::isNeverNull($column)) {
+            return ['type' => Type::getMixed(), 'may_be_missing' => true, 'is_listed' => false];
+        }
 
-        if ($row_shape instanceof TKeyedArray && $name !== null) {
+        if ($row_shape instanceof TArray) {
+            return $row_shape->isEmptyArray()
+                ? ['type' => null, 'may_be_missing' => true, 'is_listed' => true]
+                : ['type' => $row_shape->type_params[1], 'may_be_missing' => true, 'is_listed' => false];
+        }
+
+        $names = self::getColumnNames($column);
+
+        if ($names === []) {
+            return [
+                'type' => $row_shape->getValueTypeOfUnknownKey()->setPossiblyUndefined(false),
+                'may_be_missing' => true,
+                'is_listed' => false,
+            ];
+        }
+
+        $columns = [];
+
+        foreach ($names as $name) {
             $type = $row_shape->properties[$name] ?? null;
+            $is_listed = $type !== null || $row_shape->fallback_params === null;
 
-            if ($type || $row_shape->fallback_params === null) {
-                return [
-                    'type' => $type?->setPossiblyUndefined(false),
-                    'may_be_missing' => $type->possibly_undefined ?? true,
-                    'is_listed' => true,
-                ];
-            }
-
-            // a column the shape doesn't list is one of the other items of an unsealed shape
-            return ['type' => $row_shape->fallback_params[1], 'may_be_missing' => true, 'is_listed' => false];
+            $columns[] = [
+                // a column the shape doesn't list is one of the other items of an unsealed shape
+                'type' => $is_listed ? $type?->setPossiblyUndefined(false) : $row_shape->fallback_params[1] ?? null,
+                'may_be_missing' => $type->possibly_undefined ?? true,
+                'is_listed' => $is_listed,
+            ];
         }
 
-        if ($row_shape instanceof TArray && $row_shape->isEmptyArray()) {
-            return ['type' => null, 'may_be_missing' => true, 'is_listed' => true];
-        }
-
-        $type = match (true) {
-            $row_shape === null, !self::isNeverNull($column) => Type::getMixed(),
-            $row_shape instanceof TKeyedArray => $row_shape->getValueTypeOfUnknownKey()->setPossiblyUndefined(false),
-            default => $row_shape->type_params[1],
-        };
-
-        return ['type' => $type, 'may_be_missing' => true, 'is_listed' => false];
+        return self::combineColumns($columns);
     }
 
     /**
      * @param list<Column> $columns
      * @return Column
-     * @psalm-pure
+     * @psalm-capabilities read-props|write-this-props
      */
     private static function combineColumns(array $columns): array
     {
@@ -332,17 +345,24 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
     }
 
     /**
-     * The name of a column, or null if it isn't known or the column is null
+     * The names a column may have, or none if they aren't all known
      *
-     * @psalm-mutation-free
+     * @return list<int|string>
+     * @psalm-pure
      */
-    private static function getColumnName(Union $column): int|string|null
+    private static function getColumnNames(Union $column): array
     {
-        return match (true) {
-            $column->isSingleIntLiteral() => $column->getSingleIntLiteral()->value,
-            $column->isSingleStringLiteral() => $column->getSingleStringLiteral()->value,
-            default => null,
-        };
+        $names = [];
+
+        foreach ($column->getAtomicTypes() as $atomic) {
+            if (!$atomic instanceof TLiteralInt && !$atomic instanceof TLiteralString) {
+                return [];
+            }
+
+            $names[] = $atomic->value;
+        }
+
+        return $names;
     }
 
     /**
@@ -491,20 +511,33 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
             $code_location,
         );
 
-        // array_column() also reads the columns that __isset() says are set
-        if ($row instanceof TNamedObject
-            && $statements_source->getCodebase()->methodExists(new MethodIdentifier($row->value, '__isset'))
-        ) {
-            return $row_shape instanceof TKeyedArray
-                ? TKeyedArray::make($row_shape->properties, null, [Type::getString(), Type::getMixed()])
-                : new TArray([Type::getString(), Type::getMixed()]);
+        if (!self::mayHaveOtherColumns($statements_source->getCodebase(), $row)) {
+            return $row_shape;
         }
 
-        return $row_shape;
+        return $row_shape instanceof TKeyedArray
+            ? TKeyedArray::make($row_shape->properties, null, [Type::getString(), Type::getMixed()])
+            : new TArray([Type::getString(), Type::getMixed()]);
     }
 
     /**
-     * @param list<int|string|null> $column_names
+     * Whether an object may have columns that its type doesn't declare: those that __isset() says are set, dynamic
+     * properties, and those of the classes that `object{id: int}` or an interface stand for
+     */
+    private static function mayHaveOtherColumns(Codebase $codebase, TObject|TNamedObject $row): bool
+    {
+        if (!$row instanceof TNamedObject) {
+            return $row instanceof TObjectWithProperties;
+        }
+
+        return $codebase->interfaceExists($row->value)
+            || $codebase->methodExists(new MethodIdentifier($row->value, '__isset'))
+            || $codebase->classlikes->getStorageFor($row->value)
+                ?->hasAttributeIncludingParents('AllowDynamicProperties', $codebase);
+    }
+
+    /**
+     * @param list<int|string> $column_names
      */
     private static function addColumnPropertyReferences(
         StatementsAnalyzer $statements_source,
