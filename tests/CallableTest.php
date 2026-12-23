@@ -2668,6 +2668,45 @@ final class CallableTest extends TestCase
                         return 0;
                     }',
             ],
+            'callableObjectFoundOfAnObjectShapeKeepsItsSignature' => [
+                'code' => '<?php
+                    /** @psalm-assert object{a: int} $value */
+                    function assertShape(mixed $value): void {}
+
+                    /** @param callable-object(int): string $o */
+                    function f(object $o): void {
+                        assertShape($o);
+                        $mapped = array_map($o, [1]);
+                        $invoked = $o->__invoke(1);
+                        $closure = $o(...);
+                        /** @psalm-check-type-exact $mapped = list{string} */;
+                        /** @psalm-check-type-exact $invoked = string */;
+                        /** @psalm-check-type-exact $closure = Closure(int): string */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callableCanBeIdenticalToAnObjectShape' => [
+                'code' => '<?php
+                    /** @param object{a: int} $o */
+                    function f(callable $c, object $o): int {
+                        return $c === $o ? $c->a : 0;
+                    }',
+            ],
+            'genericCallableObjectShapeInfersItsTemplates' => [
+                'code' => '<?php
+                    /**
+                     * @param object{a: int}&callable-object<T>(T): T $c
+                     * @param object{a: int}&Closure<T>(T): T $d
+                     */
+                    function f(object $c, object $d): void {
+                        $called = $c(1);
+                        $closed = $d(1);
+                        /** @psalm-check-type-exact $called = 1 */;
+                        /** @psalm-check-type-exact $closed = 1 */;
+                    }',
+            ],
             'callableObjectShapeIsCalledAndAcceptedForACallable' => [
                 'code' => '<?php
                     function takesCallable(callable $c): void {}
@@ -9971,6 +10010,27 @@ final class CallableTest extends TestCase
                         takesIntToString($o);
                     }',
                 'error_message' => 'InvalidArgument',
+            ],
+            'closureShapeOfAnotherSignature' => [
+                'code' => '<?php
+                    /** @param callable(int): string $c */
+                    function takesIntToString(callable $c): void {}
+
+                    /** @param object{a: int}&Closure(string): string $o */
+                    function f(object $o): void {
+                        takesIntToString($o);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'isCallableOfAnObjectShapeFoundCallable' => [
+                'code' => '<?php
+                    /** @param object{a: int} $o */
+                    function f(object $o): void {
+                        if (is_callable($o) && is_callable($o)) {
+                            echo $o->a;
+                        }
+                    }',
+                'error_message' => 'RedundantCondition',
             ],
             'impureCallableObjectForAPureOne' => [
                 'code' => '<?php

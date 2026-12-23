@@ -11,6 +11,7 @@ use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\Type\Atomic;
 
+use function array_find;
 use function array_map;
 use function array_merge;
 use function array_values;
@@ -167,6 +168,20 @@ trait HasIntersectionTrait
     public function getIntersectionTypes(): array
     {
         return $this->extra_types;
+    }
+
+    /**
+     * The callable this type is intersected with, as in `object{a: int}&callable-object`
+     *
+     * @internal
+     */
+    public function getCallableMember(): TCallableObject|TClosure|null
+    {
+        return array_find(
+            $this->extra_types,
+            static fn(Atomic $extra_type): bool => $extra_type instanceof TCallableObject
+                || $extra_type instanceof TClosure,
+        );
     }
 
     /**

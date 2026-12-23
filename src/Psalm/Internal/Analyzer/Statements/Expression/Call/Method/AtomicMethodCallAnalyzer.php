@@ -434,6 +434,14 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             return;
         }
 
+        if ($calls_invoke && $lhs_type_part instanceof TObjectWithProperties) {
+            $callable_member = $lhs_type_part->getCallableMember();
+
+            if ($callable_member instanceof TCallableObject) {
+                $lhs_type_part = $callable_member;
+            }
+        }
+
         if ($lhs_type_part instanceof TCallableObject) {
             // only __invoke() is the callable: other methods of a callable object are unknown, as those of an object
             if ($calls_invoke) {
