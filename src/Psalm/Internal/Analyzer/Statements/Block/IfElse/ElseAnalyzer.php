@@ -10,7 +10,6 @@ use Psalm\Context;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElseAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Block\TryAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Scope\IfScope;
 use Psalm\Storage\Assertion;
@@ -135,11 +134,6 @@ final class ElseAnalyzer
 
         // what an implicit else starts with is what it ends with
         $old_else_context = $else ? clone $else_context : $else_context;
-
-        TryAnalyzer::rememberAssignedTypes(
-            $else_context,
-            $else_context->assigned_var_ids + $if_scope->elseif_cond_assigned_var_ids,
-        );
 
         $pre_stmts_assigned_var_ids = $else_context->assigned_var_ids;
         $else_context->assigned_var_ids = [];

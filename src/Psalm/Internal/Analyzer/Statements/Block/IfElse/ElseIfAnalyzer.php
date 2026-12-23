@@ -17,7 +17,6 @@ use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\BranchWrites;
 use Psalm\Internal\Analyzer\Statements\Block\IfConditionalAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElseAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Block\TryAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\AndAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\OrAnalyzer;
@@ -121,6 +120,8 @@ final class ElseIfAnalyzer
                 $if_scope->elseif_cond_assigned_var_ids[$var_id] = $offset;
             }
         }
+
+        $else_context->types_assigned_in_try = $post_if_context->types_assigned_in_try;
 
         // the variables only some paths through the condition assign may have changed too
         $changed_var_ids = FormulaGenerator::getAssignedVarIds(
@@ -258,11 +259,6 @@ final class ElseIfAnalyzer
         }
 
         $old_elseif_context = clone $elseif_context;
-
-        TryAnalyzer::rememberAssignedTypes(
-            $elseif_context,
-            $elseif_context->assigned_var_ids + $if_scope->elseif_cond_assigned_var_ids,
-        );
 
         $pre_stmts_assigned_var_ids = $elseif_context->assigned_var_ids;
         $elseif_context->assigned_var_ids = [];
@@ -417,6 +413,7 @@ final class ElseIfAnalyzer
      * @param list<Clause> $cond_clauses
      * @param array<string, Union> $types
      * @return list<Clause>
+     * @psalm-pure
      */
     private static function withoutIssetsReportedFromTheType(
         array $entry_clauses,
