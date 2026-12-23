@@ -2170,6 +2170,7 @@ final class MagicMethodAnnotationTest extends TestCase
                      * @method int nested(array $a = [[1, 2], [3.5, -4]], int $b = 1)
                      * @method int object(?C $a = new C(1, 2), int $b = 1)
                      * @method int comparison(bool $a = 1 > 2, int $b = 1)
+                     * @method returnTypeAfter(array $a = ["a" => 1], bool $b = 1 > 2, int $c = 1): int
                      */
                     final class C {
                         public const A = 1;
@@ -2188,7 +2189,8 @@ final class MagicMethodAnnotationTest extends TestCase
                     $old_array = $c->oldArray([], 2);
                     $nested = $c->nested([], 2);
                     $object = $c->object(null, 2);
-                    $comparison = $c->comparison(true, 2);',
+                    $comparison = $c->comparison(true, 2);
+                    $return_type_after = $c->returnTypeAfter([], true, 2);',
                 'assertions' => [
                     '$url' => 'int',
                     '$comment_marker' => 'int',
@@ -2198,12 +2200,14 @@ final class MagicMethodAnnotationTest extends TestCase
                     '$nested' => 'int',
                     '$object' => 'int',
                     '$comparison' => 'int',
+                    '$return_type_after' => 'int',
                 ],
             ],
             'literalsKeepTheirSpaces' => [
                 'code' => '<?php
                     /**
                      * @method status(\'in progress\'|\'a, b\'|\'(\' $status): \'not done\'|array{\'a key\': int}
+                     * @method int twoSpaces(\'a  b\' $x)
                      */
                     final class C {
                         public function __call(string $name, array $args) {
@@ -2213,7 +2217,8 @@ final class MagicMethodAnnotationTest extends TestCase
 
                     $a = (new C())->status(\'in progress\');
                     (new C())->status(\'a, b\');
-                    (new C())->status(\'(\');',
+                    (new C())->status(\'(\');
+                    (new C())->twoSpaces(\'a  b\');',
                 'assertions' => [
                     '$a===' => "'not done'|array{'a key': int}",
                 ],
@@ -4553,6 +4558,44 @@ final class MagicMethodAnnotationTest extends TestCase
 
                     (new C())->m([], "s");',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:38 - Argument 2 of m expects int, but \'s\' provided',
+            ],
+            'methodParamAfterACommentIsEnforced' => [
+                'code' => '<?php
+                    /**
+                     * @method int m(
+                     *     int $a = 5, // it\'s the first
+                     *     array $b = [
+                     *         1, // one
+                     *     ],
+                     *     int $c = 6
+                     * )
+                     */
+                    final class C {
+                        public function __call(string $name, array $args) {
+                            return null;
+                        }
+                    }
+
+                    (new C())->m(1, [], "s");',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:41 - Argument 3 of m expects int, but \'s\' provided',
+            ],
+            'defaultOfACallableTemplateIsNotTheOneOfTheMethodParam' => [
+                'code' => '<?php
+                    /** @method int m(callable<T = int>(T): T $a, int $b = 1) */
+                    final class C {
+                        public function __call(string $name, array $args) {
+                            return null;
+                        }
+                    }
+
+                    (new C())->m(1, 2);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:34 - Argument 1 of m expects callable[impure]<T = int>(T):T, but 1 provided',
+            ],
+            'unclosedMethodParamsAfterADefault' => [
+                'code' => '<?php
+                    /** @method int m(int $a = 5, int */
+                    final class C {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:33 - m(int $a=5,int is not a valid method: Unterminated method',
             ],
             'methodParamAfterADefaultWithConstantsIsEnforced' => [
                 'code' => '<?php
