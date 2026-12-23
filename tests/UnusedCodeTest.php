@@ -304,9 +304,11 @@ final class UnusedCodeTest extends TestCase
                 /**
                  * @param ArrayAccess<string, int> $access
                  * @param array<string, int> $map
+                 * @param list<Text> $texts
                  */
                 function f(
                     Text $text,
+                    array $texts,
                     ?Text $maybe_text,
                     ArrayAccess $access,
                     array $map,
@@ -317,6 +319,7 @@ final class UnusedCodeTest extends TestCase
                 ): void {
                     $text . "!";
                     $text == "a";
+                    $texts == ["a"];
                     "{$text}";
                     $access["k"];
                     isset($access["k"]);
