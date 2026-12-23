@@ -9,6 +9,8 @@ use Psalm\Tests\TestCase;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use const DIRECTORY_SEPARATOR;
+
 final class SprintfTest extends TestCase
 {
     use InvalidCodeAnalysisTestTrait;
@@ -128,6 +130,75 @@ final class SprintfTest extends TestCase
             'assertions' => [
                 '$val===' => 'string',
             ],
+        ];
+
+        yield 'sprintfWidthIsNeverEmpty' => [
+            'code' => '<?php
+                function f(int $hours, int $minutes, string $name): void {
+                    $time = sprintf("%02d:%02d", $hours, $minutes);
+                    /** @psalm-check-type-exact $time = non-empty-string */
+                    $id = sprintf("%05d", $hours);
+                    /** @psalm-check-type-exact $id = non-empty-string */
+                    $padded = sprintf("%-10s", $name);
+                    /** @psalm-check-type-exact $padded = non-empty-string */
+                }
+            ',
+        ];
+
+        yield 'sprintfTypesNeverCastToAnEmptyString' => [
+            'code' => '<?php
+                /**
+                 * @param class-string $class
+                 * @param numeric $numeric
+                 * @param int|non-empty-string|true $union
+                 */
+                function f(string $class, $numeric, $union): void {
+                    $from_class = sprintf("%s", $class);
+                    /** @psalm-check-type-exact $from_class = non-empty-string */
+                    $from_numeric = sprintf("%s", $numeric);
+                    /** @psalm-check-type-exact $from_numeric = non-empty-string */
+                    $from_union = sprintf("%s", $union);
+                    /** @psalm-check-type-exact $from_union = non-empty-string */
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => ['PossiblyInvalidArgument'],
+        ];
+
+        yield 'sprintfDroppedValueDoesNotMakeItNonEmpty' => [
+            'code' => '<?php
+                /** @param non-empty-string $non_empty */
+                function f(string $non_empty, string $string): void {
+                    $dropped_first = sprintf("%.0s%s", $non_empty, $string);
+                    /** @psalm-check-type-exact $dropped_first = string */
+                    $dropped_last = sprintf("%.0s%s", $string, $non_empty);
+                    /** @psalm-check-type-exact $dropped_last = non-empty-string */
+                }
+            ',
+        ];
+
+        yield 'sprintfZeroFlagWithoutWidthKeepsTheValue' => [
+            'code' => '<?php
+                function f(string $name): void {
+                    $val = sprintf("%0s", $name);
+                    /** @psalm-check-type-exact $val = string */
+                    printf("%-0s", $name);
+                }
+            ',
+        ];
+
+        yield 'sprintfWidthGivenAsArgumentAfterFlags' => [
+            'code' => '<?php
+                function f(int $width, int $number): void {
+                    $zero = sprintf("%0*d", $width, $number);
+                    /** @psalm-check-type-exact $zero = string */
+                    echo $zero, sprintf("%\'x*d", $width, $number), sprintf("%-+*d", $width, $number);
+                    printf("% *d %.*lf", $width, $number, $width, $number);
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.0',
         ];
 
         yield 'printfSimple' => [
@@ -313,6 +384,25 @@ final class SprintfTest extends TestCase
             'php_version' => '8.0',
         ];
 
+        yield 'sprintfSplatUnpackingTraversable' => [
+            'code' => '<?php
+                /**
+                 * @param iterable<int, string> $iterable
+                 * @param Traversable<int, string> $traversable
+                 * @param list<string>|ArrayIterator<int, string> $union
+                 */
+                function f(iterable $iterable, Traversable $traversable, $union): void {
+                    echo sprintf("%s %s", ...$iterable);
+                    printf("%s %s", ...$traversable);
+                    printf("%s %s", ...$union);
+                    echo sprintf(...$traversable);
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.1',
+        ];
+
         yield 'sprintfMultiplePlaceholdersNoErrorsIssue9941PHP7' => [
             'code' => '<?php
                 $val = sprintf("Handling product %d => %d (%d)", 123, 456, 789);
@@ -406,6 +496,36 @@ final class SprintfTest extends TestCase
             'sprintfPaddedComplexEmptyStringFormat' => [
                 'code' => '<?php
                     $x = sprintf("%1$+0.0s", "abc");
+                ',
+                'error_message' => 'InvalidArgument',
+            ],
+            'sprintfAlwaysEmptyWithoutFlag' => [
+                'code' => '<?php
+                    function f(string $a, string $b): string {
+                        return sprintf("%.0s%.0s", $a, $b);
+                    }
+                ',
+                'error_message' => 'InvalidArgument',
+            ],
+            'sprintfSplatOfAnArrayIsRedundant' => [
+                'code' => '<?php
+                    /** @param list<string> $args */
+                    function f(array $args): string {
+                        return sprintf(...$args);
+                    }
+                ',
+                'error_message' => 'RedundantFunctionCall - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:4:32 - Using the splat operator',
+            ],
+            'sprintfWidthGivenAsArgumentAfterFlagTooFewArguments' => [
+                'code' => '<?php
+                    $x = sprintf("%0*d", 5);
+                ',
+                'error_message' => 'TooFewArguments',
+            ],
+            'sprintfInvalidSpecifierSeenWithOneValueLess' => [
+                'code' => '<?php
+                    $x = sprintf("%2\$*3\$%1\$q", 1, 2, 3);
                 ',
                 'error_message' => 'InvalidArgument',
             ],
