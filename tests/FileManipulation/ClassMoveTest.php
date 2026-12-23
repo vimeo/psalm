@@ -1826,6 +1826,106 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                     'Bar\Bat' => 'Bar\Baz\Bähh',
                 ],
             ],
+            'moveImportedClassWhoseAliasIsAPrefixAndTheTypeOfAProperty' => [
+                'input' => '<?php
+                    namespace Foo {
+                        use Bar\Bat;
+
+                        class A {
+                            public Bat $a;
+                            public ?Bat $b = null;
+                            /** @var Bat|null */
+                            public ?Bat $c = null;
+
+                            public function __construct(public Bat|int $d) {
+                                new Bat\Sub();
+                            }
+                        }
+                    }
+                    namespace Bar {
+                        class Bat {}
+                    }
+                    namespace Bar\Bat {
+                        class Sub {}
+                    }',
+                'output' => '<?php
+                    namespace Foo {
+                        use Bar\Bat;
+
+                        class A {
+                            public \Target\Bat $a;
+                            public ?\Target\Bat $b = null;
+                            /** @var \Target\Bat|null */
+                            public ?\Target\Bat $c = null;
+
+                            public function __construct(public \Target\Bat|int $d) {
+                                new Bat\Sub();
+                            }
+                        }
+                    }
+                    namespace Target {
+                        class Bat {}
+                    }
+                    namespace Bar\Bat {
+                        class Sub {}
+                    }',
+                'migrations' => [
+                    'Bar\Bat' => 'Target\Bat',
+                ],
+            ],
+            'moveImportedClassWhoseAliasIsAPrefixAndTheTypeOfAConstantOrOfAPropertyOfATrait' => [
+                'input' => '<?php
+                    namespace Foo {
+                        use Bar\Bat;
+
+                        interface I {
+                            const Bat|null C = null;
+                            public Bat $i { get; }
+                        }
+                        trait T {
+                            const ?Bat D = null;
+                            public Bat $t;
+                        }
+                        class A {
+                            use T;
+                            const ?Bat E = null;
+                        }
+                        new Bat\Sub();
+                    }
+                    namespace Bar {
+                        class Bat {}
+                    }
+                    namespace Bar\Bat {
+                        class Sub {}
+                    }',
+                'output' => '<?php
+                    namespace Foo {
+                        use Bar\Bat;
+
+                        interface I {
+                            const \Target\Bat|null C = null;
+                            public \Target\Bat $i { get; }
+                        }
+                        trait T {
+                            const ?\Target\Bat D = null;
+                            public \Target\Bat $t;
+                        }
+                        class A {
+                            use T;
+                            const ?\Target\Bat E = null;
+                        }
+                        new Bat\Sub();
+                    }
+                    namespace Target {
+                        class Bat {}
+                    }
+                    namespace Bar\Bat {
+                        class Sub {}
+                    }',
+                'migrations' => [
+                    'Bar\Bat' => 'Target\Bat',
+                ],
+            ],
             'moveImportedClassWithTheClassesUnderIt' => [
                 'input' => '<?php
                     namespace Foo {

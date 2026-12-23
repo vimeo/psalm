@@ -134,11 +134,9 @@ final class WrittenNamesVisitor extends NodeVisitorAbstract
         // PHP allows the bytes of the non-ASCII characters in the names
         $part = '[\w\x80-\xff]';
 
-        if (!preg_match_all("/(?<!$part|[\\\\$]|::)(?!\d)$part+(?:\\\\$part+)*/", $docblock, $matches)) {
-            return;
-        }
+        preg_match_all("/(?<!$part|[\\\\$]|::)(?!\d)$part+(?:\\\\$part+)*/", $docblock, $matches);
 
-        foreach ($matches[0] as $name) {
+        foreach ($matches[0] ?? [] as $name) {
             if (str_contains($name, '\\')) {
                 $this->qualified_names[strtolower($name)] = true;
             } else {
