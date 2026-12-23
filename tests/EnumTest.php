@@ -223,6 +223,84 @@ final class EnumTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.2',
             ],
+            'enumCaseValueOfALaterConstantWithANonLiteralType' => [
+                'code' => <<<'PHP'
+                    <?php
+                    enum Version: int {
+                        case Current = Later::VERSION;
+                        case Next = Later::VERSION + 1;
+                        case Branch = Later::EITHER;
+                    }
+
+                    enum Os: string {
+                        case Name = Later::OS;
+                    }
+
+                    final class Later {
+                        const VERSION = PHP_VERSION_ID;
+                        const EITHER = PHP_OS_FAMILY === "Windows" ? 1 : 2;
+                        const OS = PHP_OS;
+                    }
+
+                    $current = Version::Current->value;
+                    $next = Version::Next->value;
+                    $branch = Version::Branch->value;
+                    $name = Os::Name->value;
+                    PHP,
+                'assertions' => [
+                    '$current' => 'int',
+                    '$next' => 'int',
+                    '$branch' => 'int',
+                    '$name' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'valuesOfCasesReadingLaterConstantsMayBeEmpty' => [
+                'code' => <<<'PHP'
+                    <?php
+                    enum Os: string {
+                        case Maybe = Later::MAYBE_EMPTY;
+                        case Dir = Later::DIR;
+                    }
+
+                    final class Later {
+                        const MAYBE_EMPTY = PHP_OS_FAMILY === "Windows" ? "" : "x";
+                        const DIR = __DIR__;
+                    }
+
+                    function ofCase(Os $os): bool {
+                        return $os->value === "";
+                    }
+
+                    /** @param value-of<Os> $value */
+                    function ofValueOf(string $value): bool {
+                        return $value === "";
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'classConstantReadingAnEnumCaseValueOfANonLiteralType' => [
+                'code' => <<<'PHP'
+                    <?php
+                    enum Version: int {
+                        case Current = PHP_VERSION_ID;
+                    }
+
+                    final class A {
+                        const CURRENT = Version::Current->value;
+                    }
+
+                    $current = A::CURRENT;
+                    PHP,
+                'assertions' => [
+                    '$current===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
             'enumFromAndTryFromOfCasesWithAConstantOfANonLiteralType' => [
                 'code' => <<<'PHP'
                     <?php
@@ -2387,6 +2465,20 @@ final class EnumTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.2',
             ],
+            'enumCaseValueOfALaterConstantInANonBackedEnumIsInvalid' => [
+                'code' => <<<'PHP'
+                    <?php
+                    enum Version {
+                        case Current = Later::VERSION;
+                    }
+                    final class Later {
+                        const VERSION = PHP_VERSION_ID;
+                    }
+                    PHP,
+                'error_message' => 'InvalidEnumCaseValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:5 - Case of a non-backed enum should not have a value',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
             'enumCaseValueOfAnIntTypeInANonBackedEnumIsInvalid' => [
                 'code' => <<<'PHP'
                     <?php
@@ -2406,6 +2498,18 @@ final class EnumTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'InvalidEnumCaseValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:5 - Case of a non-backed enum should not have a value',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'enumCaseValueOfALaterConstantWithANonLiteralTypeOtherThanTheBackingType' => [
+                'code' => '<?php
+                    enum Version: string {
+                        case Current = Later::VERSION;
+                    }
+                    final class Later {
+                        const VERSION = PHP_VERSION_ID;
+                    }',
+                'error_message' => 'Enum case value type should be string',
                 'error_levels' => [],
                 'php_version' => '8.2',
             ],

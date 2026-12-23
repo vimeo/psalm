@@ -1639,6 +1639,34 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingReturnType'],
                 'safe_types' => true,
             ],
+            'addMissingNonEmptyArrayReturnTypeFromCall71' => [
+                'input' => '<?php
+                    /** @return non-empty-array<string, int> */
+                    function foo(): array {
+                        return ["a" => 1];
+                    }
+
+                    function bar() {
+                        return foo();
+                    }',
+                'output' => '<?php
+                    /** @return non-empty-array<string, int> */
+                    function foo(): array {
+                        return ["a" => 1];
+                    }
+
+                    /**
+                     * @return int[]
+                     *
+                     * @psalm-return non-empty-array<string, int>
+                     */
+                    function bar(): array {
+                        return foo();
+                    }',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
             'addMissingDocblockStringArrayReturnTypeFromCall71' => [
                 'input' => '<?php
                     /** @return string[] */
@@ -2604,6 +2632,38 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                     };',
                 'php_version' => '8.0',
                 'issues_to_fix' => ['MissingReturnType', 'MissingClosureReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingReturnTypeAfterAParenthesisInACommentBeforeTheParams' => [
+                'input' => '<?php
+                    function foo /* (none) */ () {
+                        return rand() ? "a" : 1.5;
+                    }',
+                'output' => '<?php
+                    function foo /* (none) */ (): string|float {
+                        return rand() ? "a" : 1.5;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingReturnTypeNextToAnUnknownAnnotation' => [
+                'input' => '<?php
+                    /**
+                     * @psalm-foo
+                     */
+                    function foo() {
+                        return new stdClass();
+                    }',
+                'output' => '<?php
+                    /**
+                     * @psalm-foo
+                     */
+                    function foo(): stdClass {
+                        return new stdClass();
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
                 'safe_types' => true,
             ],
             'staticPropertyFetch' => [

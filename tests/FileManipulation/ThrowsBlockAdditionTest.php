@@ -272,6 +272,66 @@ final class ThrowsBlockAdditionTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingThrowsDocblock'],
                 'safe_types' => true,
             ],
+            'addTheThrowsOfEveryClassUsingATrait' => [
+                'input' => '<?php
+                    trait T {
+                        public function foo(): void {
+                            $this->bar();
+                        }
+
+                        abstract public function bar(): void;
+                    }
+
+                    final class A {
+                        use T;
+
+                        /** @throws LogicException */
+                        public function bar(): void {
+                            throw new LogicException();
+                        }
+                    }
+
+                    final class B {
+                        use T;
+
+                        /** @throws RuntimeException */
+                        public function bar(): void {
+                            throw new RuntimeException();
+                        }
+                    }',
+                'output' => '<?php
+                    trait T {
+                        /**
+                         * @throws LogicException|RuntimeException
+                         */
+                        public function foo(): void {
+                            $this->bar();
+                        }
+
+                        abstract public function bar(): void;
+                    }
+
+                    final class A {
+                        use T;
+
+                        /** @throws LogicException */
+                        public function bar(): void {
+                            throw new LogicException();
+                        }
+                    }
+
+                    final class B {
+                        use T;
+
+                        /** @throws RuntimeException */
+                        public function bar(): void {
+                            throw new RuntimeException();
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingThrowsDocblock'],
+                'safe_types' => true,
+            ],
             'addThrowsAnnotationToFunctionInNamespace' => [
                 'input' => '<?php
                     namespace Foo;

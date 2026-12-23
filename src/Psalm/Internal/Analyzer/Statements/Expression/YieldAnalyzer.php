@@ -6,10 +6,11 @@ namespace Psalm\Internal\Analyzer\Statements\Expression;
 
 use PhpParser;
 use Psalm\CodeLocation;
+use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\ClassAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -24,8 +25,6 @@ use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 
-use function array_values;
-
 /**
  * @internal
  */
@@ -38,152 +37,40 @@ final class YieldAnalyzer
     ): bool {
         self::checkGeneratorConstructorOrDestructor($statements_analyzer, $stmt);
 
-        $doc_comment = $stmt->getDocComment();
+        $var_comment_type = AssignmentAnalyzer::applyVarComments($statements_analyzer, $stmt, $context, true);
 
-        $var_comment_type = null;
+        if ($stmt->key
+            && !self::analyzeYieldedExpression($statements_analyzer, $stmt->key, $context, 'arraykey-assignment')
+        ) {
+            return false;
+        }
+
+        if ($stmt->value
+            && !self::analyzeYieldedExpression($statements_analyzer, $stmt->value, $context, 'arrayvalue-assignment')
+        ) {
+            return false;
+        }
 
         $codebase = $statements_analyzer->codebase;
 
-        if ($doc_comment) {
-            $var_comments = AssignmentAnalyzer::getVarComments($statements_analyzer, $doc_comment, $stmt);
+        $source = $statements_analyzer->getSource();
 
-            foreach ($var_comments as $var_comment) {
-                if (!$var_comment->type) {
-                    continue;
-                }
-
-                [$comment_type, $type_location] = AssignmentAnalyzer::getVarDocblockType(
-                    $statements_analyzer,
-                    $var_comment,
-                    $var_comment->type,
-                    $context,
-                );
-
-                if (!$var_comment->var_id) {
-                    $var_comment_type = $comment_type;
-                    continue;
-                }
-
-                AssignmentAnalyzer::setVarTypeFromDocblock(
-                    $statements_analyzer,
-                    $var_comment,
-                    $var_comment->var_id,
-                    $comment_type,
-                    $type_location,
-                    $context,
-                    true,
-                );
-            }
-        }
-
-        if ($stmt->key) {
-            $context->inside_call = true;
-            if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->key, $context) === false) {
-                return false;
-            }
-            $context->inside_call = false;
-
-            self::taintGenerator(
-                $statements_analyzer,
-                $context,
-                $statements_analyzer->node_data->getType($stmt->key),
-                'arraykey-assignment',
-            );
-        }
-
-        if ($stmt->value) {
-            $context->inside_call = true;
-            if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->value, $context) === false) {
-                return false;
-            }
-            $context->inside_call = false;
-
-            self::taintGenerator(
-                $statements_analyzer,
-                $context,
-                $statements_analyzer->node_data->getType($stmt->value),
-                'arrayvalue-assignment',
-            );
-
-            if ($var_comment_type) {
-                $expression_type = $var_comment_type;
-            } elseif ($stmt_var_type = $statements_analyzer->node_data->getType($stmt->value)) {
-                $expression_type = $stmt_var_type;
-            } else {
-                $expression_type = Type::getMixed();
-            }
-        } else {
-            $expression_type = Type::getNever();
-        }
-
-        $yield_type = null;
-
-        foreach ($expression_type->getAtomicTypes() as $expression_atomic_type) {
-            if (!$expression_atomic_type instanceof TNamedObject) {
-                continue;
-            }
-            if (!$codebase->classlikes->classOrInterfaceExists($expression_atomic_type->value, null, $context)) {
-                continue;
-            }
-
-            $classlike_storage = $codebase->classlike_storage_provider->get($expression_atomic_type->value);
-
-            if (!$classlike_storage->yield) {
-                continue;
-            }
-            $declaring_classlike_storage = $classlike_storage->declaring_yield_fqcn
-                ? $codebase->classlike_storage_provider->get($classlike_storage->declaring_yield_fqcn)
-                : $classlike_storage;
-
-            $yield_candidate_type = $classlike_storage->yield;
-            $yield_candidate_type = !$yield_candidate_type->isMixed()
-                ? TypeExpander::expandUnion(
-                    $codebase,
-                    $yield_candidate_type,
-                    $expression_atomic_type->value,
-                    $expression_atomic_type->value,
-                    null,
-                    true,
-                    false,
-                )
-                : $yield_candidate_type;
-
-            $class_template_params = ClassTemplateParamCollector::collect(
+        $declared_send_type = $source instanceof FunctionLikeAnalyzer
+            ? self::getDeclaredSendType(
                 $codebase,
-                $declaring_classlike_storage,
-                $classlike_storage,
-                null,
-                $expression_atomic_type,
-                true,
-            );
+                $context,
+                $source->getFunctionLikeStorage($statements_analyzer)->return_type,
+            )
+            : null;
 
-            if ($class_template_params) {
-                if (!$expression_atomic_type instanceof TGenericObject) {
-                    $type_params = [];
-
-                    foreach ($class_template_params as $type_map) {
-                        $type_params[] = array_values($type_map)[0];
-                    }
-
-                    $expression_atomic_type = new TGenericObject($expression_atomic_type->value, $type_params);
-                }
-
-                $yield_candidate_type = AtomicPropertyFetchAnalyzer::localizePropertyType(
-                    $codebase,
-                    $yield_candidate_type,
-                    $expression_atomic_type,
-                    $classlike_storage,
-                    $declaring_classlike_storage,
-                    false,
-                );
-            }
-
-            $yield_type = Type::combineUnionTypes(
-                $yield_type,
-                $yield_candidate_type,
+        $awaited_type = $stmt->value
+            ? self::getAwaitedType(
                 $codebase,
-            );
-        }
+                $context,
+                $var_comment_type ?? $statements_analyzer->node_data->getType($stmt->value) ?? Type::getMixed(),
+                $declared_send_type,
+            )
+            : null;
 
         foreach ([$stmt->key, $stmt->value] as $yielded_expr) {
             if ($yielded_expr !== null) {
@@ -198,48 +85,183 @@ final class YieldAnalyzer
 
         ObjectHandOffAnalyzer::forgetWhatMayChangeWhileSuspended($statements_analyzer, $context);
 
-        if ($yield_type) {
-            $expression_type = $expression_type->getBuilder()->substitute($expression_type, $yield_type)->freeze();
+        if ($source instanceof FunctionLikeAnalyzer && !$source->getSource() instanceof TraitAnalyzer) {
+            $source->examineParamTypes($statements_analyzer, $context, $codebase, $stmt);
         }
 
-        $statements_analyzer->node_data->setType($stmt, $expression_type);
-
-        $source = $statements_analyzer->getSource();
-
-        if ($source instanceof FunctionLikeAnalyzer) {
-            if (!$source->getSource() instanceof TraitAnalyzer) {
-                $source->examineParamTypes($statements_analyzer, $context, $codebase, $stmt);
-            }
-
-            $storage = $source->getFunctionLikeStorage($statements_analyzer);
-
-            if (!$yield_type) {
-                // the value of `yield` is what the caller sends: unknown without a declared Generator
-                $statements_analyzer->node_data->setType($stmt, Type::getMixed());
-            }
-
-            if ($storage->return_type && !$yield_type) {
-                foreach ($storage->return_type->getAtomicTypes() as $atomic_return_type) {
-                    if ($atomic_return_type instanceof TNamedObject
-                        && $atomic_return_type->value === 'Generator'
-                    ) {
-                        if ($atomic_return_type instanceof TGenericObject) {
-                            // nothing is sent to a generator of a void send type: `yield` is null there
-                            $statements_analyzer->node_data->setType(
-                                $stmt,
-                                $atomic_return_type->type_params[2]->isVoid()
-                                    ? Type::getNull()
-                                    : $atomic_return_type->type_params[2],
-                            );
-                        }
-                    }
-                }
-            }
-        }
-
-        self::taintYieldResult($statements_analyzer, $context, $stmt);
+        $statements_analyzer->node_data->setType(
+            $stmt,
+            self::taintYieldResult(
+                $statements_analyzer,
+                $context,
+                $stmt,
+                // without a declared Generator, what the caller sends is unknown
+                $awaited_type ?? $declared_send_type ?? Type::getMixed(),
+            ),
+        );
 
         return true;
+    }
+
+    /**
+     * @param 'arraykey-assignment'|'arrayvalue-assignment' $path_type
+     */
+    private static function analyzeYieldedExpression(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+        Context $context,
+        string $path_type,
+    ): bool {
+        $was_inside_call = $context->inside_call;
+        $context->inside_call = true;
+        $analyzed = ExpressionAnalyzer::analyze($statements_analyzer, $expr, $context);
+        $context->inside_call = $was_inside_call;
+
+        if (!$analyzed) {
+            return false;
+        }
+
+        self::taintGenerator(
+            $statements_analyzer,
+            $context,
+            $statements_analyzer->node_data->getType($expr),
+            $path_type,
+        );
+
+        return true;
+    }
+
+    /**
+     * What a coroutine runner sends back for a yielded value: what the `@psalm-yield` of its class says. For a part of
+     * the union without one, it is the declared send type or, if that says nothing, the value itself. Null when no
+     * part has a `@psalm-yield`.
+     */
+    private static function getAwaitedType(
+        Codebase $codebase,
+        Context $context,
+        Union $yielded_type,
+        ?Union $declared_send_type,
+    ): ?Union {
+        $awaited_types = [];
+
+        foreach ($yielded_type->getAtomicTypes() as $key => $atomic_type) {
+            $awaited_type = $atomic_type instanceof TNamedObject
+                ? self::getAwaitedTypeOfObject($codebase, $context, $atomic_type)
+                : null;
+
+            if ($awaited_type !== null) {
+                $awaited_types[$key] = $awaited_type;
+            }
+        }
+
+        if ($awaited_types === []) {
+            return null;
+        }
+
+        if ($declared_send_type?->isMixed()) {
+            $declared_send_type = null;
+        }
+
+        $sent_type = null;
+
+        foreach ($yielded_type->getAtomicTypes() as $key => $atomic_type) {
+            $sent_type = Type::combineUnionTypes(
+                $sent_type,
+                $awaited_types[$key] ?? $declared_send_type ?? new Union([$atomic_type]),
+                $codebase,
+            );
+        }
+
+        // keeps the data flow of the yielded value
+        return $yielded_type->getBuilder()->substitute($yielded_type, $sent_type)->freeze();
+    }
+
+    private static function getAwaitedTypeOfObject(
+        Codebase $codebase,
+        Context $context,
+        TNamedObject $object_type,
+    ): ?Union {
+        if (!$codebase->classlikes->classOrInterfaceExists($object_type->value, null, $context)) {
+            return null;
+        }
+
+        $storage = $codebase->classlike_storage_provider->get($object_type->value);
+
+        if (!$storage->yield) {
+            return null;
+        }
+
+        $declaring_storage = $storage->declaring_yield_fqcn !== null
+            ? $codebase->classlike_storage_provider->get($storage->declaring_yield_fqcn)
+            : $storage;
+
+        $awaited_type = TypeExpander::expandUnion(
+            $codebase,
+            $storage->yield,
+            $object_type->value,
+            $object_type->value,
+            null,
+        );
+
+        $declaring_template_types = $declaring_storage->getClassTemplateTypes();
+
+        if ($declaring_template_types === []) {
+            return $awaited_type;
+        }
+
+        if (!$object_type instanceof TGenericObject) {
+            $object_type = new TGenericObject(
+                $object_type->value,
+                $storage->getClassTemplateTypes() ?: $declaring_template_types,
+            );
+        }
+
+        return AtomicPropertyFetchAnalyzer::localizePropertyType(
+            $codebase,
+            $awaited_type,
+            $object_type,
+            $storage,
+            $declaring_storage,
+            false,
+        );
+    }
+
+    private static function getDeclaredSendType(Codebase $codebase, Context $context, ?Union $return_type): ?Union
+    {
+        foreach ($return_type?->getAtomicTypes() ?? [] as $atomic_type) {
+            if ($atomic_type instanceof TGenericObject && $atomic_type->value === 'Generator') {
+                $send_type = $atomic_type->type_params[2] ?? Type::getMixed();
+
+                // nothing is sent to a generator of a void send type: `yield` is null there
+                return $send_type->isVoid()
+                    ? Type::getNull()
+                    : self::expandSendType($codebase, $context, $send_type);
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The send type of the declared return type, with constants, `self` and `static` resolved: `static` has the
+     * templates of the class
+     */
+    public static function expandSendType(Codebase $codebase, Context $context, Union $send_type): Union
+    {
+        $class_storage = $context->self !== null
+            ? $codebase->classlike_storage_provider->get($context->self)
+            : null;
+
+        return TypeExpander::expandUnion(
+            $codebase,
+            $send_type,
+            $context->self,
+            $class_storage !== null
+                ? ClassAnalyzer::getThisObjectType($class_storage, $class_storage->name, !$class_storage->final)
+                : null,
+            $context->parent,
+            final: $class_storage !== null && $class_storage->final,
+        );
     }
 
     /**
@@ -249,12 +271,12 @@ final class YieldAnalyzer
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         PhpParser\Node\Expr\Yield_ $stmt,
-    ): void {
+        Union $yield_type,
+    ): Union {
         $sent_node = self::getSentNode($statements_analyzer, $context);
-        $yield_type = $statements_analyzer->node_data->getType($stmt);
 
-        if (!$sent_node || !$yield_type || !$statements_analyzer->taint_flow_graph) {
-            return;
+        if (!$sent_node || !$statements_analyzer->taint_flow_graph) {
+            return $yield_type;
         }
 
         $yield_node = DataFlowNode::getForAssignment('yield', new CodeLocation($statements_analyzer, $stmt));
@@ -262,10 +284,7 @@ final class YieldAnalyzer
         $statements_analyzer->taint_flow_graph->addNode($yield_node);
         $statements_analyzer->taint_flow_graph->addPath($sent_node, $yield_node, '=');
 
-        $statements_analyzer->node_data->setType(
-            $stmt,
-            $yield_type->addParentNodes([$yield_node->id => $yield_node]),
-        );
+        return $yield_type->addParentNodes([$yield_node->id => $yield_node]);
     }
 
     /**

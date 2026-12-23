@@ -711,6 +711,35 @@ final class SymbolLookupTest extends TestCase
         $this->assertSame('B\A::foo()', $reference->symbol);
     }
 
+    public function testGetSymbolPositionInConditionalType(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                class Foo {}
+
+                /**
+                 * @template T
+                 * @param T $x
+                 * @return (T is Foo ? int : string)
+                 */
+                function f($x) {
+                    return $x instanceof Foo ? 1 : "";
+                }',
+        );
+
+        $this->codebase->file_provider->openFile('somefile.php');
+        $this->codebase->scanFiles();
+        $this->analyzeFile('somefile.php', new Context());
+
+        // the first and the last character of `Foo`
+        foreach ([33, 35] as $column) {
+            $reference = $this->codebase->getReferenceAtPositionAsReference('somefile.php', new Position(6, $column));
+            $this->assertNotNull($reference);
+            $this->assertSame('Foo', $reference->symbol);
+        }
+    }
+
     public function testGetSymbolPositionGlobalVariable(): void
     {
         $this->codebase->reportUnusedVariables();
