@@ -2932,6 +2932,15 @@ final class AssignmentAnalyzer
         $statements_analyzer->node_data->markWrittenByReference($stmt);
         self::markCapturedByRefWrite($statements_analyzer, $context, $stmt);
 
+        $source = $statements_analyzer->getSource();
+
+        if ($stmt instanceof PhpParser\Node\Expr\Variable
+            && is_string($stmt->name)
+            && $source instanceof FunctionLikeAnalyzer
+        ) {
+            $source->markPassedByReference($stmt->name);
+        }
+
         if ($stmt instanceof PhpParser\Node\Expr\PropertyFetch
             && ($prop_name = InstancePropertyFetchAnalyzer::getPropertyName($statements_analyzer, $stmt)) !== null
         ) {

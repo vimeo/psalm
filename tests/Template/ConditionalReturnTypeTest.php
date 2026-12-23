@@ -843,6 +843,40 @@ final class ConditionalReturnTypeTest extends TestCase
                         return $original === 0 ? "zero" : "other";
                     }',
             ],
+            'returnOfAConditionalOnAParamPassedByReferenceInAnEarlierIfIsComparedWithBothBranches' => [
+                'code' => '<?php
+                    /** @param-out bool $b */
+                    function flip(bool &$b): void {
+                        $b = !$b;
+                    }
+
+                    /** @return ($a is true ? 1 : 2) */
+                    function f(bool $a): int {
+                        $original = $a;
+                        if (random_int(0, 1) === 1) {
+                            flip($a);
+                        }
+                        if ($a === true) {
+                            return $original ? 1 : 2;
+                        }
+                        return $original ? 1 : 2;
+                    }',
+            ],
+            'returnOfAConditionalOnAParamWrittenThroughAReferenceInAnEarlierIfIsComparedWithBothBranches' => [
+                'code' => '<?php
+                    /** @return ($a is true ? 1 : 2) */
+                    function f(bool $a): int {
+                        $original = $a;
+                        if (random_int(0, 1) === 1) {
+                            $r = &$a;
+                            $r = !$r;
+                        }
+                        if ($a === true) {
+                            return $original ? 1 : 2;
+                        }
+                        return $original ? 1 : 2;
+                    }',
+            ],
             'returnOfAConditionalOnAParamNoCheckNarrowsIsComparedWithBothBranches' => [
                 'code' => '<?php
                     final class Event {
