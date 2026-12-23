@@ -1407,6 +1407,90 @@ final class TaintTest extends TestCase
     }
 
     /**
+     * A value sprintf() formats twice, or with one format or another, is a sink in each of its positions, and a branch
+     * adding an attribute or not leaves the string in the same tag
+     */
+    #[DataProvider('providerTrackingUnusedVariables')]
+    public function testEscapedValuesInSeveralPositions(bool $find_unused_variables): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            function render(mysqli $m, bool $c): void {
+                $get = (string) ($_GET["url"] ?? "");
+                $url = htmlspecialchars($get);
+                $sql = $m->real_escape_string($get);
+                $id = (string) (int) $get;
+                echo sprintf("<a href=\"%1\$s\">%1\$s</a>", $url);
+                echo sprintf("<b title=\"%1\$s\">%1\$s</b>", $url);
+                echo sprintf("<b class=%1\$s title=\"%1\$s\">", $url);
+                echo sprintf("<a href=\"/%1\$s\"><a href=\"javascript:%1\$s\">", "https://example.com/" . $url);
+                echo sprintf("<a href=\"javascript:%1\$s\"><a href=\"/%1\$s\">", "https://example.com/" . $url);
+                echo sprintf("<b title=\"%1\$s\" class=%1\$d>", $url);
+                echo sprintf("<b class=%1\$s id=%1\$s>", $url);
+                echo sprintf($c ? "<a href=\"%s\">" : "<b>%s</b>", $url);
+                echo vsprintf("<a href=\"%s\" class=%d>", [$url, 1]);
+                $m->query(sprintf("SELECT * FROM t WHERE a = \'%1\$s\' OR b = %1\$s", $sql));
+                $m->query(sprintf("SELECT * FROM t WHERE a = \'%1\$s\' OR b = \'%1\$s\'", $sql));
+                $m->query(sprintf("SELECT * FROM t WHERE a = \'%1\$s\' OR b = %1\$d", $sql));
+                $m->query(vsprintf("SELECT * FROM t WHERE a = \'%s\' LIMIT %s", [$sql, 1]));
+                header("Location: " . sprintf("%1\$s/?from=%1\$s", $get));
+                header("Location: " . sprintf("/?from=%1\$s&to=%1\$s", $get));
+                echo "<a id=\"" . $id . "\"" . ($c ? " class=\"on\"" : "") . " href=\"" . $url . "\">";
+                echo "<a id=\"" . $id . "\"" . ($c ? " class=\"on\"" : " title=\"off\"") . " href=\"" . $url . "\">";
+                echo "<input id=\"" . $id . "\"" . ($c ? " disabled" : "") . " value=" . $url . ">";
+                echo "<input id=\"" . $id . "\"" . ($c ? " class=on" : " disabled") . " value=" . $url . ">";
+                echo "<a id=\"" . $id . "\"" . ($c ? " class=\"on\"" : "") . " title=\"" . $url . "\">";
+                echo "<a id=\"" . $id . "\"" . ($c ? ">" : "") . " href=\"" . $url . "\">";
+                echo "<p>" . $id . ($c ? "<a " : "<b ") . "href=\"" . $url . "\">";
+                echo "<a id=\"" . $id . "\" " . ($c ? "href" : "title") . "=" . $url . ">";
+                echo "<iframe id=\"" . $id . "\" data-" . ($c ? "lazy-" : "cfg-") . "src=\"" . $url . "\">";
+                echo "<a id=\"" . $id . "\" " . ($c ? "data-" : "") . "href=\"" . $url . "\">";
+                echo "<a id=\"" . $id . "\" " . ($c ? "class=\"a" : "title=\"b") . $id . "\" href=\"" . $url . "\">";
+                echo "<b id=\"" . $id . "\" " . ($c ? "class=" : "title=") . $id . $url . ">";
+                $origin = "https://example.com/" . $url;
+                echo sprintf("<a href=\"%1\$s\" data-id=%2\$s-%1\$s>", $origin, "x");
+            }
+        ');
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $this->project_analyzer->trackTaintedInputs();
+        $this->project_analyzer->getCodebase()->find_unused_variables = $find_unused_variables;
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $issues = array_values(array_filter(
+            IssueBuffer::getIssuesDataForFile($file_path),
+            static fn(IssueData $issue): bool => str_starts_with($issue->type, 'Tainted'),
+        ));
+
+        self::assertEqualsCanonicalizing(
+            [
+                [7, 'TaintedUrlScheme'],
+                [9, 'TaintedHtmlAttribute'],
+                [10, 'TaintedUrlScheme'],
+                [11, 'TaintedUrlScheme'],
+                [13, 'TaintedHtmlAttribute'],
+                [14, 'TaintedUrlScheme'],
+                [15, 'TaintedUrlScheme'],
+                [16, 'TaintedSql'],
+                [20, 'TaintedRedirect'],
+                [21, 'TaintedUrlComponent'],
+                [22, 'TaintedUrlScheme'],
+                [23, 'TaintedUrlScheme'],
+                [24, 'TaintedHtmlAttribute'],
+                [25, 'TaintedHtmlAttribute'],
+                [29, 'TaintedHtmlAttribute'],
+                [31, 'TaintedUrlScheme'],
+                [32, 'TaintedUrlScheme'],
+                [33, 'TaintedHtmlAttribute'],
+                [35, 'TaintedHtmlAttribute'],
+            ],
+            array_map(static fn(IssueData $issue): array => [$issue->line_from, $issue->type], $issues),
+        );
+    }
+
+    /**
      * An object put in an attribute is what its __toString() returns, however the string is built, and a number once
      * formatted as one
      */
