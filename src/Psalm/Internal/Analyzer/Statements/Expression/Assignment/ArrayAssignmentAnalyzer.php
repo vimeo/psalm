@@ -1856,10 +1856,32 @@ final class ArrayAssignmentAnalyzer
 
         $adds_offset = $has_unwritten_array || (!$has_matching_objectlike_property && !$has_matching_string);
 
-        if (!$adds_offset && !$had_null) {
-            return $child_stmt_type;
-        }
+        return $adds_offset || $had_null
+            ? self::addArrayOfTheWrittenOffsets(
+                $codebase,
+                $child_stmt_type,
+                $current_type,
+                $key_values,
+                $adds_offset,
+                $had_null,
+            )
+            : $child_stmt_type;
+    }
 
+    /**
+     * The type with the written offsets in its arrays when they lack them, and an array of these offsets only when it
+     * had null
+     *
+     * @param non-empty-list<TLiteralInt|TLiteralString> $key_values
+     */
+    private static function addArrayOfTheWrittenOffsets(
+        Codebase $codebase,
+        Union $child_stmt_type,
+        Union $current_type,
+        array $key_values,
+        bool $adds_offset,
+        bool $had_null,
+    ): Union {
         $properties = [];
         $classStrings = [];
         $offset_type = $current_type->setPossiblyUndefined(
