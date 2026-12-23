@@ -29,6 +29,10 @@ Run Psalm on the PHP version CI uses: a Psalm installed in a tool directory (`to
   issues are only reported with taint analysis on, so the final run goes without it.
 - Threads: one per CPU core by default, `--threads=N` to change it. Always one on Windows and without the
   `pcntl` extension, whatever the flag says.
+- `--timeout=SECONDS` stops the run at the limit and exits `124`, with the issues of the files it analysed
+  and no unused-code or taint issues. Only a file a worker analyses is interrupted: a hang is not with one
+  thread, on Windows, without `pcntl` or on fewer files than threads. Can't be combined with `--init`,
+  `--set-baseline`, `--update-baseline` or `--alter`.
 
 ## Seeing more
 

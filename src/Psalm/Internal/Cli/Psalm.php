@@ -765,8 +765,10 @@ final class Psalm
             exit(1);
         }
 
-        // these read or write what a stopped run leaves incomplete
+        // these read or write what a stopped run leaves incomplete (the short options aren't synced yet)
         $complete_run_options = [
+            'init',
+            'i',
             'set-baseline',
             'update-baseline',
             'find-references-to',
@@ -777,7 +779,7 @@ final class Psalm
 
         foreach ($complete_run_options as $name) {
             if (isset($options[$name])) {
-                fwrite(STDERR, '--timeout cannot be used with --' . $name . PHP_EOL);
+                fwrite(STDERR, '--timeout cannot be used with ' . ($name === 'i' ? '-' : '--') . $name . PHP_EOL);
                 exit(1);
             }
         }

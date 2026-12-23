@@ -13,11 +13,14 @@ use RecursiveIteratorIterator;
 use SplFileInfo;
 use Symfony\Component\Process\Process;
 
+use function file_exists;
 use function file_get_contents;
 use function file_put_contents;
 use function json_decode;
 use function mkdir;
 use function rmdir;
+use function str_replace;
+use function str_starts_with;
 use function unlink;
 
 use const DIRECTORY_SEPARATOR;
@@ -186,6 +189,80 @@ final class PsalmTimeoutEndToEndTest extends TestCase
         );
     }
 
+    public function testARunStoppedWhileScanningPrintsNoStatistics(): void
+    {
+        $project_dir = $this->createProject();
+
+        try {
+            $process = self::newProcess(
+                [
+                    PHP_BINARY,
+                    $this->psalm,
+                    '--no-cache',
+                    '--no-progress',
+                    '--threads=1',
+                    '--timeout=5',
+                    '--output-format=json',
+                    '--stats',
+                ],
+                $project_dir,
+                ['PSALM_DEADLINE' => '1:5'] + self::agentEnvVarsToUnset(),
+            );
+            $process->run();
+        } finally {
+            self::removeDirectory($project_dir);
+        }
+
+        $this->assertSame(124, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
+        $this->assertSame('[]' . "\n", $process->getOutput());
+        $this->assertStringNotContainsString('-----------------', $process->getErrorOutput());
+        $this->assertStringEndsWith(
+            'Analysis stopped after 5s (timeout) during SCAN: no files analyzed' . "\n",
+            $process->getErrorOutput(),
+        );
+    }
+
+    public function testAStoppedRunIsNotSentToShepherd(): void
+    {
+        $project_dir = $this->createProject();
+        $report_file = str_replace('\\', '/', $project_dir) . '/shepherd.json';
+
+        try {
+            $process = self::newProcess(
+                [
+                    PHP_BINARY,
+                    $this->psalm,
+                    '--no-cache',
+                    // the warning is a line of the progress
+                    '--long-progress',
+                    '--threads=1',
+                    '--timeout=5',
+                    '--output-format=compact',
+                    // file:///C:/... on Windows
+                    '--shepherd=file://' . (str_starts_with($report_file, '/') ? '' : '/') . $report_file,
+                ],
+                $project_dir,
+                [
+                    'PSALM_DEADLINE' => '1:5',
+                    'GITHUB_ACTIONS' => 'true',
+                    'GITHUB_REF' => 'refs/heads/master',
+                    'GITHUB_REPOSITORY' => 'psalm/example',
+                ] + self::agentEnvVarsToUnset(),
+            );
+            $process->run();
+            $written = file_exists($report_file);
+        } finally {
+            self::removeDirectory($project_dir);
+        }
+
+        $this->assertSame(124, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
+        $this->assertFalse($written);
+        $this->assertStringContainsString(
+            'Results not sent to Shepherd: the analysis stopped at its --timeout',
+            $process->getErrorOutput(),
+        );
+    }
+
     /**
      * @param list<string> $args
      */
@@ -221,6 +298,8 @@ final class PsalmTimeoutEndToEndTest extends TestCase
             ['--timeout=5', '--set-baseline=psalm-baseline.xml'],
             '--timeout cannot be used with --set-baseline',
         ];
+        yield 'a new config' => [['--timeout=5', '--init'], '--timeout cannot be used with --init'];
+        yield 'a new config, short option' => [['--timeout=5', '-i'], '--timeout cannot be used with -i'];
     }
 
     /**
