@@ -103,7 +103,7 @@ final class Mcp
             the issues of files or of the whole project, the type of the code at a position, definitions,
             references, and the documentation of issue types. It keeps the codebase in memory like the
             language server, and picks up the files an agent changes on disk before every tool call. When the
-            config or the dependencies change, it loads the project again.
+            config, the dependencies or a file that a plugin declares change, it loads the project again.
 
             Options:
                 -h, --help
