@@ -14468,10 +14468,10 @@ final class ConditionalTest extends TestCase
                             return true;
                         }
 
-                        public function log(): void {
+                        public function log(bool $log): void {
                             if (match (true) {
                                 $this->error === null, $this->retry() => false,
-                                default => true,
+                                default => $log,
                             }) {
                                 echo strlen($this->error);
                             }
