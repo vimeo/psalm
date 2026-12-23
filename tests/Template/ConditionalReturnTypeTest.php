@@ -843,6 +843,35 @@ final class ConditionalReturnTypeTest extends TestCase
                         return $original === 0 ? "zero" : "other";
                     }',
             ],
+            'returnOfAConditionalOnAParamNoCheckNarrowsIsComparedWithBothBranches' => [
+                'code' => '<?php
+                    final class Event {
+                        /**
+                         * @template T of object
+                         * @param class-string<T>|"*"|null $className
+                         * @return ($className is null ? array<class-string, list<object>> : ($className is "*" ? list<object> : list<T>))
+                         */
+                        public function getAttributes(?string $className = null): array {
+                            return [];
+                        }
+                    }
+
+                    final class ArgumentsEvent {
+                        public function __construct(private Event $event) {}
+
+                        /**
+                         * @template T of object
+                         * @param class-string<T>|"*"|null $className
+                         * @return ($className is null ? array<class-string, list<object>> : ($className is "*" ? list<object> : list<T>))
+                         */
+                        public function getAttributes(?string $className = null): array {
+                            return $this->event->getAttributes($className);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'returnOfAConditionalWhoseConditionNamesATemplateInsideAnotherTypeIsNotDecided' => [
                 'code' => '<?php
                     final class Headers {}
