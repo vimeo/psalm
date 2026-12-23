@@ -11,6 +11,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
+use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentMapPopulator;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
@@ -611,6 +612,8 @@ final class AtomicStaticCallAnalyzer
         );
 
         self::recordCallStaticReference($statements_analyzer, $stmt, $context, $method_id, $method_visible);
+
+        InheritedMethodTaints::addNamedMethod($statements_analyzer, $stmt, $context, $method_id);
 
         if ($stmt->isFirstClassCallable()) {
             // a closure of the method (`A::m(...)`) gives the same access to it as a call, unless __callStatic
