@@ -793,6 +793,31 @@ final class TypeAnnotationTest extends TestCase
                     '$any_dictionary===' => 'array<array-key, mixed>',
                 ],
             ],
+            'classTypeAliasTemplateBoundUsingAnEarlierTemplate' => [
+                'code' => '<?php
+                    /** @psalm-type Entry<K of array-key, V of list<K>> = array{key: K, values: V} */
+                    final class Types {
+                        /** @return Entry<int> */
+                        public static function entry(): array {
+                            return ["key" => 1, "values" => [1]];
+                        }
+                    }
+
+                    /** @psalm-import-type Entry from Types */
+                    final class Importer {
+                        /** @return Entry<string> */
+                        public static function entry(): array {
+                            return ["key" => "a", "values" => ["a"]];
+                        }
+                    }
+
+                    $entry = Types::entry();
+                    $imported_entry = Importer::entry();',
+                'assertions' => [
+                    '$entry===' => 'array{key: int, values: list<int>}',
+                    '$imported_entry===' => 'array{key: string, values: list<string>}',
+                ],
+            ],
             'classTypeAliasImportWithAlias' => [
                 'code' => '<?php
                     namespace Bar;
@@ -3019,6 +3044,20 @@ final class TypeAnnotationTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:25 - Type alias Pair takes 1 template argument',
+            ],
+            'importedClassTypeAliasWithTemplatesGivenTooManyArguments' => [
+                'code' => '<?php
+                    /** @psalm-type Pair<T> = array{T, T} */
+                    final class Types {}
+
+                    /** @psalm-import-type Pair from Types */
+                    final class Importer {
+                        /** @param Pair<int, string> $pair */
+                        public static function sum(array $pair): int {
+                            return $pair[0] + $pair[1];
+                        }
+                    }',
+                'error_message' => 'TooManyTemplateParams - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:36 - Type alias Pair has too many template params, expecting 1',
             ],
             'classTypeAliasWithTemplatesReferringToItself' => [
                 'code' => '<?php

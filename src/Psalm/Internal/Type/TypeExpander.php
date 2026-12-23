@@ -2421,8 +2421,12 @@ final class TypeExpander
         $lower_bounds = [];
         $i = 0;
 
+        // a bound may use the templates before it
         foreach ($type_alias->template_params as $template_param => $bound) {
-            $lower_bounds[$template_param] = [$defining_class => $type_params[$i++] ?? $bound];
+            $lower_bounds[$template_param] = [
+                $defining_class => $type_params[$i++]
+                    ?? TemplateInferredTypeReplacer::replace($bound, new TemplateResult([], $lower_bounds), null),
+            ];
         }
 
         return array_values(TemplateInferredTypeReplacer::replace(

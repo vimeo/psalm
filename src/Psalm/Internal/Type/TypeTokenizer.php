@@ -705,36 +705,56 @@ final class TypeTokenizer
             $template_types = [];
             $k = 0;
 
+            // a bound may use the templates before it
             foreach ($type_alias->template_params as $template_param => $bound_tokens) {
                 $template_types[$template_param] = $arguments[$k++]
-                    ?? ($bound_tokens !== [] ? $bound_tokens : [['mixed', $offset]]);
+                    ?? ($bound_tokens !== []
+                        ? self::replaceTemplateTokens($bound_tokens, $template_types, $offset)
+                        : [['mixed', $offset]]);
             }
 
             // the brackets give the name of the alias, whose type is written where the alias is defined
-            $replacement_tokens = [['(', $offset, $name]];
-
-            foreach ($type_alias->replacement_tokens as $k => $replacement_token) {
-                if (isset($template_types[$replacement_token[0]])
-                    && ($type_alias->replacement_tokens[$k - 1][0] ?? null) !== '::'
-                    && !self::isShapeKey($type_alias->replacement_tokens, $k)
-                ) {
-                    $replacement_tokens = [
-                        ...$replacement_tokens,
-                        ['(', $offset],
-                        ...$template_types[$replacement_token[0]],
-                        [')', $offset],
-                    ];
-                } else {
-                    $replacement_tokens[] = $replacement_token;
-                }
-            }
-
-            $replacement_tokens[] = [')', $offset];
+            $replacement_tokens = [
+                ['(', $offset, $name],
+                ...self::replaceTemplateTokens($type_alias->replacement_tokens, $template_types, $offset),
+                [')', $offset],
+            ];
 
             array_splice($type_tokens, $i, $end - $i + 1, $replacement_tokens);
         }
 
         return $type_tokens;
+    }
+
+    /**
+     * The tokens with the tokens of the type of each template in place of its name
+     *
+     * @param list<array{0: string, 1: int, 2?: string, 3?: string}> $type_tokens
+     * @param array<string, array<int, array{0: string, 1: int, 2?: string, 3?: string}>> $template_types
+     * @return list<array{0: string, 1: int, 2?: string, 3?: string}>
+     * @psalm-pure
+     */
+    private static function replaceTemplateTokens(array $type_tokens, array $template_types, int $offset): array
+    {
+        $replaced_tokens = [];
+
+        foreach ($type_tokens as $i => $type_token) {
+            if (isset($template_types[$type_token[0]])
+                && ($type_tokens[$i - 1][0] ?? null) !== '::'
+                && !self::isShapeKey($type_tokens, $i)
+            ) {
+                $replaced_tokens = [
+                    ...$replaced_tokens,
+                    ['(', $offset],
+                    ...$template_types[$type_token[0]],
+                    [')', $offset],
+                ];
+            } else {
+                $replaced_tokens[] = $type_token;
+            }
+        }
+
+        return $replaced_tokens;
     }
 
     /**
