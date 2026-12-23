@@ -1562,14 +1562,15 @@ final class ArgumentAnalyzer
         // the callable form of an argument is only used to check it: the variable keeps its own type
         $variable_input_type = $input_type;
 
-        // a parameter that also takes null checks the callables it is given the same way
-        $non_null_param_types = array_values(array_filter(
-            $param_type->getAtomicTypes(),
-            static fn(Atomic $atomic_type): bool => !$atomic_type instanceof TNull,
-        ));
+        $param_callable_type = match (true) {
+            $param_type->hasCallableType() && $param_type->isSingleAtomic() => $param_type->getSingleAtomic(),
+            // its callback may also be null since PHP 8
+            $cased_method_id !== null && strtolower($cased_method_id) === 'array_filter'
+                => array_values($param_type->getCallableTypes())[0] ?? null,
+            default => null,
+        };
 
-        if ($param_type->hasCallableType() && count($non_null_param_types) === 1) {
-            $param_callable_type = $non_null_param_types[0];
+        if ($param_callable_type !== null) {
             // we do this replacement early because later we don't have access to the
             // $statements_analyzer, which is necessary to understand string function names
             $input_type = $input_type->getBuilder();
