@@ -24,6 +24,7 @@ use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
 
 use function array_any;
+use function count;
 use function strcspn;
 use function strpos;
 use function strtolower;
@@ -37,6 +38,7 @@ final class StaticPropertyAssignmentAnalyzer
     /**
      * Checks the write of a static property the caller has fetched as the target of an assignment
      *
+     * @param bool $is_rebound whether the property is bound to a reference, not assigned a value
      * @return bool false when a plugin says that the property is not visible
      */
     public static function analyze(
@@ -45,6 +47,7 @@ final class StaticPropertyAssignmentAnalyzer
         ?PhpParser\Node\Expr $assignment_value,
         Union $assignment_value_type,
         Context $context,
+        bool $is_rebound = false,
     ): bool {
         $statements_analyzer->signalMutation(
             Capabilities::WRITE_GLOBALS,
@@ -125,8 +128,7 @@ final class StaticPropertyAssignmentAnalyzer
             }
         }
 
-        $stored_type ??= $assignment_value_type;
-        self::addAssignedTypeToAliases($statements_analyzer, $stmt, $context, $stored_type);
+        self::addAssignedTypeToAliases($statements_analyzer, $stmt, $context, $assignment_value_type, $is_rebound);
 
         if ($assigned_properties === []) {
             return true;
@@ -219,12 +221,15 @@ final class StaticPropertyAssignmentAnalyzer
     /**
      * `self::$p`, `static::$p`, `parent::$p`, `Foo::$p` and `$class::$p` can name the same property: once one of them
      * is written, the others may hold the value too
+     *
+     * @param bool $is_rebound whether the property is bound to a reference: what it referenced keeps its value
      */
     public static function addAssignedTypeToAliases(
         StatementsAnalyzer $statements_analyzer,
         StaticPropertyFetch $stmt,
         Context $context,
-        Union $assigned_type,
+        Union $assignment_value_type,
+        bool $is_rebound = false,
     ): void {
         $prop_name = InstancePropertyFetchAnalyzer::getPropertyName($statements_analyzer, $stmt);
 
@@ -298,6 +303,41 @@ final class StaticPropertyAssignmentAnalyzer
                 continue;
             }
 
+            $declared_type = null;
+            $native_type = null;
+
+            if ($class_name !== null && $codebase->classlike_storage_provider->has($class_name)) {
+                $declared_type = InstancePropertyAssignmentAnalyzer::getExpandedPropertyType(
+                    $codebase,
+                    $class_name,
+                    $prop_name,
+                    $codebase->classlike_storage_provider->get($class_name),
+                );
+                $native_type = $codebase->properties->findStorage($class_name . '::$' . $prop_name)?->signature_type;
+            }
+
+            $assigned_type = $assignment_value_type->hasMixed()
+                ? $declared_type ?? $assignment_value_type
+                : InstancePropertyAssignmentAnalyzer::getStoredType($codebase, $assignment_value_type, $native_type);
+
+            if ($declared_type !== null && !$declared_type->hasMixed()) {
+                $assigned_type = InstancePropertyAssignmentAnalyzer::getTypesPossiblyIn(
+                    $codebase,
+                    $assigned_type,
+                    $declared_type,
+                );
+
+                if ($assigned_type === null) {
+                    // the value is for the property of another of the classes
+                    if (count($written_class_names) > 1) {
+                        continue;
+                    }
+
+                    // PHP may convert the value
+                    $assigned_type = $declared_type;
+                }
+            }
+
             $existing_type = $context->vars_in_scope[$alias_id] ?? null;
             $context->removeDescendents(
                 $alias_id,
@@ -310,20 +350,14 @@ final class StaticPropertyAssignmentAnalyzer
                 continue;
             }
 
-            $declared_type = $class_name !== null && $codebase->classlike_storage_provider->has($class_name)
-                ? InstancePropertyAssignmentAnalyzer::getExpandedPropertyType(
-                    $codebase,
-                    $class_name,
-                    $prop_name,
-                    $codebase->classlike_storage_provider->get($class_name),
-                )
-                : null;
+            if ($is_rebound) {
+                $context->removePossibleReference($alias_id);
+            }
 
-            if ($assigned_type->hasMixed()) {
+            if ($assignment_value_type->hasMixed()) {
                 // kept in scope, for the code after a branch to see that the branch wrote it
                 $context->possibly_assigned_var_ids[$alias_id] = true;
-                $context->vars_in_scope[$alias_id] = ($declared_type ?? Type::getMixed())
-                    ->setParentNodes($existing_type->parent_nodes);
+                $context->vars_in_scope[$alias_id] = $assigned_type->setParentNodes($existing_type->parent_nodes);
             } else {
                 InstancePropertyAssignmentAnalyzer::addTypeToPossibleAlias(
                     $codebase,

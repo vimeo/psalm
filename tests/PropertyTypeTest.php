@@ -10190,6 +10190,93 @@ final class PropertyTypeTest extends TestCase
                         /** @psalm-check-type-exact $other = null */;
                     }',
             ],
+            'staticPropertyAssignedThroughAnObjectOfSeveralClassesHoldsWhatEachOneConvertsItTo' => [
+                'code' => '<?php
+                    final class A {
+                        public static float $p = 0.0;
+                    }
+
+                    final class B {
+                        public static int $p = 0;
+                    }
+
+                    final class C {
+                        public static string $p = "";
+                    }
+
+                    /** @param A|B|C $object */
+                    function f(object $object): void {
+                        A::$p = 0.5;
+                        B::$p = 0;
+                        C::$p = "c";
+                        /** @psalm-suppress PossiblyInvalidPropertyAssignmentValue */
+                        $object::$p = 1;
+                        $a = A::$p;
+                        /** @psalm-check-type-exact $a = 0.5|1.0 */;
+                        $b = B::$p;
+                        /** @psalm-check-type-exact $b = 0|1 */;
+                        $c = C::$p;
+                        /** @psalm-check-type-exact $c = "c" */;
+                    }',
+            ],
+            'staticPropertyAssignedAValuePhpConvertsThroughAChildClassIsForgottenInTheParentClass' => [
+                'code' => '<?php
+                    class Base {
+                        public static string $p = "";
+                    }
+
+                    final class Child extends Base {}
+
+                    function f(): void {
+                        Base::$p = "a";
+                        /** @psalm-suppress InvalidPropertyAssignmentValue */
+                        Child::$p = 1;
+                        $p = Base::$p;
+                        /** @psalm-check-type-exact $p = string */;
+                    }',
+            ],
+            'staticPropertyAssignedThroughAnUnknownClassStringNextToAPropertyOfAMissingClass' => [
+                'code' => '<?php
+                    /** @param class-string $class */
+                    function f(string $class): void {
+                        /** @psalm-suppress UndefinedClass */
+                        if (Missing::$p === 1) {
+                            $class::$p = 2;
+                        }
+                    }',
+            ],
+            'staticPropertyReboundThroughAChildClassLeavesWhatItReferenced' => [
+                'code' => '<?php
+                    class Base {
+                        public static ?int $p = null;
+                    }
+
+                    final class Child extends Base {}
+
+                    function f(): int {
+                        $first = 1;
+                        Base::$p = &$first;
+                        $second = null;
+                        Child::$p = &$second;
+
+                        return $first;
+                    }',
+            ],
+            'staticPropertyAssignedThroughAChildClassWritesToWhatItReferences' => [
+                'code' => '<?php
+                    class Base {
+                        public static ?int $p = null;
+                    }
+
+                    final class Child extends Base {}
+
+                    function f(): void {
+                        $first = 1;
+                        Base::$p = &$first;
+                        Child::$p = null;
+                        /** @psalm-check-type-exact $first = 1|null */;
+                    }',
+            ],
             'staticPropertyPassedByReferenceThroughAnObjectMayHoldTheValueInTheNamedClass' => [
                 'code' => '<?php
                     class Base {

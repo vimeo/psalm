@@ -1018,7 +1018,7 @@ final class InstancePropertyAssignmentAnalyzer
     /**
      * The types of a union that a value of another one may be of, null when there are none
      */
-    private static function getTypesPossiblyIn(Codebase $codebase, Union $type, Union $other_type): ?Union
+    public static function getTypesPossiblyIn(Codebase $codebase, Union $type, Union $other_type): ?Union
     {
         $kept_types = [];
 

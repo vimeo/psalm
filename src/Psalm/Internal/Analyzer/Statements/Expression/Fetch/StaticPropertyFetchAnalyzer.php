@@ -811,7 +811,7 @@ final class StaticPropertyFetchAnalyzer
      * class in place of the template
      *
      * @return list<Atomic>
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     public static function getReceiverTypes(Union $class_type): array
     {
