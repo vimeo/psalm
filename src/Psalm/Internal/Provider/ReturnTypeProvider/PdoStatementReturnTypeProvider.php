@@ -11,6 +11,7 @@ use Psalm\Plugin\EventHandler\Event\MethodReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\MethodReturnTypeProviderInterface;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
@@ -78,7 +79,11 @@ final class PdoStatementReturnTypeProvider implements MethodReturnTypeProviderIn
 
         $row_type = self::getRowType($fetch_mode);
 
-        return $row_type === null ? null : Type::combineUnionTypes($row_type, Type::getFalse());
+        if ($row_type === null || $fetch_mode === self::FETCH_BOUND) {
+            return $row_type;
+        }
+
+        return new Union([...$row_type->getAtomicTypes(), new TFalse()]);
     }
 
     private static function handleFetchAll(MethodReturnTypeProviderEvent $event): ?Union
@@ -118,8 +123,6 @@ final class PdoStatementReturnTypeProvider implements MethodReturnTypeProviderIn
 
     /**
      * What a fetched row is, null when the mode doesn't tell
-     *
-     * @psalm-pure
      */
     private static function getRowType(?int $fetch_mode): ?Union
     {
