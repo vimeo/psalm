@@ -91,6 +91,24 @@ final class TraceTest extends TestCase
                     }',
                 'error_message' => 'static::$ids: list{1',
             ],
+            'traceSelfPropertyIgnoresWhatWasWrittenToTheOneAChildClassMayRedeclare' => [
+                'code' => '<?php
+                    class Registry {
+                        /** @var list<int> */
+                        public static array $ids = [];
+
+                        public static function reset(): void {
+                            static::$ids = [1];
+                            /** @psalm-trace self::$ids */;
+                        }
+                    }
+
+                    final class ChildRegistry extends Registry {
+                        /** @var list<int> */
+                        public static array $ids = [];
+                    }',
+                'error_message' => 'self::$ids: list<int',
+            ],
             'traceInstancePropertyNamedStaticallyIsUndefined' => [
                 'code' => '<?php
                     final class Config {
