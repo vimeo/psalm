@@ -861,10 +861,10 @@ final class FileReferenceProvider
     {
         foreach ($files as $file => $_) {
             self::$file_references[$file]['a'] ??= [];
-            self::$file_references[$file]['i'] = array_values(array_unique([
-                ...(self::$file_references[$file]['i'] ?? []),
-                ...$this->calculateFilesInheritingFile($codebase, $file),
-            ]));
+            self::$file_references[$file]['i'] = array_keys(
+                array_fill_keys(self::$file_references[$file]['i'] ?? [], true)
+                    + self::calculateFilesInheritingFile($codebase, $file),
+            );
         }
     }
 
