@@ -1473,6 +1473,17 @@ final class InArrayTest extends TestCase
                     }',
                 'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29 - Operand of type false is always falsy',
             ],
+            'boolIsAlwaysInAnArrayOfTrueAndFalse' => [
+                'code' => '<?php
+                    function test(bool $a): void {
+                        if (in_array($a, [true, false], true)) {
+                            echo "always";
+                        }
+                    }',
+                'error_message' => 'RedundantCondition',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'inArrayDetectType' => [
                 'code' => '<?php
                     function x($foo, string $bar): void {

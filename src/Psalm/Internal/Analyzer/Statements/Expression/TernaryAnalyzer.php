@@ -158,7 +158,8 @@ final class TernaryAnalyzer
             }
         }
 
-        $if_start_vars = $if_context->vars_in_scope;
+        // variables bound by reference would change with those of the branch
+        $if_start_vars = Context::copyVarsInScope($if_context->vars_in_scope);
         $if_start_assigned_var_ids = $if_context->assigned_var_ids;
 
         $t_else_context = clone $context;
@@ -216,7 +217,7 @@ final class TernaryAnalyzer
             }
         }
 
-        $else_start_vars = $t_else_context->vars_in_scope;
+        $else_start_vars = Context::copyVarsInScope($t_else_context->vars_in_scope);
         $else_start_assigned_var_ids = $t_else_context->assigned_var_ids;
 
         if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->else, $t_else_context) === false) {
