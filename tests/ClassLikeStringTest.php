@@ -2235,6 +2235,24 @@ final class ClassLikeStringTest extends TestCase
                         return null;
                     }',
             ],
+            'negatedIsAOnTemplateBoundedByTemplateClassStringNarrowsBounds' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {
+                        public static function b(): void {}
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @template C of class-string<T>
+                     * @param C $c
+                     */
+                    function nested(string $c): void {
+                        if (!is_a($c, A::class, true)) {
+                            $c::b();
+                        }
+                    }',
+            ],
             'isAOfAnUnknownInterfaceIsPossibleForEachClassStringOfAUnion' => [
                 'code' => '<?php
                     class A {}
