@@ -1213,15 +1213,23 @@ final class ArgumentsAnalyzer
                 $arg->value,
                 $param->type,
                 $template_result->static_class_type,
-            ) as [$_, $closure_type]) {
+            ) as [$closure, $closure_type]) {
                 foreach ($closure_type->getAtomicTypes() as $atomic) {
                     if ($atomic instanceof TCallable || $atomic instanceof TClosure) {
                         $returned_templates = $atomic->return_type
                             ? self::getTemplateKeys($atomic->return_type)
                             : [];
 
-                        foreach ($atomic->params ?? [] as $callable_param) {
+                        foreach ($atomic->params ?? [] as $param_offset => $callable_param) {
                             if (!$callable_param->type) {
+                                continue;
+                            }
+
+                            // the templates of a class are open: the object may give the closure other values later,
+                            // which a declared type narrowed to those of the constructor would refuse
+                            if ($template_result->constructed_class !== null
+                                && ($closure->getParams()[$param_offset] ?? null)?->type !== null
+                            ) {
                                 continue;
                             }
 
@@ -1233,6 +1241,10 @@ final class ArgumentsAnalyzer
                             if (!array_intersect_key($callable_param_templates, $returned_templates)) {
                                 $needed_templates[$offset] = ($needed_templates[$offset] ?? [])
                                     + $callable_param_templates;
+                            } elseif ($template_result->constructed_class !== null) {
+                                // it would be typed by the arguments analysed before it, whichever it waits for
+                                unset($needed_templates[$offset]);
+                                continue 4;
                             }
                         }
                     }
@@ -1744,13 +1756,15 @@ final class ArgumentsAnalyzer
         $constructed_class = $template_result->constructed_class;
         // the params are those of the class declaring the constructor, with the templates of that class
         $constructed_storage = $codebase->classlike_storage_provider->get($constructed_class);
-        $declaring_class = $constructed_storage->declaring_method_ids['__construct']->fq_class_name
-            ?? $constructed_class;
+        $constructor_id = $constructed_storage->declaring_method_ids['__construct'] ?? null;
+        $declaring_class = $constructor_id->fq_class_name ?? $constructed_class;
         $storage = $codebase->classlike_storage_provider->get($declaring_class);
+        // not `__construct` for a method of a trait used as the constructor (`use Init { init as __construct; }`)
+        $constructor_storage = $storage->methods[$constructor_id->method_name ?? '__construct'] ?? null;
 
         $template_types = $storage->template_types ?? [];
 
-        foreach ($storage->methods['__construct']->template_types ?? [] as $template_name => $types_by_entity) {
+        foreach ($constructor_storage->template_types ?? [] as $template_name => $types_by_entity) {
             $template_types[$template_name] = ($template_types[$template_name] ?? []) + $types_by_entity;
         }
 

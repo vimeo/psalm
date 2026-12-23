@@ -1400,6 +1400,97 @@ final class FunctionTemplateTest extends TestCase
                         $x = 1,
                     );',
             ],
+            'closureGivenToAConstructorTakesTheOtherValuesTheObjectGivesIt' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Handler {
+                        /**
+                         * @param Closure(T): void $callback
+                         * @param T $last
+                         */
+                        public function __construct(private Closure $callback, private mixed $last) {}
+
+                        /** @param T $item */
+                        public function handle(mixed $item): void {
+                            ($this->callback)($item);
+                            $this->last = $item;
+                        }
+                    }
+
+                    $typed = new Handler(function (int $i): void { echo $i; }, 1);
+                    $typed->handle(2);
+
+                    $untyped = new Handler(function ($i): void { echo $i; }, 1);
+                    $untyped->handle(2);
+
+                    $after = new Handler(last: 1, callback: function ($i): void { echo $i; });
+                    $after->handle(2);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'closureBeforeSeveralArgumentsBindingItsParamTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param callable(T): void $callback
+                     * @param T $first
+                     * @param T $second
+                     */
+                    function both(callable $callback, $first, $second): void {
+                        $callback($first);
+                        $callback($second);
+                    }
+
+                    both(function ($x): void { echo $x; }, 1, "a");',
+            ],
+            'closureReturningTheTemplateOfItsParamGivenToAConstructorIsNotTypedByTheLaterArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template TCarry
+                     * @template TItem
+                     */
+                    final class Fold {
+                        /**
+                         * @param callable(TCarry, TItem): TCarry $f
+                         * @param TCarry $init
+                         * @param list<TItem> $items
+                         */
+                        public function __construct(callable $f, $init, array $items) {
+                            foreach ($items as $item) {
+                                $init = $f($init, $item);
+                            }
+                        }
+                    }
+
+                    new Fold(fn($carry, int $i) => $carry === null ? $i : $i + 1, null, [1, 2]);',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureParamType'],
+                'php_version' => '8.0',
+            ],
+            'closureGivenToAConstructorOfATrait' => [
+                'code' => '<?php
+                    /** @template T */
+                    trait Init {
+                        /**
+                         * @template U
+                         * @param callable(T, U): void $callback
+                         * @param T $first
+                         * @param U $second
+                         */
+                        public function init(callable $callback, $first, $second): void {
+                            $callback($first, $second);
+                        }
+                    }
+
+                    /** @template V */
+                    final class Pair {
+                        /** @use Init<V> */
+                        use Init { init as public __construct; }
+                    }
+
+                    new Pair(function ($x, $y): void { echo strlen($x) + $y; }, "a", 1);',
+            ],
             'closureTypedByTheTemplatesOfAConstructorAndOfItsClass' => [
                 'code' => '<?php
                     /** @template T */
