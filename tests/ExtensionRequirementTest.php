@@ -208,6 +208,37 @@ final class ExtensionRequirementTest extends TestCase
                         return $o->notify();
                     }',
             ],
+            'propertyOfAMixinOfAnInterfaceThatRequiresAClassIsReadFromTheMixin' => [
+                'code' => '<?php
+                    abstract class Model {
+                        public int $id = 0;
+                    }
+
+                    final class Builder {
+                        public string $table = "";
+                    }
+
+                    /**
+                     * @mixin Builder
+                     * @psalm-require-extends Model
+                     */
+                    interface Queryable {}
+
+                    function table(Queryable $q): string {
+                        return $q->table;
+                    }
+
+                    function id(Queryable $q): int {
+                        return $q->id;
+                    }
+
+                    function writtenByHand(Queryable&Model $q): string {
+                        return $q->table;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'interfaceRequirementMetThroughAParentClass' => [
                 'code' => '<?php
                     abstract class Model {}
