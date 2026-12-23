@@ -70,7 +70,7 @@ final class PsalmTimeoutEndToEndTest extends TestCase
 
         $this->assertSame(124, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
         $this->assertSame(
-            self::getIssueLine('a') . PHP_EOL,
+            self::getIssueLine('a') . "\n",
             $process->getOutput(),
             $process->getErrorOutput(),
         );
@@ -91,7 +91,7 @@ final class PsalmTimeoutEndToEndTest extends TestCase
 
         $this->assertSame(124, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
         $this->assertSame(
-            self::getIssueLine('a') . PHP_EOL . self::getIssueLine('b') . PHP_EOL,
+            self::getIssueLine('a') . "\n" . self::getIssueLine('b') . "\n",
             $process->getOutput(),
             $process->getErrorOutput(),
         );
@@ -135,7 +135,7 @@ final class PsalmTimeoutEndToEndTest extends TestCase
         }
 
         $this->assertSame(124, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
-        $this->assertSame('[]' . PHP_EOL, $process->getOutput());
+        $this->assertSame('[]' . "\n", $process->getOutput());
         $this->assertSame(
             'Analysis stopped after 5s (timeout) during SCAN: no files analyzed' . PHP_EOL,
             $process->getErrorOutput(),
@@ -262,7 +262,7 @@ final class PsalmTimeoutEndToEndTest extends TestCase
      */
     private static function getIssueLine(string $name): string
     {
-        return 'ERROR src' . DIRECTORY_SEPARATOR . "$name.php:2:28 InvalidReturnStatement: The inferred type '"
+        return "ERROR src/$name.php:2:28 InvalidReturnStatement: The inferred type '"
             . "'$name'' does not match the declared return type 'int' for $name";
     }
 
