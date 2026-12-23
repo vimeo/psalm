@@ -321,8 +321,8 @@ final class MutableUnion implements TypeNode
 
     /**
      * Removes the type of the given key. If there is none, `string`, `int` and `float` remove the literals of that
-     * type, and `string` the class-strings too. Every refined string has the key `string`: check that the key exists
-     * before removing a `lowercase-string`.
+     * type, and `string` the class-strings too. `lowercase-string`, `literal-string` and `non-empty-string` have the
+     * key `string` too, and `literal-int` the key `int`: check that the key exists before removing one.
      *
      * @return bool whether there was a type of that very key
      * @psalm-external-mutation-free
@@ -404,17 +404,21 @@ final class MutableUnion implements TypeNode
                 continue;
             }
 
+            // a part narrower than the half (`'a'` of `array-key`) leaves the whole type
             if ($old_type_part instanceof TFalse) {
                 $this->keepOtherHalf('bool', 'true', new TTrue());
             } elseif ($old_type_part instanceof TTrue) {
                 $this->keepOtherHalf('bool', 'false', new TFalse());
-            } elseif ($old_type_part instanceof TNamedObject && $old_type_part->value === 'Traversable') {
+            } elseif ($old_type_part instanceof TNamedObject
+                && $old_type_part->value === 'Traversable'
+                && !$old_type_part->extra_types
+            ) {
                 $this->keepOtherHalf('iterable', 'array', Type::getArrayAtomic());
-            } elseif ($old_type_part instanceof TArray) {
+            } elseif ($old_type_part::class === TArray::class) {
                 $this->keepOtherHalf('iterable', 'Traversable', new TNamedObject('Traversable'));
-            } elseif ($old_type_part instanceof TString) {
+            } elseif ($old_type_part::class === TString::class) {
                 $this->keepOtherHalf('array-key', 'int', new TInt());
-            } elseif ($old_type_part instanceof TInt) {
+            } elseif ($old_type_part::class === TInt::class) {
                 $this->keepOtherHalf('array-key', 'string', new TString());
             }
         }
