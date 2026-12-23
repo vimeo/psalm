@@ -1827,6 +1827,28 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertSame(9, $unused_params[0]['line_from']);
     }
 
+    public function testUnusedVariablesTurnedOffInTheConfigAreNotReported(): void
+    {
+        @unlink(self::$tmpDir . '/src/FileWithErrors.php');
+        file_put_contents(
+            self::$tmpDir . '/psalm.xml',
+            '<?xml version="1.0"?>
+            <psalm errorLevel="3" findUnusedVariablesAndParams="false">
+                <projectFiles><directory name="src"/></projectFiles>
+            </psalm>',
+        );
+        file_put_contents(
+            self::$tmpDir . '/src/Unused.php',
+            "<?php\nfunction f(int \$a): int { \$unused = 5; return \$a; }\nfinal class Unused {}\n",
+        );
+
+        $process = $this->runPsalmInTheProject(['--no-cache', '--output-format=json']);
+
+        /** @var list<array{type: string}> $issues */
+        $issues = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame(['UnusedClass'], array_column($issues, 'type'));
+    }
+
     public function testParseErrorIsReportedOnEveryRunWithAWarmCache(): void
     {
         $this->runPsalmInit(1);
