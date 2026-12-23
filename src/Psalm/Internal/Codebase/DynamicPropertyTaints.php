@@ -188,8 +188,10 @@ final class DynamicPropertyTaints
 
         $codebase = $statements_analyzer->codebase;
 
-        // a list, a loop, an element or a reference sets a value that no expression gives as it is
-        $value_arg = $value !== null && $statements_analyzer->node_data->getType($value) === $value_type
+        // a list, a loop, an element or a reference sets a value that no expression gives as it is. A `@var` may change
+        // the type of the expression assigned, not its nodes.
+        $value_arg = $value !== null
+            && $statements_analyzer->node_data->getType($value)?->parent_nodes === $value_type->parent_nodes
             ? new VirtualArg($value)
             : null;
         $set_args = [
