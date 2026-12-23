@@ -371,37 +371,15 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
             $input .= 'Content-Length: ' . strlen($body) . "\r\n\r\n" . $body;
         }
 
-        // not newProcess(): the server stops at the end of its input, and Symfony may never write to a pipe on Windows
-        $output_file = self::$tmpDir . '/lsp-stdout.txt';
-        $error_file = self::$tmpDir . '/lsp-stderr.txt';
-        $server = proc_open(
-            [PHP_BINARY, __DIR__ . '/../../psalm-language-server', '--root=' . $root],
-            [0 => ['pipe', 'r'], 1 => ['file', $output_file, 'w'], 2 => ['file', $error_file, 'w']],
-            $pipes,
-            $root,
-            array_diff_key(getenv(), self::agentEnvVarsToUnset()),
+        [$server, $server_input] = $this->startLanguageServer($root);
+        fwrite($server_input, $input);
+        $output = self::waitForLanguageServer(
+            $server,
+            static fn(string $output): bool => str_contains($output, '"diagnostics":'),
         );
-        $this->assertIsResource($server);
-        /** @var array{resource} $pipes */
-        fwrite($pipes[0], $input);
+        self::stopLanguageServer($server, $server_input);
 
-        $give_up = microtime(true) + (float) self::PROCESS_TIMEOUT;
-        do {
-            usleep(20_000);
-            $running = proc_get_status($server)['running'];
-            $done = str_contains((string) file_get_contents($output_file), '"diagnostics":');
-        } while (!$done && $running && microtime(true) < $give_up);
-        fclose($pipes[0]);
-        if (!$done) {
-            proc_terminate($server);
-        }
-        proc_close($server);
-
-        $this->assertStringContainsString(
-            $expected,
-            (string) file_get_contents($output_file),
-            (string) file_get_contents($error_file),
-        );
+        $this->assertStringContainsString($expected, $output, self::languageServerErrors());
     }
 
     public function testTheLanguageServerKeepsADuplicateClassOfTheProjectScanForTheFileOpenedSecond(): void
@@ -413,10 +391,10 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         file_put_contents($root . '/src/B.php', $code);
 
         $uri = 'file:///' . ltrim(str_replace('\\', '/', $root), '/');
-        $input = new InputStream();
-        $send = static function (array $message) use ($input): void {
+        [$server, $server_input] = $this->startLanguageServer($root);
+        $send = static function (array $message) use ($server_input): void {
             $body = json_encode($message + ['jsonrpc' => '2.0'], JSON_THROW_ON_ERROR);
-            $input->write('Content-Length: ' . strlen($body) . "\r\n\r\n" . $body);
+            fwrite($server_input, 'Content-Length: ' . strlen($body) . "\r\n\r\n" . $body);
         };
         $open = static fn(string $file_name): array => ['method' => 'textDocument/didOpen', 'params' => [
             'textDocument' => ['uri' => $uri . '/src/' . $file_name, 'languageId' => 'php', 'version' => 1, 'text' => $code],
@@ -427,28 +405,85 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
             'capabilities' => (object) [],
         ]]);
         $send(['method' => 'initialized', 'params' => (object) []]);
-        $send($open('A.php'));
-
-        $server = self::newProcess(
-            [PHP_BINARY, __DIR__ . '/../../psalm-language-server', '--root=' . $root],
-            $root,
-            self::agentEnvVarsToUnset(),
-        );
-        $server->setInput($input);
-        $server->start();
-        $output = '';
         foreach (['A.php', 'B.php'] as $file_name) {
-            if ($file_name === 'B.php') {
-                $send($open('B.php'));
-            }
-            $server->waitUntil(static function (string $_, string $text) use (&$output, $file_name): bool {
-                $output .= $text;
-                return isset(self::publishedIssueTypes($output)[$file_name]);
-            });
+            $send($open($file_name));
+            $output = self::waitForLanguageServer(
+                $server,
+                static fn(string $output): bool => isset(self::publishedIssueTypes($output)[$file_name]),
+            );
         }
-        $server->stop(0);
+        self::stopLanguageServer($server, $server_input);
 
-        $this->assertContains('DuplicateClass', self::publishedIssueTypes($output)['B.php'], $output);
+        $this->assertContains(
+            'DuplicateClass',
+            self::publishedIssueTypes($output)['B.php'] ?? [],
+            $output . self::languageServerErrors(),
+        );
+    }
+
+    /**
+     * Not newProcess(): the server stops at the end of its input, and Symfony may never write to a pipe on Windows
+     *
+     * @return array{resource, resource} the process and its input
+     */
+    private function startLanguageServer(string $root): array
+    {
+        $server = proc_open(
+            [PHP_BINARY, __DIR__ . '/../../psalm-language-server', '--root=' . $root],
+            [
+                0 => ['pipe', 'r'],
+                1 => ['file', self::$tmpDir . '/lsp-stdout.txt', 'w'],
+                2 => ['file', self::$tmpDir . '/lsp-stderr.txt', 'w'],
+            ],
+            $pipes,
+            $root,
+            array_diff_key(getenv(), self::agentEnvVarsToUnset()),
+        );
+        $this->assertIsResource($server);
+        /** @var array{resource} $pipes */
+        return [$server, $pipes[0]];
+    }
+
+    /**
+     * @param resource $server
+     * @param callable(string): bool $done
+     * @return string the output of the server when $done holds of it, the server stopped or the timeout passed
+     */
+    private static function waitForLanguageServer($server, callable $done): string
+    {
+        $give_up = microtime(true) + (float) self::PROCESS_TIMEOUT;
+        do {
+            usleep(20_000);
+            $running = proc_get_status($server)['running'];
+            $output = (string) file_get_contents(self::$tmpDir . '/lsp-stdout.txt');
+        } while (!$done($output) && $running && microtime(true) < $give_up);
+
+        return $output;
+    }
+
+    /**
+     * Lets the server stop by itself at the end of its input: on Windows, what a killed server leaves running or open
+     * prevents the removal of the project directory
+     *
+     * @param resource $server
+     * @param resource $input
+     */
+    private static function stopLanguageServer($server, $input): void
+    {
+        fclose($input);
+        $give_up = microtime(true) + 30.0;
+        while (($running = proc_get_status($server)['running']) && microtime(true) < $give_up) {
+            usleep(20_000);
+        }
+        if ($running) {
+            proc_terminate($server);
+        }
+        proc_close($server);
+    }
+
+    private static function languageServerErrors(): string
+    {
+        return (string) file_get_contents(self::$tmpDir . '/lsp-stderr.txt');
     }
 
     /**
@@ -1790,6 +1825,28 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertCount(1, $unused_params);
         $this->assertSame('ACounter.php', basename($unused_params[0]['file_name']));
         $this->assertSame(9, $unused_params[0]['line_from']);
+    }
+
+    public function testUnusedVariablesTurnedOffInTheConfigAreNotReported(): void
+    {
+        @unlink(self::$tmpDir . '/src/FileWithErrors.php');
+        file_put_contents(
+            self::$tmpDir . '/psalm.xml',
+            '<?xml version="1.0"?>
+            <psalm errorLevel="3" findUnusedVariablesAndParams="false">
+                <projectFiles><directory name="src"/></projectFiles>
+            </psalm>',
+        );
+        file_put_contents(
+            self::$tmpDir . '/src/Unused.php',
+            "<?php\nfunction f(int \$a): int { \$unused = 5; return \$a; }\nfinal class Unused {}\n",
+        );
+
+        $process = $this->runPsalmInTheProject(['--no-cache', '--output-format=json']);
+
+        /** @var list<array{type: string}> $issues */
+        $issues = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame(['UnusedClass'], array_column($issues, 'type'));
     }
 
     public function testParseErrorIsReportedOnEveryRunWithAWarmCache(): void

@@ -4224,13 +4224,13 @@ return array (
       array (
         0 => 'false|resource',
         'connection' => 'resource',
-        'query=' => 'string',
+        'query' => 'string',
       ),
       'new' => 
       array (
         0 => 'PgSql\\Result|false',
         'connection' => 'PgSql\\Connection',
-        'query=' => 'string',
+        'query' => 'string',
       ),
     ),
     'pg_exec\'1' => 
@@ -4253,14 +4253,14 @@ return array (
         0 => 'false|resource',
         'connection' => 'resource',
         'statement_name' => 'string',
-        'params=' => 'array<array-key, mixed>',
+        'params' => 'array<array-key, mixed>',
       ),
       'new' => 
       array (
         0 => 'PgSql\\Result|false',
         'connection' => 'PgSql\\Connection',
         'statement_name' => 'string',
-        'params=' => 'array<array-key, mixed>',
+        'params' => 'array<array-key, mixed>',
       ),
     ),
     'pg_execute\'1' => 
@@ -5028,14 +5028,14 @@ return array (
         0 => 'false|resource',
         'connection' => 'resource',
         'statement_name' => 'string',
-        'query=' => 'string',
+        'query' => 'string',
       ),
       'new' => 
       array (
         0 => 'PgSql\\Result|false',
         'connection' => 'PgSql\\Connection',
         'statement_name' => 'string',
-        'query=' => 'string',
+        'query' => 'string',
       ),
     ),
     'pg_prepare\'1' => 
@@ -5059,13 +5059,13 @@ return array (
       array (
         0 => 'bool',
         'connection' => 'resource',
-        'query=' => 'string',
+        'query' => 'string',
       ),
       'new' => 
       array (
         0 => 'bool',
         'connection' => 'PgSql\\Connection',
-        'query=' => 'string',
+        'query' => 'string',
       ),
     ),
     'pg_query' => 
@@ -5074,13 +5074,13 @@ return array (
       array (
         0 => 'false|resource',
         'connection' => 'resource',
-        'query=' => 'string',
+        'query' => 'string',
       ),
       'new' => 
       array (
         0 => 'PgSql\\Result|false',
         'connection' => 'PgSql\\Connection',
-        'query=' => 'string',
+        'query' => 'string',
       ),
     ),
     'pg_query\'1' => 
@@ -5103,14 +5103,14 @@ return array (
         0 => 'false|resource',
         'connection' => 'resource',
         'query' => 'string',
-        'params=' => 'array<array-key, mixed>',
+        'params' => 'array<array-key, mixed>',
       ),
       'new' => 
       array (
         0 => 'PgSql\\Result|false',
         'connection' => 'PgSql\\Connection',
         'query' => 'string',
-        'params=' => 'array<array-key, mixed>',
+        'params' => 'array<array-key, mixed>',
       ),
     ),
     'pg_query_params\'1' => 
