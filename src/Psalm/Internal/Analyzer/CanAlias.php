@@ -143,12 +143,20 @@ trait CanAlias
         }
 
         $new_short_name = ClassLikes::getShortName($new_fq_class_name);
+        $other_new_names = $this->aliased_classes_flipped_replaceable;
+        $namespace = (string) $this->getNamespace();
+        $namespace_prefix = $namespace === '' ? '' : strtolower($namespace) . '\\';
+
+        foreach ($written_names->declared_classes as $class_name => $_) {
+            $other_new_names[] = ClassLikes::getShortName($class_transforms[$namespace_prefix . $class_name] ?? '');
+        }
+
         $keeps_alias = $use->alias !== null
             || (strcasecmp($new_short_name, $use_alias) !== 0
                 && ($written_names->hasName($new_short_name)
                     || array_any(
-                        $this->aliased_classes_flipped_replaceable,
-                        static fn(string $alias): bool => strcasecmp($alias, $new_short_name) === 0,
+                        $other_new_names,
+                        static fn(string $name): bool => strcasecmp($name, $new_short_name) === 0,
                     )));
 
         FileManipulationBuffer::add($this->getFilePath(), [new FileManipulation(

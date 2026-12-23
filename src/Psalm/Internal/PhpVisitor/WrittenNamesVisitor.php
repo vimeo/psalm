@@ -30,6 +30,9 @@ final class WrittenNamesVisitor extends NodeVisitorAbstract
     /** @var array<lowercase-string, true> the names of one part of the classes, those declared or imported included */
     private array $class_names = [];
 
+    /** @var array<lowercase-string, true> the classes declared in the statements */
+    public array $declared_classes = [];
+
     /** @var array<lowercase-string, true> such as `Foo\Bar` */
     private array $qualified_names = [];
 
@@ -108,6 +111,7 @@ final class WrittenNamesVisitor extends NodeVisitorAbstract
 
         if ($node instanceof Stmt\ClassLike && $node->name !== null) {
             $this->class_names[$node->name->toLowerString()] = true;
+            $this->declared_classes[$node->name->toLowerString()] = true;
         } elseif (($node instanceof Expr\FuncCall || $node instanceof Expr\ConstFetch)
             && $node->name instanceof Name
             && $node->name->isUnqualified()
@@ -127,7 +131,10 @@ final class WrittenNamesVisitor extends NodeVisitorAbstract
     /** @psalm-capabilities read-props|write-this-props|write-refs */
     private function addDocblockNames(string $docblock): void
     {
-        if (!preg_match_all('/(?<![\w\\\\$]|::)[a-z_]\w*(?:\\\\\w+)*/i', $docblock, $matches)) {
+        // PHP allows the bytes of the non-ASCII characters in the names
+        $part = '[\w\x80-\xff]';
+
+        if (!preg_match_all("/(?<!$part|[\\\\$]|::)(?!\d)$part+(?:\\\\$part+)*/", $docblock, $matches)) {
             return;
         }
 

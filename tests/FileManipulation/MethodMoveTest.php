@@ -210,6 +210,12 @@ final class MethodMoveTest extends DeferredAnalyzerTestCase
             ['Ns\A' => 'Ns\I'],
             'Destination class Ns\I already exists',
         ];
+        yield 'a class with the name of an import of its file' => [
+            'use Other\Client;
+            class A extends Client {}',
+            ['Ns\A' => 'Ns\Client'],
+            'Cannot rename Ns\A into Ns\Client: its file imports Other\Client as Client',
+        ];
         yield 'two classes with the same destination' => [
             'class A {}
             class B {}',
