@@ -43,6 +43,7 @@ use Psalm\Internal\GzipSerializer;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Lz4Serializer;
 use Psalm\Internal\Perf;
+use Psalm\Internal\PluginFileReadSet;
 use Psalm\Internal\Provider\AddRemoveTaints\HtmlFunctionTainter;
 use Psalm\Internal\Provider\AddRemoveTaints\JsonFunctionTainter;
 use Psalm\Internal\Provider\FileStorageProvider;
@@ -63,6 +64,8 @@ use Psalm\Issue\PropertyNotSetInConstructor;
 use Psalm\Issue\VariableIssue;
 use Psalm\Plugin\PluginEntryPointInterface;
 use Psalm\Plugin\PluginFileExtensionsInterface;
+use Psalm\Plugin\PluginFileReads;
+use Psalm\Plugin\PluginFileReadsInterface;
 use Psalm\Plugin\PluginFixableIssuesInterface;
 use Psalm\Plugin\PluginInterface;
 use Psalm\Plugin\Shepherd;
@@ -972,6 +975,8 @@ final class Config
      * @var array<class-string, PluginInterface>
      */
     private array $plugins = [];
+
+    private ?PluginFileReadSet $plugin_file_reads = null;
 
     /** @var list<string> */
     public array $config_warnings = [];
@@ -2535,6 +2540,61 @@ final class Config
     }
 
     /**
+     * The files the plugins say they read, asked once
+     *
+     * @internal
+     * @throws ConfigException if a plugin cannot be loaded or fails to answer
+     */
+    public function getPluginFileReads(): PluginFileReadSet
+    {
+        return $this->plugin_file_reads ??= new PluginFileReadSet($this->base_dir, $this->askPluginFileReads());
+    }
+
+    /**
+     * Whether a process that starts now would get another answer, or other contents, than this one had when it first
+     * asked for the contents
+     *
+     * @internal
+     * @throws ConfigException if a plugin fails to answer
+     */
+    public function arePluginFileReadsOutdated(): bool
+    {
+        return $this->getPluginFileReads()->isOutdated($this->askPluginFileReads());
+    }
+
+    /**
+     * @return list<array{string, ?PluginFileReads}>
+     * @throws ConfigException if a plugin cannot be loaded or fails to answer
+     */
+    private function askPluginFileReads(): array
+    {
+        $names = $this->getPluginNamesByKey();
+        $declarations = [];
+        foreach ($this->plugin_classes as ['class' => $class, 'config' => $plugin_config]) {
+            $plugin = $this->loadPlugin(null, $class);
+            $reads = null;
+            if ($plugin instanceof PluginFileReadsInterface) {
+                try {
+                    $reads = ErrorHandler::runProjectCode(
+                        'getting the file reads of the plugin ' . $class,
+                        static fn(): PluginFileReads => $plugin->getFileReads($plugin_config),
+                    );
+                } catch (Throwable $t) {
+                    throw new ConfigException('Failed to get the file reads of plugin ' . $class, 1_635_800_584, $t);
+                }
+            }
+
+            $declarations[] = [$names['class:' . strtolower(ltrim($class, '\\'))], $reads];
+        }
+
+        foreach ($this->plugin_paths as $path) {
+            $declarations[] = [$names['file:' . self::resolvePath($path)], null];
+        }
+
+        return $declarations;
+    }
+
+    /**
      * The names the startup output shows for the enabled plugins:
      * - `psalm/phpunit` for a class a Composer package declares (see stripPluginAffixes());
      * - `MyPlugin` for any other class, `Acme\Foo\Plugin` when its short name is `Plugin`;
@@ -2544,6 +2604,14 @@ final class Config
      * @return list<string>
      */
     public function getPluginNames(): array
+    {
+        return array_values($this->getPluginNamesByKey());
+    }
+
+    /**
+     * @return array<string, string> `class:` and the lowercase class, or `file:` and the resolved path => the name
+     */
+    private function getPluginNamesByKey(): array
     {
         $package_by_class = [];
         if ($this->plugin_classes !== []) {
@@ -2583,7 +2651,7 @@ final class Config
                 : $path;
         }
 
-        return array_values($names);
+        return $names;
     }
 
     /**
@@ -2603,12 +2671,16 @@ final class Config
 
     public function processPluginFileExtensions(ProjectAnalyzer $projectAnalyzer): void
     {
+        // a run without caches has not asked yet
+        $this->getPluginFileReads();
+
         $projectAnalyzer->progress->debug('Process plugin adjustments...' . PHP_EOL);
         $socket = new PluginFileExtensionsSocket($this);
         foreach ($this->plugin_classes as $pluginClassEntry) {
             $pluginClassName = $pluginClassEntry['class'];
             $pluginConfig = $pluginClassEntry['config'];
             $plugin = $this->loadPlugin($projectAnalyzer, $pluginClassName);
+            $projectAnalyzer->progress->debug('Loaded plugin ' . $pluginClassName . PHP_EOL);
             if (!$plugin instanceof PluginFileExtensionsInterface) {
                 continue;
             }
@@ -2781,7 +2853,7 @@ final class Config
         }
     }
 
-    private function loadPlugin(ProjectAnalyzer $projectAnalyzer, string $pluginClassName): PluginInterface
+    private function loadPlugin(?ProjectAnalyzer $projectAnalyzer, string $pluginClassName): PluginInterface
     {
         if (isset($this->plugins[$pluginClassName])) {
             return $this->plugins[$pluginClassName];
@@ -2793,7 +2865,7 @@ final class Config
             // will fall back to project autoloader. It may seem that the last step
             // will always fail, but it's only true if project uses Composer autoloader
             if (false !== $pluginclas_class_path = $this->getComposerFilePathForClassLike($pluginClassName)) {
-                $projectAnalyzer->progress->debug(
+                $projectAnalyzer?->progress->debug(
                     'Loading plugin ' . $pluginClassName . ' via require' . PHP_EOL,
                 );
 
@@ -2810,7 +2882,6 @@ final class Config
                 throw new UnexpectedValueException($pluginClassName . ' is not a PluginInterface implementation');
             }
             $this->plugins[$pluginClassName] = new $pluginClassName;
-            $projectAnalyzer->progress->debug('Loaded plugin ' . $pluginClassName . PHP_EOL);
             return $this->plugins[$pluginClassName];
         } catch (Throwable $e) {
             throw new ConfigException('Failed to load plugin ' . $pluginClassName, 0, $e);
