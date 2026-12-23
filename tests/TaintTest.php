@@ -12369,6 +12369,42 @@ final class TaintTest extends TestCase
                         echo (string) $pdo->query("SELECT name FROM users")->fetch()["name"];
                     }',
             ],
+            'propertiesOfATableClassKeepTheirColumnsApart' => [
+                'code' => '<?php
+                    /** @psalm-database-table posts */
+                    final class Post {
+                        public string $title = "";
+                        public string $body = "";
+                        public static string $cache = "";
+                    }
+
+                    function run(PDO $pdo, Post $post): void {
+                        $post->title = (string) $_GET["title"];
+                        Post::$cache = (string) $_GET["cache"];
+                        echo (string) $pdo->query("SELECT body FROM posts")->fetch()["body"];
+                        echo (string) $pdo->query("SELECT title FROM comments")->fetch()["title"];
+                        echo (string) $pdo->query("SELECT cache FROM posts")->fetch()["cache"];
+                    }',
+            ],
+            'columnOfATableClassReachesOnlyThePropertyOfItsName' => [
+                'code' => '<?php
+                    /** @psalm-database-table posts */
+                    final class Post {
+                        public string $title = "";
+                        public string $body = "";
+                    }
+
+                    /** @psalm-database-table comments */
+                    final class Comment {
+                        public string $title = "";
+                    }
+
+                    function run(PDO $pdo, Post $post, Comment $comment): void {
+                        $pdo->prepare("INSERT INTO posts (title) VALUES (?)")->execute([$_GET["title"]]);
+                        echo $post->body;
+                        echo $comment->title;
+                    }',
+            ],
             'rowsInsertedAsAListKeepTheirColumnsApart' => [
                 'code' => '<?php
                     final class Table {
@@ -30229,6 +30265,83 @@ final class TaintTest extends TestCase
                         echo (string) file_get_contents("http://api.example.com/item/" . $id);
                     }',
                 'error_message' => 'TaintedHtml',
+            ],
+            'propertyOfATableClassIsStoredInTheColumnOfItsName' => [
+                'code' => '<?php
+                    /** @psalm-database-table posts */
+                    final class Post {
+                        public string $title = "";
+                        public string $body = "";
+                    }
+
+                    function save(Post $post): void {
+                        $post->title = (string) $_GET["title"];
+                    }
+
+                    function show(PDO $pdo): void {
+                        echo (string) $pdo->query("SELECT title FROM posts")->fetch()["title"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'columnStoredByAQueryIsReadByThePropertyOfATableClass' => [
+                'code' => '<?php
+                    /** @psalm-database-table posts */
+                    final class Post {
+                        public string $title = "";
+                    }
+
+                    function save(PDO $pdo): void {
+                        $pdo->prepare("INSERT INTO posts (title) VALUES (?)")->execute([$_GET["title"]]);
+                    }
+
+                    function show(Post $post): void {
+                        echo $post->title;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyTagOfASubclassOfATableClassIsStoredInItsColumn' => [
+                'code' => '<?php
+                    /** @psalm-database-table app.posts */
+                    abstract class Model {
+                        /** @var array<string, string> */
+                        private array $fields = [];
+
+                        public function __get(string $name): string {
+                            return $this->fields[$name] ?? "";
+                        }
+
+                        public function __set(string $name, string $value): void {
+                            $this->fields[$name] = $value;
+                        }
+                    }
+
+                    /**
+                     * @property string $title
+                     */
+                    final class Post extends Model {}
+
+                    function save(Post $post): void {
+                        $post->title = (string) $_GET["title"];
+                    }
+
+                    function show(PDO $pdo): void {
+                        echo (string) $pdo->query("SELECT * FROM posts")->fetch()["title"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'databaseTableOnAnInterfaceIsAnInvalidDocblock' => [
+                'code' => '<?php
+                    /** @psalm-database-table posts */
+                    interface Post {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:31 - '
+                    . '@psalm-database-table is only allowed on a class, not on Post',
+            ],
+            'databaseTableNamingNoTableIsAnInvalidDocblock' => [
+                'code' => '<?php
+                    /** @psalm-database-table posts, comments */
+                    final class Post {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:33 - '
+                    . '@psalm-database-table "posts, comments" does not name a table, like users',
             ],
             'valueStoredWithPdoIsReadBack' => [
                 'code' => '<?php

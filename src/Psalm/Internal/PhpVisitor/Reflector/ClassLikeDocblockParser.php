@@ -11,6 +11,7 @@ use Psalm\DocComment;
 use Psalm\Exception\DocblockParseException;
 use Psalm\Exception\IncorrectDocblockException;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
+use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Scanner\ClassLikeDocblockComment;
 use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Scanner\ParsedDocblock;
@@ -183,6 +184,11 @@ final class ClassLikeDocblockParser
             self::getPropertyBagName(...),
             $report,
         )[0] ?? null;
+        $info->database_table = DocblockParser::readTags(
+            $tags['psalm-database-table'] ?? [],
+            self::getDatabaseTable(...),
+            $report,
+        )[0] ?? null;
 
         $info->override_property_visibility = isset($tags['psalm-override-property-visibility']);
         $info->override_method_visibility = isset($tags['psalm-override-method-visibility']);
@@ -279,6 +285,30 @@ final class ClassLikeDocblockParser
         }
 
         return $matches[1];
+    }
+
+    /**
+     * The table `@psalm-database-table` names, as the database store names it (see
+     * DatabaseTaints::normalizeTableName())
+     *
+     * @throws IncorrectDocblockException
+     * @psalm-pure
+     */
+    private static function getDatabaseTable(string $tag_text): string
+    {
+        $table_name = trim($tag_text);
+        $part = '(?:[\w$]+|`[^`]+`|"[^"]+")';
+        $table = preg_match('/^' . $part . '(?:\.' . $part . ')*$/', $table_name) === 1
+            ? DatabaseTaints::normalizeTableName($table_name)
+            : null;
+
+        if ($table === null) {
+            throw new IncorrectDocblockException(
+                '@psalm-database-table "' . $table_name . '" does not name a table, like users',
+            );
+        }
+
+        return $table;
     }
 
     /**

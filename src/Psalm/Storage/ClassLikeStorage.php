@@ -300,6 +300,12 @@ final class ClassLikeStorage implements HasAttributesInterface
     public ?string $taint_property_bag = null;
 
     /**
+     * The table of the database the objects of the class are rows of, each property the column of its name, from
+     * `@psalm-database-table` on the class or a class it extends (see DatabaseTaints::addTableProperties())
+     */
+    public ?string $database_table = null;
+
+    /**
      * Whether the methods of the class only run from the command line (`@psalm-cli-only`): what they print goes to a
      * terminal, not to an HTML response
      */

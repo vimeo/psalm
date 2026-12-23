@@ -1884,6 +1884,7 @@ final class Populator
         // the instances of a child class are instances of its parent class: their properties hold per-instance
         // taints in the methods of both, which may not change them once constructed (see ClassAnalyzer)
         $storage->taint_property_bag ??= $parent_storage->taint_property_bag;
+        $storage->database_table ??= $parent_storage->database_table;
 
         if ($parent_storage->taint_specialize && !$storage->taint_specialize) {
             $storage->taint_specialize = true;

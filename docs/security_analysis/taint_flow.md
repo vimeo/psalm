@@ -422,6 +422,39 @@ function run(Db $db): void {
 }
 ```
 
+#### Models stored in a table
+
+The models of an ORM are stored in a table and read back from it, by queries in code Psalm doesn't analyze, or that it
+can't follow back to the model. `@psalm-database-table` on the class of the models makes each of their properties the
+column of its name: what is set on a property taints what the queries selecting the column read, and what the queries
+store in the column taints the property:
+
+```php
+<?php // --taint-analysis
+/**
+ * @psalm-database-table posts
+ */
+final class Post
+{
+    public string $title = '';
+    public string $body = '';
+}
+
+function save(Post $post): void {
+    $post->title = $_GET['title'] ?? '';
+}
+
+function show(PDO $pdo): void {
+    echo (string) $pdo->query('SELECT title FROM posts')->fetchColumn(); // TaintedHtml
+    echo (string) $pdo->query('SELECT body FROM posts')->fetchColumn();  // no issue
+}
+
+function import(PDO $pdo, Post $post): void {
+    $pdo->prepare('INSERT INTO posts (body) VALUES (?)')->execute([$_GET['body'] ?? '']);
+    echo $post->body; // TaintedHtml
+}
+```
+
 ### Properties set and got by name
 
 ORM models and other property bags often set and get properties by name. These annotations tell Psalm which property
@@ -723,8 +756,9 @@ Plugins can add flows that annotations can't express with these `Codebase` metho
   `@psalm-taint-specialize`); the receiver node only exists then (null otherwise).
 + `addTaintDatabaseWrite($source, $node, $table, $column)` and `addTaintDatabaseRead($source, $table, $column, $node)`:
   paths from a node into a column of a table of the [database](#databases), and from the column to a node, for
-  values the code stores and reads in ways the queries don't show (the fields of ORM models stored in the columns of
-  their table). A null table or column is any.
+  values the code stores and reads in ways the queries don't show. A null table or column is any. For the fields of
+  models stored in the columns of their table, `@psalm-database-table` on the class of the models does this (see
+  [Models stored in a table](#models-stored-in-a-table)).
 + `addTaintValidation($source, $call, $value, $removed_taints, $kind)`: records that the call `$call` validates
   `$value` (a local variable, or one cast to a string) against a pattern removing `$removed_taints`
   (`getTaintsRemovedByPattern($pattern)`). Where a condition on its result tells the validation passed, the variable
