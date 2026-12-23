@@ -550,6 +550,9 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             return;
         }
 
+        // a closure analysed again, as in a loop, may no longer be rebound to the same class
+        $closure->setAttribute('psalm-closure-rebound', null);
+
         $this_type = $new_this !== null && !$closure->static
             ? self::getRebindingClass($statements_analyzer, $context, $new_this, false)
             : null;
@@ -562,6 +565,15 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             return;
         }
 
+        // an object whose class isn't known yet is taken as one of the scope class
+        if ($this_type === null
+            && $new_this !== null
+            && !$closure->static
+            && !($new_this instanceof PhpParser\Node\Expr\ConstFetch && $new_this->name->toLowerString() === 'null')
+        ) {
+            $this_type = new TNamedObject($scope_class->value);
+        }
+
         $closure->setAttribute(
             'psalm-closure-rebound',
             new ReboundClosureScope(
@@ -572,8 +584,8 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
     }
 
     /**
-     * The class of an object given to rebind a closure, or of a class name given as its scope, when it is known
-     * before the arguments are analysed
+     * The object given to rebind a closure, or of the class name given as its scope, when its class is known before
+     * the arguments are analysed
      */
     private static function getRebindingClass(
         StatementsAnalyzer $statements_analyzer,
@@ -593,7 +605,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             $atomic = $type->getSingleAtomic();
 
             return $atomic instanceof TNamedObject && $codebase->classlike_storage_provider->has($atomic->value)
-                ? new TNamedObject($atomic->value)
+                ? $atomic
                 : null;
         }
 
