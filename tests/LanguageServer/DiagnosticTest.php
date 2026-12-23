@@ -796,6 +796,102 @@ final class DiagnosticTest extends AsyncTestCase
         $this->assertSame(['UndefinedClass'], $issue_types['b.php'] ?? null);
     }
 
+    public function testADuplicateClassStaysReportedAfterASaveThatChangesNothing(): void
+    {
+        $published = $this->publishedDiagnostics(
+            [$this->didOpen('a.php', 1, "\nclass Foo {}"), $this->didOpen('b.php', 1, "\nclass Bar {}")],
+            5,
+            null,
+            $times,
+            issue_types: $issue_types,
+            after_published: [$this->didChange('b.php', 2, "\nclass Foo {}")],
+            published_before: 2,
+            created_before: 3,
+            after_created: [$this->didSave('b.php', 2, "\nclass Foo {}")],
+        );
+
+        $this->assertSame([['a.php', 1], ['b.php', 1], ['b.php', 2], ['b.php', null], ['a.php', null]], $published);
+        $this->assertSame(['DuplicateClass'], $issue_types['b.php'] ?? null);
+    }
+
+    public function testADuplicateClassRemovedFromAFileIsNoLongerReportedAfterASave(): void
+    {
+        $published = $this->publishedDiagnostics(
+            [$this->didOpen('a.php', 1, "\nclass Foo {}"), $this->didOpen('b.php', 1, "\nclass Foo {}")],
+            5,
+            null,
+            $times,
+            issue_types: $issue_types,
+            after_published: [$this->didChange('b.php', 2, "\nclass Bar {}")],
+            published_before: 2,
+            created_before: 3,
+            after_created: [$this->didSave('b.php', 2, "\nclass Bar {}")],
+        );
+
+        $this->assertSame([['a.php', 1], ['b.php', 1], ['b.php', 2], ['b.php', null], ['a.php', null]], $published);
+        $this->assertSame([], $issue_types['b.php'] ?? null);
+    }
+
+    public function testADuplicateClassIsNoLongerReportedOnceTheOtherFileNoLongerDeclaresIt(): void
+    {
+        $published = $this->publishedDiagnostics(
+            [$this->didOpen('a.php', 1, "\nclass Foo {}"), $this->didOpen('b.php', 1, "\nclass Foo {}")],
+            5,
+            null,
+            $times,
+            issue_types: $issue_types,
+            after_published: [$this->didChange('a.php', 2, "\nclass Bar {}")],
+            published_before: 2,
+            created_before: 3,
+            after_created: [$this->didSave('a.php', 2, "\nclass Bar {}")],
+        );
+
+        $this->assertSame([['a.php', 1], ['b.php', 1], ['a.php', 2], ['a.php', null], ['b.php', null]], $published);
+        $this->assertSame([], $issue_types['b.php'] ?? null);
+    }
+
+    public function testADuplicateClassIsNoLongerReportedOnceTheOtherFileIsDeleted(): void
+    {
+        $published = $this->publishedDiagnostics(
+            [$this->didOpen('a.php', 1, "\nclass Foo {}"), $this->didOpen('b.php', 1, "\nclass Foo {}")],
+            4,
+            null,
+            $times,
+            issue_types: $issue_types,
+            disk: ['a.php' => "\nclass Foo {}"],
+            after_published: [
+                $this->didClose('a.php'),
+                $this->didChangeWatchedFile('a.php', FileChangeType::DELETED),
+            ],
+            published_before: 2,
+            disk_deletes: ['a.php'],
+        );
+
+        $this->assertSame([['a.php', 1], ['b.php', 1], ['a.php', null], ['b.php', null]], $published);
+        $this->assertSame([], $issue_types['b.php'] ?? null);
+    }
+
+    public function testTheIssuesOfAFailedAnalysisAreNotReportedLater(): void
+    {
+        $this->codebase->config->eventDispatcher->registerClass(CrashOnIssuesHook::class);
+        $clientConfiguration = new ClientConfiguration();
+        $clientConfiguration->onOpenDebounceMs = 100;
+        $clientConfiguration->onChangeDebounceMs = 1000;
+
+        $published = $this->publishedDiagnostics(
+            [$this->didOpen('a.php', 1, "\nnew Foo();"), $this->didChange('b.php', 2, "\nclass Foo {}")],
+            2,
+            $clientConfiguration,
+            $times,
+            issue_types: $issue_types,
+            after_published: [$this->didChange('a.php', 1, "\nnew Foo();")],
+            published_before: 1,
+        );
+
+        $this->assertSame([['b.php', 2], ['a.php', 1]], $published);
+        $this->assertSame([], $issue_types['a.php'] ?? null);
+    }
+
     public function testAnOpenFileCreatedAgainReanalyzesTheOpenFiles(): void
     {
         $user = "\nclass B { public function f(): void { new A(); } }";

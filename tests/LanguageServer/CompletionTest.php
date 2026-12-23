@@ -806,6 +806,14 @@ final class CompletionTest extends TestCase
         $this->assertSame(['x:y as z', 'enum(A::B)', "a\nb:c as d", 'sql', 'case'], $texts);
     }
 
+    public function testCompletionOfThePropertiesOfAReflectedClass(): void
+    {
+        $this->assertCompletions(
+            'function f(Directory $directory): void { $directory->| }',
+            ['close()', 'handle', 'path', 'read()', 'rewind()'],
+        );
+    }
+
     public function testCompletionOfTheCasesOfAnEnum(): void
     {
         $enum = 'enum Suit {
@@ -1812,6 +1820,78 @@ final class CompletionTest extends TestCase
         yield 'the second argument of the inner call' => ['outer(inner(1, |), true)', 'float', ['inner', 1, ' ']];
         yield 'after the inner call' => ['outer(inner(1, 1.0), |)', 'bool', ['outer', 1, ' ']];
         yield 'before the inner call' => ['outer(|inner(1, 1.0))', 'string', ['outer', 0, 'inner(1, 1.0)']];
+        yield 'the function called by call_user_func()' => [
+            "call_user_func('inner', |1, 1.0)",
+            'int',
+            ['inner', 0, ' 1'],
+        ];
+        yield 'the array of a call with a callable array' => [
+            "array_map([new ArrayObject([1]), 'offsetExists'], |[0])",
+            'array<array-key, mixed>',
+            ['array_map', 1, ' [0]'],
+        ];
+        yield 'the first array of a call with several' => [
+            "array_map('inner', |[1], [1.0])",
+            'array<array-key, mixed>',
+            ['array_map', 1, ' [1]'],
+        ];
+        yield 'the first array of a call with a callable array' => [
+            "array_map([new ArrayObject([1]), 'offsetExists'], |[0], [1])",
+            'array<array-key, mixed>',
+            ['array_map', 1, ' [0]'],
+        ];
+        yield 'a first-class callable' => [
+            'array_filter([1], |inner(...))',
+            'callable[impure](mixed, array-key=):mixed',
+            ['array_filter', 1, ' inner(...)'],
+        ];
+        yield 'a call in an anonymous class' => [
+            'new class(1) { function __construct(int $a) {} function f(): string { return inner(1, |1.0); } }',
+            'float',
+            ['inner', 1, ' 1.0'],
+        ];
+        yield 'an anonymous class with attributes' => [
+            'new #[Attribute(1)] class(|1) { function __construct(int $a) {} }',
+            'int',
+            ['somefile_php_4_124::__construct', 0, '1'],
+        ];
+    }
+
+    #[DataProvider('providerCodeOutsideOfArguments')]
+    public function testCodeOutsideOfTheArgumentsOfACallIsNoArgument(string $code): void
+    {
+        $codebase = $this->codebase;
+        $codebase->config->throw_exception = false;
+
+        [$before, $after] = explode('|', "<?php\n" . $code);
+        $contents = $before . $after;
+        $this->addFile('somefile.php', $contents);
+
+        $codebase->file_provider->openFile('somefile.php');
+        $codebase->scanFiles();
+        $this->analyzeFile('somefile.php', new Context());
+
+        $position = PositionConverter::fromOffset(strlen($before), $contents);
+
+        $this->assertNull($codebase->getFunctionArgumentAtPosition('somefile.php', $position));
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function providerCodeOutsideOfArguments(): iterable
+    {
+        yield 'the body of an anonymous class' => ['new class(1) { function __construct(int $a) {} | };'];
+        yield 'the body of an anonymous class without arguments' => [
+            'new class { function __construct(int $a = |0) {} };',
+        ];
+        yield 'the body of an anonymous class with interfaces' => [
+            'interface A {} interface B {} new class implements A, B { function __construct(int $a = |0) {} };',
+        ];
+        yield 'the start of a file with a switch on a type' => [
+            'function f(mixed |$a): void { switch (gettype($a)) { case "string": case "integer": echo "a"; } }',
+        ];
     }
 
     public function testTypeContextCountsUtf16CodeUnits(): void

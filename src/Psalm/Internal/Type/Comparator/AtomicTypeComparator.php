@@ -6,6 +6,7 @@ namespace Psalm\Internal\Type\Comparator;
 
 use Psalm\Codebase;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\StringRefinement;
@@ -356,7 +357,8 @@ final class AtomicTypeComparator
             return false;
         }
 
-        if ($input_type_part instanceof TNull) {
+        // null is compared with the types a conditional type stands for below, like other types are
+        if ($input_type_part instanceof TNull && !$container_type_part instanceof TConditional) {
             if ($container_type_part instanceof TNull) {
                 return true;
             }
@@ -375,7 +377,7 @@ final class AtomicTypeComparator
             return false;
         }
 
-        if ($container_type_part instanceof TNull) {
+        if ($container_type_part instanceof TNull && !$input_type_part instanceof TConditional) {
             return false;
         }
 
@@ -607,18 +609,6 @@ final class AtomicTypeComparator
                 || $container_type_part instanceof TIterable
             ) {
                 return $type_params_contained;
-            }
-
-            if ($container_type_part instanceof TNamedObject
-                && $input_type_part instanceof TNamedObject
-                && $container_type_part->is_static
-                && !$input_type_part->is_static
-            ) {
-                if ($atomic_comparison_result) {
-                    $atomic_comparison_result->type_coerced = true;
-                }
-
-                return false;
             }
 
             if ($atomic_comparison_result) {
@@ -1634,6 +1624,13 @@ final class AtomicTypeComparator
         Atomic $type2_part,
         bool $allow_interface_equality,
     ): bool {
+        $object1 = self::withoutPossibleMethods($codebase, $type1_part, $type2_part);
+        $object2 = self::withoutPossibleMethods($codebase, $type2_part, $type1_part);
+
+        if ($object1 !== $type1_part || $object2 !== $type2_part) {
+            return self::canBeIdentical($codebase, $object1, $object2, $allow_interface_equality);
+        }
+
         // e.g. callable and string can both be a callable-string
         $type1_parts = AtomicParts::split($type1_part, $type2_part, $codebase);
         $type2_parts = $type1_parts === null ? AtomicParts::split($type2_part, $type1_part, $codebase) : null;
@@ -1777,6 +1774,19 @@ final class AtomicTypeComparator
             && $object instanceof TNamedObject
             && $codebase->classlike_storage_provider->has($object->value)
             && !$codebase->classlike_storage_provider->get($object->value)->final;
+    }
+
+    /**
+     * The object without the methods `method_exists()` found (`A&object{foo()}`) if $other, or a child of it, may
+     * have them
+     */
+    private static function withoutPossibleMethods(Codebase $codebase, Atomic $object, Atomic $other): Atomic
+    {
+        return $object instanceof TNamedObject
+            && ($methods = AssertionReconciler::getCheckedMethods($object)) !== null
+            && AssertionReconciler::getShapedObject($codebase, $methods, $other) !== null
+                ? AssertionReconciler::withoutCheckedMethods($object)
+                : $object;
     }
 
     /**
@@ -2084,6 +2094,7 @@ final class AtomicTypeComparator
         ];
 
         $failed_result = null;
+        $casts_to_string = false;
 
         foreach ($container_type_parts as $container_part) {
             if (!$container_part instanceof TGenericObject && !$container_part instanceof TIterable) {
@@ -2091,6 +2102,8 @@ final class AtomicTypeComparator
             }
 
             $part_failed_result = null;
+            $matching_offset = null;
+            $matching_result = null;
 
             foreach ($input_type_parts as $i => $input_part) {
                 $part_comparison_result = new TypeComparisonResult();
@@ -2106,9 +2119,15 @@ final class AtomicTypeComparator
                         $part_comparison_result,
                         $allow_interface_equality,
                     )) {
-                        $atomic_comparison_result?->addTypeVariableBounds($part_comparison_result);
+                        if (!$part_comparison_result->to_string_cast) {
+                            $matching_offset = $i;
+                            $matching_result = $part_comparison_result;
 
-                        continue 2;
+                            break;
+                        }
+
+                        $matching_offset ??= $i;
+                        $matching_result ??= $part_comparison_result;
                     }
 
                     continue;
@@ -2135,28 +2154,45 @@ final class AtomicTypeComparator
                     $part_comparison_result,
                     $allow_float_int_equality,
                 )) {
-                    if ($atomic_comparison_result) {
-                        $atomic_comparison_result->addTypeVariableBounds($part_comparison_result);
+                    // a part that fits without a __toString() cast is preferred, whatever their order
+                    if (!$part_comparison_result->to_string_cast) {
+                        $matching_offset = $i;
+                        $matching_result = $part_comparison_result;
 
-                        // the params the part is widened to, with the other parts kept
-                        $replacement = $part_comparison_result->replacement_atomic_type;
-
-                        if (!$atomic_comparison_result->replacement_atomic_type
-                            && ($replacement instanceof TNamedObject || $replacement instanceof TIterable)
-                        ) {
-                            $atomic_comparison_result->replacement_atomic_type = self::replaceIntersectionPart(
-                                $input_type_parts,
-                                $i,
-                                $replacement,
-                            );
-                        }
+                        break;
                     }
 
-                    continue 2;
+                    $matching_offset ??= $i;
+                    $matching_result ??= $part_comparison_result;
+
+                    continue;
                 }
 
                 $part_failed_result ??= new TypeComparisonResult();
                 $part_failed_result->mergeFailedPart($part_comparison_result);
+            }
+
+            if ($matching_result !== null && $matching_offset !== null) {
+                $casts_to_string = $casts_to_string || $matching_result->to_string_cast === true;
+
+                if ($atomic_comparison_result) {
+                    $atomic_comparison_result->addTypeVariableBounds($matching_result);
+
+                    // the params the part is widened to, with the other parts kept
+                    $replacement = $matching_result->replacement_atomic_type;
+
+                    if (!$atomic_comparison_result->replacement_atomic_type
+                        && ($replacement instanceof TNamedObject || $replacement instanceof TIterable)
+                    ) {
+                        $atomic_comparison_result->replacement_atomic_type = self::replaceIntersectionPart(
+                            $input_type_parts,
+                            $matching_offset,
+                            $replacement,
+                        );
+                    }
+                }
+
+                continue;
             }
 
             if (!$part_failed_result) {
@@ -2172,6 +2208,11 @@ final class AtomicTypeComparator
             $atomic_comparison_result?->mergeFailedPart($failed_result);
 
             return false;
+        }
+
+        // the comparison of the classes may have needed a cast in a part that another one makes useless
+        if ($atomic_comparison_result) {
+            $atomic_comparison_result->to_string_cast = $casts_to_string;
         }
 
         return true;
