@@ -2624,6 +2624,52 @@ final class ClassTemplateExtendsTest extends TestCase
                         /** @psalm-check-type-exact $from_generic = array{id: int}|array{name: string} */
                     }',
             ],
+            'arrayGivenToATemplateExtendingAUnionWithAnotherArrayKeepsBoth' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Base {
+                        /** @return T */
+                        abstract public function get();
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Base<T|array{error: string}>
+                     */
+                    abstract class Result extends Base {}
+
+                    /** @extends Result<array{id: int}> */
+                    abstract class UserResult extends Result {}
+
+                    abstract class AdminResult extends UserResult {}
+
+                    /**
+                     * @template U
+                     * @extends Result<U|array{page: int}>
+                     */
+                    abstract class PageResult extends Result {}
+
+                    /**
+                     * @template T
+                     * @extends Base<T|list<int>>
+                     */
+                    abstract class IntsOr extends Base {}
+
+                    /** @extends IntsOr<list<string>> */
+                    abstract class IntsOrStrings extends IntsOr {}
+
+                    /** @param PageResult<array{id: int}> $page */
+                    function test(UserResult $user, AdminResult $admin, PageResult $page, IntsOrStrings $list): void {
+                        $from_user = $user->get();
+                        /** @psalm-check-type-exact $from_user = array{error: string}|array{id: int} */
+                        $from_admin = $admin->get();
+                        /** @psalm-check-type-exact $from_admin = array{error: string}|array{id: int} */
+                        $from_page = $page->get();
+                        /** @psalm-check-type-exact $from_page = array{error: string}|array{id: int}|array{page: int} */
+                        $from_list = $list->get();
+                        /** @psalm-check-type-exact $from_list = list<int|string> */
+                    }',
+            ],
             'assertionOfAnOverriddenMethodWithoutReturnTypeHasTheTypeArgumentsOfTheReceiver' => [
                 'code' => '<?php
                     /** @template T */
