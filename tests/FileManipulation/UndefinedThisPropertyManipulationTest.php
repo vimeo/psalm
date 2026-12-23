@@ -15,6 +15,9 @@ final class UndefinedThisPropertyManipulationTest extends FileManipulationTestCa
     #[Override]
     public static function providerValidCodeParse(): array
     {
+        $ensure_override = static function (TestConfig $config): void {
+            $config->ensure_override_attribute = true;
+        };
         $suppress = static function (TestConfig $config): void {
             $config->setAdvancedErrorLevel('UndefinedThisPropertyAssignment', [
                 ['type' => TestConfig::REPORT_SUPPRESS, 'directory' => [['name' => 'src']]],
@@ -101,6 +104,88 @@ final class UndefinedThisPropertyManipulationTest extends FileManipulationTestCa
                             $this->value = 1;
                         }
                     };',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['UndefinedThisPropertyAssignment'],
+                'safe_types' => true,
+            ],
+            'declareThePropertyApartFromTheOverrideAttributeOfTheFirstMethod' => [
+                'input' => '<?php
+                    interface Job { public function run(): void; }
+
+                    final class Import implements Job
+                    {
+                        public function run(): void
+                        {
+                            $this->done = true;
+                        }
+                    }',
+                'output' => '<?php
+                    interface Job { public function run(): void; }
+
+                    final class Import implements Job
+                    {
+                        public $done;
+
+                        #[\Override]
+                        public function run(): void
+                        {
+                            $this->done = true;
+                        }
+                    }',
+                'php_version' => '8.3',
+                'issues_to_fix' => ['MissingOverrideAttribute', 'UndefinedThisPropertyAssignment'],
+                'safe_types' => true,
+                'allow_backwards_incompatible_changes' => true,
+                'other_files' => [],
+                'configure' => $ensure_override,
+            ],
+            'declareThePropertyAfterTheTrailingCommentOfTheMemberBeforeIt' => [
+                'input' => '<?php
+                    class Test {
+                        const LIMIT = 10; // the limit
+
+                        function fun1(): void {
+                            $this->value = 1;
+                        }
+                    }',
+                'output' => '<?php
+                    class Test {
+                        const LIMIT = 10; // the limit
+
+                        public $value;
+
+                        function fun1(): void {
+                            $this->value = 1;
+                        }
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['UndefinedThisPropertyAssignment'],
+                'safe_types' => true,
+            ],
+            'declareThePropertyAfterTheCommentOnTheLineOfTheBrace' => [
+                'input' => '<?php
+                    class Test { // a comment
+                        function fun1(): void {
+                            $this->value = 1;
+                        }
+                    }',
+                'output' => '<?php
+                    class Test { // a comment
+                        public $value;
+
+                        function fun1(): void {
+                            $this->value = 1;
+                        }
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['UndefinedThisPropertyAssignment'],
+                'safe_types' => true,
+            ],
+            'declareThePropertyOfAClassWrittenOnOneLine' => [
+                'input' => '<?php
+                    final class Test { const A = 1; function fun1(): void { $this->value = 1; } }',
+                'output' => '<?php
+                    final class Test { const A = 1; public $value; function fun1(): void { $this->value = 1; } }',
                 'php_version' => '8.1',
                 'issues_to_fix' => ['UndefinedThisPropertyAssignment'],
                 'safe_types' => true,
@@ -230,6 +315,79 @@ final class UndefinedThisPropertyManipulationTest extends FileManipulationTestCa
                     }',
                 'php_version' => '8.1',
                 'issues_to_fix' => ['UndefinedThisPropertyAssignment'],
+                'safe_types' => true,
+            ],
+            'dontDeclareAPropertyASubclassGetsFromATrait' => [
+                'input' => '<?php
+                    trait HasValue { protected int $value = 1; }
+
+                    abstract class Base
+                    {
+                        public function reset(): void { $this->value = 0; }
+                    }
+
+                    final class Counter extends Base { use HasValue; }',
+                'output' => '<?php
+                    trait HasValue { protected int $value = 1; }
+
+                    abstract class Base
+                    {
+                        public function reset(): void { $this->value = 0; }
+                    }
+
+                    final class Counter extends Base { use HasValue; }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['UndefinedThisPropertyAssignment'],
+                'safe_types' => true,
+            ],
+            'dontDeclareAPropertyOfAClassWithOnlyAMagicGetter' => [
+                'input' => '<?php
+                    #[\AllowDynamicProperties]
+                    final class Lazy
+                    {
+                        public function __get(string $name): mixed
+                        {
+                            return $name === "config" ? $this->config = ["a" => 1] : null;
+                        }
+                    }',
+                'output' => '<?php
+                    #[\AllowDynamicProperties]
+                    final class Lazy
+                    {
+                        public function __get(string $name): mixed
+                        {
+                            return $name === "config" ? $this->config = ["a" => 1] : null;
+                        }
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['UndefinedThisPropertyAssignment'],
+                'safe_types' => true,
+            ],
+            'dontDeclareAPropertyOfAClassWithOnlyAMagicSetter' => [
+                'input' => '<?php
+                    #[\AllowDynamicProperties]
+                    final class Store
+                    {
+                        public function __set(string $name, mixed $value): void {}
+
+                        public function get(): mixed
+                        {
+                            return $this->config;
+                        }
+                    }',
+                'output' => '<?php
+                    #[\AllowDynamicProperties]
+                    final class Store
+                    {
+                        public function __set(string $name, mixed $value): void {}
+
+                        public function get(): mixed
+                        {
+                            return $this->config;
+                        }
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['UndefinedThisPropertyFetch'],
                 'safe_types' => true,
             ],
             'dontDeclareAPropertyTheDocblockOfTheClassDeclares' => [

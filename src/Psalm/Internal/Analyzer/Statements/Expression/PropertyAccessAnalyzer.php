@@ -536,9 +536,8 @@ final class PropertyAccessAnalyzer
         }
 
         $parts = explode('::$', $property_id, 2);
-        $offset = $source->getPropertyInsertionOffset();
 
-        if (count($parts) !== 2 || $offset === null) {
+        if (count($parts) !== 2) {
             return;
         }
 
@@ -555,25 +554,36 @@ final class PropertyAccessAnalyzer
         $class_storage = $codebase->classlike_storage_provider->get($fq_class_name_lc);
 
         // a readonly class can only have typed properties, a static property can't share its name with another one,
-        // and a property of its docblock is read through __get()
+        // a property of its docblock is read through __get(), and a declared property is no longer read or written
+        // through __get() or __set()
         if ($class_storage->readonly
             || isset($class_storage->declaring_property_ids[$property_name])
             || isset($class_storage->pseudo_property_get_types['$' . $property_name])
             || isset($class_storage->pseudo_property_set_types['$' . $property_name])
+            || isset($class_storage->declaring_method_ids['__get'])
+            || isset($class_storage->declaring_method_ids['__set'])
         ) {
             return;
         }
 
-        // a subclass declaring the property with a type or another visibility couldn't extend the class anymore
+        $declaration = $source->getPropertyDeclaration($property_name);
+        $file_path = $source->getFilePath();
+
+        if ($declaration === null
+            || isset(FileManipulationBuffer::getManipulationsForFile($file_path)[$declaration->getKey()])
+        ) {
+            return;
+        }
+
+        // a subclass declaring the property itself or through a trait, with a type or another visibility, couldn't
+        // extend the class anymore
         foreach (ClassLikeStorageProvider::getAll() as $storage) {
-            if (isset($storage->parent_classes[$fq_class_name_lc], $storage->properties[$property_name])) {
+            if (isset($storage->parent_classes[$fq_class_name_lc], $storage->declaring_property_ids[$property_name])) {
                 return;
             }
         }
 
-        FileManipulationBuffer::add($source->getFilePath(), [
-            new FileManipulation($offset, $offset, 'public $' . $property_name . ";\n\n", true),
-        ]);
+        FileManipulationBuffer::add($file_path, [$declaration]);
     }
 
     /**
