@@ -8306,7 +8306,7 @@ final class IssetTest extends TestCase
                     function requiresBar(object $foo): void {
                         echo $foo->bar;
                     }',
-                'error_message' => 'InvalidArgument',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:41 - Argument 1 of requiresBar expects object{bar:string}, but parent type object provided',
             ],
             'issetNarrowingOfObjectShapeIsForgottenAfterAssigningTheProperty' => [
                 'code' => '<?php
