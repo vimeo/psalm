@@ -205,16 +205,29 @@ final class TemplateStandinTypeReplacer
      * apart when `Box` is invariant, as it pins the template, and when another atom takes part of the argument
      *
      * @param array<string, array<string, array<int, array{Atomic, list<Atomic>, ?Union}>>> $bound_sources
+     * @param array<string, array<string, list<array{Atomic, TemplateBound, int}>>> $repeated_bounds the bounds the atoms
+     *     found again, with their depth
      */
     private static function keepBoundsBesideContainers(
         TemplateResult $template_result,
         array $bound_sources,
+        array $repeated_bounds,
         int $depth,
     ): void {
         foreach ($bound_sources as $template_name => $sources_by_class) {
             foreach ($sources_by_class as $defining_class => $sources_by_offset) {
                 $object_depth = $depth;
                 $shallow_bounds = [];
+
+                foreach ($repeated_bounds[$template_name][$defining_class] ?? [] as [$source_atomic, $bound, $bound_depth]) {
+                    if ($source_atomic instanceof TGenericObject || $source_atomic instanceof TIterable) {
+                        if ($bound->equality_bound_classlike !== null) {
+                            continue 2;
+                        }
+
+                        $object_depth = max($object_depth, $bound_depth);
+                    }
+                }
 
                 foreach ($sources_by_offset as $offset => [$source_atomic, , $source_input]) {
                     $bound = $template_result->lower_bounds[$template_name][$defining_class][$offset] ?? null;
@@ -260,18 +273,25 @@ final class TemplateStandinTypeReplacer
      * choose between them.
      *
      * @param array<string, array<string, array<int, array{Atomic, list<Atomic>, ?Union}>>> $bound_sources
-     * @param array<string, array<string, non-empty-array<int, int>>> $depths the depth of the bounds each alternative
-     *     found again, by the id of its object
+     * @param array<string, array<string, list<array{Atomic, TemplateBound, int}>>> $repeated_bounds the bounds the
+     *     alternatives found again, with their depth
      */
     private static function markBoundsWithDeeperAlternative(
         TemplateResult $template_result,
         array $bound_sources,
-        array $depths,
+        array $repeated_bounds,
     ): void {
         foreach ($bound_sources as $template_name => $sources_by_class) {
             foreach ($sources_by_class as $defining_class => $sources_by_offset) {
-                $depth_by_alternative = $depths[$template_name][$defining_class] ?? [];
+                $max_depth = 0;
+                $depth_by_alternative = [];
                 $bounds_by_alternative = [];
+
+                foreach ($repeated_bounds[$template_name][$defining_class] ?? [] as [$source_atomic, , $bound_depth]) {
+                    $alternative = spl_object_id($source_atomic);
+                    $depth_by_alternative[$alternative] = max($depth_by_alternative[$alternative] ?? 0, $bound_depth);
+                    $max_depth = max($max_depth, $bound_depth);
+                }
 
                 foreach ($sources_by_offset as $offset => [$source_atomic]) {
                     $bound = $template_result->lower_bounds[$template_name][$defining_class][$offset] ?? null;
@@ -286,10 +306,11 @@ final class TemplateStandinTypeReplacer
                         $depth_by_alternative[$alternative] ?? 0,
                         $bound->appearance_depth,
                     );
+                    $max_depth = max($max_depth, $bound->appearance_depth);
                 }
 
                 foreach ($bounds_by_alternative as $alternative => $bounds) {
-                    if ($depth_by_alternative[$alternative] === max($depth_by_alternative)) {
+                    if ($depth_by_alternative[$alternative] === $max_depth) {
                         continue;
                     }
 
@@ -597,8 +618,8 @@ final class TemplateStandinTypeReplacer
         /** @var array<string, array<string, array<int, array{Atomic, list<Atomic>, ?Union}>>> $bound_sources */
         $bound_sources = [];
 
-        /** @var array<string, array<string, non-empty-array<int, int>>> $repeated_depths */
-        $repeated_depths = [];
+        /** @var array<string, array<string, list<array{Atomic, TemplateBound, int}>>> $repeated_bounds */
+        $repeated_bounds = [];
 
         foreach ($original_atomic_types as $key => $atomic_type) {
             // it binds nothing and stays as it is
@@ -679,22 +700,22 @@ final class TemplateStandinTypeReplacer
             if ($atom_bound_counts !== null
                 && count($template_result->repeated_lower_bounds) > $repeated_count
             ) {
-                $alternative = spl_object_id($atomic_type);
-
                 foreach (array_slice($template_result->repeated_lower_bounds, $repeated_count) as [$name, $class, $bound]) {
-                    $repeated_depths[$name][$class][$alternative] = max(
-                        $repeated_depths[$name][$class][$alternative] ?? 0,
-                        $bound->appearance_depth,
-                    );
+                    $repeated_bounds[$name][$class][] = [
+                        $atomic_type,
+                        $bound,
+                        // as setDepthOfBoundsAddedSince() does for the new bounds
+                        $bound_counts !== null ? $depth : $bound->appearance_depth,
+                    ];
                 }
             }
         }
 
         if ($matched_input_type !== null) {
-            self::keepBoundsBesideContainers($template_result, $bound_sources, $depth);
+            self::keepBoundsBesideContainers($template_result, $bound_sources, $repeated_bounds, $depth);
         }
 
-        self::markBoundsWithDeeperAlternative($template_result, $bound_sources, $repeated_depths);
+        self::markBoundsWithDeeperAlternative($template_result, $bound_sources, $repeated_bounds);
 
         self::dropEqualityBoundsSubsumedByCovariantBounds($codebase, $template_result, $bound_sources);
 
@@ -3628,7 +3649,10 @@ final class TemplateStandinTypeReplacer
 
         usort(
             $lower_bounds,
-            static fn(TemplateBound $bound_a, TemplateBound $bound_b): int => $bound_b->appearance_depth <=> $bound_a->appearance_depth,
+            // at the same depth, the types that would replace a shallower alternative come before it
+            static fn(TemplateBound $bound_a, TemplateBound $bound_b): int
+                => $bound_b->appearance_depth <=> $bound_a->appearance_depth
+                    ?: $bound_a->has_deeper_alternative <=> $bound_b->has_deeper_alternative,
         );
 
         $current_depth = null;
