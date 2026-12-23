@@ -2178,6 +2178,72 @@ final class ClosureTest extends TestCase
                         })->bindTo($a, A::class);
                     }',
             ],
+            'closureBoundToAnObjectOfAnUnknownClassAndAClassScopeHasAThisOfTheScope' => [
+                'code' => '<?php
+                    class Target {
+                        protected int $value = 1;
+                    }
+
+                    abstract class Base {
+                        protected int $value = 2;
+                    }
+
+                    final class Holder extends Base {
+                        public function __construct(private Target $target, private ?Target $maybe) {}
+
+                        public function getTarget(): Target {
+                            return $this->target;
+                        }
+
+                        public function read(): ?Closure {
+                            return Closure::bind(function (): int {
+                                return $this->value;
+                            }, $this->target, Target::class);
+                        }
+
+                        public function readBindTo(): ?Closure {
+                            return (function (): int {
+                                return $this->value;
+                            })->bindTo($this->getTarget(), Target::class);
+                        }
+
+                        public function readNullable(): ?Closure {
+                            $t = $this->maybe;
+                            return Closure::bind(function (): int {
+                                return $this->value;
+                            }, $t, Target::class);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureCalledOnAnObjectHasItsTypeAsThis' => [
+                'code' => '<?php
+                    class Fluent {
+                        public function viaCall(): static {
+                            return (function (): static {
+                                return $this;
+                            })->call($this);
+                        }
+                    }
+
+                    /** @template T */
+                    final class Gen {
+                        /** @var T|null */
+                        public mixed $v = null;
+                    }
+
+                    /** @param Gen<int> $g */
+                    function gen(Gen $g): ?int {
+                        return (function (): ?int {
+                            return $this->v;
+                        })->call($g);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'closureFromCallableOfAMethodReturningStaticBindsItToThis' => [
                 'code' => '<?php
                     class Foo {
@@ -9576,6 +9642,29 @@ final class ClosureTest extends TestCase
                         return (fn (): int => $secret->value)->call($box);
                     }',
                 'error_message' => 'InaccessibleProperty',
+            ],
+            'closureBoundInALoopToAnObjectOfClassesNoLongerKnownIsNotRebound' => [
+                'code' => '<?php
+                    final class A {
+                        private int $a = 1;
+                    }
+
+                    final class B {
+                        private string $a = "b";
+                    }
+
+                    function f(): void {
+                        $box = new A();
+                        for ($i = 0; $i < 2; $i++) {
+                            $r = Closure::bind(function (): mixed {
+                                return $this->a;
+                            }, $box, $box);
+                            $box = $i === 0 ? new B() : $box;
+                        }
+                    }',
+                'error_message' => 'InvalidScope',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'closureBoundToAnObjectWithoutANewScopeKeepsItsScope' => [
                 'code' => '<?php
