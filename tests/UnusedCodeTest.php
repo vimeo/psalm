@@ -535,6 +535,86 @@ final class UnusedCodeTest extends TestCase
         );
     }
 
+    public function testOnlyTheOtherUnusedCodeIsReportedWithoutUnusedVariables(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->getCodebase()->find_unused_variables = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class A {
+                    public function f(int $used, int $unused): int {
+                        $variable = 5;
+                        return $used;
+                    }
+
+                    public function neverCalled(): void {}
+                }
+
+                class B {
+                    public function f(int $used, int $unused): int {
+                        return $used;
+                    }
+                }
+
+                final class C extends B {}
+
+                echo (new A())->f(1, 2) + (new C())->f(1, 2);
+
+                final class Pure {
+                    /** @psalm-mutation-free */
+                    public function get(): int {
+                        return 1;
+                    }
+
+                    /** @psalm-pure */
+                    public static function make(): int {
+                        return 1;
+                    }
+                }
+
+                function g(Pure $pure): int {
+                    strlen("a");
+                    $pure->get();
+                    Pure::make();
+                    new Exception("not thrown");
+                    /** @var int $b */
+                    $b = $pure->get() + Pure::make();
+                    return $b;
+                    echo "unreachable";
+                }
+
+                /** @return Generator<int, int> */
+                function h(int $a): Generator {
+                    /** @var int $a */
+                    yield $a;
+                }
+
+                g(new Pure());
+                foreach (h(1) as $a) {
+                    echo $a;
+                }',
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $this->assertSame(
+            [
+                'UnusedFunctionCall',
+                'UnusedMethodCall',
+                'UnusedMethodCall',
+                'UnusedMethodCall',
+                'UnnecessaryVarAnnotation',
+                'UnevaluatedCode',
+                'UnnecessaryVarAnnotation',
+                'PossiblyUnusedMethod',
+            ],
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'),
+        );
+    }
+
     public function testParamsOfAFunctionWhoseAnalysisStoppedAtAMissingClassAreNotReportedUnused(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
