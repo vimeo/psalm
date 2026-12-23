@@ -650,7 +650,7 @@ final class AssignmentInConditionalTest extends TestCase
                     final class C {
                         public function m(): ?int {
                             global $g;
-                            /** @psalm-check-type-exact $g = 1|null */;
+                            /** @psalm-check-type-exact $g = int|null */;
                             return $g;
                         }
                     }',
