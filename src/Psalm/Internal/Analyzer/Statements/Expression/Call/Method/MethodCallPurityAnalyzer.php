@@ -23,6 +23,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ObjectHandOffAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\PropertyAccessAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\AssertionsFromInheritanceResolver;
 use Psalm\Internal\MethodIdentifier;
@@ -1344,8 +1345,7 @@ final class MethodCallPurityAnalyzer
 
     /**
      * Whether the receiver has a property of that name that the code of the current class doesn't see, so a read there
-     * calls `__get()`, or reports the property it can't access. It is the rule of a read
-     * (`PropertyAccessAnalyzer::isInaccessibleFromOutside()`), and a private property of a parent class is seen only by
+     * calls `__get()`, or reports the property it can't access. A private property of a parent class is seen only by
      * the code of that class
      */
     private static function isPropertyHidden(
@@ -1367,16 +1367,15 @@ final class MethodCallPurityAnalyzer
                 && ($context->self === null || strtolower($context->self) !== strtolower($parent_storage->name));
         }
 
-        return $lhs_var_id !== '$this'
-            && ($context->self === null || strtolower($context->self) !== strtolower($class_storage->name))
-            && ClassLikeAnalyzer::checkPropertyVisibility(
-                $class_storage->name . '::$' . $name,
-                $context,
-                $statements_analyzer,
-                new CodeLocation($statements_analyzer, $stmt),
-                $statements_analyzer->getSuppressedIssues(),
-                false,
-            ) !== true;
+        return PropertyAccessAnalyzer::isInaccessibleFromOutside(
+            $statements_analyzer,
+            $stmt,
+            $context,
+            $class_storage->name . '::$' . $name,
+            $class_storage->name,
+            $lhs_var_id,
+            false,
+        );
     }
 
     /**
