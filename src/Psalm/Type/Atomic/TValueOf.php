@@ -115,6 +115,7 @@ final class TValueOf extends Atomic
                 && !$type instanceof TKeyedArray
                 && !$type instanceof TShapeWithConstantKeys
                 && !$type instanceof TPropertiesOf
+                && !$type instanceof TTemplatePropertiesOf
                 && !$type instanceof TNamedObject
                 && !$type instanceof TTypeAlias
                 && !$type instanceof TIndexedAccess
@@ -140,6 +141,9 @@ final class TValueOf extends Atomic
                 $value_atomics = $atomic_type->type_params[1];
             } elseif ($atomic_type instanceof TKeyedArray) {
                 $value_atomics = $atomic_type->getGenericValueType();
+            } elseif ($atomic_type instanceof TTemplatePropertiesOf) {
+                // the class is not known yet
+                $value_atomics = new Union([new TMixed()]);
             } elseif ($atomic_type instanceof TTemplateParam) {
                 if ($keep_template_params) {
                     $value_atomics = new Union([$atomic_type]);

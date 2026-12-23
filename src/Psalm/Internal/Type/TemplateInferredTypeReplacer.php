@@ -597,6 +597,8 @@ final class TemplateInferredTypeReplacer
                     static fn(Union $type): Union => self::replace($type, $template_result, $codebase),
                     $atomic_type->types,
                 ));
+            } elseif ($atomic_type instanceof TKeyOf || $atomic_type instanceof TValueOf) {
+                $atomic_type = self::replaceKeyOrValueOf($atomic_type, $template_result, $codebase);
             } elseif ($atomic_type instanceof TConditional
                 && $codebase
             ) {
@@ -1279,6 +1281,27 @@ final class TemplateInferredTypeReplacer
         $operator_type = self::getKeyOrValueOfType($atomic_type, $template_type);
 
         return $operator_type ? [$operator_type] : [];
+    }
+
+    /**
+     * `key-of<properties-of<T>>` of what T is
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private static function replaceKeyOrValueOf(
+        TKeyOf|TValueOf $atomic_type,
+        TemplateResult $template_result,
+        ?Codebase $codebase,
+    ): TKeyOf|TValueOf {
+        $type = self::replace($atomic_type->type, $template_result, $codebase);
+
+        if ($type === $atomic_type->type) {
+            return $atomic_type;
+        }
+
+        return $atomic_type instanceof TKeyOf
+            ? new TKeyOf($type, $atomic_type->from_docblock)
+            : new TValueOf($type, $atomic_type->from_docblock);
     }
 
     /**

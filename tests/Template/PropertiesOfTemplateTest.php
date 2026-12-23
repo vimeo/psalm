@@ -93,6 +93,86 @@ final class PropertiesOfTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'propertiesOfTemplateBoundByALaterArgument' => [
+                'code' => '<?php
+                    final class A { public string $a = ""; }
+
+                    /**
+                     * @template T of object
+                     * @param properties-of<T> $properties
+                     * @param T $object
+                     */
+                    function set(array $properties, object $object): void {}
+
+                    set(["a" => "x"], new A());',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'keyOfPropertiesOfTemplateParam' => [
+                'code' => '<?php
+                    final class A {
+                        public string $foo = "";
+                        public int $bar = 1;
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @param key-of<properties-of<T>> $name
+                     * @return key-of<properties-of<T>>
+                     */
+                    function check(object $object, string $name): string {
+                        return $name;
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @return value-of<properties-of<T>>
+                     */
+                    function anyValue(object $object): mixed {
+                        /** @var value-of<properties-of<T>> */
+                        return null;
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param key-of<properties-of<T>> $name
+                     * @param T $object
+                     */
+                    function checkFirst(string $name, object $object): void {}
+
+                    $name = check(new A(), "foo");
+                    $value = anyValue(new A());
+                    checkFirst("foo", new A());',
+                'assertions' => [
+                    '$name===' => "'bar'|'foo'",
+                    '$value===' => 'int|string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'keyOfATemplateOfPropertiesOfTemplateParam' => [
+                'code' => '<?php
+                    final class A {
+                        public string $foo = "";
+                        public int $bar = 1;
+                    }
+
+                    /**
+                     * @template T of object
+                     * @template P of properties-of<T>
+                     * @param T $object
+                     * @param key-of<P> $name
+                     */
+                    function check(object $object, string $name): void {}
+
+                    check(new A(), "foo");',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'propertiesOfTemplateParamWithTemplate' => [
                 'code' => '<?php
                     /**
@@ -458,6 +538,56 @@ final class PropertiesOfTemplateTest extends TestCase
 
                     set(new B(), ["a" => "x"]);',
                 'error_message' => 'InvalidArgument',
+            ],
+            'keyOfPropertiesOfTemplateAllowsOnlyDefinedProperties' => [
+                'code' => '<?php
+                    final class A {
+                        public string $foo = "";
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @param key-of<properties-of<T>> $name
+                     */
+                    function check(object $object, string $name): void {}
+
+                    check(new A(), "bar");',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'keyOfPropertiesOfATemplateOfTheCallerIsNoString' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @param key-of<properties-of<T>> $name
+                     */
+                    function check(object $object, string $name): void {}
+
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     */
+                    function forward(object $object, string $name): void {
+                        check($object, $name);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'keyOfPropertiesOfTemplateIsNoInt' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @param key-of<properties-of<T>> $name
+                     */
+                    function check(object $object, int $name): void {}',
+                'error_message' => 'MismatchingDocblockParamType',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'privatePropertiesPicksNoPublic' => [
                 'code' => '<?php
