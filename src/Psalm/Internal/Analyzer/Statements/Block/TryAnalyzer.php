@@ -1471,7 +1471,7 @@ final class TryAnalyzer
      */
     private static function leavesThroughFinally(array $stmts): bool
     {
-        $visitor = new class () extends PhpParser\NodeVisitorAbstract {
+        $visitor = new class extends PhpParser\NodeVisitorAbstract {
             public bool $leaves = false;
 
             private int $loop_depth = 0;
