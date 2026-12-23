@@ -167,27 +167,15 @@ final class ReturnTypeAnalyzer
      * Adds the null returned when the end of the body is reachable and a value is returned elsewhere.
      *
      * @param list<Union> $return_type_parts
-     * @param array<PhpParser\Node\Stmt> $function_stmts
-     * @param ?bool $end_is_reached whether the end of the body is reachable, computed if null
      * @return list<Union>
+     * @psalm-pure
      */
     public static function addImplicitNullReturn(
         array $return_type_parts,
-        bool $has_yield,
-        array $function_stmts,
-        NodeDataProvider $type_provider,
         bool $did_explicitly_return,
-        ?bool $end_is_reached = null,
+        bool $end_is_reached,
     ): array {
-        if (!$return_type_parts
-            || $has_yield
-            || $did_explicitly_return
-            || !($end_is_reached ?? in_array(
-                ScopeAnalyzer::ACTION_NONE,
-                ScopeAnalyzer::getControlActions($function_stmts, $type_provider, [], true, true),
-                true,
-            ))
-        ) {
+        if ($did_explicitly_return || !$end_is_reached) {
             return $return_type_parts;
         }
 
@@ -206,17 +194,15 @@ final class ReturnTypeAnalyzer
      * (a body whose only early exit is a throw) with the void returned by the end of the body.
      *
      * @param list<Union> $return_type_parts
-     * @param array<PhpParser\Node\Stmt> $function_stmts
      * @return list<Union>
+     * @psalm-pure
      */
     public static function addImplicitVoidReturn(
         array $return_type_parts,
-        bool $has_yield,
-        array $function_stmts,
-        NodeDataProvider $type_provider,
         bool $did_explicitly_return,
+        bool $end_is_reached,
     ): array {
-        if (!$return_type_parts || $has_yield || $did_explicitly_return) {
+        if (!$return_type_parts || $did_explicitly_return || !$end_is_reached) {
             return $return_type_parts;
         }
 
@@ -226,15 +212,7 @@ final class ReturnTypeAnalyzer
             }
         }
 
-        if (in_array(
-            ScopeAnalyzer::ACTION_NONE,
-            ScopeAnalyzer::getControlActions($function_stmts, $type_provider, [], true, true),
-            true,
-        )) {
-            return [Type::getVoid()];
-        }
-
-        return $return_type_parts;
+        return [Type::getVoid()];
     }
 
     /**
@@ -357,28 +335,35 @@ final class ReturnTypeAnalyzer
         // return_is_exit only tells a return from an exit, not whether the end is reached
         $end_is_reached = in_array(ScopeAnalyzer::ACTION_NONE, $control_actions, true);
 
-        $inferred_yield_types = [];
+        $has_yield = $function_like_storage !== null && $function_like_storage->has_yield;
+
+        $yield_types = [];
 
         $inferred_return_type_parts = ReturnTypeCollector::getReturnTypes(
             $codebase,
             $type_provider,
             $function_stmts,
-            $inferred_yield_types,
-            true,
-            !$function_like_storage || $function_like_storage->has_yield,
-            $end_is_reached,
+            $yield_types,
+            $has_yield,
+            $function_like_analyzer->has_unanalyzed_code,
         );
+
+        $generator_type = $has_yield
+            ? ReturnTypeCollector::getGeneratorType(
+                $codebase,
+                $inferred_return_type_parts,
+                $yield_types,
+                $end_is_reached,
+            )
+            : null;
 
         if (!$inferred_return_type_parts) {
             $did_explicitly_return = true;
         }
 
-        if (!$return_type || $return_type->from_docblock) {
+        if (!$has_yield && (!$return_type || $return_type->from_docblock)) {
             $inferred_return_type_parts = self::addImplicitNullReturn(
                 $inferred_return_type_parts,
-                $inferred_yield_types !== [],
-                $function_stmts,
-                $type_provider,
                 $did_explicitly_return,
                 $end_is_reached,
             );
@@ -394,9 +379,8 @@ final class ReturnTypeAnalyzer
         $missing_return_message = $return_type
             ? self::getMissingReturnMessage(
                 $return_type,
-                $function_like_storage,
+                $has_yield,
                 $cased_method_id,
-                $inferred_yield_types !== [],
                 $inferred_return_type_parts !== [],
                 $function_returns_implicitly,
                 $function_always_exits,
@@ -440,12 +424,8 @@ final class ReturnTypeAnalyzer
             $inferred_return_type = Type::getNever();
         }
 
-        $inferred_yield_type = $inferred_yield_types
-            ? Type::combineUnionTypeArray($inferred_yield_types, $codebase)
-            : null;
-
-        if ($inferred_yield_type) {
-            $inferred_return_type = $inferred_yield_type;
+        if ($generator_type) {
+            $inferred_return_type = $generator_type;
         }
 
         $unsafe_return_type = false;
@@ -453,7 +433,7 @@ final class ReturnTypeAnalyzer
         // prevent any return types that do not return a value from being used in PHP typehints
         if ($codebase->alter_code
             && $inferred_return_type->isNullable()
-            && !$inferred_yield_types
+            && !$has_yield
         ) {
             foreach ($inferred_return_type_parts as $inferred_return_type_part) {
                 if ($inferred_return_type_part->isVoid()) {
@@ -607,8 +587,7 @@ final class ReturnTypeAnalyzer
                     && count($inferred_return_type_parts) === 1)
             )
             && !$inferred_return_type->isNever()
-            && !$inferred_yield_types
-            && (!$function_like_storage || !$function_like_storage->has_yield)
+            && !$has_yield
         ) {
             if (($declared_return_type->isVoid() && !$declared_return_type->explicit_never)
                 || $declared_return_type->isNever()
@@ -668,8 +647,8 @@ final class ReturnTypeAnalyzer
 
         if (!$declared_return_type->hasMixed()) {
             if ($inferred_return_type->isVoid()
-                && (($declared_return_type->isVoid() && !$declared_return_type->explicit_never)
-                    || ($function_like_storage && $function_like_storage->has_yield))
+                && $declared_return_type->isVoid()
+                && !$declared_return_type->explicit_never
             ) {
                 return;
             }
@@ -699,7 +678,7 @@ final class ReturnTypeAnalyzer
                 && !$declared_return_type->isVoid()
                 && $function_always_exits
                 // a generator function returns its Generator even if its body never ends
-                && !$function_like_storage?->has_yield
+                && !$has_yield
                 // never return type only available from PHP 8.1 in non-docblock
                 && ($declared_return_type->from_docblock || $codebase->analysis_php_version_id >= 8_01_00)
                 // no error for single throw, as extending a class might not work without errors
@@ -732,7 +711,7 @@ final class ReturnTypeAnalyzer
 
             // the purity of the generator a generator function-like returns is the declared one:
             // what its body does is checked on its own
-            if ($function_like_storage?->has_yield) {
+            if ($has_yield) {
                 $declared_purity = IterationPurity::getBoundPurity($declared_return_type);
 
                 if ($declared_purity !== null) {
@@ -967,22 +946,18 @@ final class ReturnTypeAnalyzer
     /**
      * What is wrong with the way the body ends for a function that declares $return_type, null if nothing is
      *
-     * @psalm-capabilities read-props
+     * @psalm-pure
      */
     private static function getMissingReturnMessage(
         Union $return_type,
-        ?FunctionLikeStorage $function_like_storage,
+        bool $has_yield,
         string $cased_method_id,
-        bool $yields,
         bool $returns_explicitly,
         bool $returns_implicitly,
         bool $always_exits,
     ): ?string {
-        $has_yield = $function_like_storage && $function_like_storage->has_yield;
-
         /** @psalm-suppress PossiblyUndefinedStringArrayOffset */
         if ($returns_implicitly
-            && !$yields
             && !$has_yield
             && !$return_type->isVoid()
             && !$return_type->isNever()
@@ -1010,7 +985,7 @@ final class ReturnTypeAnalyzer
                 . 'return type ' . $generator_return_type->getId() . ' expected';
         }
 
-        if (!$always_exits && !$yields && $return_type->isNever()) {
+        if (!$always_exits && !$has_yield && $return_type->isNever()) {
             return $cased_method_id . ' is not expected to return, but it does, either implicitly or explicitly';
         }
 
