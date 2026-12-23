@@ -4642,6 +4642,24 @@ final class ConditionalReturnTypeTest extends TestCase
                         return $v instanceof HasId ? 1 : "a";
                     }
 
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @return (T is User ? int : string)
+                     */
+                    function isUser(mixed $v): int|string {
+                        return $v instanceof User ? 1 : "a";
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @return (T is DateTimeInterface ? int : string)
+                     */
+                    function isDate(mixed $v): int|string {
+                        return $v instanceof DateTimeInterface ? 1 : "a";
+                    }
+
                     /** @var User $user */
                     $user = new User();
                     /** @var HasName $named */
@@ -4654,12 +4672,16 @@ final class ConditionalReturnTypeTest extends TestCase
                     $ofClass = idOf($user);
                     $ofInterface = idOf($named);
                     $ofUnion = idOf($userOrTag);
-                    $ofIntersection = idOf($namedUser);',
+                    $ofIntersection = idOf($namedUser);
+                    $classOfInterface = isUser($named);
+                    $dateOfInterface = isDate($named);',
                 'assertions' => [
                     '$ofClass===' => 'int|string',
                     '$ofInterface===' => 'int|string',
                     '$ofUnion===' => 'int|string',
                     '$ofIntersection===' => 'int|string',
+                    '$classOfInterface===' => 'int|string',
+                    '$dateOfInterface===' => 'int|string',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -4708,6 +4730,19 @@ final class ConditionalReturnTypeTest extends TestCase
                         return $v instanceof User ? 1 : "a";
                     }
 
+                    interface HasDate extends DateTimeInterface {}
+
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @return (T is HasDate|Throwable ? int : string)
+                     */
+                    function closedKey(mixed $v): int|string {
+                        return $v instanceof HasDate || $v instanceof Throwable ? 1 : "a";
+                    }
+
+                    /** @var DateTime $date */
+                    $date = new DateTime();
                     /** @var Post $post */
                     $post = new Post();
 
@@ -4717,7 +4752,9 @@ final class ConditionalReturnTypeTest extends TestCase
                     $ofNew = idOf(new User());
                     $ofAnonymous = idOf(new class extends User {});
                     $enumOfClass = enumKey($userOrPost);
-                    $classOfClass = userKey($post);',
+                    $classOfClass = userKey($post);
+                    $closedOfClass = closedKey($post);
+                    $closedOfDate = closedKey($date);',
                 'assertions' => [
                     '$ofFinal===' => 'string',
                     '$ofEnum===' => 'string',
@@ -4726,6 +4763,8 @@ final class ConditionalReturnTypeTest extends TestCase
                     '$ofAnonymous===' => 'string',
                     '$enumOfClass===' => 'string',
                     '$classOfClass===' => 'string',
+                    '$closedOfClass===' => 'string',
+                    '$closedOfDate===' => 'int|string',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -4826,6 +4865,26 @@ final class ConditionalReturnTypeTest extends TestCase
                         return is_a($v, HasId::class, true) ? 1 : "a";
                     }
 
+                    /**
+                     * @template T of class-string|int
+                     * @param T $v
+                     * @return (T is class-string<HasId> ? T : null)
+                     */
+                    function withId(string|int $v): mixed {
+                        return is_string($v) && is_a($v, HasId::class, true) ? $v : null;
+                    }
+
+                    /**
+                     * @template T of class-string
+                     * @param T $v
+                     * @return (T is interface-string<HasId> ? int : string)
+                     */
+                    function interfaceKey(string $v): int|string {
+                        throw new RuntimeException();
+                    }
+
+                    /** @var class-string<User>|int $userClassOrInt */
+                    $userClassOrInt = User::class;
                     /** @var class-string<User> $userClass */
                     $userClass = User::class;
                     /** @var class-string<Tag> $tagClass */
@@ -4833,11 +4892,15 @@ final class ConditionalReturnTypeTest extends TestCase
 
                     $ofClass = classKey($userClass);
                     $ofFinal = classKey($tagClass);
-                    $ofLiteral = classKey(User::class);',
+                    $ofLiteral = classKey(User::class);
+                    $with = withId($userClassOrInt);
+                    $interfaceOfClass = interfaceKey($userClass);',
                 'assertions' => [
                     '$ofClass===' => 'int|string',
                     '$ofFinal===' => 'string',
                     '$ofLiteral===' => 'string',
+                    '$with===' => 'class-string<User&HasId>|null',
+                    '$interfaceOfClass===' => 'string',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
