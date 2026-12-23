@@ -2374,7 +2374,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
      *
      * @psalm-pure
      */
-    private static function hasTemplateWithoutBound(Union $param_type): bool
+    public static function hasTemplateWithoutBound(Union $param_type): bool
     {
         foreach ($param_type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TTemplateParam && $atomic_type->as->isMixed()) {

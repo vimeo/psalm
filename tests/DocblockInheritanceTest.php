@@ -276,6 +276,206 @@ final class DocblockInheritanceTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'aVariadicParameterDoesNotInheritTheTypeOfTheFirstParameterItReplaces' => [
+                'code' => '<?php
+                    class Mailer {
+                        /**
+                         * @param non-empty-string $to
+                         * @param list<string> $lines
+                         */
+                        public function send($to, $lines): void {}
+
+                        /** @param-out string $a */
+                        public function read(int &$a, array &$b): void {
+                            $a = "a";
+                        }
+                    }
+
+                    final class LoggingMailer extends Mailer {
+                        /** @psalm-suppress MissingParamType */
+                        #[Override]
+                        public function send(...$args): void {}
+
+                        /** @psalm-suppress MissingParamType */
+                        #[Override]
+                        public function read(&...$args): void {}
+                    }
+
+                    (new LoggingMailer())->send("a", ["b"]);
+                    $a = 1;
+                    $b = [];
+                    (new LoggingMailer())->read($a, $b);',
+                'assertions' => [
+                    '$b' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.3',
+            ],
+            'aVariadicParameterInheritsTheTypeOfAVariadicParameter' => [
+                'code' => '<?php
+                    class P {
+                        /** @param list<int> ...$lists */
+                        public function f(array ...$lists): void {}
+                    }
+
+                    final class Q extends P {
+                        #[Override]
+                        public function f(array ...$lists): void {
+                            foreach ($lists as $list) {
+                                /** @psalm-check-type-exact $list = list<int> */
+                                echo count($list);
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'anInheritedParameterTypeAcceptsTheDefaultValueOfTheOverride' => [
+                'code' => '<?php
+                    class P {
+                        /** @param string $name */
+                        public function name($name): void {}
+
+                        /** @param positive-int $limit */
+                        public function limit(int $limit): void {}
+
+                        /** @param positive-int $limit */
+                        public function constantLimit(int $limit): void {}
+
+                        /** @param array{a: int} $options */
+                        public function options(array $options): void {}
+
+                        /** @param float $ratio */
+                        public function ratio($ratio): void {}
+                    }
+
+                    final class Q extends P {
+                        private const NO_LIMIT = -1;
+
+                        #[Override]
+                        public function name($name = null): void {
+                            /** @psalm-check-type-exact $name = string|null */
+                            echo $name === null ? "none" : $name;
+                        }
+
+                        #[Override]
+                        public function limit(int $limit = 0): void {
+                            /** @psalm-check-type-exact $limit = int<0, max> */
+                            echo $limit === 0 ? "all" : $limit;
+                        }
+
+                        #[Override]
+                        public function constantLimit(int $limit = self::NO_LIMIT): void {
+                            echo $limit === -1 ? "all" : $limit;
+                        }
+
+                        #[Override]
+                        public function options(array $options = []): void {
+                            echo $options["a"] ?? 0;
+                        }
+
+                        #[Override]
+                        public function ratio($ratio = 1): void {
+                            /** @psalm-check-type-exact $ratio = float */
+                            echo $ratio;
+                        }
+                    }
+
+                    (new Q())->name(null);
+                    (new Q())->limit(0);
+                    (new Q())->constantLimit(-1);
+                    (new Q())->options([]);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'anInheritedParameterTypeNamingATemplateAcceptsTheDefaultValueOfTheOverride' => [
+                'code' => '<?php
+                    interface P {
+                        /**
+                         * @template T of object
+                         * @param T $value
+                         * @return T
+                         */
+                        public function bounded($value);
+
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @return T
+                         */
+                        public function unbounded($value);
+                    }
+
+                    final class Q implements P {
+                        #[Override]
+                        public function bounded($value = null) {
+                            return $value ?? throw new Exception();
+                        }
+
+                        #[Override]
+                        public function unbounded($value = null) {
+                            return $value;
+                        }
+                    }
+
+                    (new Q())->bounded(null);
+                    $bounded = (new Q())->bounded(new ArrayIterator([1]));
+                    $unbounded = (new Q())->unbounded(null);',
+                'assertions' => [
+                    '$bounded' => 'ArrayIterator[pure]<int, int>',
+                    '$unbounded' => 'null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'aByReferenceParameterInheritsTheOutTypeOfTheNearestMethodDocumentingIt' => [
+                'code' => '<?php
+                    interface I {
+                        /** @param list<int> $list */
+                        public function f(array &$list): void;
+
+                        /**
+                         * @param list<int> $list
+                         * @param-out list<string> $list
+                         */
+                        public function g(array &$list): void;
+                    }
+
+                    class A implements I {
+                        /** @param-out list<string> $list */
+                        #[Override]
+                        public function f(array &$list): void {
+                            $list = ["x"];
+                        }
+
+                        /** @param list<int> $list */
+                        #[Override]
+                        public function g(array &$list): void {}
+                    }
+
+                    final class B extends A {
+                        #[Override]
+                        public function f(array &$list): void {
+                            $list = ["y"];
+                        }
+
+                        #[Override]
+                        public function g(array &$list): void {}
+                    }
+
+                    $f = [1];
+                    (new B())->f($f);
+                    $g = [1];
+                    (new B())->g($g);',
+                'assertions' => [
+                    '$f' => 'list<string>',
+                    '$g' => 'list<int>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'theInheritedReturnTypeHasTheTemplateTheOverrideRedeclares' => [
                 'code' => '<?php
                     interface P {
@@ -1070,6 +1270,40 @@ final class DocblockInheritanceTest extends TestCase
 
                     (new X())->boo([1, 2]);',
                 'error_message' => 'InvalidArgument',
+            ],
+            'aParameterInheritsTheTypeOfTheVariadicParameterTakingItsArgument' => [
+                'code' => '<?php
+                    class P {
+                        /** @param list<int> ...$lists */
+                        public function f(array ...$lists): void {}
+                    }
+
+                    final class Q extends P {
+                        #[Override]
+                        public function f(array $first = [], array ...$lists): void {}
+                    }
+
+                    (new Q())->f([1], ["a"]);',
+                'error_message' => 'Argument 2 of Q::f expects list<int>, but list',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'anInheritedParameterTypeOnlyAcceptsTheDefaultValueOfTheOverrideBesides' => [
+                'code' => '<?php
+                    class P {
+                        /** @param positive-int $limit */
+                        public function limit(int $limit): void {}
+                    }
+
+                    final class Q extends P {
+                        #[Override]
+                        public function limit(int $limit = 0): void {}
+                    }
+
+                    (new Q())->limit(-1);',
+                'error_message' => 'Argument 1 of Q::limit expects int<0, max>, but -1 provided',
+                'error_levels' => [],
+                'php_version' => '8.3',
             ],
             'aParameterInheritsTheTypeASharedAncestorInheritsWhateverTheOrderOfTheClasses' => [
                 'code' => '<?php
