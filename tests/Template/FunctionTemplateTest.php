@@ -1441,6 +1441,62 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => ['MissingClosureParamType'],
                 'php_version' => '8.1',
             ],
+            'closureGivenToAConstructorWithATemplateTheObjectWidensAndAnotherItKeeps' => [
+                'code' => '<?php
+                    /**
+                     * @template TOpen
+                     * @template TSettled
+                     */
+                    class Handler {
+                        /**
+                         * @param Closure(TOpen, TSettled): void $callback
+                         * @param TOpen $open
+                         * @param TSettled $settled
+                         */
+                        public function __construct(
+                            private Closure $callback,
+                            private mixed $open,
+                            private mixed $settled,
+                        ) {}
+
+                        /** @param TOpen $open */
+                        public function set(mixed $open): void {
+                            ($this->callback)($open, $this->settled);
+                            $this->open = $open;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Handler<T, string>
+                     */
+                    final class StringHandler extends Handler {}
+
+                    $handler = new Handler(function ($_open, $_settled): void { echo 1; }, 1, "a");
+                    $handler->set(2);
+
+                    $string_handler = new StringHandler(function ($_open, $_settled): void { echo 1; }, 1, "a");
+                    $string_handler->set(2);',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureParamType'],
+                'php_version' => '8.1',
+            ],
+            'closureGivenToAStaticMethodOfAGenericClassBeforeTheArgumentBindingItsParamTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /**
+                         * @template U
+                         * @param callable(U): void $callback
+                         * @param U $value
+                         */
+                        public static function with(callable $callback, $value): void {
+                            $callback($value);
+                        }
+                    }
+
+                    Collection::with(function ($x): void { echo strlen($x); }, "a");',
+            ],
             'closureBeforeSeveralArgumentsBindingItsParamTemplate' => [
                 'code' => '<?php
                     /**
