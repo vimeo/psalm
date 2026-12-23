@@ -2906,6 +2906,35 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'callableStringOfAMagicStaticMethodOfTheCallingClass' => [
+                'code' => '<?php
+                    /** @method static int make(string $x) */
+                    class Foo {
+                        public static function __callStatic(string $name, array $arguments): mixed {
+                            return 1;
+                        }
+
+                        public static function take(callable $c): void {}
+
+                        public static function inside(): void {
+                            self::take(self::class . "::make");
+                            self::take("self::make");
+                            self::take(static::class . "::make");
+                            $mapped = array_map(self::class . "::make", ["a"]);
+                            /** @psalm-check-type-exact $mapped = list{int} */;
+                        }
+                    }
+
+                    final class Bar extends Foo {
+                        public static function fromChild(): void {
+                            self::take(parent::class . "::make");
+                            self::take(self::class . "::make");
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ArgumentTypeCoercion', 'DeprecatedSyntax'],
+                'php_version' => '8.0',
+            ],
             'invokeInheritedGenericFirstClassCallable' => [
                 'code' => '<?php
                     class Helpers {
