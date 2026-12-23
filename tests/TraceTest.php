@@ -65,7 +65,7 @@ final class TraceTest extends TestCase
                     }',
                 'error_message' => 'parent::$items: array<array-key, Box',
             ],
-            'traceSelfPropertyIgnoresWhatWasWrittenThroughStatic' => [
+            'traceSelfPropertyWrittenThroughStatic' => [
                 'code' => '<?php
                     class Registry {
                         /** @var list<int> */
@@ -76,9 +76,9 @@ final class TraceTest extends TestCase
                             /** @psalm-trace self::$ids */;
                         }
                     }',
-                'error_message' => 'self::$ids: list<int',
+                'error_message' => 'self::$ids: list{1',
             ],
-            'traceStaticPropertyIgnoresWhatWasWrittenThroughSelf' => [
+            'traceStaticPropertyWrittenThroughSelf' => [
                 'code' => '<?php
                     class Registry {
                         /** @var list<int> */
@@ -89,7 +89,7 @@ final class TraceTest extends TestCase
                             /** @psalm-trace static::$ids */;
                         }
                     }',
-                'error_message' => 'static::$ids: list<int',
+                'error_message' => 'static::$ids: list{1',
             ],
             'traceInstancePropertyNamedStaticallyIsUndefined' => [
                 'code' => '<?php
