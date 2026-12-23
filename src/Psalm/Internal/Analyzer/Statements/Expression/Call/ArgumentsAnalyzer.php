@@ -30,7 +30,6 @@ use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\DataFlowGraph;
 use Psalm\Internal\Codebase\DecodingCalls;
-use Psalm\Internal\Codebase\Functions;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\InternalTaintSourceMap;
 use Psalm\Internal\Codebase\NosqlEqualityOperand;
@@ -650,8 +649,7 @@ final class ArgumentsAnalyzer
                 $context,
                 false,
                 null,
-                null,
-                $high_order_template_result,
+                $high_order_callable_info?->is_analysed_alone ? null : $high_order_template_result,
             ) === false) {
                 $context->inside_isset = $was_inside_isset;
                 $context->inside_call = $was_inside_call;
@@ -3150,13 +3148,7 @@ final class ArgumentsAnalyzer
 
             if ($function_storage) {
                 $is_variadic = $function_storage->variadic;
-            } elseif (is_string($method_id)) {
-                $is_variadic = Functions::isVariadic(
-                    $codebase,
-                    strtolower($method_id),
-                    $statements_analyzer->getRootFilePath(),
-                );
-            } else {
+            } elseif ($method_id instanceof MethodIdentifier) {
                 $is_variadic = $codebase->methods->isVariadic($method_id);
             }
         }

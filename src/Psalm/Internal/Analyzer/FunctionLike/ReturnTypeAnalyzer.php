@@ -1532,7 +1532,6 @@ final class ReturnTypeAnalyzer
                 true,
             ),
             $inferred_return_type->canBeFullyExpressedInPhp($codebase->analysis_php_version_id),
-            $function_like_storage->return_type_description ?? null,
             $signature_return_type?->toPhpString(
                 $source->getNamespace(),
                 $source->getAliasedClassesFlipped(),

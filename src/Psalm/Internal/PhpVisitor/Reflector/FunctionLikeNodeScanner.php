@@ -140,7 +140,6 @@ final class FunctionLikeNodeScanner
                     $this->aliases,
                     $stmt,
                     $doc_comment,
-                    $doc_comment,
                     'overload' . $entry,
                     $offset,
                     [],
@@ -874,26 +873,25 @@ final class FunctionLikeNodeScanner
 
         $template_types = $this->existing_function_template_types + ($classlike_storage->template_types ?: []);
 
-        try {
-            $var_comments = CommentAnalyzer::getTypeFromComment(
-                $this->codebase,
-                $doc_comment,
-                $this->file_scanner,
-                $this->aliases,
-                $template_types,
-                $this->type_aliases,
-            );
+        $location = new CodeLocation($this->file_scanner, $param, null, true);
 
-            return array_pop($var_comments);
-        } catch (DocblockParseException $e) {
-            $storage->docblock_issues[] = FunctionLikeDocblockParser::getDocblockIssue(
-                $e,
-                $cased_function_id,
-                new CodeLocation($this->file_scanner, $param, null, true),
-            );
-        }
+        $var_comments = CommentAnalyzer::getTypeFromComment(
+            $this->codebase,
+            $doc_comment,
+            $this->file_scanner,
+            $this->aliases,
+            $template_types,
+            $this->type_aliases,
+            static function (DocblockParseException $e) use ($storage, $cased_function_id, $location): void {
+                $storage->docblock_issues[] = FunctionLikeDocblockParser::getDocblockIssue(
+                    $e,
+                    $cased_function_id,
+                    $location,
+                );
+            },
+        );
 
-        return null;
+        return array_pop($var_comments);
     }
 
     /**
@@ -1076,10 +1074,7 @@ final class FunctionLikeNodeScanner
 
         foreach ($steps as $step) {
             if (!$step instanceof PhpParser\Node\Expr) {
-                $assignment_mapper = new AssignmentMapVisitor($class_name);
-                $traverser = new PhpParser\NodeTraverser();
-                $traverser->addVisitor($assignment_mapper);
-                $traverser->traverse([$step]);
+                $assignment_mapper = AssignmentMapVisitor::collect([$step], $class_name);
 
                 $assigned_var_ids += $assignment_mapper->getWrittenVarIds() + $assignment_mapper->getDefinedVarIds();
                 $assertions = self::getLastingAssertions(

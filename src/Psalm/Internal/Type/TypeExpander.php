@@ -1606,11 +1606,16 @@ final class TypeExpander
                 || $this->static_class_type instanceof TTemplateParam)
         ) {
             $return_type_types = $return_type->getIntersectionTypes();
+            $receiver = $this->static_class_type->setIntersectionTypes([]);
+            $is_static = !$this->final;
 
-            foreach ([
-                $this->static_class_type->setIntersectionTypes([]),
-                ...$this->static_class_type->extra_types,
-            ] as $added) {
+            // `Marker&static` is the called class and a `Marker`: the called class is the late static one
+            if ($receiver instanceof TNamedObject && $receiver->getKey(false) !== $return_type->getKey(false)) {
+                $receiver = $receiver->setIsStatic($is_static || $receiver->is_static);
+                $is_static = false;
+            }
+
+            foreach ([$receiver, ...$this->static_class_type->extra_types] as $added) {
                 if ($added->getKey(false) === $return_type->getKey(false)) {
                     continue;
                 }
@@ -1623,7 +1628,7 @@ final class TypeExpander
                 $return_type_types[$added->getKey()] = $added;
             }
             $return_type = $return_type->setIntersectionTypes($return_type_types)
-                ->setIsStatic(!$this->final, true);
+                ->setIsStatic($is_static, true);
         } elseif ($return_type->is_static
             && !$return_type->is_static_resolved
             && $return_type::class === TNamedObject::class
@@ -1654,17 +1659,20 @@ final class TypeExpander
                 false,
             );
         } elseif ($return_type->is_static
-            && (!$return_type->is_static_resolved
-                || strtolower($return_type->value) === strtolower((string) $this->static_class_type))
+            && !$return_type->is_static_resolved
             && is_string($this->static_class_type)
-            && $this->final
-            && $this->self_class !== null
-            && $this->codebase->classImplements($this->self_class, $return_type->value)
+            && strtolower($return_type->value) !== strtolower($this->static_class_type)
+            && $this->codebase->classOrInterfaceOrEnumExists($this->static_class_type)
         ) {
-            // the interface stays next to the class, it holds the type arguments of `I<int>&static`
+            // `Marker&static` is the class and a `Marker`, which the class may not implement or which may hold type
+            // arguments, as `I<int>&static` does
             $return_type = $return_type
                 ->setIsStatic(false)
-                ->addIntersectionType(new TNamedObject($this->static_class_type));
+                ->addIntersectionType(new TNamedObject(
+                    $this->static_class_type,
+                    !$this->final,
+                    from_docblock: $return_type->from_docblock,
+                ));
         } elseif ($this->self_class !== null && $return_type_lc === 'self') {
             $return_type = $return_type->setValue($this->self_class);
         } elseif ($this->parent_class !== null && $return_type_lc === 'parent') {

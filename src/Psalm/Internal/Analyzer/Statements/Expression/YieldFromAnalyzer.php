@@ -72,7 +72,7 @@ final class YieldFromAnalyzer
                 return false;
             }
 
-            self::checkForwardedSendType($statements_analyzer, $stmt, $stmt_expr_type);
+            self::checkForwardedSendType($statements_analyzer, $stmt, $stmt_expr_type, $context);
 
             ObjectHandOffAnalyzer::forgetFreshness(
                 $statements_analyzer,
@@ -125,6 +125,7 @@ final class YieldFromAnalyzer
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\YieldFrom $stmt,
         Union $delegated_type,
+        Context $context,
     ): void {
         $source = $statements_analyzer->getSource();
 
@@ -167,6 +168,7 @@ final class YieldFromAnalyzer
         }
 
         $codebase = $statements_analyzer->codebase;
+        $outer_send_type = YieldAnalyzer::expandSendType($codebase, $context, $outer_send_type);
 
         foreach ($delegated_type->getAtomicTypes() as $delegated_atomic_type) {
             if (!$delegated_atomic_type instanceof TGenericObject

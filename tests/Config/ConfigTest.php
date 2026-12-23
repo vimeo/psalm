@@ -683,6 +683,7 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         string $directory_name,
         string $link_path,
         string $link_target,
+        string $resolve_symlinks = 'true',
     ): void {
         $root = (string) realpath(sys_get_temp_dir()) . '/psalm_symlink_options_' . uniqid();
         mkdir($root . '/src', 0777, true);
@@ -702,7 +703,7 @@ final class ConfigTest extends DeferredAnalyzerTestCase
                 '<?xml version="1.0"?>
                 <psalm>
                     <projectFiles>
-                        <directory name="' . $directory_name . '" resolveSymlinks="true"
+                        <directory name="' . $directory_name . '" resolveSymlinks="' . $resolve_symlinks . '"
                             useStrictTypes="true" ignoreTypeStats="true" />
                     </projectFiles>
                 </psalm>',
@@ -731,11 +732,12 @@ final class ConfigTest extends DeferredAnalyzerTestCase
 
     /**
      * @psalm-pure
-     * @return iterable<string, array{string, string, string}>
+     * @return iterable<string, array{0: string, 1: string, 2: string, 3?: string}>
      */
     public static function providerSymlinkedDirectoryKeepsDirectoryOptions(): iterable
     {
         yield 'absolute link target' => ['src', 'src/lib', '{root}/outside'];
+        yield 'resolveSymlinks="1"' => ['src', 'src/lib', '{root}/outside', '1'];
         yield 'relative link target' => ['src', 'src/lib', '../outside'];
         yield 'link in a wildcard directory' => ['pkgs/*', 'pkgs/a/lib', '{root}/outside'];
         yield 'link target sharing the directory prefix' => ['src', 'src/lib', '{root}/src-shared'];
