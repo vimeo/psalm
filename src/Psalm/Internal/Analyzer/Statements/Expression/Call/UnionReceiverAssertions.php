@@ -51,8 +51,9 @@ use function strtolower;
  * receiver type asserts what it asserts on the variables as they were before the call, not after the assertions of
  * the others, and after the call the variables hold what they hold after the assertions of any of them.
  *
- * A closure given to the call is analysed for each receiver type too, with the parameter types that one gives it: a
- * condition, a cast or a call in it is only redundant if it is for each receiver type.
+ * A closure given to the call, or held by an array literal given to it, is analysed for each receiver type too, with
+ * the parameter types that one gives it: a condition, a cast or a call in it is only redundant if it is for each
+ * receiver type.
  *
  * The callables a call may run (`$closure_or_invokable(...)`) are its receiver types. One whose params are unknown
  * gives the closure the parameter types it declares.
@@ -110,12 +111,31 @@ final class UnionReceiverAssertions
         private readonly ?self $previous,
     ) {
         foreach ($call->isFirstClassCallable() ? [] : $call->getArgs() as $arg) {
-            if ($arg->value instanceof PhpParser\Node\Expr\Closure
-                || $arg->value instanceof PhpParser\Node\Expr\ArrowFunction
-            ) {
-                $this->closures[] = $arg->value;
+            $this->closures = [...$this->closures, ...self::getClosures($arg->value)];
+        }
+    }
+
+    /**
+     * The closure an expression is, or those an array literal holds at any depth
+     *
+     * @return list<PhpParser\Node\Expr\Closure|PhpParser\Node\Expr\ArrowFunction>
+     * @psalm-mutation-free
+     */
+    private static function getClosures(PhpParser\Node\Expr $expr): array
+    {
+        if ($expr instanceof PhpParser\Node\Expr\Closure || $expr instanceof PhpParser\Node\Expr\ArrowFunction) {
+            return [$expr];
+        }
+
+        $closures = [];
+
+        if ($expr instanceof PhpParser\Node\Expr\Array_) {
+            foreach ($expr->items as $item) {
+                $closures = [...$closures, ...self::getClosures($item->value)];
             }
         }
+
+        return $closures;
     }
 
     public static function startCall(
@@ -170,7 +190,7 @@ final class UnionReceiverAssertions
     }
 
     /**
-     * The call on one of several receiver types whose arguments are $args, if a closure is one of them
+     * The call on one of several receiver types whose arguments are $args, if they hold a closure
      *
      * @param list<PhpParser\Node\Arg> $args
      * @psalm-capabilities read-props

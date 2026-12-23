@@ -100,6 +100,7 @@ use Psalm\Node\VirtualParam;
 use Psalm\Plugin\EventHandler\Event\AfterClassLikeAnalysisEvent;
 use Psalm\StatementsSource;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\ClassConstantStorage;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\MethodStorage;
@@ -128,7 +129,6 @@ use function array_filter;
 use function array_key_first;
 use function array_keys;
 use function array_map;
-use function array_pop;
 use function array_shift;
 use function array_unique;
 use function array_values;
@@ -140,7 +140,6 @@ use function implode;
 use function in_array;
 use function is_int;
 use function is_string;
-use function preg_match;
 use function preg_quote;
 use function preg_replace;
 use function reset;
@@ -149,9 +148,12 @@ use function str_contains;
 use function str_replace;
 use function str_starts_with;
 use function strlen;
+use function strpos;
+use function strrpos;
 use function strtolower;
 use function substr;
 use function substr_count;
+use function trim;
 use function var_export;
 
 /**
@@ -339,63 +341,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             );
         }
 
-        if ($codebase->alter_code && $class->name && $codebase->classes_to_move) {
-            if (isset($codebase->classes_to_move[strtolower($this->fq_class_name)])) {
-                $destination_class = $codebase->classes_to_move[strtolower($this->fq_class_name)];
-
-                $source_class_parts = explode('\\', $this->fq_class_name);
-                $destination_class_parts = explode('\\', $destination_class);
-
-                array_pop($source_class_parts);
-                array_pop($destination_class_parts);
-
-                $source_ns = implode('\\', $source_class_parts);
-                $destination_ns = implode('\\', $destination_class_parts);
-
-                if (strtolower($source_ns) !== strtolower($destination_ns)) {
-                    if ($storage->namespace_name_location) {
-                        $bounds = $storage->namespace_name_location->getSelectionBounds();
-
-                        $file_manipulations = [
-                            $this->getNamespaceMoveManipulation($bounds, $destination_ns),
-                        ];
-
-                        FileManipulationBuffer::add(
-                            $this->getFilePath(),
-                            $file_manipulations,
-                        );
-                    } elseif (!$source_ns) {
-                        $first_statement_pos = $this->getFileAnalyzer()->getFirstStatementOffset();
-
-                        if ($first_statement_pos === -1) {
-                            $first_statement_pos = (int) $class->getAttribute('startFilePos');
-                        }
-
-                        $file_manipulations = [
-                            new FileManipulation(
-                                $first_statement_pos,
-                                $first_statement_pos,
-                                'namespace ' . $destination_ns . ';' . "\n\n",
-                                true,
-                            ),
-                        ];
-
-                        FileManipulationBuffer::add(
-                            $this->getFilePath(),
-                            $file_manipulations,
-                        );
-                    }
-                }
-            }
-
-            $codebase->classlikes->handleClassLikeReferenceInMigration(
-                $codebase,
-                $this,
-                $class->name,
-                $this->fq_class_name,
-                null,
-            );
-        }
+        $this->migrateDeclaration($codebase);
 
         self::reportDocblockIssues($this, $storage, $suppressed_issues);
 
@@ -570,20 +516,14 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                             );
                         }
 
-                        $new_property_name = $codebase->properties_to_rename[$property_id] ?? null;
-
-                        if ($new_property_name !== null) {
-                            FileManipulationBuffer::add($this->getFilePath(), [
-                                new FileManipulation(
-                                    (int) $prop->name->getAttribute('startFilePos'),
-                                    (int) $prop->name->getAttribute('endFilePos') + 1,
-                                    '$' . $new_property_name,
-                                ),
-                            ]);
-                        }
+                        $this->renameProperty($codebase, $prop);
                     }
                 }
             } elseif ($stmt instanceof PhpParser\Node\Stmt\ClassConst) {
+                if ($codebase->alter_code) {
+                    $codebase->classlikes->handleNativeTypeInMigration($codebase, $this, $stmt->type, $class_context);
+                }
+
                 $member_stmts[] = $stmt;
                 AttributesAnalyzer::reportPlaceholders($this, $stmt->attrGroups, $suppressed_issues);
 
@@ -766,6 +706,32 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         $storage->name,
                         fn() => $this->analyzeProperty($trait_analyzer, $trait_stmt, $class_context),
                     );
+                } elseif ($trait_stmt instanceof PhpParser\Node\Stmt\ClassConst) {
+                    if ($codebase->alter_code) {
+                        $codebase->classlikes->handleNativeTypeInMigration(
+                            $codebase,
+                            $trait_analyzer,
+                            $trait_stmt->type,
+                            $class_context,
+                        );
+                    }
+
+                    // the attributes are those of every constant of the statement
+                    $first_const = $trait_stmt->consts[0] ?? null;
+                    $const_storage = $first_const !== null
+                        ? $trait_storage->constants[$first_const->name->name] ?? null
+                        : null;
+
+                    if ($const_storage !== null) {
+                        AttributesAnalyzer::analyze(
+                            $trait_analyzer,
+                            $class_context,
+                            $const_storage,
+                            $trait_stmt->attrGroups,
+                            Attribute::TARGET_CLASS_CONSTANT,
+                            self::getSuppressedIssuesOfMember($const_storage, $trait_storage, $storage, $this),
+                        );
+                    }
                 }
             }
 
@@ -827,6 +793,75 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 new FileManipulation($idx, $idx, "#[\\Override]\n", true),
             ]);
         }
+    }
+
+    /**
+     * A declaration of a new untyped property of the class: on a line of its own after the member before its first
+     * property or method (after that member's trailing comment), or after the class's `{`. Null for an enum.
+     */
+    public function getPropertyDeclaration(string $property_name): ?FileManipulation
+    {
+        if (!$this->class instanceof PhpParser\Node\Stmt\Class_) {
+            return null;
+        }
+
+        $previous = null;
+
+        foreach ($this->class->stmts as $stmt) {
+            if ($stmt instanceof PhpParser\Node\Stmt\Property || $stmt instanceof PhpParser\Node\Stmt\ClassMethod) {
+                break;
+            }
+
+            $previous = $stmt;
+        }
+
+        if (!isset($stmt) || $stmt === $previous) {
+            return null;
+        }
+
+        $contents = $this->getCodebase()->file_provider->getContents($this->getFilePath());
+        $member_start = $stmt->getStartFilePos();
+        $comments = $stmt->getComments();
+        $first_start = $comments === [] ? $member_start : $comments[0]->getStartFilePos();
+
+        if ($previous !== null) {
+            $offset = $previous->getEndFilePos() + 1;
+        } else {
+            $offset = strrpos($contents, '{', $first_start - strlen($contents));
+
+            if ($offset === false) {
+                return null;
+            }
+
+            $offset++;
+        }
+
+        $line_start = strrpos($contents, "\n", $member_start - strlen($contents));
+        $line_start = $line_start === false ? 0 : $line_start + 1;
+        $indentation = substr($contents, $line_start, $member_start - $line_start);
+        $line_end = strpos($contents, "\n", $offset);
+        $rest_of_line = $line_end === false ? '' : trim(substr($contents, $offset, $line_end - $offset));
+
+        $declaration = 'public $' . $property_name . ';';
+
+        // the class's code goes on on the same line
+        if ($line_end === false
+            || trim($indentation) !== ''
+            || ($rest_of_line !== ''
+                && !str_starts_with($rest_of_line, '//')
+                && !(str_starts_with($rest_of_line, '#') && !str_starts_with($rest_of_line, '#['))
+            )
+        ) {
+            return new FileManipulation($offset, $offset, ' ' . $declaration);
+        }
+
+        return new FileManipulation(
+            $line_end,
+            $line_end,
+            $previous !== null
+                ? "\n\n" . $indentation . $declaration
+                : "\n" . $indentation . $declaration . "\n",
+        );
     }
 
     /**
@@ -1074,17 +1109,17 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     }
 
     /**
-     * @param ClassLikeStorage $declaring_storage the class or trait that declares the property
+     * @param ClassLikeStorage $declaring_storage the class or trait that declares the member
      * @param ClassLikeStorage $storage the class analyzed
      * @return array<array-key, string>
      */
-    private static function getSuppressedIssuesOfProperty(
-        PropertyStorage $property_storage,
+    private static function getSuppressedIssuesOfMember(
+        PropertyStorage|ClassConstantStorage $member_storage,
         ClassLikeStorage $declaring_storage,
         ClassLikeStorage $storage,
         StatementsSource $statements_source,
     ): array {
-        $suppressed_issues = $property_storage->suppressed_issues + $declaring_storage->suppressed_issues;
+        $suppressed_issues = $member_storage->suppressed_issues + $declaring_storage->suppressed_issues;
         $class_suppressed_issues = $storage->suppressed_issues + $statements_source->getSuppressedIssues();
 
         if ($declaring_storage->location?->file_path === $storage->location?->file_path) {
@@ -1199,7 +1234,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         IssueBuffer::maybeAdd(
             new OverriddenPropertyAccess($message, $location),
-            self::getSuppressedIssuesOfProperty(
+            self::getSuppressedIssuesOfMember(
                 $property_storage,
                 $property_class_storage,
                 $storage,
@@ -1271,7 +1306,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         . ' is declared in a pure class and cannot be accessed',
                     $property_storage->location,
                 ),
-                self::getSuppressedIssuesOfProperty(
+                self::getSuppressedIssuesOfMember(
                     $property_storage,
                     $property_class_storage,
                     $storage,
@@ -1294,7 +1329,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     $property_storage->location,
                     $property_class_name . '::$' . $property_name,
                 ),
-                self::getSuppressedIssuesOfProperty(
+                self::getSuppressedIssuesOfMember(
                     $property_storage,
                     $property_class_storage,
                     $storage,
@@ -1330,7 +1365,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                             'Property $' . $property_name . ' does not match any parent property',
                             $attribute->name_location,
                         ),
-                        self::getSuppressedIssuesOfProperty(
+                        self::getSuppressedIssuesOfMember(
                             $property_storage,
                             $property_class_storage,
                             $storage,
@@ -1400,7 +1435,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         }
 
         $access_issue_found = false;
-        $suppressed_issues = self::getSuppressedIssuesOfProperty(
+        $suppressed_issues = self::getSuppressedIssuesOfMember(
             $property_storage,
             $property_class_storage,
             $storage,
@@ -1712,7 +1747,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         }
 
         $codebase = $statements_source->getCodebase();
-        $suppressed_issues = self::getSuppressedIssuesOfProperty(
+        $suppressed_issues = self::getSuppressedIssuesOfMember(
             $property_storage,
             $property_class_storage,
             $storage,
@@ -2013,46 +2048,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $class_context->vars_in_scope['$this->' . $property_name] = $fleshed_out_type;
             }
         }
-    }
-
-    /**
-     * @param array{0: int, 1: int} $bounds
-     */
-    private function getNamespaceMoveManipulation(array $bounds, string $destination_ns): FileManipulation
-    {
-        if ($destination_ns === '') {
-            $file_path = $this->getFilePath();
-            $codebase = $this->getCodebase();
-
-            foreach ($codebase->getStatementsForFile($file_path) as $stmt) {
-                if (!$stmt instanceof PhpParser\Node\Stmt\Namespace_
-                    || !$stmt->name
-                    || $stmt->name->getStartFilePos() !== $bounds[0]
-                ) {
-                    continue;
-                }
-
-                // the global namespace has no "namespace X;" statement
-                if ($stmt->getAttribute('kind') === PhpParser\Node\Stmt\Namespace_::KIND_SEMICOLON
-                    && preg_match(
-                        '/\G(?:\s|\/\*.*?\*\/|(?:\/\/|#)[^\n]*\n)*;/s',
-                        $codebase->getFileContents($file_path),
-                        $semicolon,
-                        0,
-                        $bounds[1],
-                    ) === 1
-                    && isset($semicolon[0])
-                ) {
-                    return new FileManipulation(
-                        $stmt->getStartFilePos(),
-                        $bounds[1] + strlen($semicolon[0]),
-                        '',
-                    );
-                }
-            }
-        }
-
-        return new FileManipulation($bounds[0], $bounds[1], $destination_ns);
     }
 
     /**
@@ -3032,6 +3027,12 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         PhpParser\Node\Stmt\Property $stmt,
         Context $context,
     ): void {
+        $codebase = $source->getCodebase();
+
+        if ($codebase->alter_code) {
+            $codebase->classlikes->handleNativeTypeInMigration($codebase, $source, $stmt->type, $context);
+        }
+
         $this->analyzePropertyHooks($source, $stmt->props[0]->name->name, $stmt->hooks, $context);
 
         foreach ($stmt->props as $i => $prop) {
@@ -3058,7 +3059,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     $property_storage,
                     $stmt->attrGroups,
                     Attribute::TARGET_PROPERTY,
-                    self::getSuppressedIssuesOfProperty($property_storage, $class_storage, $this->storage, $this),
+                    self::getSuppressedIssuesOfMember($property_storage, $class_storage, $this->storage, $this),
                 );
             }
 
@@ -3146,7 +3147,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 new CodeLocation($source, $prop->name),
                 $property_id,
             ),
-            self::getSuppressedIssuesOfProperty($property_storage, $class_storage, $this->storage, $this),
+            self::getSuppressedIssuesOfMember($property_storage, $class_storage, $this->storage, $this),
         );
     }
 
@@ -3185,7 +3186,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         $declaring_storage = $this->getCodebase()->classlike_storage_provider->get((string) $source->getFQCLN());
         $property_storage = $declaring_storage->properties[$property_name] ?? null;
         $added_suppressions = $property_storage === null ? [] : array_diff_key(
-            self::getSuppressedIssuesOfProperty($property_storage, $declaring_storage, $this->storage, $this),
+            self::getSuppressedIssuesOfMember($property_storage, $declaring_storage, $this->storage, $this),
             $source->getSuppressedIssues(),
         );
         $source->addSuppressedIssues($added_suppressions);

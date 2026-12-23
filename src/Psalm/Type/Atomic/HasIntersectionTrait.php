@@ -103,7 +103,7 @@ trait HasIntersectionTrait
     /**
      * @param  array<lowercase-string, string> $aliased_classes
      */
-    private function getNamespacedIntersectionTypes(
+    protected function getNamespacedIntersectionTypes(
         ?string $namespace,
         array $aliased_classes,
         ?string $this_class,

@@ -131,9 +131,10 @@ final class IfAnalyzer
             !$stmt->getAttribute('switchFallthrough'),
         );
 
+        $changed_var_ids = [];
+
         // if the if has an || in the conditional, we cannot easily reason about it
         if ($reconcilable_if_types) {
-            $changed_var_ids = [];
             $types_before = $if_context->vars_in_scope;
 
             [$if_context->vars_in_scope, $if_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
@@ -170,11 +171,7 @@ final class IfAnalyzer
                     $reconcilable_if_types,
                 );
             }
-
-            $if_scope->if_cond_changed_var_ids = $changed_var_ids;
         }
-
-        $if_context->reconciled_expression_clauses = [];
 
         $outer_context->vars_possibly_in_scope =
             $if_context->vars_possibly_in_scope + $outer_context->vars_possibly_in_scope;
@@ -245,7 +242,7 @@ final class IfAnalyzer
                 $outer_context,
                 array_merge($new_assigned_var_ids, $if_conditional_scope->assigned_in_conditional_var_ids),
                 $new_possibly_assigned_var_ids,
-                $if_scope->if_cond_changed_var_ids,
+                $changed_var_ids,
                 assigned_in_conditional_var_ids: $if_conditional_scope->assigned_in_conditional_var_ids,
                 branch_nodes: $stmt->stmts,
             );
@@ -585,6 +582,11 @@ final class IfAnalyzer
             $branch_writes,
         );
 
+        // the branches after the condition of an elseif have what it assigned
+        foreach ($if_scope->elseif_cond_assigned_var_ids as $var_id => $_) {
+            $possibly_assigned_var_ids[$var_id] = true;
+        }
+
         $possibly_redefined_vars = $redefined_vars;
 
         foreach ($possibly_assigned_var_ids as $var_id => $_) {
@@ -604,11 +606,12 @@ final class IfAnalyzer
         }
 
         foreach ($possibly_redefined_vars as $var_id => $type) {
-            // what the condition of an elseif assigned is a new value, not a narrowed one from before the if
+            // the type from before the if has the values of a type that is only narrowed, unless the update of the if
+            // removed them
             if (!isset($possibly_assigned_var_ids[$var_id])
                 && !isset($assigned_in_conditional_var_ids[$var_id])
                 && isset($newly_reconciled_var_ids[$var_id])
-                && !isset($if_scope->elseif_cond_assigned_var_ids[$var_id])
+                && !isset($if_scope->updated_vars[$var_id])
             ) {
                 unset($possibly_redefined_vars[$var_id]);
             } elseif (isset($outer_context->vars_in_scope[$var_id])
@@ -703,11 +706,15 @@ final class IfAnalyzer
 
             // only variables the branch defines: `$a->b` and `$a['b']` are narrowings of an expression, `isset($a)`
             // doesn't define `$a`, and the type of a variable possibly defined before the branch (by an earlier
-            // iteration) or by its condition (which the paths skipping the branch evaluate too) isn't all in it
-            if ((!isset($assigned_var_ids[$new_var]) && !isset($possibly_assigned_var_ids[$new_var]))
-                || isset($outer_context->vars_possibly_in_scope[$new_var])
-                || isset($assigned_in_conditional_var_ids[$new_var])
-                || !ExpressionIdentifier::isPlainVarId($new_var)
+            // iteration) or by its condition (which the paths skipping the branch evaluate too) isn't all in it.
+            // The paths skipping an elseif go through another elseif or the else, which has what they give it.
+            if (!ExpressionIdentifier::isPlainVarId($new_var)
+                || (!isset($if_scope->vars_defined_by_elseif_conds[$new_var])
+                    && (isset($outer_context->vars_possibly_in_scope[$new_var])
+                        || isset($assigned_in_conditional_var_ids[$new_var])
+                        || (!isset($assigned_var_ids[$new_var])
+                            && !isset($possibly_assigned_var_ids[$new_var])
+                            && !$branch_writes->mayAssignAsAWhole($new_var, true))))
             ) {
                 continue;
             }
@@ -726,7 +733,8 @@ final class IfAnalyzer
 
         foreach ($if_context->vars_possibly_in_scope as $var_id => $_) {
             if (!isset($if_context->vars_in_scope[$var_id])
-                && !isset($outer_context->vars_possibly_in_scope[$var_id])
+                && (!isset($outer_context->vars_possibly_in_scope[$var_id])
+                    || isset($if_scope->vars_defined_by_elseif_conds[$var_id]))
             ) {
                 // the assignments of the branch, not those another branch overwrote
                 $if_scope->untyped_new_vars[$var_id] = [

@@ -582,7 +582,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
         $method_name_lc = strtolower($stmt->name->name);
 
-        $method_id = new MethodIdentifier($fq_class_name, $method_name_lc);
+        $method_id = $codebase->methods->getCalledMethodId($fq_class_name, $method_name_lc, $context->self, false);
 
         $args = $stmt->isFirstClassCallable() ? [] : $stmt->getArgs();
 

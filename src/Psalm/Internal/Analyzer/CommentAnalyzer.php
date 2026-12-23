@@ -54,7 +54,7 @@ final class CommentAnalyzer
     /**
      * A regex part that skips a quoted literal (`\'` and `\\` are escaped in it), for the alternative that follows it
      */
-    private const QUOTED_LITERAL = '(?:\'(?:[^\'\\\\]|\\\\.)*+\'?|"(?:[^"\\\\]|\\\\.)*+"?)(*SKIP)(*FAIL)';
+    public const QUOTED_LITERAL = '(?:\'(?:[^\'\\\\]|\\\\.)*+\'?|"(?:[^"\\\\]|\\\\.)*+"?)(*SKIP)(*FAIL)';
 
     private const OPENING_BRACKETS = [']' => '[', '}' => '{', ')' => '(', '>' => '<'];
 

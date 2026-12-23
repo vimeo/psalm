@@ -25,7 +25,6 @@ use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\UnsetAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\DataFlowGraph;
-use Psalm\Internal\Codebase\MixinLookup;
 use Psalm\Internal\Codebase\Properties;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
@@ -180,6 +179,7 @@ final class AtomicPropertyFetchAnalyzer
         $override_property_visibility = false;
 
         $has_magic_getter = false;
+        $getter_nodes = [];
 
         $codebase = $statements_analyzer->codebase;
 
@@ -353,51 +353,72 @@ final class AtomicPropertyFetchAnalyzer
                 return;
             }
 
-            $matched_mixin = false;
-
-            // a `@property` of the class wins over its mixins
-            if (!isset($class_storage->pseudo_property_get_types['$' . $prop_name])) {
-                // a mixin's `@property` is read through the __get() of the class, or of the mixin for an interface
-                $is_interface = $class_storage->is_interface;
-                $has_magic_get = isset($class_storage->declaring_method_ids['__get']);
-
-                $mixin = MixinLookup::findMember(
+            // what another part of the intersection declares is a real property of the object: it wins over the mixins
+            // and the `@property` of the class
+            $declaring_part = $class_storage->final
+                ? null
+                : PropertyAccessAnalyzer::findPartDeclaringProperty(
                     $codebase,
-                    $class_storage,
-                    $lhs_type_part,
-                    static fn(ClassLikeStorage $mixin_storage): bool => $codebase->propertyExists(
-                        $mixin_storage->name . '::$' . $prop_name,
-                        !$in_assignment,
-                        $statements_analyzer,
-                        $context,
-                        $codebase->collect_locations
-                            ? new CodeLocation($statements_analyzer, $stmt)
-                            : null,
-                    ) || (isset($mixin_storage->pseudo_property_get_types['$' . $prop_name])
-                        && ($is_interface ? isset($mixin_storage->declaring_method_ids['__get']) : $has_magic_get)),
+                    $intersection_types,
+                    $prop_name,
+                    $context->self,
+                    false,
                 );
 
-                if ($mixin !== null) {
-                    $matched_mixin = true;
+            $class_has_pseudo_property = isset($class_storage->pseudo_property_get_types['$' . $prop_name]);
 
-                    if ($class_storage->is_interface) {
-                        $get_method_id = new MethodIdentifier($mixin['storage']->name, '__get');
-                    }
+            // a `@property` of the class wins over its mixins
+            $mixin = $declaring_part !== null || $class_has_pseudo_property
+                ? null
+                : PropertyAccessAnalyzer::findMixinWithProperty(
+                    $codebase,
+                    $lhs_type_part,
+                    $prop_name,
+                    false,
+                    $in_assignment,
+                    $statements_analyzer,
+                    $context,
+                    $codebase->collect_locations ? new CodeLocation($statements_analyzer, $stmt) : null,
+                );
 
-                    ['type' => $lhs_type_part, 'storage' => $class_storage] = $mixin;
-                    $fq_class_name = $class_storage->name;
-                    $property_id = $fq_class_name . '::$' . $prop_name;
-                    $naive_property_exists = !isset($class_storage->pseudo_property_get_types['$' . $prop_name]);
+            if ($mixin !== null) {
+                if ($class_storage->is_interface) {
+                    $get_method_id = new MethodIdentifier($mixin['storage']->name, '__get');
+                } elseif (!$in_assignment
+                    && $statements_analyzer->taint_flow_graph
+                    && PropertyAccessAnalyzer::callsMagicMethod(
+                        $statements_analyzer,
+                        $stmt,
+                        $context,
+                        $fq_class_name,
+                        $prop_name,
+                        $naive_property_exists,
+                        $stmt_var_id,
+                        $get_method_id,
+                        false,
+                    )
+                ) {
+                    $getter_nodes = self::getNodesOfDocumentedGetterCall(
+                        $statements_analyzer,
+                        $stmt,
+                        $context,
+                        $lhs_type_part,
+                        $prop_name,
+                    );
                 }
+
+                ['type' => $lhs_type_part, 'storage' => $class_storage] = $mixin;
+                $fq_class_name = $class_storage->name;
+                $property_id = $fq_class_name . '::$' . $prop_name;
+                $naive_property_exists = !isset($class_storage->pseudo_property_get_types['$' . $prop_name]);
             }
 
-            // a `@property` the class reads through its own __get() wins over the types it is intersected with,
-            // except over a hooked property of an interface, which is a real property of the object
-            $class_reads_pseudo_property = isset($class_storage->pseudo_property_get_types['$' . $prop_name])
-                && isset($class_storage->declaring_method_ids['__get'])
-                && self::findInterfaceWithPropertyHook($codebase, $lhs_type_part, $prop_name, false) === null;
+            // a `@property` the class reads through its own __get() wins over the types it is intersected with
+            $class_reads_pseudo_property = $declaring_part === null
+                && $class_has_pseudo_property
+                && isset($class_storage->declaring_method_ids['__get']);
 
-            if (!$matched_mixin
+            if ($mixin === null
                 && !$class_reads_pseudo_property
                 && $intersection_types !== []
                 && !$class_storage->final
@@ -405,7 +426,7 @@ final class AtomicPropertyFetchAnalyzer
                 // $has_valid_fetch_type may already be true for another type of the union
                 $intersection_has_property = false;
 
-                foreach ($intersection_types as $intersection_type) {
+                foreach ($declaring_part !== null ? [$declaring_part] : $intersection_types as $intersection_type) {
                     $part_is_missing = false;
                     $part_with_siblings = self::withSiblingParts(
                         $codebase,
@@ -475,7 +496,6 @@ final class AtomicPropertyFetchAnalyzer
             $has_magic_getter,
             $stmt_var_id,
             $naive_property_exists,
-            $is_property_of_self_on_child,
             $override_property_visibility,
             $class_exists,
             $declaring_property_class,
@@ -484,6 +504,12 @@ final class AtomicPropertyFetchAnalyzer
             $in_assignment,
             $has_valid_fetch_type,
         )) {
+            $stmt_type = $statements_analyzer->node_data->getType($stmt);
+
+            if ($getter_nodes !== [] && $stmt_type !== null) {
+                $statements_analyzer->node_data->setType($stmt, $stmt_type->addParentNodes($getter_nodes));
+            }
+
             return;
         }
 
@@ -705,7 +731,7 @@ final class AtomicPropertyFetchAnalyzer
         $has_valid_fetch_type = true;
         $statements_analyzer->node_data->setType(
             $stmt,
-            Type::combineUnionTypes($class_property_type, $stmt_type),
+            Type::combineUnionTypes($class_property_type, $stmt_type)->addParentNodes($getter_nodes),
         );
     }
 
@@ -758,10 +784,7 @@ final class AtomicPropertyFetchAnalyzer
         ClassLikeStorage $declaring_class_storage,
     ): void {
         if ($property_storage !== null
-            && $property_storage->is_virtual
-            && $property_storage->hook_set !== null
-            && $property_storage->hook_get === null
-            && !$property_storage->is_abstract
+            && PropertyAccessAnalyzer::isWriteOnly($property_storage)
             && !$declaring_class_storage->is_interface
         ) {
             IssueBuffer::maybeAdd(
@@ -814,7 +837,6 @@ final class AtomicPropertyFetchAnalyzer
         bool &$has_magic_getter,
         ?string $stmt_var_id,
         bool $naive_property_exists,
-        bool $is_property_of_self_on_child,
         bool $override_property_visibility,
         bool $class_exists,
         ?string $declaring_property_class,
@@ -823,21 +845,17 @@ final class AtomicPropertyFetchAnalyzer
         bool $in_assignment,
         bool &$has_valid_fetch_type,
     ): bool {
-        // the private property of the class the code is in is read directly, whatever the child has for __get()
-        if (!$is_property_of_self_on_child
-            && (!$naive_property_exists
-                || PropertyAccessAnalyzer::isInaccessibleFromOutside(
-                    $statements_analyzer,
-                    $stmt,
-                    $context,
-                    $property_id,
-                    $fq_class_name,
-                    $stmt_var_id,
-                    false,
-                )
-            )
-            && PropertyAccessAnalyzer::magicMethodExists($statements_analyzer, $stmt, $context, $get_method_id)
-        ) {
+        if (PropertyAccessAnalyzer::callsMagicMethod(
+            $statements_analyzer,
+            $stmt,
+            $context,
+            $fq_class_name,
+            $prop_name,
+            $naive_property_exists,
+            $stmt_var_id,
+            $get_method_id,
+            false,
+        )) {
             $has_magic_getter = true;
 
             if (isset($class_storage->pseudo_property_get_types['$' . $prop_name])) {
@@ -967,6 +985,37 @@ final class AtomicPropertyFetchAnalyzer
         }
 
         return $statements_analyzer->node_data->getType($fake_method_call);
+    }
+
+    /**
+     * What flows out of the `__get()` of $lhs_type_part for a property its mixin documents. The read is checked as one
+     * of that property, not as a call: the issues and the effects of the call are dropped.
+     *
+     * @return array<string, DataFlowNode>
+     */
+    private static function getNodesOfDocumentedGetterCall(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\PropertyFetch $stmt,
+        Context $context,
+        TNamedObject $lhs_type_part,
+        string $prop_name,
+    ): array {
+        $call_context = clone $context;
+        $call_context->inside_type_only_call = true;
+
+        $edits_before = IssueBuffer::startDiscardedRecording();
+
+        try {
+            return self::analyzeMagicGetterCall(
+                $statements_analyzer,
+                $stmt,
+                $call_context,
+                $lhs_type_part,
+                $prop_name,
+            )->parent_nodes ?? [];
+        } finally {
+            IssueBuffer::stopDiscardedRecording($edits_before);
+        }
     }
 
     /**
@@ -1649,13 +1698,24 @@ final class AtomicPropertyFetchAnalyzer
         bool $intersected_with_class,
         bool &$has_missing_class,
     ): ?TNamedObject {
-        $declaring_class_type = self::findClassWithProperty($codebase, $intersection_types, $prop_name);
+        $declaring_part = PropertyAccessAnalyzer::findPartDeclaringProperty(
+            $codebase,
+            [$lhs_type_part, ...$intersection_types],
+            $prop_name,
+            $context->self,
+            false,
+        );
 
-        if ($declaring_class_type !== null) {
-            return $declaring_class_type;
+        if ($declaring_part !== null) {
+            return $declaring_part;
         }
 
-        $mixin_has_property = self::findMixinWithProperty($codebase, $lhs_type_part, $prop_name) !== null;
+        $mixin_has_property = PropertyAccessAnalyzer::findMixinWithProperty(
+            $codebase,
+            $lhs_type_part,
+            $prop_name,
+            false,
+        ) !== null;
 
         if ($mixin_has_property
             && !array_any(
@@ -1670,7 +1730,6 @@ final class AtomicPropertyFetchAnalyzer
         }
 
         $first_class_type = null;
-        $intersects_with_final_class = false;
 
         // In PHP Core enum interfaces have properties
         $is_enum_interface = self::isEnumInterface($codebase, $lhs_type_part->value);
@@ -1682,8 +1741,6 @@ final class AtomicPropertyFetchAnalyzer
 
             if ($codebase->classExists($intersection_type->value)) {
                 $first_class_type ??= $intersection_type;
-                $intersects_with_final_class = $intersects_with_final_class
-                    || $codebase->classlike_storage_provider->get($intersection_type->value)->final;
             } elseif ($codebase->interfaceExists($intersection_type->value)
                 ? self::isEnumInterface($codebase, $intersection_type->value)
                 : $codebase->classlikes->enumExists($intersection_type->value)
@@ -1692,18 +1749,8 @@ final class AtomicPropertyFetchAnalyzer
             }
         }
 
-        $intersects_with_shape_property = self::findShapeWithProperty($intersection_types, $prop_name) !== null;
-
-        if ($first_class_type === null || (!$intersects_with_final_class && !$intersects_with_shape_property)) {
-            $hook_interface = self::findInterfaceWithPropertyHook($codebase, $lhs_type_part, $prop_name, false);
-
-            if ($hook_interface !== null) {
-                return $hook_interface;
-            }
-        }
-
         $interface_may_have_property = $is_enum_interface
-            || $intersects_with_shape_property
+            || self::findShapeWithProperty($intersection_types, $prop_name) !== null
             || $mixin_has_property;
 
         if (PropertyAccessAnalyzer::intersectsWithPhantomClass($context, $intersection_types)) {
@@ -1797,8 +1844,12 @@ final class AtomicPropertyFetchAnalyzer
             return null;
         }
 
-        $declaring_class_type = self::findClassWithProperty($codebase, $intersection_types, $prop_name)
-            ?? self::findClassWithPseudoProperty($codebase, $intersection_types, $prop_name, false);
+        $declaring_class_type = PropertyAccessAnalyzer::findClassWithProperty(
+            $codebase,
+            $intersection_types,
+            $prop_name,
+            $context->self,
+        ) ?? self::findClassWithPseudoProperty($codebase, $intersection_types, $prop_name, false);
 
         if ($declaring_class_type === null) {
             self::setTypeOfPhantomClassProperty($statements_analyzer, $stmt);
@@ -1838,26 +1889,6 @@ final class AtomicPropertyFetchAnalyzer
     }
 
     /**
-     * The first of the types that is a class declaring the property: of an interface intersected with classes, the
-     * property read is the one of the class
-     *
-     * @param array<Atomic> $types
-     */
-    public static function findClassWithProperty(Codebase $codebase, array $types, string $prop_name): ?TNamedObject
-    {
-        foreach ($types as $type) {
-            if ($type instanceof TNamedObject
-                && $codebase->classExists($type->value)
-                && isset($codebase->classlike_storage_provider->get($type->value)->declaring_property_ids[$prop_name])
-            ) {
-                return $type;
-            }
-        }
-
-        return null;
-    }
-
-    /**
      * The first of the types that is a class whose `@property` stands for the property
      *
      * @param array<Atomic> $types
@@ -1888,61 +1919,6 @@ final class AtomicPropertyFetchAnalyzer
         }
 
         return null;
-    }
-
-    /**
-     * Since PHP 8.4 interfaces can declare hooked properties; checks every interface of an intersection.
-     */
-    public static function findInterfaceWithPropertyHook(
-        Codebase $codebase,
-        TNamedObject $lhs_type_part,
-        string $prop_name,
-        bool $is_write,
-    ): ?TNamedObject {
-        if ($codebase->analysis_php_version_id < 8_04_00) {
-            return null;
-        }
-
-        foreach ([$lhs_type_part, ...$lhs_type_part->getIntersectionTypes()] as $type_part) {
-            if (!$type_part instanceof TNamedObject || !$codebase->interfaceExists($type_part->value)) {
-                continue;
-            }
-
-            $declaring_interface = $codebase->classlike_storage_provider->get($type_part->value)
-                ->declaring_property_ids[$prop_name] ?? null;
-
-            if ($declaring_interface === null) {
-                continue;
-            }
-
-            $property = $codebase->classlike_storage_provider->get($declaring_interface)->properties[$prop_name];
-
-            if (($is_write ? $property->hook_set : $property->hook_get) !== null) {
-                return $type_part;
-            }
-        }
-
-        return null;
-    }
-
-    /**
-     * The mixin of the class that has the property, real or `@property`
-     */
-    public static function findMixinWithProperty(
-        Codebase $codebase,
-        TNamedObject $lhs_type_part,
-        string $prop_name,
-    ): ?TNamedObject {
-        return MixinLookup::findMember(
-            $codebase,
-            $codebase->classlike_storage_provider->get($lhs_type_part->value),
-            $lhs_type_part,
-            static fn(ClassLikeStorage $mixin_storage): bool => $codebase->propertyExists(
-                $mixin_storage->name . '::$' . $prop_name,
-                true,
-            ) || (isset($mixin_storage->pseudo_property_get_types['$' . $prop_name])
-                && isset($mixin_storage->declaring_method_ids['__get'])),
-        )['type'] ?? null;
     }
 
     /**
@@ -2161,7 +2137,7 @@ final class AtomicPropertyFetchAnalyzer
             if (isset($storage->declaring_property_ids[$prop_name])
                 || isset($storage->pseudo_property_get_types['$' . $prop_name])
                 || isset($storage->declaring_method_ids['__get'])
-                || self::findMixinWithProperty($codebase, $type_part, $prop_name) !== null
+                || PropertyAccessAnalyzer::findMixinWithProperty($codebase, $type_part, $prop_name, false) !== null
             ) {
                 return true;
             }

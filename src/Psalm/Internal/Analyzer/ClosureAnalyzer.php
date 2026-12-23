@@ -614,13 +614,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                 }
 
                 if ($properties_changed) {
-                    $atomic = TKeyedArray::make(
-                        $properties,
-                        $atomic->class_strings,
-                        $fallback_params,
-                        $atomic->is_list,
-                        $atomic->from_docblock,
-                    );
+                    $atomic = $atomic->setIsCallable(false)->withItems($properties, $fallback_params);
                 }
             } elseif ($atomic instanceof TArray) {
                 $atomic = $atomic->setTypeParams([
