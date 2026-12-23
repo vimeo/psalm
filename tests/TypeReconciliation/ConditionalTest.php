@@ -248,6 +248,87 @@ final class ConditionalTest extends TestCase
         );
     }
 
+    public function testMixedVarCheckedInTheOrThatAssignsItIsNotReportedWhereItIsAssigned(): void
+    {
+        self::assertSame(
+            [],
+            $this->getMixedAssignmentLines('<?php
+                /** @return mixed */
+                function anything() { return 1; }
+                function inElse(bool $c): int {
+                    if ($c || !is_int($a = anything())) {
+                        return 0;
+                    } else {
+                        return $a;
+                    }
+                }
+                function inElseOfAnElseif(bool $c, bool $d): int {
+                    if ($d) {
+                        return 1;
+                    } elseif (!is_int($a = anything()) || $c) {
+                        return 0;
+                    } else {
+                        return $a;
+                    }
+                }
+                function inTernary(bool $c): int {
+                    return (!is_int($a = anything()) || $c) ? 0 : $a;
+                }
+                function inOr(bool $c): bool {
+                    return !is_int($a = anything()) || $c || $a > 3;
+                }'),
+        );
+    }
+
+    public function testMixedVarCheckedInAnAndIsStillReportedWhereItIsAssigned(): void
+    {
+        self::assertSame(
+            [6, 13, 22, 33, 38],
+            $this->getMixedAssignmentLines('<?php
+                /** @return mixed */
+                function anything() { return 1; }
+                function ok(int $i): bool { return $i > 5; }
+                function inTheBodyWithANegatedOr(bool $x, bool $y): mixed {
+                    $a = anything();
+                    if (is_int($a) && ok($b = $a) && !($x || $y)) {
+                        return $b;
+                    }
+                    return $a;
+                }
+                function inElse(): mixed {
+                    $a = anything();
+                    if (!(is_int($a) && ok($b = $a))) {
+                        echo "no";
+                    } else {
+                        echo $b;
+                    }
+                    return $a;
+                }
+                function inElseOfAnElseif(bool $c): mixed {
+                    $a = anything();
+                    if ($c) {
+                        echo "c";
+                    } elseif (!(is_int($a) && ok($b = $a))) {
+                        echo "no";
+                    } else {
+                        echo $b;
+                    }
+                    return $a;
+                }
+                function inTernary(): mixed {
+                    $a = anything();
+                    echo !(is_int($a) && ok($b = $a)) ? 0 : $b;
+                    return $a;
+                }
+                function inTheConditionThatAssignsIt(bool $c): bool {
+                    if ($c && ($a = anything()) && is_int($a)) {
+                        return true;
+                    }
+                    return false;
+                }'),
+        );
+    }
+
     public function testMixedVarNarrowedInANestedForeachIsNotReportedWhereItIsAssigned(): void
     {
         self::assertSame(
@@ -497,6 +578,39 @@ final class ConditionalTest extends TestCase
             ],
             $redundant_conditions,
         );
+    }
+
+    public function testRepeatedNullCheckOfTheReceiverOfANullsafeCallIsReportedOnce(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            final class Node {
+                public ?Node $next = null;
+                public ?int $value = null;
+                public function next(): ?Node { return $this->next; }
+            }
+
+            function f(?Node $node): string {
+                if ($node?->next()?->value !== null && $node !== null) {
+                    return "y";
+                }
+
+                return "n";
+            }');
+
+        $this->analyzeFile($file_path, new Context());
+
+        $repeated = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if (str_ends_with($issue->message, ' has already been asserted')) {
+                $repeated[] = $issue->message;
+            }
+        }
+
+        self::assertSame(['$node is not null has already been asserted'], $repeated);
     }
 
     public function testNarrowingUndefinedClassWithAnotherUndefinedClassOnlyReportsUndefinedClass(): void
@@ -1549,6 +1663,258 @@ final class ConditionalTest extends TestCase
                     $a || $p = new Progress;
                     $a || $p->advance();',
             ],
+            'varAssignedUnderConditionIsDefinedUnderTheSameConditionWithAnElse' => [
+                'code' => '<?php
+                    function f(bool $b, bool $c): void {
+                        if ($b) {
+                            $x = 1;
+                        } elseif ($c) {
+                            echo "c";
+                        } else {
+                            echo "no";
+                        }
+                        if ($b) {
+                            echo $x;
+                        }
+                    }',
+            ],
+            'variablePassedToAnUnresolvedMethodByAnElseIfConditionStaysNarrowedInTheElse' => [
+                'code' => '<?php
+                    function takes(string $s): void { echo $s; }
+
+                    function f(?string $v, mixed $o): void {
+                        if ($v === null) {
+                            return;
+                        } elseif ($o->foo($v)) {
+                            echo 1;
+                        } else {
+                            takes($v);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedMethodCall'],
+                'php_version' => '8.0',
+            ],
+            'offsetOfAnArrayPassedToAnUnknownFunctionByAnElseIfConditionStaysNarrowed' => [
+                'code' => '<?php
+                    /** @param array<string, ?string> $x */
+                    function f(array $x): int {
+                        if (!isset($x["a"])) {
+                            return 0;
+                        } elseif (unknown_function($x)) {
+                            return 1;
+                        }
+                        return strlen($x["a"]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedFunction'],
+                'php_version' => '8.0',
+            ],
+            'propertyAnElseIfConditionMayWriteThroughAnAliasStaysNarrowed' => [
+                'code' => '<?php
+                    final class P {
+                        public ?string $v = null;
+                    }
+
+                    function f(P $p, P $q): int {
+                        if ($p->v === null) {
+                            return 0;
+                        } elseif (($q->v = "x") === "y") {
+                            return 1;
+                        }
+                        return strlen($p->v);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['TypeDoesNotContainType'],
+                'php_version' => '8.0',
+            ],
+            'propertyWrittenByAnElseIfConditionIsNotRedundantlyCheckedAfterTheIf' => [
+                'code' => '<?php
+                    final class P {
+                        public bool $f = false;
+
+                        public function reset(): bool {
+                            $this->f = !$this->f;
+                            return (bool) rand(0, 1);
+                        }
+
+                        public function run(): void {
+                            if ($this->f) {
+                                $x = 1;
+                            } elseif ($this->reset()) {
+                                return;
+                            }
+                            if ($this->f && isset($x)) {
+                                echo 1;
+                            }
+                        }
+                    }',
+            ],
+            'staticPropertiesWrittenByAnElseIfConditionAreCheckedAgainAfterTheIf' => [
+                'code' => '<?php
+                    function g(): ?string { return rand(0, 1) ? "a" : null; }
+
+                    final class S {
+                        public static bool $f = false;
+                        public static ?string $a = null;
+                        public static ?string $b = null;
+
+                        public static function reset(): bool {
+                            self::$f = !self::$f;
+                            self::$a = g();
+                            self::$b = g();
+                            return (bool) rand(0, 1);
+                        }
+                    }
+
+                    function f(?string $z): void {
+                        if ($z === null) {
+                            return;
+                        } elseif (S::$a === null && S::$b === null) {
+                            return;
+                        } elseif (S::reset()) {
+                            return;
+                        }
+                        if (S::$a === null && S::$b === null) {
+                            echo 1;
+                        }
+                    }',
+            ],
+            'conditionOfALeavingIfIsKeptAfterALeavingElseIf' => [
+                'code' => '<?php
+                    function f(?string $a, ?string $b, bool $c): int {
+                        if ($a === null && $b === null) {
+                            return 1;
+                        } elseif ($c) {
+                            return 2;
+                        }
+                        return $a === null ? strlen($b) : 3;
+                    }',
+            ],
+            'conditionOfALeavingIfIsKeptAfterAnElseIfAndAnElse' => [
+                'code' => '<?php
+                    function f(?string $a, ?string $b, bool $c): int {
+                        if ($a === null && $b === null) {
+                            return 1;
+                        } elseif ($c) {
+                            echo "c";
+                        } else {
+                            echo "else";
+                        }
+                        return $a === null ? strlen($b) : 3;
+                    }',
+            ],
+            'conditionOfTheOnlyElseIfThatGoesOnIsKept' => [
+                'code' => '<?php
+                    function f(?string $a, ?string $b, bool $c): int {
+                        if ($c) {
+                            return 1;
+                        } elseif ($a !== null || $b !== null) {
+                            echo "elseif";
+                        } else {
+                            return 2;
+                        }
+                        return $a === null ? strlen($b) : 3;
+                    }',
+            ],
+            'whatTheBodyOfTheOnlyBranchThatGoesOnChecksIsKept' => [
+                'code' => '<?php
+                    function f(?string $a, ?string $b, bool $c): int {
+                        if ($c) {
+                            if ($a === null && $b === null) {
+                                return 1;
+                            }
+                        } else {
+                            return 2;
+                        }
+                        return $a === null ? strlen($b) : 3;
+                    }',
+            ],
+            'clauseOfTheSkippedBranchIsKeptWhenTheBranchAssignmentMakesItTrue' => [
+                'code' => '<?php
+                    function findFoo(int $fooId): stdClass {
+                        return new stdClass();
+                    }
+
+                    function processFoo(?stdClass $foo): void {
+                        $fooId = rand(0, 1);
+
+                        if (is_null($foo) && 0 !== $fooId) {
+                            $foo = findFoo($fooId);
+                        }
+
+                        if (0 !== $fooId) {
+                            /** @psalm-check-type-exact $foo = stdClass */;
+                        }
+                    }',
+            ],
+            'clauseOfTheSkippedBranchIsKeptInALoopWhenTheBranchAssignmentMakesItTrue' => [
+                'code' => '<?php
+                    $x = [
+                        ["type" => "other"],
+                        ["type" => "foo", "title" => "Foo!"],
+                        ["type" => "bar"],
+                    ];
+
+                    $result = null;
+                    foreach ($x as $item) {
+                        if ($item["type"] === "foo" || $item["type"] === "bar" && $result === null) {
+                            $result = [
+                                "title" => $item["title"] ?? "",
+                                "items" => [],
+                            ];
+                        }
+                        if ($item["type"] === "bar") {
+                            $result["items"][] = $item;
+                        }
+                    }',
+            ],
+            'clauseOfTheSkippedTernaryBranchIsKeptWhenTheBranchAssignmentMakesItTrue' => [
+                'code' => '<?php
+                    function processFoo(?stdClass $foo): void {
+                        $fooId = rand(0, 1);
+
+                        is_null($foo) && 0 !== $fooId ? ($foo = new stdClass()) : null;
+
+                        if (0 !== $fooId) {
+                            /** @psalm-check-type-exact $foo = stdClass */;
+                        }
+                    }',
+            ],
+            'clauseOfTheSkippedBranchIsKeptWhenEveryBranchAssignmentMakesItTrue' => [
+                'code' => '<?php
+                    function f(?string $s, bool $b, int $i): void {
+                        if ($s === null && $i > 0) {
+                            if ($b) {
+                                $s = "a";
+                            } else {
+                                $s = "b";
+                            }
+                        }
+
+                        if ($i > 0) {
+                            /** @psalm-check-type-exact $s = string */;
+                        }
+                    }',
+            ],
+            'clauseOfTheSkippedBranchIsLostWhenTheBranchAssignmentMayNotMakeItTrue' => [
+                'code' => '<?php
+                    function maybeFoo(): ?stdClass {
+                        return rand(0, 1) ? new stdClass() : null;
+                    }
+
+                    function processFoo(?stdClass $foo): void {
+                        $fooId = rand(0, 1);
+
+                        if (is_null($foo) && 0 !== $fooId) {
+                            $foo = maybeFoo();
+                        }
+
+                        if (0 !== $fooId) {
+                            /** @psalm-check-type-exact $foo = null|stdClass */;
+                        }
+                    }',
+            ],
             'varAssignedUnderNotNullIsDefinedUnderTheSameCheck' => [
                 'code' => '<?php
                     interface Span {
@@ -2352,6 +2718,124 @@ final class ConditionalTest extends TestCase
                     function g($v): void {
                         if (!isStringIterable($v)) {
                             /** @psalm-check-type-exact $v = int */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'negatedAssertionOfANarrowerTypeKeepsTheOtherValues' => [
+                'code' => '<?php
+                    interface HasZone {}
+
+                    enum Suit { case Hearts; case Spades; }
+
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /** @psalm-assert-if-true Suit::Hearts $x */
+                    function isHearts(mixed $x): bool {
+                        return $x === Suit::Hearts;
+                    }
+
+                    /** @psalm-assert-if-true Box<5> $x */
+                    function isBoxOfFive(mixed $x): bool {
+                        return $x instanceof Box && $x->value === 5;
+                    }
+
+                    /** @psalm-assert-if-true DateTime&HasZone $x */
+                    function isDateWithZone(mixed $x): bool {
+                        return $x instanceof DateTime && $x instanceof HasZone;
+                    }
+
+                    /** @psalm-assert-if-true Traversable<int, int> $x */
+                    function isTraversableOfInts(mixed $x): bool {
+                        return $x instanceof Traversable && rand(0, 1);
+                    }
+
+                    /** @psalm-assert-if-true int<1, max> $x */
+                    function isPositive(int $x): bool {
+                        return $x > 0;
+                    }
+
+                    /** @param Suit::Hearts|Suit::Spades $suit */
+                    function suit(Suit $suit): void {
+                        if (!isHearts($suit)) {
+                            /** @psalm-check-type-exact $suit = Suit::Spades */;
+                        }
+                    }
+
+                    /** @param Box<int> $box */
+                    function box(Box $box): void {
+                        if (!isBoxOfFive($box)) {
+                            /** @psalm-check-type-exact $box = Box<int> */;
+                        }
+                    }
+
+                    function dateOf(DateTimeInterface $date): void {
+                        if (!isDateWithZone($date)) {
+                            /** @psalm-check-type-exact $date = DateTimeInterface */;
+                        }
+                    }
+
+                    /** @param iterable<int, int|string> $items */
+                    function items(iterable $items): void {
+                        if (!isTraversableOfInts($items)) {
+                            /** @psalm-check-type-exact $items = Traversable<int, int|string>|array<int, int|string> */;
+                        }
+                    }
+
+                    function sum(int $a, int $b): void {
+                        $sum = $a + $b;
+
+                        if (!isPositive($sum)) {
+                            /** @psalm-check-type-exact $sum = int */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'negatedAssertionOfARefinedStringKeepsTheOtherLiteralsAndClassStrings' => [
+                'code' => '<?php
+                    /** @psalm-assert-if-true lowercase-string $x */
+                    function isLowercase(mixed $x): bool {
+                        return is_string($x) && strtolower($x) === $x;
+                    }
+
+                    /** @psalm-assert-if-true literal-string $x */
+                    function isKnown(mixed $x): bool {
+                        return $x === "a" || $x === "b";
+                    }
+
+                    /** @param "A"|"b" $s */
+                    function literals(string $s): void {
+                        if (!isLowercase($s)) {
+                            /** @psalm-check-type-exact $s = "A" */;
+                        }
+                    }
+
+                    /** @param class-string|int $s */
+                    function anyClass(string|int $s): void {
+                        if (!isLowercase($s)) {
+                            /** @psalm-check-type-exact $s = class-string|int */;
+                        }
+                    }
+
+                    /** @param "a"|class-string<Exception>|int $s */
+                    function typedClass(string|int $s): void {
+                        if (!isKnown($s)) {
+                            /** @psalm-check-type-exact $s = class-string<Exception>|int */;
+                        }
+                    }
+
+                    /** @param "A"|class-string|class-string<Exception>|enum-string|numeric-string|int $s */
+                    function noString(string|int $s): void {
+                        if (!is_string($s)) {
+                            /** @psalm-check-type-exact $s = int */;
                         }
                     }',
                 'assertions' => [],
@@ -5945,6 +6429,38 @@ final class ConditionalTest extends TestCase
                         if (isset($e->bar)) {}
                     }',
             ],
+            'assertHasArrayAccessOnASubclassOfSimpleXMLElement' => [
+                'code' => '<?php
+                    class Xml extends SimpleXMLElement {
+                        public function getName(): string {
+                            return "a";
+                        }
+                    }
+
+                    function byName(Xml $e): string {
+                        return isset($e["foo"]) ? $e->getName() : "";
+                    }
+
+                    function byPosition(Xml $e): string {
+                        return isset($e[0]) ? $e->getName() : "";
+                    }
+
+                    function iterator(SimpleXMLIterator $e): string {
+                        return isset($e["foo"]) ? $e->getName() : "";
+                    }
+
+                    /** @param Xml|array<string, string> $e */
+                    function union($e): string {
+                        if (isset($e["foo"])) {
+                            return $e instanceof Xml ? $e->getName() : "array";
+                        }
+
+                        return "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'assertArrayOffsetToTraversable' => [
                 'code' => '<?php
                     function render(array $data): ?Traversable {
@@ -7325,6 +7841,109 @@ final class ConditionalTest extends TestCase
                         }
 
                         return false;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafePropertyOfACallComparedWithNull' => [
+                'code' => '<?php
+                    final class Node {
+                        public ?Node $next = null;
+                        public ?int $value = null;
+                        public function next(): ?Node { return $this->next; }
+                    }
+
+                    function get(): ?Node { return rand(0, 1) ? new Node() : null; }
+
+                    function notIdentical(): int {
+                        if (get()?->value !== null) {
+                            return 1;
+                        }
+
+                        return 0;
+                    }
+
+                    function reversed(): int {
+                        if (null !== get()?->value) {
+                            return 1;
+                        }
+
+                        return 0;
+                    }
+
+                    function loose(): int {
+                        if (get()?->next != null) {
+                            return 1;
+                        }
+
+                        return 0;
+                    }
+
+                    function identical(): int {
+                        if (get()?->value === null) {
+                            return 0;
+                        } elseif (get()?->value === null) {
+                            return 1;
+                        }
+
+                        return 2;
+                    }
+
+                    function negated(): int {
+                        if (!(get()?->value === null)) {
+                            return 1;
+                        }
+
+                        return 0;
+                    }
+
+                    function chain(): int {
+                        if (get()?->next?->next?->value !== null) {
+                            return 1;
+                        }
+
+                        return 0;
+                    }
+
+                    function chainOfCalls(?Node $node): ?Node {
+                        if ($node?->next()?->next()?->value !== null) {
+                            /** @psalm-check-type-exact $node = Node */
+                            return $node->next();
+                        }
+
+                        /** @psalm-check-type-exact $node = Node|null */
+                        return null;
+                    }
+
+                    function ternary(): int {
+                        return get()?->value !== null ? 1 : 0;
+                    }
+
+                    function andCondition(bool $flag): bool {
+                        return $flag && get()?->value !== null && get()?->value !== null;
+                    }
+
+                    function orCondition(bool $flag): bool {
+                        return $flag || get()?->value !== null || get()?->value === null;
+                    }
+
+                    function comparedWithTrue(): int {
+                        if ((get()?->value !== null) === true) {
+                            return 1;
+                        }
+
+                        return 0;
+                    }
+
+                    function asserted(): void {
+                        assert(get()?->value !== null);
+                    }
+
+                    function loop(): void {
+                        while (get()?->value !== null) {
+                            echo "again";
+                        }
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -9917,6 +10536,65 @@ final class ConditionalTest extends TestCase
                         }
                     }',
             ],
+            'elseifConditionIsNarrowedByEveryEarlierCondition' => [
+                'code' => '<?php
+                    function twoVars(?string $a, ?string $b): int {
+                        if ($a === null && $b === null) {
+                            return 1;
+                        } elseif ($a === null) {
+                            return strlen($b);
+                        } elseif ($b === null) {
+                            return strlen($a);
+                        } elseif (strlen($a) > strlen($b)) {
+                            return 2;
+                        }
+                        return 3;
+                    }
+
+                    function knownBeforeTheIf(?string $a, bool $b, bool $c): int {
+                        if ($a === null && $b) {
+                            return 1;
+                        }
+                        if ($c) {
+                            return 2;
+                        } elseif (!$b) {
+                            return 3;
+                        } elseif (strlen($a) > 1) {
+                            return 4;
+                        }
+                        return 5;
+                    }',
+            ],
+            'earlierConditionsHoldAfterAnElseifTooComplicatedToNegate' => [
+                'code' => '<?php
+                    final class A {
+                        public ?A $n = null;
+                        public function foo(): void {}
+                    }
+
+                    function f(
+                        ?A $a, ?A $b, ?A $c, ?A $d, ?A $e, ?A $f, ?A $g, ?A $h, ?A $i, ?A $j, ?A $k, ?A $l, ?A $z
+                    ): void {
+                        if ($z === null) {
+                            echo 1;
+                        } elseif (($a === $b || $c === $d || $e === $f || $g === $h)
+                            && ($a === $c || $b === $d || $e === $g || $f === $h)
+                            && ($a === $i || $b === $j || $c === $k || $d === $l)
+                            && ($e === $i || $f === $j || $g === $k || $h === $l)
+                            && ($a === $j || $b === $k || $c === $l || $d === $i)
+                            && ($e === $j || $f === $k || $g === $l || $h === $i)
+                            && ($a === $l || $b === $i || $c === $j || $d === $k)
+                            && ($e === $l || $f === $i || $g === $j || $h === $k)
+                            && $i !== null
+                        ) {
+                            $i->foo();
+                        } elseif ($z->n === null) {
+                            $z->foo();
+                        } else {
+                            $z->foo();
+                        }
+                    }',
+            ],
             'implicitElseAfterLeavingElseifNarrowsByEveryCondition' => [
                 'code' => '<?php
                     /** @param int|string|null $v */
@@ -9953,6 +10631,218 @@ final class ConditionalTest extends TestCase
                     '$r===' => '0|1|null',
                 ],
                 'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'elseKnowsVarAssignedInNegatedAndCondition' => [
+                'code' => '<?php
+                    function next_id(int $id): int { return $id + 1; }
+                    function ok(int $id): bool { return $id > 5; }
+                    function run(?int $a): void {
+                        if (!($a !== null && ok($b = next_id($a)))) {
+                            echo "no";
+                        } else {
+                            /** @psalm-check-type-exact $b = int */
+                            echo $b;
+                        }
+                    }',
+            ],
+            'codeAfterAnIfThatLeavesKnowsVarAssignedInNegatedAndCondition' => [
+                'code' => '<?php
+                    function next_id(int $id): int { return $id + 1; }
+                    function ok(int $id): bool { return $id > 5; }
+                    function run(?int $a): int {
+                        if (!($a !== null && $a !== 3 and ok($b = next_id($a)))) {
+                            return 0;
+                        }
+                        return $b;
+                    }',
+            ],
+            'elseifOwnElseKnowsVarAssignedInNegatedAndCondition' => [
+                'code' => '<?php
+                    function next_id(int $id): int { return $id + 1; }
+                    function ok(int $id): bool { return $id > 5; }
+                    function run(?int $a, bool $c): int {
+                        if ($c) {
+                            return 1;
+                        } elseif (!($a !== null && ok($b = next_id($a)))) {
+                            return 2;
+                        } else {
+                            return $b;
+                        }
+                    }',
+            ],
+            'ternaryElseKnowsVarAssignedInNegatedAndCondition' => [
+                'code' => '<?php
+                    function next_id(int $id): int { return $id + 1; }
+                    function ok(int $id): bool { return $id > 5; }
+                    function run(?int $a): int {
+                        return !($a !== null && ok($b = next_id($a))) ? 0 : $b;
+                    }',
+            ],
+            'rightOfAnOrKnowsVarAssignedInTheNegatedAndOnItsLeft' => [
+                'code' => '<?php
+                    function next_id(int $id): int { return $id + 1; }
+                    function ok(int $id): bool { return $id > 5; }
+                    function run(?int $a): bool {
+                        return !($a !== null && ok($b = next_id($a))) || $b === 9;
+                    }',
+            ],
+            'elseKnowsVarAssignedInANegatedAndInsideAnOr' => [
+                'code' => '<?php
+                    function next_id(int $id): int { return $id + 1; }
+                    function ok(int $id): bool { return $id > 5; }
+                    function run(?int $a): int {
+                        if (!($a !== null && ok($b = next_id($a))) || $a === 9) {
+                            return 0;
+                        } else {
+                            return $b;
+                        }
+                    }',
+            ],
+            'ifBodyKnowsVarAssignedInNegatedOrCondition' => [
+                'code' => '<?php
+                    function next_id(int $id): int { return $id + 1; }
+                    function ok(int $id): bool { return $id > 5; }
+                    function run(?int $a): int {
+                        if (!($a === null || !ok($b = next_id($a)))) {
+                            return $b;
+                        }
+                        return 0;
+                    }',
+            ],
+            'ifBodyKnowsVarAssignedInANegatedOrInsideAnAnd' => [
+                'code' => '<?php
+                    function next_id(int $id): int { return $id + 1; }
+                    function ok(int $id): bool { return $id > 5; }
+                    function run(?int $a): int {
+                        if (!($a === null || !ok($b = next_id($a))) && $a !== 9) {
+                            return $b;
+                        }
+                        return 0;
+                    }',
+            ],
+            'elseifBodyKnowsVarAssignedInNegatedOrCondition' => [
+                'code' => '<?php
+                    function next_id(int $id): int { return $id + 1; }
+                    function ok(int $id): bool { return $id > 5; }
+                    function run(?int $a, bool $c): int {
+                        if ($c) {
+                            return 1;
+                        } elseif (!($a === null || !ok($b = next_id($a)))) {
+                            return $b;
+                        }
+                        return 0;
+                    }',
+            ],
+            'ternaryIfKnowsVarAssignedInNegatedOrCondition' => [
+                'code' => '<?php
+                    function next_id(int $id): int { return $id + 1; }
+                    function ok(int $id): bool { return $id > 5; }
+                    function run(?int $a): int {
+                        return !($a === null || !ok($b = next_id($a))) ? $b : 0;
+                    }',
+            ],
+            'ifBodyKnowsTheNewValueOfAVarReassignedInNegatedOrCondition' => [
+                'code' => '<?php
+                    function next_id(int $id): int { return $id + 1; }
+                    function ok(int $id): bool { return $id > 5; }
+                    function run(?int $a): void {
+                        $b = "old";
+                        if (!($a === null || !ok($b = next_id($a)))) {
+                            /** @psalm-check-type-exact $b = int */
+                            echo $b;
+                        }
+                        /** @psalm-check-type-exact $b = int|"old" */
+                        echo $b;
+                    }',
+            ],
+            'ifBodyKnowsAVarReassignedInNegatedAndConditionMayHaveBeen' => [
+                'code' => '<?php
+                    function next_id(int $id): int { return $id + 1; }
+                    function ok(int $id): bool { return $id > 5; }
+                    function run(?int $a): void {
+                        $b = null;
+                        if (!($a !== null && ok($b = next_id($a)))) {
+                            /** @psalm-check-type-exact $b = int|null */
+                            echo $b === null ? "skipped" : "too small";
+                        } else {
+                            /** @psalm-check-type-exact $b = int */
+                            echo $b;
+                        }
+                    }',
+            ],
+            'ifBodyKnowsAVarReassignedInNegatedAndConditionMayBeWrittenByReference' => [
+                'code' => '<?php
+                    function next_id(int $id): int { return $id + 1; }
+                    function ok(int $id): bool { return $id > 5; }
+                    /**
+                     * @param mixed $x
+                     * @param-out string $x
+                     */
+                    function blank(&$x): bool { $x = ""; return true; }
+                    function run(bool $c): void {
+                        $b = null;
+                        if (!($c && ok($b = next_id(1)) && blank($b))) {
+                            if (is_string($b)) {
+                                echo "blank";
+                            }
+                        }
+                    }',
+            ],
+            'ifBodyKnowsACallMayWriteAVarAfterTheConditionAssignsIt' => [
+                'code' => '<?php
+                    function next_id(int $id): int { return $id + 1; }
+                    function ok(int $id): bool { return $id > 5; }
+                    /**
+                     * @param mixed $x
+                     * @param-out int|string $x
+                     */
+                    function change(&$x): bool { $x = rand(0, 1) ? 1 : "z"; return true; }
+                    function name(): ?string { return rand(0, 1) ? "a" : null; }
+                    function run(bool $c): void {
+                        $a = null;
+                        if ($c || (($a = name()) !== null && change($a))) {
+                            if (is_int($a)) {
+                                echo "int";
+                            }
+                        }
+                    }',
+            ],
+            'ifBodyKnowsNegatedAndConditionMayHaveWrittenAVarByReference' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $x
+                     * @param-out int $x
+                     */
+                    function init(&$x): bool { $x = 3; return true; }
+                    function run(bool $c): void {
+                        $b = null;
+                        if (!($c && init($b))) {
+                            /** @psalm-check-type-exact $b = int|null */
+                            echo $b === null ? "skipped" : "written";
+                        }
+                    }',
+            ],
+            'ifBodyKnowsAVarAssignedAndComparedWithNullInAnOrIsNull' => [
+                'code' => '<?php
+                    function find(int $id): ?string { return $id > 5 ? "x" : null; }
+                    function run(?int $a): ?int {
+                        $b = null;
+                        if ($a === null || ($b = find($a)) === null) {
+                            return $b;
+                        }
+                        return 1;
+                    }',
+            ],
+            'ifBodyKnowsAVarAssignedAndComparedWithNullInANegatedAndIsNull' => [
+                'code' => '<?php
+                    function find(int $id): ?string { return $id > 5 ? "x" : null; }
+                    function run(?int $a): ?int {
+                        $b = null;
+                        if (!($a !== null && ($b = find($a)) !== null)) {
+                            return $b;
+                        }
+                        return 1;
+                    }',
             ],
             'ternaryElseKnowsPropertyAssignedInOrCondition' => [
                 'code' => '<?php
@@ -11719,6 +12609,242 @@ final class ConditionalTest extends TestCase
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
             ],
+            'varAssignedUnderConditionIsPossiblyUndefinedAfterTheElseChangesTheCondition' => [
+                'code' => '<?php
+                    function f(bool $b): void {
+                        if ($b) {
+                            $x = 1;
+                        } else {
+                            $b = (bool) rand(0, 1);
+                        }
+                        if ($b) {
+                            echo $x;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'varAssignedUnderConditionIsPossiblyUndefinedAfterAnElseIfConditionChangesIt' => [
+                'code' => '<?php
+                    function f(bool $b): void {
+                        if ($b) {
+                            $x = 1;
+                        } elseif ($b = (bool) rand(0, 1)) {
+                            echo "elseif";
+                        }
+                        if ($b) {
+                            echo $x;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'varAssignedUnderTheConditionOfAnElseIfIsPossiblyUndefinedUnderTheFirstCondition' => [
+                'code' => '<?php
+                    function f(bool $b, bool $c): void {
+                        if ($b) {
+                            echo "if";
+                        } elseif ($c) {
+                            $x = 1;
+                        }
+                        if ($b) {
+                            echo $x;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'varAssignedUnderAPropertyIsPossiblyUndefinedAfterAnElseIfConditionWritesTheProperty' => [
+                'code' => '<?php
+                    final class P {
+                        public bool $f = false;
+
+                        public function reset(): bool {
+                            $this->f = !$this->f;
+                            return (bool) rand(0, 1);
+                        }
+
+                        public function run(): void {
+                            if ($this->f) {
+                                $x = 1;
+                            } elseif ($this->reset()) {
+                                return;
+                            }
+                            if ($this->f) {
+                                echo $x;
+                            }
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'varAssignedUnderAStaticPropertyIsPossiblyUndefinedAfterAnElseIfConditionWritesTheProperty' => [
+                'code' => '<?php
+                    function g(): ?string { return rand(0, 1) ? "a" : null; }
+
+                    final class S {
+                        public static bool $f = false;
+                        public static ?string $a = null;
+                        public static ?string $b = null;
+
+                        public static function reset(): bool {
+                            self::$f = !self::$f;
+                            self::$a = g();
+                            self::$b = g();
+                            return (bool) rand(0, 1);
+                        }
+                    }
+
+                    function f(bool $c): void {
+                        if (S::$f) {
+                            $x = 1;
+                        } elseif ($c && S::reset()) {
+                            return;
+                        } else {
+                            echo 1;
+                        }
+                        if (S::$f) {
+                            echo $x;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'conditionBeforeAnIfIsForgottenWhenTheConditionOfTheIfWritesItsProperties' => [
+                'code' => '<?php
+                    function g(): ?string { return rand(0, 1) ? "a" : null; }
+
+                    final class S {
+                        public static bool $f = false;
+                        public static ?string $a = null;
+                        public static ?string $b = null;
+
+                        public static function reset(): bool {
+                            self::$f = !self::$f;
+                            self::$a = g();
+                            self::$b = g();
+                            return (bool) rand(0, 1);
+                        }
+                    }
+
+                    function f(bool $c): int {
+                        if (S::$a === null && S::$b === null) {
+                            return 1;
+                        }
+                        if ($c && S::reset()) {
+                            echo 1;
+                        }
+                        return S::$a === null ? strlen(S::$b) : 3;
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'conditionBeforeAnIfIsForgottenWhenAnElseIfConditionWritesAReferenceToItsVariable' => [
+                'code' => '<?php
+                    function mut(?string &$x): bool {
+                        $x = rand(0, 1) ? "a" : null;
+                        return (bool) rand(0, 1);
+                    }
+
+                    function f(?string $z, ?string $a, ?string $b, bool $c): int {
+                        $r = &$b;
+                        if ($a === null && $b === null) {
+                            return 1;
+                        }
+                        if ($z === null) {
+                            echo 1;
+                        } elseif ($c && mut($r)) {
+                            echo 2;
+                        }
+                        return $a === null ? strlen($b) : 3;
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'offsetKnownBeforeAnElseIfConditionReassignsTheArrayIsForgottenInTheElse' => [
+                'code' => '<?php
+                    /** @return array<string, ?int> */
+                    function make(): array { return ["k" => null]; }
+
+                    /** @param array<string, ?int> $x */
+                    function ok(array $x): bool { return count($x) > 5; }
+
+                    /** @param array<string, ?int> $arr */
+                    function f(array $arr, bool $c): int {
+                        if (!isset($arr["k"])) {
+                            return 0;
+                        }
+                        if ($c) {
+                            return 1;
+                        } elseif (ok($arr = make())) {
+                            return 2;
+                        } else {
+                            return $arr["k"];
+                        }
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'conditionOfALeavingIfIsForgottenWhenAnElseIfAssignsItsVariable' => [
+                'code' => '<?php
+                    function g(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function f(?string $a, ?string $b, bool $c): int {
+                        if ($a === null && $b === null) {
+                            return 1;
+                        } elseif ($c) {
+                            $b = g();
+                        }
+                        return $a === null ? strlen($b) : 3;
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'whatTheEarlierConditionsSayIsForgottenWhenAnElseIfAssignsTheVariable' => [
+                'code' => '<?php
+                    function g(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function f(?string $a, bool $b): int {
+                        if ($a === null && $b) {
+                            return 1;
+                        } elseif (!$b) {
+                            return 2;
+                        } elseif (($a = g()) === "a") {
+                            return 3;
+                        } elseif (strlen($a) > 1) {
+                            return 4;
+                        }
+                        return 5;
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'conditionOfTheOnlyElseIfThatGoesOnIsForgottenWhenItsBodyAssignsItsVariable' => [
+                'code' => '<?php
+                    function g(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function f(?string $a, ?string $b, bool $c): int {
+                        if ($c) {
+                            return 1;
+                        } elseif ($a !== null || $b !== null) {
+                            $b = g();
+                        } else {
+                            return 2;
+                        }
+                        return $a === null ? strlen($b) : 3;
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'conditionOfOneBranchThatGoesOnIsNotKept' => [
+                'code' => '<?php
+                    function f(?string $a, ?string $b, bool $c): int {
+                        if ($c) {
+                            echo "if";
+                        } elseif ($a !== null || $b !== null) {
+                            echo "elseif";
+                        } else {
+                            return 2;
+                        }
+                        return $a === null ? strlen($b) : 3;
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
             'varAssignedUnderConditionIsPossiblyUndefinedUnderAnotherCondition' => [
                 'code' => '<?php
                     function f(bool $b, bool $c): void {
@@ -13452,6 +14578,31 @@ final class ConditionalTest extends TestCase
                     $r = (check() && ($data = getData()) !== null) ? 1 : $data;',
                 // assigned only when check() is true, so possibly undefined
                 'error_message' => 'PossiblyUndefinedGlobalVariable',
+            ],
+            'ifBodyOfNegatedAndDoesNotKnowVarAssignedInCondition' => [
+                'code' => '<?php
+                    function next_id(int $id): int { return $id + 1; }
+                    function ok(int $id): bool { return $id > 5; }
+                    function run(?int $a): int {
+                        if (!($a !== null && ok($b = next_id($a)))) {
+                            return $b;
+                        }
+                        return 0;
+                    }',
+                'error_message' => 'UndefinedVariable',
+            ],
+            'elseOfNegatedOrDoesNotKnowVarAssignedInCondition' => [
+                'code' => '<?php
+                    function next_id(int $id): int { return $id + 1; }
+                    function ok(int $id): bool { return $id > 5; }
+                    function run(?int $a): int {
+                        if (!($a === null || !ok($b = next_id($a)))) {
+                            return 0;
+                        } else {
+                            return $b;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
             ],
             'orWhoseLeftSideIsAConjunctionAndRightSideReassignsAVariableKeepsTheLeftNullable' => [
                 'code' => '<?php

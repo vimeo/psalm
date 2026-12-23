@@ -88,6 +88,11 @@ final class AtomicMethodCallAnalysisResult
     public bool $memoized_result_has_mutations = false;
 
     /**
+     * Whether a method the call may run can return something else each time: no other one makes the call memoizable
+     */
+    public bool $has_unmemoizable_call = false;
+
+    /**
      * What was known of the properties the call writes before it, by var id
      *
      * @var array<string, ?Union>
@@ -117,12 +122,13 @@ final class AtomicMethodCallAnalysisResult
     public array $analysed_receiver_classes = [];
 
     /**
-     * Sets aside the methods earlier calls found and missed, so that those of the next call can be told apart
+     * Sets aside the methods the earlier targets of the call found and missed, and how they return, so that those of
+     * the next target can be told apart
      *
-     * @return array{array<string, bool>, bool, array<string>, array<string>, array<string>}
+     * @return array{array<string, bool>, bool, array<string>, array<string>, array<string>, bool, bool}
      * @psalm-external-mutation-free
      */
-    public function setAsideFoundMethods(): array
+    public function startTarget(): array
     {
         $aside = [
             $this->existent_method_ids,
@@ -130,6 +136,8 @@ final class AtomicMethodCallAnalysisResult
             $this->non_existent_class_method_ids,
             $this->non_existent_interface_method_ids,
             $this->non_existent_magic_method_ids,
+            $this->returns_by_ref,
+            $this->returns_by_value,
         ];
 
         $this->existent_method_ids = [];
@@ -137,18 +145,19 @@ final class AtomicMethodCallAnalysisResult
         $this->non_existent_class_method_ids = [];
         $this->non_existent_interface_method_ids = [];
         $this->non_existent_magic_method_ids = [];
+        $this->returns_by_ref = false;
+        $this->returns_by_value = false;
 
         return $aside;
     }
 
     /**
-     * Adds back what setAsideFoundMethods() set aside, without the methods the last call missed when
-     * $drop_missing_methods is true
+     * Adds back what startTarget() set aside, without the methods the target missed when $drop_missing_methods is true
      *
-     * @param array{array<string, bool>, bool, array<string>, array<string>, array<string>} $aside
+     * @param array{array<string, bool>, bool, array<string>, array<string>, array<string>, bool, bool} $aside
      * @psalm-external-mutation-free
      */
-    public function addBackFoundMethods(array $aside, bool $drop_missing_methods): void
+    public function endTarget(array $aside, bool $drop_missing_methods): void
     {
         [
             $existent_method_ids,
@@ -156,7 +165,13 @@ final class AtomicMethodCallAnalysisResult
             $non_existent_class_method_ids,
             $non_existent_interface_method_ids,
             $non_existent_magic_method_ids,
+            $returns_by_ref,
+            $returns_by_value,
         ] = $aside;
+
+        // the parts of an intersection are one object, which returns a reference if one of them does
+        $this->returns_by_value = $returns_by_value || ($this->returns_by_value && !$this->returns_by_ref);
+        $this->returns_by_ref = $returns_by_ref || $this->returns_by_ref;
 
         $this->existent_method_ids += $existent_method_ids;
         $this->has_mixed_method_call = $this->has_mixed_method_call || $has_mixed_method_call;

@@ -2031,6 +2031,113 @@ final class AnalysisStopTest extends TestCase
                     }',
                 ['UndefinedClass 5', 'UnanalyzedCode 6', 'InvalidArgument 11'],
             ],
+            'whatAClosureReturnsOrYieldsAfterAStopIsUnknown' => [
+                '<?php
+                    $returns = function () {
+                        $m = Missing::make();
+                        $m->run();
+                        return $m->id;
+                    };
+                    $yields = function () {
+                        $m = Missing::make();
+                        $m->run();
+                        yield $m->id;
+                    };
+                    echo strlen($returns());
+                    foreach ($yields() as $id) {
+                        echo strlen($id);
+                    }',
+                [
+                    'UndefinedClass 3',
+                    'UnanalyzedCode 4',
+                    'MissingClosureReturnType 2',
+                    'UndefinedClass 8',
+                    'UnanalyzedCode 9',
+                    'MissingClosureReturnType 7',
+                    'MixedArgument 12',
+                    'MixedAssignment 13',
+                    'MixedArgument 14',
+                ],
+            ],
+            'returnAfterAnExpressionThatNeverReturns' => [
+                '<?php
+                    /** @return never */
+                    function fail() {
+                        throw new LogicException();
+                    }
+
+                    function f(): int {
+                        echo fail();
+                        return 1;
+                    }
+
+                    /** @param Closure(): never $_c */
+                    function run(Closure $_c): void {}
+
+                    run(function () {
+                        echo fail();
+                        return 1;
+                    });',
+                ['NoValue 8', 'UnevaluatedCode 9', 'NoValue 16', 'UnevaluatedCode 17'],
+            ],
+            'whatAClosureYieldsInAnExpressionThatIsNotAnalysedIsUnknown' => [
+                '<?php
+                    $returns = function (): iterable {
+                        return yield Missing::make();
+                    };
+                    $throws = function (): iterable {
+                        throw Missing::make(yield 1);
+                    };
+                    $delegates = function (): iterable {
+                        yield from MISSING;
+                    };
+                    foreach ($returns() as $_v) {
+                        echo 1;
+                    }
+                    foreach ($throws() as $_v) {
+                        echo 1;
+                    }
+                    foreach ($delegates() as $_v) {
+                        echo 1;
+                    }
+                    echo strlen([]);',
+                ['UndefinedClass 3', 'UndefinedClass 6', 'UndefinedConstant 9', 'InvalidArgument 20'],
+            ],
+            'whatAFunctionThatIsNotAnalysedReturnsIsUnknown' => [
+                '<?php
+                    function declared(Missing $_m): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function inferred(Missing $_m) {
+                        return strtolower("A");
+                    }
+
+                    function throws(Missing $_m): int {
+                        throw new LogicException();
+                    }',
+                [
+                    'UndefinedClass 2',
+                    'UnanalyzedCode 3',
+                    'UndefinedClass 6',
+                    'UnanalyzedCode 7',
+                    'MissingReturnType 6',
+                    'UndefinedClass 10',
+                    'UnanalyzedCode 11',
+                ],
+            ],
+            'literalReturnedAfterAStop' => [
+                '<?php
+                    /** @param Closure(): true $_c */
+                    function run(Closure $_c): void {}
+
+                    run(function () {
+                        $m = Missing::make();
+                        $m->run();
+                        return true;
+                    });',
+                ['UndefinedClass 6', 'UnanalyzedCode 7'],
+            ],
             'byRefParamSetAfterAStop' => [
                 '<?php
                     /** @param-out int $o */
@@ -2183,7 +2290,7 @@ final class AnalysisStopTest extends TestCase
                             return $this->f() + strlen(self::s());
                         }
                     }',
-                ['UnimplementedAbstractMethod 6', 'InvalidArgument 10'],
+                ['UnimplementedAbstractMethod 6', 'InvalidArgument 10', 'AbstractMethodCall 11'],
                 '8.1',
             ],
             'classThatDeclaresAnAbstractMethodWithoutBeingAbstractIsAnalysed' => [

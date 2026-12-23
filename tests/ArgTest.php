@@ -405,6 +405,60 @@ final class ArgTest extends TestCase
                         return getId($counts) + (isset($checked["id"]) ? getId($checked) : 0);
                     }',
             ],
+            'genericArrayWhoseKeysAreNotTheOptionalKeysOfAnUnsealedShape' => [
+                'code' => '<?php
+                    /** @param array{id?: int, 5?: string, ...} $row */
+                    function takes(array $row): void {}
+
+                    /**
+                     * @param array<int<10, max>, bool> $ints
+                     * @param array<string, never> $none
+                     */
+                    function f(array $ints, array $none): void {
+                        takes($ints);
+                        takes($none);
+                        takes([]);
+                    }',
+            ],
+            'unsealedShapeWithOptionalKeysWrittenToUnderAnUnknownKey' => [
+                'code' => '<?php
+                    /**
+                     * @param array{id?: int, ...} $row
+                     * @return array{id?: int, ...}
+                     */
+                    function write(array $row, int $key): array {
+                        $row[$key] = "v";
+                        return $row;
+                    }
+
+                    /**
+                     * @param array{id?: int, ...} $row
+                     * @return array{id?: int, ...}
+                     */
+                    function append(array $row): array {
+                        $row[] = "v";
+                        return $row;
+                    }
+
+                    /**
+                     * @param array{id?: int, ...<string, string|int>} $row
+                     * @return array{id?: int, ...}
+                     */
+                    function writeInt(array $row, string $key): array {
+                        $row[$key] = 1;
+                        return $row;
+                    }',
+            ],
+            'arrayOfMixedForAnUnsealedShapeWithAnOptionalKey' => [
+                'code' => '<?php
+                    /** @param array{id?: int, ...} $row */
+                    function takes(array $row): void {}
+
+                    /** @param array<string, mixed> $row */
+                    function f(array $row): void {
+                        takes($row);
+                    }',
+            ],
             'offsetOfAGenericArrayCheckedForTruthinessMayBeMissingAfterTheCheck' => [
                 'code' => '<?php
                     /** @param array<string, int> $a */
@@ -917,6 +971,171 @@ final class ArgTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'objectWithPropertiesReadsAnInheritedPropertyWithTheTypeArgumentsOfTheObject' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Base {
+                        /** @param T $v */
+                        public function __construct(public $v) {}
+                    }
+
+                    /**
+                     * @template U
+                     * @extends Base<list<U>>
+                     */
+                    class Child extends Base {}
+
+                    /** @extends Child<int> */
+                    class GrandChild extends Child {}
+
+                    /** @param object{v: list<int>} $o */
+                    function takesObject(object $o): void {}
+
+                    /** @param Child<int> $c */
+                    function f(Child $c, GrandChild $g): void {
+                        takesObject($c);
+                        takesObject($g);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'objectWithPropertiesReadsSelfStaticAndParentInTheTypeOfAProperty' => [
+                'code' => '<?php
+                    trait HasSelf {
+                        public ?self $self = null;
+                    }
+
+                    class A {
+                        use HasSelf;
+
+                        public const ONE = 1;
+
+                        /** @var static|null */
+                        public $static = null;
+
+                        /** @var self::ONE */
+                        public int $constant = 1;
+                    }
+
+                    class B extends A {
+                        public ?parent $parent = null;
+                    }
+
+                    /** @param object{self: ?A, static: ?B, constant: 1, parent: ?A} $o */
+                    function takesObject(object $o): void {}
+
+                    takesObject(new B());',
+            ],
+            'objectWithPropertiesReadsStaticInTheTypeOfAPseudoProperty' => [
+                'code' => '<?php
+                    /** @property static|null $me */
+                    class A {
+                        public function __get(string $name): mixed {
+                            return null;
+                        }
+                    }
+
+                    class B extends A {}
+
+                    /** @param object{me: ?B} $o */
+                    function takesObject(object $o): void {}
+
+                    takesObject(new B());',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'objectWithPropertiesInfersATemplateFromAnInheritedProperty' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Base {
+                        /** @param T $v */
+                        public function __construct(public $v) {}
+                    }
+
+                    /**
+                     * @template U
+                     * @extends Base<list<U>>
+                     */
+                    class Child extends Base {}
+
+                    /**
+                     * @template T
+                     * @param object{v: T} $o
+                     * @return T
+                     */
+                    function getV(object $o) {
+                        return $o->v;
+                    }
+
+                    /**
+                     * @param Child<int> $c
+                     * @return list<int>
+                     */
+                    function f(Child $c): array {
+                        return getV($c);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'objectWithPropertiesDoesNotTakeAnIntPropertyForAFloatInAConditionalType' => [
+                'code' => '<?php
+                    final class A {
+                        public int $n = 1;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $o
+                     * @return (T is object{n: float} ? "float" : "other")
+                     */
+                    function kind($o): string {
+                        return $o instanceof A ? "other" : "float";
+                    }
+
+                    $kind = kind(new A());',
+                'assertions' => [
+                    '$kind===' => "'other'",
+                ],
+                'ignored_issues' => ['InvalidReturnType', 'InvalidReturnStatement'],
+            ],
+            'objectWithPropertiesOfAGenericClassThatGrowsAgainstARecursiveType' => [
+                'code' => '<?php
+                    /** @psalm-type Chain = object{next: ?Chain} */
+                    final class Chains {
+                        /** @param Chain $chain */
+                        public static function takesChain(object $chain): void {}
+                    }
+
+                    /** @template T */
+                    class Node {
+                        /** @var ?SubNode<T> */
+                        public ?SubNode $next = null;
+                    }
+
+                    /**
+                     * @template U
+                     * @extends Node<list<U>>
+                     */
+                    final class SubNode extends Node {}
+
+                    /** @template T */
+                    final class Growing {
+                        /** @var ?Growing<list<T>> */
+                        public ?Growing $next = null;
+                    }
+
+                    /**
+                     * @param SubNode<int> $node
+                     * @param Growing<int> $growing
+                     */
+                    function f(SubNode $node, Growing $growing): void {
+                        Chains::takesChain($node);
+                        Chains::takesChain($growing);
+                    }',
+            ],
             'unpackArrayOrTemplateBoundToTraversable' => [
                 'code' => '<?php
                     function foo(int $a, int $b): void {}
@@ -1169,6 +1388,17 @@ final class ArgTest extends TestCase
                 'assertions' => [
                     '$a' => 'list{string, string, string}',
                 ],
+            ],
+            'classConstantForTheLiteralNameOfTheClass' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class Invoice {}
+
+                    /** @param "App\Invoice"|"App\Quote" $class */
+                    function load(string $class): void { echo $class; }
+
+                    load(Invoice::class);',
             ],
             'arrayMergeArgumentUnpacking' => [
                 'code' => '<?php
@@ -2299,6 +2529,19 @@ final class ArgTest extends TestCase
                     }',
                 'error_message' => 'InvalidArgument',
             ],
+            'genericArrayForAnUnsealedShapeWithAnOptionalKeyOfAnotherType' => [
+                'code' => '<?php
+                    /** @param array{id?: int, ...} $row */
+                    function getId(array $row): int {
+                        return $row["id"] ?? 0;
+                    }
+
+                    /** @param array<string, string> $row */
+                    function f(array $row): int {
+                        return getId($row);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:38 - Argument 1 of getId expects array{id?: int, ...<array-key, mixed>}, but array<string, string> provided' . "\n  offset 'id' expects int, string provided",
+            ],
             'unsealedShapeWithAnotherRequiredKeyForAnUnsealedShapeWithARequiredKeyIsPossiblyUndefined' => [
                 'code' => '<?php
                     /** @param array{a: int, ...<string, mixed>} $x */
@@ -2903,6 +3146,117 @@ final class ArgTest extends TestCase
 
                     takesObject(new A());',
                 'error_message' => 'InvalidArgument',
+            ],
+            'objectWithPropertiesOfAWiderScalarIsACoercion' => [
+                'code' => '<?php
+                    class A {
+                        public int $n = -1;
+                    }
+
+                    /** @param object{n: positive-int} $o */
+                    function takesObject(object $o): void {}
+
+                    takesObject(new A());',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'objectWithPropertiesOfAMixedPropertyIsAMixedCoercion' => [
+                'code' => '<?php
+                    class A {
+                        public mixed $n = 1;
+                    }
+
+                    /** @param object{n: int} $o */
+                    function takesObject(object $o): void {}
+
+                    takesObject(new A());',
+                'error_message' => 'MixedArgumentTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'objectWithPropertiesReportsThePropertyThatDoesNotFitBesideACoercion' => [
+                'code' => '<?php
+                    class A {
+                        public int|string $a = 1;
+                        public string $b = "";
+                    }
+
+                    /** @param object{a: int, b: int} $o */
+                    function takesObject(object $o): void {}
+
+                    takesObject(new A());',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'objectWithPropertiesReportsAStringableProperty' => [
+                'code' => '<?php
+                    class Name {
+                        public function __toString(): string {
+                            return "name";
+                        }
+                    }
+
+                    class A {
+                        public Name $name;
+
+                        public function __construct() {
+                            $this->name = new Name();
+                        }
+                    }
+
+                    /** @param object{name: string} $o */
+                    function takesObject(object $o): void {}
+
+                    takesObject(new A());',
+                'error_message' => 'ImplicitToStringCast',
+            ],
+            'objectWithPropertiesRejectsTheTypeArgumentOfAnInheritedProperty' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Base {
+                        /** @param T $v */
+                        public function __construct(public $v) {}
+                    }
+
+                    /**
+                     * @template U
+                     * @extends Base<list<U>>
+                     */
+                    class Child extends Base {}
+
+                    /** @param object{v: list<int>} $o */
+                    function takesObject(object $o): void {}
+
+                    /** @param Child<string> $c */
+                    function f(Child $c): void {
+                        takesObject($c);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'objectWithPropertiesConstrainsTheTypeArgumentOfAnObjectBuiltEmpty' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Bag {
+                        /** @var list<T> */
+                        public array $items = [];
+
+                        /** @param T $item */
+                        public function add($item): void {
+                            $this->items[] = $item;
+                        }
+                    }
+
+                    /** @param object{items: list<int>} $o */
+                    function takesObject(object $o): void {}
+
+                    function f(): void {
+                        $bag = new Bag();
+                        takesObject($bag);
+                        $bag->add("x");
+                    }',
+                'error_message' => 'IncompatibleTypeParameters',
             ],
             'arrayOfAWiderScalarForAnIterableIsACoercion' => [
                 'code' => '<?php

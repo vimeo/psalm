@@ -52,11 +52,7 @@ final class Pass
         foreach ($overlays as $path => $contents) {
             $signatures[$path] = [StorageFingerprint::getSignature($codebase, $path), null];
             $codebase->addTemporaryFileChanges($path, $contents);
-
-            // nothing scanned depends on a file that was not
-            if (isset($scanned_files[$path])) {
-                $codebase->invalidateInformationForFile($path);
-            }
+            $codebase->invalidateInformationForFile($path);
         }
 
         $codebase->rescanAutoloadedFiles();
@@ -131,6 +127,7 @@ final class Pass
      * @param 'changed'|'added'|'removed' $kind
      * @param array<string, string> $members
      * @return key-of<self::RANK>
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function classifyDifference(
         string $leaf,
@@ -138,8 +135,11 @@ final class Pass
         bool $is_registry_file,
         array &$members,
     ): string {
-        // the process loaded the file as it is on disk, or the scan made what it declares known to every file
-        if ($is_registry_file && preg_match('#^/file/(functions|constants)/#', $leaf)) {
+        // the process loaded the file as it is on disk, or the scan made what it declares known to every file. Other
+        // files have the value of a constant, and the class an alias stands for, since they were scanned
+        if (($is_registry_file && str_starts_with($leaf, '/file/functions/'))
+            || preg_match('#^/file/(\w*constants|classlike_aliases)/#', $leaf)
+        ) {
             return Strategy::FRESH;
         }
 
@@ -168,13 +168,9 @@ final class Pass
 
         if ($kind !== 'changed'
             && (preg_match('#^/classlikes/[^/]+$#', $leaf)
-                || preg_match('#^/file/(functions|constants)/[^/]+$#', $leaf)
+                || preg_match('#^/file/functions/[^/]+$#', $leaf)
                 || preg_match('#^/classlikes/[^/]+/(methods|properties|constants|enum_cases)/[^/]+$#', $leaf))
         ) {
-            return Strategy::DECLARATIONS;
-        }
-
-        if (str_starts_with($leaf, '/file/constants/')) {
             return Strategy::DECLARATIONS;
         }
 
@@ -203,6 +199,8 @@ final class Pass
 
     /**
      * A fresh process loads the class of an autoload file again, as it is on disk
+     *
+     * @psalm-pure
      */
     private static function isLoaded(string $class): bool
     {

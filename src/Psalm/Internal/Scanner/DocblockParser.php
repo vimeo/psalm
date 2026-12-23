@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Scanner;
 
+use Closure;
 use PhpParser\Comment\Doc;
 use Psalm\DocComment;
 use Psalm\Exception\DocblockParseException;
@@ -153,7 +154,7 @@ final class DocblockParser
                 // Strip the leading *, if present.
                 // technically only need to preg_replace('/^ *\*/', '', $lines[$k], 1)
                 // however it's slower and removing all spaces and * is fine
-                $lines[$k] = ltrim($lines[$k], ' *');
+                $lines[$k] = ltrim($line, ' *');
             }
 
             $line_offset += $original_line_length + 1;
@@ -201,6 +202,37 @@ final class DocblockParser
         if ($inheritors !== null) {
             $docblock->combined_tags['psalm-inheritors'] = $inheritors;
         }
+    }
+
+    /**
+     * What $read makes of each of the $tags. One it can't read goes to $report, and the others still count.
+     *
+     * @template T
+     * @param array<int, string> $tags
+     * @param Closure[_](string, int): ?T $read
+     * @param Closure[_](DocblockParseException): void $report
+     * @return list<T>
+     * @psalm-pure
+     */
+    public static function readTags(array $tags, Closure $read, Closure $report): array
+    {
+        $read_tags = [];
+
+        foreach ($tags as $offset => $tag) {
+            try {
+                $read_tag = $read($tag, $offset);
+            } catch (DocblockParseException $e) {
+                $report($e);
+
+                continue;
+            }
+
+            if ($read_tag !== null) {
+                $read_tags[] = $read_tag;
+            }
+        }
+
+        return $read_tags;
     }
 
     /**
@@ -258,7 +290,7 @@ final class DocblockParser
     public static function handlePsalmInternal(ParsedDocblock $parsed_docblock): array
     {
         if (isset($parsed_docblock->tags['psalm-internal'])) {
-            $psalm_internal = array_map("trim", $parsed_docblock->tags['psalm-internal']);
+            $psalm_internal = array_map(self::getFirstWord(...), $parsed_docblock->tags['psalm-internal']);
 
             if ($psalm_internal !== array_filter($psalm_internal)) {
                 throw new DocblockParseException('psalm-internal annotation used without specifying namespace');

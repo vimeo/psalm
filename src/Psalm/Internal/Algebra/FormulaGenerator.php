@@ -10,7 +10,6 @@ use Psalm\Context;
 use Psalm\Exception\ComplicatedExpressionException;
 use Psalm\FileSource;
 use Psalm\Internal\Algebra;
-use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState;
@@ -57,6 +56,7 @@ use function array_filter;
 use function array_keys;
 use function array_map;
 use function array_reverse;
+use function array_slice;
 use function array_values;
 use function count;
 use function in_array;
@@ -1011,6 +1011,34 @@ final class FormulaGenerator
     }
 
     /**
+     * The expressions that were all evaluated, from left to right, where the condition has the result, each with its
+     * own result: `$a || $b` and `!(!$a && !$b)` are false where both `$a` and `$b` are
+     *
+     * @return non-empty-list<array{PhpParser\Node\Expr, bool}>
+     * @psalm-mutation-free
+     */
+    public static function getExprsEvaluatedWhere(PhpParser\Node\Expr $cond, bool $result): array
+    {
+        if ($cond instanceof PhpParser\Node\Expr\BooleanNot) {
+            return self::getExprsEvaluatedWhere($cond->expr, !$result);
+        }
+
+        if ($result
+            ? ($cond instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
+                || $cond instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd)
+            : ($cond instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
+                || $cond instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr)
+        ) {
+            return [
+                ...self::getExprsEvaluatedWhere($cond->left, $result),
+                ...self::getExprsEvaluatedWhere($cond->right, $result),
+            ];
+        }
+
+        return [[$cond, $result]];
+    }
+
+    /**
      * The variables that the right side of an `||` of the expression assigns, and its left side doesn't: where the
      * whole expression is false the right side has run, so what the negated left side says of them is about the
      * value they had before
@@ -1022,24 +1050,17 @@ final class FormulaGenerator
         ?string $this_class_name,
         ?NodeDataProvider $node_data,
     ): array {
-        $right_sides = [];
+        $operands = self::getExprsEvaluatedWhere($expr, false);
 
-        while ($expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
-            || $expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr
-        ) {
-            $right_sides[] = $expr->right;
-            $expr = $expr->left;
-        }
-
-        if (!$right_sides) {
+        if (count($operands) === 1) {
             return [];
         }
 
-        // what the sides on the left of each right side assign, from the leftmost one
-        $left_assigned_var_ids = self::getAssignedVarIds($expr, $this_class_name, $node_data);
+        // what the operands on the left of each one assign, from the leftmost one
+        $left_assigned_var_ids = self::getAssignedVarIds($operands[0][0], $this_class_name, $node_data);
         $var_ids = [];
 
-        foreach (array_reverse($right_sides) as $right_side) {
+        foreach (array_slice($operands, 1) as [$right_side]) {
             $right_assigned_var_ids = self::getAssignedVarIds($right_side, $this_class_name, $node_data);
             $var_ids = [...$var_ids, ...array_diff_key($right_assigned_var_ids, $left_assigned_var_ids)];
             $left_assigned_var_ids += $right_assigned_var_ids;
@@ -2055,7 +2076,7 @@ final class FormulaGenerator
      * @param array<string, true> $assigned_ids
      * @psalm-pure
      */
-    private static function mentionsAnyAssigned(Clause $clause, array $assigned_ids): bool
+    public static function mentionsAnyAssigned(Clause $clause, array $assigned_ids): bool
     {
         foreach ($clause->possibilities as $var => $_) {
             if (self::isChangedByAnyAssigned($var, $assigned_ids)) {
@@ -2210,11 +2231,7 @@ final class FormulaGenerator
                 return $array_id;
             }
 
-            $key = ArrayAnalyzer::getLiteralArrayKeyInt($target->dim->value);
-
-            return $array_id . '[' . (
-                $key === false ? ExpressionIdentifier::quoteOffset((string) $target->dim->value) : $key
-            ) . ']';
+            return $array_id . '[' . ExpressionIdentifier::getLiteralOffsetId($target->dim->value) . ']';
         }
 
         return null;
@@ -2357,7 +2374,7 @@ final class FormulaGenerator
      *
      * @param array<PhpParser\Node> $nodes
      */
-    private static function mayReassign(
+    public static function mayReassign(
         array $nodes,
         string $receiver_id,
         ?string $this_class_name,
@@ -2404,7 +2421,7 @@ final class FormulaGenerator
      * closure assigns its own variables: only what it uses by reference is the outer scope's. What a reference is taken
      * to counts as assigned, as it may be written through the reference, and so does what `global` and `static` bind.
      * With $node_data, the ids of the variables a closure that is called, or passed to a call, captures by reference
-     * are included too.
+     * are included too, and those of the properties the calls in the right operand of an `&&` may have written.
      *
      * @param array<PhpParser\Node> $nodes
      * @return list<PhpParser\Node\Expr|string>
@@ -2493,9 +2510,11 @@ final class FormulaGenerator
             $callable = $node->name;
         }
 
-        if ($callable !== null) {
-            foreach ($node_data?->getVarIdsWrittenByCall($callable) ?? [] as $var_id => $_) {
-                $targets[] = $var_id;
+        foreach ($callable === null ? [$node] : [$node, $callable] as $caller) {
+            if ($caller instanceof PhpParser\Node\Expr) {
+                foreach ($node_data?->getVarIdsWrittenByCall($caller) ?? [] as $var_id => $_) {
+                    $targets[] = $var_id;
+                }
             }
         }
 
@@ -2785,7 +2804,7 @@ final class FormulaGenerator
     /**
      * @psalm-capabilities read-props
      */
-    private static function getOperandComparedWithNull(PhpParser\Node\Expr\BinaryOp $comparison): ?PhpParser\Node\Expr
+    public static function getOperandComparedWithNull(PhpParser\Node\Expr\BinaryOp $comparison): ?PhpParser\Node\Expr
     {
         return match (true) {
             self::isNullLiteral($comparison->right) => $comparison->left,
@@ -2795,14 +2814,16 @@ final class FormulaGenerator
     }
 
     /**
-     * A comparison with null like $like, with $operand in place of the operand compared with null
+     * A comparison with null like $like, with $operand in place of the operand compared with null. It has the position
+     * of $operand, as a condition without a variable is identified by its position: the two comparisons
+     * `f()?->b !== null` expands to are not the same condition.
      */
     private static function createNullComparison(
         PhpParser\Node\Expr\BinaryOp $like,
         PhpParser\Node\Expr $operand,
     ): PhpParser\Node\Expr\BinaryOp {
         [$left, $right] = self::isNullLiteral($like->right) ? [$operand, $like->right] : [$like->left, $operand];
-        $attributes = $like->getAttributes();
+        $attributes = $operand->getAttributes();
 
         return match (true) {
             $like instanceof PhpParser\Node\Expr\BinaryOp\Identical => new VirtualIdentical($left, $right, $attributes),

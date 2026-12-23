@@ -30,7 +30,6 @@ use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\DataFlowGraph;
 use Psalm\Internal\Codebase\DecodingCalls;
-use Psalm\Internal\Codebase\Functions;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\InternalTaintSourceMap;
 use Psalm\Internal\Codebase\NosqlEqualityOperand;
@@ -650,8 +649,7 @@ final class ArgumentsAnalyzer
                 $context,
                 false,
                 null,
-                null,
-                $high_order_template_result,
+                $high_order_callable_info?->is_analysed_alone ? null : $high_order_template_result,
             ) === false) {
                 $context->inside_isset = $was_inside_isset;
                 $context->inside_call = $was_inside_call;
@@ -2110,8 +2108,21 @@ final class ArgumentsAnalyzer
         $codebase = $statements_analyzer->codebase;
 
         $static_class_type = $template_result->static_class_type;
+        // the arguments of `static<...>` are those of the class the method appears in; a callable object
+        // (`object::__invoke`) has no class
+        $call_method_id = $method_id !== null && MethodIdentifier::isValidMethodIdReference($method_id)
+            ? MethodIdentifier::fromMethodIdReference($method_id)
+            : null;
+        $declaring_class = $call_method_id !== null
+            && $codebase->classlike_storage_provider->has(
+                $codebase->classlikes->getUnAliasedName($call_method_id->fq_class_name),
+            )
+                ? $codebase->methods->getAppearingMethodId($call_method_id)?->fq_class_name
+                : null;
         $expand_static = static fn(Union $type, string|TNamedObject|null $static_type, bool $final): Union =>
-            $static_type !== null ? TypeExpander::expandStatic($codebase, $type, $static_type, $final) : $type;
+            $static_type !== null
+                ? TypeExpander::expandStatic($codebase, $type, $static_type, $final, $declaring_class)
+                : $type;
 
         $replaced_type = self::getCallableTypeOfClosureArg(
             $statements_analyzer,
@@ -2708,8 +2719,6 @@ final class ArgumentsAnalyzer
         int $param_offset,
         FunctionLikeParameter $param_storage,
     ): void {
-        $element_marker = ArrayMapReturnTypeProvider::getElementMarker($statements_analyzer, $context, $args);
-
         foreach ($args as $i => $arg) {
             if ($i === 0) {
                 continue;
@@ -2747,7 +2756,7 @@ final class ArgumentsAnalyzer
                     $statements_analyzer,
                     $arg->value,
                     $param_storage,
-                    $element_marker,
+                    ArrayMapReturnTypeProvider::getElementMarker($statements_analyzer, $context, $args),
                 );
             }
         }
@@ -3097,6 +3106,7 @@ final class ArgumentsAnalyzer
     /**
      * @param   list<PhpParser\Node\Arg>  $args
      * @param   array<int,FunctionLikeParameter>        $function_params
+     * @param   ?ClassLikeStorage $called_class_storage the class the method is called on, null if `$method_id` has it
      * @psalm-suppress ComplexMethod there's just not much that can be done about this
      */
     public static function checkArgumentsMatch(
@@ -3110,6 +3120,7 @@ final class ArgumentsAnalyzer
         CodeLocation $code_location,
         Context $context,
         bool $static_is_called_class = false,
+        ?ClassLikeStorage $called_class_storage = null,
     ): void {
         $method_id_string = (string) $method_id;
         $in_call_map = $method_id ? InternalCallMapHandler::inCallMap($method_id_string) : false;
@@ -3139,13 +3150,7 @@ final class ArgumentsAnalyzer
 
             if ($function_storage) {
                 $is_variadic = $function_storage->variadic;
-            } elseif (is_string($method_id)) {
-                $is_variadic = Functions::isVariadic(
-                    $codebase,
-                    strtolower($method_id),
-                    $statements_analyzer->getRootFilePath(),
-                );
-            } else {
+            } elseif ($method_id instanceof MethodIdentifier) {
                 $is_variadic = $codebase->methods->isVariadic($method_id);
             }
         }
@@ -3170,9 +3175,9 @@ final class ArgumentsAnalyzer
             );
         }
 
-        $calling_class_storage = $class_storage;
+        $calling_class_storage = $called_class_storage ?? $class_storage;
 
-        $static_fq_class_name = $fq_class_name;
+        $static_fq_class_name = $called_class_storage->name ?? $fq_class_name;
         $self_fq_class_name = $fq_class_name;
 
         if ($method_id instanceof MethodIdentifier) {

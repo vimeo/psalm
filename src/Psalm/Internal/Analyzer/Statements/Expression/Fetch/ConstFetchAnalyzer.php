@@ -937,6 +937,20 @@ final class ConstFetchAnalyzer
     }
 
     /**
+     * The types of the global constants a type names, by name: those of its namespace, or else the global ones
+     *
+     * @return array<string, Union>
+     */
+    public static function getTypesOfGlobalConstant(Codebase $codebase, TGlobalConstant $constant): array
+    {
+        $types = self::getGlobalConstTypesByWildcard($codebase, $constant->const_name);
+
+        return $types === [] && $constant->fallback_const_name !== null
+            ? self::getGlobalConstTypesByWildcard($codebase, $constant->fallback_const_name)
+            : $types;
+    }
+
+    /**
      * @return array<string, Union>
      */
     private static function findGlobalConstTypesByWildcard(Codebase $codebase, string $pattern): array
@@ -1026,7 +1040,10 @@ final class ConstFetchAnalyzer
 
         return $declaring_storage
             ? $declaring_storage->constants[$const_name]
-            : self::getGlobalConstType($codebase, $const_name);
+            // only for a constant the scan doesn't know, e.g. by a name in a variable: else the type would depend on
+            // which file is analysed first
+            : self::getGlobalConstType($codebase, $const_name)
+                ?? NamespaceAnalyzer::getConstantOfAnyFile($namespace_name, $short_const_name);
     }
 
     /**
