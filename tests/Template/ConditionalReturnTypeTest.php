@@ -4883,6 +4883,39 @@ final class ConditionalReturnTypeTest extends TestCase
                         throw new RuntimeException();
                     }
 
+                    /**
+                     * @template T of class-string
+                     * @param T $v
+                     * @return (T is class-string<User> ? int : string)
+                     */
+                    function userClassKey(string $v): int|string {
+                        throw new RuntimeException();
+                    }
+
+                    /**
+                     * @template T of class-string
+                     * @param T $v
+                     * @return (T is enum-string<HasName> ? T : null)
+                     */
+                    function withNamedEnum(string $v): mixed {
+                        return is_a($v, HasName::class, true) && enum_exists($v) ? $v : null;
+                    }
+
+                    /** @return interface-string<HasName> */
+                    function namedInterface(): string {
+                        return HasName::class;
+                    }
+
+                    /** @return interface-string<HasSlug> */
+                    function slugInterface(): string {
+                        return HasSlug::class;
+                    }
+
+                    /** @return class-string<HasId> */
+                    function idClass(): string {
+                        return HasId::class;
+                    }
+
                     /** @var class-string<User>|int $userClassOrInt */
                     $userClassOrInt = User::class;
                     /** @var class-string<User> $userClass */
@@ -4894,13 +4927,19 @@ final class ConditionalReturnTypeTest extends TestCase
                     $ofFinal = classKey($tagClass);
                     $ofLiteral = classKey(User::class);
                     $with = withId($userClassOrInt);
-                    $interfaceOfClass = interfaceKey($userClass);',
+                    $interfaceOfClass = interfaceKey($userClass);
+                    $classOfInterfaceString = userClassKey(namedInterface());
+                    $enumOfInterfaceString = withNamedEnum(slugInterface());
+                    $enumOfClassString = withNamedEnum(idClass());',
                 'assertions' => [
                     '$ofClass===' => 'int|string',
                     '$ofFinal===' => 'string',
                     '$ofLiteral===' => 'string',
                     '$with===' => 'class-string<User&HasId>|null',
                     '$interfaceOfClass===' => 'string',
+                    '$classOfInterfaceString===' => 'string',
+                    '$enumOfInterfaceString===' => 'null',
+                    '$enumOfClassString===' => 'enum-string<HasId&HasName>|null',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -4955,6 +4994,16 @@ final class ConditionalReturnTypeTest extends TestCase
                      */
                     function ofFinalBound(Tag $tag): string {
                         return idOf($tag);
+                    }
+
+                    final class Admin extends User {}
+
+                    /**
+                     * @template TUser of User
+                     * @param TUser&Admin $admin
+                     */
+                    function ofBoundAndFinal(User $admin): string {
+                        return idOf($admin);
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],

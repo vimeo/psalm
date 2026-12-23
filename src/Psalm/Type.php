@@ -11,6 +11,7 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
+use Psalm\Internal\Type\Comparator\ClassLikeStringComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\IntMask;
@@ -1517,6 +1518,10 @@ abstract class Type
             && $type_1_atomic->as_type
             && $type_2_atomic->as_type
         ) {
+            if (!ClassLikeStringComparator::canBeOfTheSameKind($codebase, $type_1_atomic, $type_2_atomic)) {
+                return null;
+            }
+
             // class-string<User> and class-string<HasId> are class-string<User&HasId>
             $as_type = self::intersectUnionTypes(
                 new Union([$type_1_atomic->as_type]),
