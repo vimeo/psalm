@@ -2681,6 +2681,49 @@ final class ConditionalTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'negatedAssertionOfARefinedStringKeepsTheOtherLiteralsAndClassStrings' => [
+                'code' => '<?php
+                    /** @psalm-assert-if-true lowercase-string $x */
+                    function isLowercase(mixed $x): bool {
+                        return is_string($x) && strtolower($x) === $x;
+                    }
+
+                    /** @psalm-assert-if-true literal-string $x */
+                    function isKnown(mixed $x): bool {
+                        return $x === "a" || $x === "b";
+                    }
+
+                    /** @param "A"|"b" $s */
+                    function literals(string $s): void {
+                        if (!isLowercase($s)) {
+                            /** @psalm-check-type-exact $s = "A" */;
+                        }
+                    }
+
+                    /** @param class-string|int $s */
+                    function anyClass(string|int $s): void {
+                        if (!isLowercase($s)) {
+                            /** @psalm-check-type-exact $s = class-string|int */;
+                        }
+                    }
+
+                    /** @param "a"|class-string<Exception>|int $s */
+                    function typedClass(string|int $s): void {
+                        if (!isKnown($s)) {
+                            /** @psalm-check-type-exact $s = class-string<Exception>|int */;
+                        }
+                    }
+
+                    /** @param "A"|class-string|class-string<Exception>|enum-string|numeric-string|int $s */
+                    function noString(string|int $s): void {
+                        if (!is_string($s)) {
+                            /** @psalm-check-type-exact $s = int */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'identicalKeyedArraysWithAnOptionalKeyOfOverlappingTypes' => [
                 'code' => '<?php
                     /** @param array{a?: int|string} $x */

@@ -26,6 +26,7 @@ use function file_put_contents;
 use function fwrite;
 use function getenv;
 use function getmypid;
+use function in_array;
 use function json_decode;
 use function json_encode;
 use function ltrim;
@@ -1931,6 +1932,41 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
                 }
             }
             $this->assertSame(['Method B::missing does not exist'], $messages, $threads);
+        }
+    }
+
+    #[RequiresPhpExtension('pcntl')]
+    #[RequiresPhpExtension('posix')]
+    public function testAPurityAnnotationIsSuggestedForATraitThatOnlyWorkersSawUsed(): void
+    {
+        $this->runPsalmInit(1);
+        file_put_contents(self::$tmpDir . '/psalm.xml', str_replace(
+            '<psalm',
+            '<psalm runTaintAnalysis="false" suggestPurityAnnotations="true"',
+            (string) file_get_contents(self::$tmpDir . '/psalm.xml'),
+        ));
+        unlink(self::$tmpDir . '/src/FileWithErrors.php');
+
+        file_put_contents(self::$tmpDir . '/src/T.php', "<?php\ntrait T\n{\n    public function one(): int\n    {\n        return 1;\n    }\n}\n");
+        file_put_contents(self::$tmpDir . '/src/Unused.php', "<?php\ntrait Unused\n{\n    public function two(): int\n    {\n        return 2;\n    }\n}\n");
+        foreach (['A', 'B', 'C'] as $class) {
+            file_put_contents(self::$tmpDir . "/src/$class.php", "<?php\nfinal class $class\n{\n    use T;\n}\n");
+        }
+
+        foreach (['--threads=1', '--threads=2'] as $threads) {
+            $process = $this->runPsalmInTheProject(['--no-cache', $threads, '--output-format=json']);
+
+            /** @var list<array{type: string, file_name: string}> $issues */
+            $issues = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+            $traits = [];
+            foreach ($issues as $issue) {
+                $file_name = basename($issue['file_name']);
+                if ($issue['type'] === 'MissingImmutableAnnotation' && in_array($file_name, ['T.php', 'Unused.php'], true)) {
+                    $traits[] = $file_name;
+                }
+            }
+            // the methods of a trait that no class uses are not analysed, so nothing is known of them
+            $this->assertSame(['T.php'], $traits, $threads);
         }
     }
 

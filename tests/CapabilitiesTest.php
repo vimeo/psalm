@@ -11443,6 +11443,22 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'ImpureMethodCall',
             ],
+            'writingAGlobalTheFileScopeBoundToAReturnedReferenceWritesAGlobal' => [
+                'code' => '<?php
+                    /** @return array<string, int> */
+                    function &store(): array {
+                        /** @var array<string, int> $store */
+                        static $store = [];
+                        return $store;
+                    }
+                    $g = &store();
+                    /** @psalm-capabilities read-globals|write-refs */
+                    function f(): void {
+                        global $g;
+                        $g["a"] = 1;
+                    }',
+                'error_message' => 'ImpureGlobalVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:',
+            ],
             'unsettingAnElementOfAGlobalVariableWritesIt' => [
                 'code' => '<?php
                     /** @psalm-capabilities read-globals */

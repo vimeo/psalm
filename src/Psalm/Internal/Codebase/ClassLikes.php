@@ -934,7 +934,7 @@ final class ClassLikes
 
                 self::checkClassMustBeFinal($project_analyzer, $classlike_storage);
                 $this->findPossibleMethodParamTypes($classlike_storage);
-            } elseif (!$classlike_storage->trait_used) {
+            } elseif (!isset($codebase->analyzer->used_traits[$fq_class_name_lc])) {
                 continue;
             }
 
@@ -2095,7 +2095,7 @@ final class ClassLikes
             return;
         }
 
-        $tags = DocComment::parsePreservingLength($docblock)->combined_tags;
+        $tags = DocComment::parsePreservingLength($docblock, true)->combined_tags;
 
         foreach (['template', 'template-covariant', 'template-contravariant'] as $tag) {
             foreach ($tags[$tag] ?? [] as $offset => $_) {
