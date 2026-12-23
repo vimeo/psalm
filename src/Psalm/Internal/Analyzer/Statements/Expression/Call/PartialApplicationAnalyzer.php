@@ -701,6 +701,7 @@ final class PartialApplicationAnalyzer
                 $root,
                 $context,
                 $root === $location ? $type : Type::getMixed(),
+                is_written_later: true,
             );
         }
 
