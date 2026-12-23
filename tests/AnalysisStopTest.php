@@ -2031,6 +2031,55 @@ final class AnalysisStopTest extends TestCase
                     }',
                 ['UndefinedClass 5', 'UnanalyzedCode 6', 'InvalidArgument 11'],
             ],
+            'whatAClosureReturnsOrYieldsAfterAStopIsUnknown' => [
+                '<?php
+                    $returns = function () {
+                        $m = Missing::make();
+                        $m->run();
+                        return $m->id;
+                    };
+                    $yields = function () {
+                        $m = Missing::make();
+                        $m->run();
+                        yield $m->id;
+                    };
+                    echo strlen($returns());
+                    foreach ($yields() as $id) {
+                        echo strlen($id);
+                    }',
+                [
+                    'UndefinedClass 3',
+                    'UnanalyzedCode 4',
+                    'MissingClosureReturnType 2',
+                    'UndefinedClass 8',
+                    'UnanalyzedCode 9',
+                    'MissingClosureReturnType 7',
+                    'MixedArgument 12',
+                    'MixedAssignment 13',
+                    'MixedArgument 14',
+                ],
+            ],
+            'returnAfterAnExpressionThatNeverReturns' => [
+                '<?php
+                    /** @return never */
+                    function fail() {
+                        throw new LogicException();
+                    }
+
+                    function f(): int {
+                        echo fail();
+                        return 1;
+                    }
+
+                    /** @param Closure(): never $_c */
+                    function run(Closure $_c): void {}
+
+                    run(function () {
+                        echo fail();
+                        return 1;
+                    });',
+                ['NoValue 8', 'UnevaluatedCode 9', 'NoValue 16', 'UnevaluatedCode 17'],
+            ],
             'byRefParamSetAfterAStop' => [
                 '<?php
                     /** @param-out int $o */

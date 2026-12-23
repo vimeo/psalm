@@ -1396,13 +1396,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             return false;
         }
 
-        $yield_types = [];
         $inferred_return_types = ReturnTypeCollector::getReturnTypes(
-            $this->codebase,
             $type_provider,
             $function_stmts,
-            $yield_types,
-            collect_yields: false,
+            $this->analysis_stopped,
         );
 
         if (!$inferred_return_types) {
@@ -1451,39 +1448,48 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $global_context && ($global_context->inside_call || $global_context->inside_return),
         );
 
-        $closure_yield_types = [];
-
         $closure_return_types = ReturnTypeCollector::getReturnTypes(
-            $codebase,
             $type_provider,
             $function_stmts,
-            $closure_yield_types,
+            $this->analysis_stopped,
+        );
+
+        $end_is_reached = in_array(
+            ScopeAnalyzer::ACTION_NONE,
+            ScopeAnalyzer::getControlActions($function_stmts, $type_provider, [], true, true),
             true,
-            $storage->has_yield,
         );
 
-        if (!$storage->return_type) {
-            $closure_return_types = ReturnTypeAnalyzer::addImplicitNullReturn(
-                $closure_return_types,
-                $closure_yield_types !== [],
-                $function_stmts,
+        if ($storage->has_yield) {
+            $closure_return_type = ReturnTypeCollector::getGeneratorType(
+                $codebase,
                 $type_provider,
-                $context->has_returned,
+                $function_stmts,
+                $closure_return_types,
+                $end_is_reached,
+                $this->analysis_stopped,
             );
+        } else {
+            if (!$storage->return_type) {
+                $closure_return_types = ReturnTypeAnalyzer::addImplicitNullReturn(
+                    $closure_return_types,
+                    $context->has_returned,
+                    $end_is_reached,
+                );
+            }
+
+            $closure_return_types = ReturnTypeAnalyzer::addImplicitVoidReturn(
+                $closure_return_types,
+                $context->has_returned,
+                $end_is_reached,
+            );
+
+            $closure_return_type = match (true) {
+                $closure_return_types !== [] => Type::combineUnionTypeArray($closure_return_types, $codebase),
+                $end_is_reached => Type::getVoid(),
+                default => Type::getNever(),
+            };
         }
-
-        $closure_return_types = ReturnTypeAnalyzer::addImplicitVoidReturn(
-            $closure_return_types,
-            $closure_yield_types !== [],
-            $function_stmts,
-            $type_provider,
-            $context->has_returned,
-        );
-
-        $closure_types = $closure_yield_types ?: $closure_return_types;
-        $closure_return_type = $closure_types
-            ? Type::combineUnionTypeArray($closure_types, $codebase)
-            : Type::getVoid();
 
         if ($function_type = $statements_analyzer->node_data->getType($function)) {
             /**
