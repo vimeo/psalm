@@ -1766,9 +1766,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     private function namesClass(string $docblock_type, string $fq_class_name): bool
     {
         $aliases = $this->getAliases();
+        $names = preg_split('/[^\w\\\\]+/', $docblock_type, -1, PREG_SPLIT_NO_EMPTY);
 
-        return array_any(
-            preg_split('/[^\w\\\\]+/', $docblock_type, -1, PREG_SPLIT_NO_EMPTY) ?: [],
+        return $names !== false && array_any(
+            $names,
             static fn(string $name): bool
                 => strtolower(Type::getFQCLNFromString($name, $aliases)) === strtolower($fq_class_name),
         );
