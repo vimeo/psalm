@@ -217,19 +217,7 @@ final class AndAnalyzer
         }
 
         if ($pre_left_context !== null) {
-            IfAnalyzer::addConditionallyAssignedVarsToContext(
-                $statements_analyzer,
-                $stmt->left,
-                $pre_left_context,
-                $right_context,
-                array_fill_keys(array_keys(FormulaGenerator::getAssignedVarIds(
-                    $stmt->left,
-                    $context->self,
-                    $statements_analyzer->node_data,
-                )), 1),
-                true,
-                true,
-            );
+            self::addVarsAssignedWhereLeftHolds($statements_analyzer, $stmt->left, $pre_left_context, $right_context);
         }
 
         if ($left_type_assertions) {
@@ -318,25 +306,14 @@ final class AndAnalyzer
             $left_context->vars_possibly_in_scope,
         );
 
-        // the file checked before may not be the one a variable the right side writes names now
-        $outdated_phantom_files = array_diff_key(
-            $pre_right_phantom_files,
-            self::removeAssignedVarIds($pre_right_phantom_files, [
-                ...array_filter(
-                    array_diff_assoc($right_context->assigned_var_ids, $pre_right_assigned_var_ids),
-                    // an argument converted to the type of its parameter
-                    static fn(int $offset): bool => $offset !== 0,
-                ),
-                ...$right_forgotten_properties,
-            ]),
-        );
-
-        foreach ([$left_context, $right_context] as $operand_context) {
-            $operand_context->phantom_files = array_diff_key(
-                $operand_context->phantom_files,
-                $outdated_phantom_files,
-            );
-        }
+        self::forgetOutdatedPhantomFiles($left_context, $right_context, $pre_right_phantom_files, [
+            ...array_filter(
+                array_diff_assoc($right_context->assigned_var_ids, $pre_right_assigned_var_ids),
+                // an argument converted to the type of its parameter
+                static fn(int $offset): bool => $offset !== 0,
+            ),
+            ...$right_forgotten_properties,
+        ]);
 
         if ($context->inside_logical_operand) {
             // an enclosing `&&` leaves out those that don't hold (see GuardedClasses)
@@ -400,6 +377,54 @@ final class AndAnalyzer
         }
 
         return true;
+    }
+
+    private static function addVarsAssignedWhereLeftHolds(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $left,
+        Context $pre_left_context,
+        Context $right_context,
+    ): void {
+        $assigned_var_ids = FormulaGenerator::getAssignedVarIds(
+            $left,
+            $right_context->self,
+            $statements_analyzer->node_data,
+        );
+
+        IfAnalyzer::addConditionallyAssignedVarsToContext(
+            $statements_analyzer,
+            $left,
+            $pre_left_context,
+            $right_context,
+            array_fill_keys(array_keys($assigned_var_ids), 1),
+            true,
+            true,
+        );
+    }
+
+    /**
+     * The file checked before the right operand may not be the one that a variable it writes names now
+     *
+     * @param array<string, bool> $pre_right_phantom_files
+     * @param array<string, int|true> $written_var_ids
+     */
+    private static function forgetOutdatedPhantomFiles(
+        Context $left_context,
+        Context $right_context,
+        array $pre_right_phantom_files,
+        array $written_var_ids,
+    ): void {
+        $outdated_phantom_files = array_diff_key(
+            $pre_right_phantom_files,
+            self::removeAssignedVarIds($pre_right_phantom_files, $written_var_ids),
+        );
+
+        foreach ([$left_context, $right_context] as $operand_context) {
+            $operand_context->phantom_files = array_diff_key(
+                $operand_context->phantom_files,
+                $outdated_phantom_files,
+            );
+        }
     }
 
     /**
