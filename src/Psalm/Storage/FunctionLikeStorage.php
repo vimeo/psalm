@@ -170,6 +170,21 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
      */
     public array $if_false_assertions = [];
 
+    /**
+     * The taints `@psalm-assert-untainted-if-true` says the arguments can't carry where the call returns true: kept
+     * apart from the type assertions, which are inherited by position and negated where it returns false
+     *
+     * @var list<Possibilities>
+     */
+    public array $if_true_taint_assertions = [];
+
+    /**
+     * The taints `@psalm-assert-untainted-if-false` says the arguments can't carry where the call returns false
+     *
+     * @var list<Possibilities>
+     */
+    public array $if_false_taint_assertions = [];
+
     public bool $has_visitor_issues = false;
 
     /**

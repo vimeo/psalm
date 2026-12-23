@@ -681,15 +681,7 @@ final class FunctionLikeDocblockScanner
                 : $docblock_info->assert_untainted_if_false_params;
 
             foreach ($untainted_assertions as [$taint_type, $param_name]) {
-                $param_offset = null;
-
-                foreach ($storage->params as $i => $param) {
-                    if ($param->name === $param_name) {
-                        $param_offset = $i;
-
-                        break;
-                    }
-                }
+                $param_offset = $storage->getParamOffset($param_name);
 
                 if ($param_offset === null) {
                     $invalid_annotations[] = '@psalm-assert-untainted-if-' . ($if_true ? 'true' : 'false')
@@ -717,9 +709,9 @@ final class FunctionLikeDocblockScanner
                 );
 
                 if ($if_true) {
-                    $storage->if_true_assertions[] = $possibilities;
+                    $storage->if_true_taint_assertions[] = $possibilities;
                 } else {
-                    $storage->if_false_assertions[] = $possibilities;
+                    $storage->if_false_taint_assertions[] = $possibilities;
                 }
             }
         }

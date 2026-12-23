@@ -9,6 +9,7 @@ use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Storage\Possibilities;
 
+use function array_values;
 use function strtolower;
 
 /**
@@ -32,6 +33,9 @@ final class AssertionsFromInheritanceResolver
         $assertions = $method_storage->assertions;
         $if_true_assertions = $method_storage->if_true_assertions;
         $if_false_assertions = $method_storage->if_false_assertions;
+        // the taints an override says the arguments can't carry add to those of the methods it overrides
+        $if_true_taint_assertions = $method_storage->if_true_taint_assertions;
+        $if_false_taint_assertions = $method_storage->if_false_taint_assertions;
 
         $method_name_lc = strtolower($method_storage->cased_name ?? '');
 
@@ -44,10 +48,26 @@ final class AssertionsFromInheritanceResolver
                 $assertions += $ancestor_method_storage->assertions;
                 $if_true_assertions += $ancestor_method_storage->if_true_assertions;
                 $if_false_assertions += $ancestor_method_storage->if_false_assertions;
+                $if_true_taint_assertions = [
+                    ...$if_true_taint_assertions,
+                    ...$ancestor_method_storage->if_true_taint_assertions,
+                ];
+                $if_false_taint_assertions = [
+                    ...$if_false_taint_assertions,
+                    ...$ancestor_method_storage->if_false_taint_assertions,
+                ];
             }
         }
 
-        return [$assertions, $if_true_assertions, $if_false_assertions];
+        return [
+            $assertions,
+            $if_true_taint_assertions === []
+                ? $if_true_assertions
+                : [...array_values($if_true_assertions), ...$if_true_taint_assertions],
+            $if_false_taint_assertions === []
+                ? $if_false_assertions
+                : [...array_values($if_false_assertions), ...$if_false_taint_assertions],
+        ];
     }
 
     /**

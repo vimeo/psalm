@@ -5736,6 +5736,72 @@ final class AssertAnnotationTest extends TestCase
                     }
                 ?>',
             ],
+            'typeAssertionOfAnInterfaceHoldsForAnImplementationAssertingATaint' => [
+                'code' => '<?php
+                    interface Validator {
+                        /**
+                         * @psalm-assert-if-true non-empty-string $value
+                         */
+                        public function isValid(?string $value): bool;
+                    }
+
+                    final class SqlValidator implements Validator {
+                        /**
+                         * @psalm-assert-untainted-if-true sql $value
+                         */
+                        public function isValid(?string $value): bool {
+                            return $value !== null && ctype_digit($value);
+                        }
+                    }
+
+                    function check(SqlValidator $validator, ?string $value): string {
+                        return $validator->isValid($value) ? $value : "1";
+                    }
+
+                    /** @var ?string $value */
+                    $checked = (new SqlValidator())->isValid($value) ? $value : "1";',
+                'assertions' => [
+                    '$checked===' => 'non-empty-string',
+                ],
+                'ignored_issues' => ['MissingOverrideAttribute'],
+                'php_version' => '8.0',
+            ],
+            'typeAssertionIfTrueWithATaintAssertionIfTrueIsNegatedWhereTheResultIsFalse' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-if-true string $value
+                     * @psalm-assert-untainted-if-true sql $value
+                     */
+                    function isSqlId(string|int $value): bool {
+                        return is_string($value) && ctype_digit($value);
+                    }
+
+                    /** @var int|string $value */
+                    $other = isSqlId($value) ? 0 : $value;',
+                'assertions' => [
+                    '$other===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'typeAssertionIfTrueWithATaintAssertionIfFalseIsNegatedWhereTheResultIsFalse' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-if-true string $value
+                     * @psalm-assert-untainted-if-false html $value
+                     */
+                    function isText(string|int $value): bool {
+                        return is_string($value);
+                    }
+
+                    /** @var int|string $value */
+                    $other = isText($value) ? 0 : $value;',
+                'assertions' => [
+                    '$other===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'assertStaticOnUnrelatedClass' => [
                 'code' => '<?php
                     class A {

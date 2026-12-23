@@ -17328,6 +17328,32 @@ final class TaintTest extends TestCase
                         }
                     }',
             ],
+            'untaintedIfTrueAssertionIsInheritedByAnOverrideWithATypeAssertion' => [
+                'code' => '<?php
+                    interface Validator {
+                        /**
+                         * @psalm-assert-untainted-if-true sql $id
+                         */
+                        public function isValid(string $id): bool;
+                    }
+
+                    final class IdValidator implements Validator {
+                        /**
+                         * @psalm-assert-if-true non-empty-string $id
+                         */
+                        public function isValid(string $id): bool {
+                            return $id !== "" && ctype_digit($id);
+                        }
+                    }
+
+                    function find(PDO $pdo, IdValidator $validator): void {
+                        $id = (string) $_GET["id"];
+
+                        if ($validator->isValid($id)) {
+                            $pdo->exec("SELECT * FROM events WHERE id = " . $id);
+                        }
+                    }',
+            ],
             'taintEscapeFollowedByADescription' => [
                 'code' => '<?php
                     /**
@@ -32589,7 +32615,7 @@ final class TaintTest extends TestCase
                         return is_numeric($id);
                     }
 
-                    function find(PDO $pdo, string $other): void {
+                    function find(PDO $pdo): void {
                         $id = (string) $_GET["id"];
 
                         if (isValidId($id)) {
