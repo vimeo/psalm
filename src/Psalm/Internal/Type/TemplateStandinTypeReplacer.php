@@ -3823,21 +3823,14 @@ final class TemplateStandinTypeReplacer
             self::replaceStatic($shape->fallback_params[1], $object),
         ];
 
-        // rebuilding the shape would lose what its keys don't say, like the shapes it is a union of
-        if ($properties === $shape->properties && $fallback_params === $shape->fallback_params) {
+        $replaced = $shape->withItems($properties, $fallback_params);
+
+        if ($replaced === $shape) {
             return $shape;
         }
 
-        $replaced = TKeyedArray::make(
-            $properties,
-            $shape->class_strings,
-            $fallback_params,
-            $shape->is_list,
-            $shape->from_docblock,
-        );
-        // make() only gives a TArray for a lone `never`, which has no `static` to replace
+        // withItems() only gives a TArray for a lone `never`, which has no `static` to replace
         assert($replaced instanceof TKeyedArray);
-        $replaced = $replaced->keepFlagsOf($shape);
         $replace_shape = static fn(TKeyedArray $member): TKeyedArray => self::replaceStaticInShape($member, $object);
 
         if ($shape->disjoint_shapes !== null) {

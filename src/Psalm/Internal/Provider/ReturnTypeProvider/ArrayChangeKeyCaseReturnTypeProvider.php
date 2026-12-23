@@ -153,10 +153,8 @@ final class ArrayChangeKeyCaseReturnTypeProvider implements FunctionReturnTypePr
             $fallback_params = self::changeCaseOfFallbackKeys($fallback_params, $properties, $lower_case);
         }
 
-        $new_shape = TKeyedArray::make($properties, null, $fallback_params, $shape->is_list);
-
-        // no item is dropped, so the array is as non-empty as before
-        return $new_shape instanceof TKeyedArray ? $new_shape->keepFlagsOf($shape) : $new_shape;
+        // no item is dropped, so the array is as non-empty as before, but the new array appends after its last item
+        return $shape->setNextKey(null)->withItems($properties, $fallback_params);
     }
 
     /**
