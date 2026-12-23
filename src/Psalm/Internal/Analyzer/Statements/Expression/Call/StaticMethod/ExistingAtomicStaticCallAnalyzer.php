@@ -39,6 +39,7 @@ use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeVariableTracker;
 use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
 use Psalm\Internal\TypeVisitor\IndexedAccessOffsetExpander;
+use Psalm\Issue\AbstractInstantiation;
 use Psalm\Issue\AbstractMethodCall;
 use Psalm\Issue\ImpureMethodCall;
 use Psalm\Issue\UnusedMethodCall;
@@ -304,6 +305,7 @@ final class ExistingAtomicStaticCallAnalyzer
 
         if ($method_storage) {
             self::checkAbstractCall($statements_analyzer, $stmt, $method_id, $code_location);
+            self::checkStaticInstantiation($statements_analyzer, $stmt, $method_id, $code_location);
 
             ReturnsThisAnalyzer::markCallReturningThis(
                 $codebase,
@@ -1002,6 +1004,42 @@ final class ExistingAtomicStaticCallAnalyzer
                 $statements_analyzer->getSuppressedIssues(),
             );
         }
+    }
+
+    /**
+     * Reports a call naming an abstract class of a static method using `new static`: `static` is that class there
+     */
+    public static function checkStaticInstantiation(
+        StatementsAnalyzer $statements_analyzer,
+        StaticCall $stmt,
+        MethodIdentifier $method_id,
+        CodeLocation $code_location,
+    ): void {
+        if (!$stmt->class instanceof PhpParser\Node\Name
+            || in_array($stmt->class->toLowerString(), ['self', 'static', 'parent'], true)
+        ) {
+            return;
+        }
+
+        $codebase = $statements_analyzer->codebase;
+        $method_storage = $codebase->methods->getUserMethodStorage($method_id);
+
+        if ($method_storage === null
+            || !$method_storage->is_static
+            || !$method_storage->instantiates_static
+            || !$codebase->classlike_storage_provider->get($method_id->fq_class_name)->abstract
+        ) {
+            return;
+        }
+
+        IssueBuffer::maybeAdd(
+            new AbstractInstantiation(
+                'Unable to instantiate an abstract class ' . $method_id->fq_class_name . ': '
+                    . $codebase->methods->getCasedMethodId($method_id) . '() uses new static',
+                $code_location,
+            ),
+            $statements_analyzer->getSuppressedIssues(),
+        );
     }
 
     /**

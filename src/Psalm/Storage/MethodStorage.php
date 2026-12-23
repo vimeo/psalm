@@ -38,6 +38,11 @@ final class MethodStorage extends FunctionLikeStorage
     public bool $has_empty_body = false;
 
     /**
+     * Whether the body itself (not a closure in it) uses `new static`
+     */
+    public bool $instantiates_static = false;
+
+    /**
      * The properties of `$this` the body uses, if it uses nothing else of the object nor calls a static method: null if
      * it may, or if the method isn't named as one of dictionaries/InternalTaintObjectFlowMap.php
      *

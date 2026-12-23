@@ -264,6 +264,13 @@ final class ExpressionScanner
             if ($functionlike_storage) {
                 $functionlike_storage->has_yield = true;
             }
+        } elseif ($node instanceof PhpParser\Node\Expr\New_
+            && $node->class instanceof PhpParser\Node\Name
+            && $node->class->toLowerString() === 'static'
+        ) {
+            if ($functionlike_storage instanceof MethodStorage) {
+                $functionlike_storage->instantiates_static = true;
+            }
         } elseif ($node instanceof PhpParser\Node\Expr\Cast\Object_) {
             $codebase->scanner->queueClassLikeForScanning('stdClass', false, false);
             $file_storage->referenced_classlikes['stdclass'] = 'stdClass';
