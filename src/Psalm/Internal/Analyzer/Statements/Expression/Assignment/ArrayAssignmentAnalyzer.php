@@ -1215,13 +1215,7 @@ final class ArrayAssignmentAnalyzer
                     $holds_item = true;
                 }
 
-                $atomic_type = TKeyedArray::make(
-                    $properties,
-                    $atomic_type->class_strings,
-                    $fallback_params,
-                    $atomic_type->is_list,
-                    $atomic_type->from_docblock,
-                );
+                $atomic_type = $atomic_type->setIsCallable(false)->withItems($properties, $fallback_params);
             } elseif ($atomic_type instanceof TArray
                 && !$atomic_type->isEmptyArray()
                 && ($new_value_type = self::addToItem($atomic_type->type_params[1], $keys, $type, $codebase))
@@ -1277,7 +1271,7 @@ final class ArrayAssignmentAnalyzer
 
                 $properties = $atomic_type->properties;
                 $properties[$key] = $item_type;
-                $atomic_types[] = $atomic_type->setProperties($properties);
+                $atomic_types[] = $atomic_type->setIsCallable(false)->setProperties($properties);
             } elseif ($atomic_type instanceof TArray) {
                 $atomic_types[] = TKeyedArray::make(
                     [$key => $item_type],
@@ -1460,22 +1454,10 @@ final class ArrayAssignmentAnalyzer
         $properties = $type->properties;
         $properties[$key_value->value] = $value_type->setPossiblyUndefined(false);
 
-        $class_strings = $type->class_strings ?? [];
-
-        if ($key_value instanceof TLiteralClassString) {
-            $class_strings[$key_value->value] = true;
-        }
-
-        $is_list = $type->is_list
-            && $key_value instanceof TLiteralInt
-            && $key_value->value === count($type->properties);
-
-        $written = TKeyedArray::make(
+        $written = $type->withItems(
             $properties,
-            $class_strings ?: null,
             $type->fallback_params,
-            $is_list,
-            $type->from_docblock,
+            $key_value instanceof TLiteralClassString ? [$key_value->value => true] : [],
         );
 
         return $written instanceof TKeyedArray ? $written : $type;
@@ -1779,6 +1761,11 @@ final class ArrayAssignmentAnalyzer
                 foreach ($key_values as $key_value) {
                     if (isset($properties[$key_value->value])) {
                         $has_matching_objectlike_property = true;
+
+                        // an object whose offset is written stays the one of the callable, any other write replaces it
+                        if (!$write_below || !$properties[$key_value->value]->isObjectType()) {
+                            $type = $type->setIsCallable(false);
+                        }
 
                         $properties[$key_value->value] = self::writeItemUnderOneOfTheKeys(
                             $codebase,
