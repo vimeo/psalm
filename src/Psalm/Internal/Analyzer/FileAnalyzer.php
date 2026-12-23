@@ -152,6 +152,8 @@ class FileAnalyzer extends SourceAnalyzer
         }
 
         if ($file_storage->has_visitor_issues) {
+            $this->analysis_stopped = true;
+
             return;
         }
 
