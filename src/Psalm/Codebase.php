@@ -2282,6 +2282,7 @@ final class Codebase
     private function removeInformationForFile(string $file_path): void
     {
         $this->scanner->removeFile($file_path);
+        NamespaceAnalyzer::forgetFile($file_path);
 
         try {
             $file_storage = $this->file_storage_provider->get($file_path);
@@ -3028,11 +3029,7 @@ final class Codebase
                             $member_keys[$completion_item->kind . ' ' . $completion_item->label] = true;
                         }
 
-                        foreach (MixinLookup::getScopes(
-                            $this->classlike_storage_provider,
-                            $this->classlikes,
-                            $class_storage,
-                        ) as $scope) {
+                        foreach (MixinLookup::getScopes($this->classlikes, $class_storage) as $scope) {
                             foreach ($scope->getMixins() as $mixin) {
                                 if (!$mixin instanceof TNamedObject
                                     || in_array($mixin->value, $ignore_fq_class_names, true)

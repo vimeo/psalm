@@ -1785,6 +1785,40 @@ final class MethodCallTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testOffsetAfterTwoNullsafeOperatorsOnMemoizedCalls(): void
+    {
+        Config::getInstance()->memoize_method_calls = true;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Row {
+                    /** @var array<string, Row> */
+                    public array $rows = [];
+                    private ?Row $next = null;
+
+                    public function next(): ?Row {
+                        return $this->next;
+                    }
+
+                    public function find(string $k): ?Row {
+                        return $this->rows[$k] ?? null;
+                    }
+                }
+
+                function offset(Row $row, string $k): ?Row {
+                    return $row->next()?->next()?->rows[strtolower($k)];
+                }
+
+                function argument(Row $row, string $k): ?Row {
+                    return $row->next()?->next()?->find(strtolower($k));
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testNullsafeOnReceiverCallingAMemoizableMethodKeepsWhatIsKnownOfIt(): void
     {
         $this->project_analyzer->setPhpVersion('8.0', 'tests');
@@ -3297,6 +3331,164 @@ final class MethodCallTest extends TestCase
                         if ($entry?->self()->date->format($entry->format) !== null) {
                             /** @psalm-check-type-exact $entry = Entry */;
                         }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetsAndNamesANullsafeOperatorShortCircuits' => [
+                'code' => '<?php
+                    final class Row {
+                        public string $key = "k";
+                        /** @var "row" */
+                        public string $name = "row";
+                        /** @var array<string, Row> */
+                        public array $rows = [];
+                        public Row $row;
+                        public ?Row $next = null;
+
+                        public function __construct() {
+                            $this->row = $this;
+                        }
+
+                        public static function size(string $s): int {
+                            return strlen($s);
+                        }
+                    }
+
+                    function offset(?Row $row): ?Row {
+                        return $row?->rows[$row->key];
+                    }
+
+                    function offsetOfALaterLink(?Row $row): ?string {
+                        return $row?->row->rows[strtolower($row->key)]->row->key;
+                    }
+
+                    function offsetAfterTwoOperators(?Row $row): ?string {
+                        return $row?->next?->rows[$row->next->key]->key;
+                    }
+
+                    function coalesced(?Row $row): string {
+                        return $row?->rows[$row->key]->key ?? "";
+                    }
+
+                    function propertyName(?Row $row): ?Row {
+                        return $row?->row->{$row->name};
+                    }
+
+                    function staticArgument(?Row $row): ?int {
+                        return $row?->row::size($row->key);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'conditionOnAChainWithAnOffsetANullsafeOperatorShortCircuits' => [
+                'code' => '<?php
+                    final class Row {
+                        public string $key = "k";
+                        /** @var array<string, ?Row> */
+                        public array $gaps = [];
+                    }
+
+                    function compared(?Row $row): string {
+                        return $row?->gaps[$row->key] !== null ? $row->key : "";
+                    }
+
+                    function isPresent(?Row $row): string {
+                        return isset($row?->gaps[$row->key]) ? $row->key : "";
+                    }
+
+                    function isNotEmpty(?Row $row): string {
+                        return !empty($row?->gaps[$row->key]) ? $row->key : "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'issetOfAChainWithArgumentsNarrowsTheReceiverOfItsNullsafeOperator' => [
+                'code' => '<?php
+                    final class Row {
+                        public string $key = "k";
+                        /** @var array<string, Row> */
+                        public array $rows = [];
+                        public Row $row;
+                        public ?Row $next = null;
+
+                        public function __construct() {
+                            $this->row = $this;
+                        }
+
+                        public function find(string $key): ?Row {
+                            return $this->rows[$key] ?? null;
+                        }
+                    }
+
+                    function keyOf(?Row $row): string {
+                        return isset($row?->row->find("a")->next) ? $row->key : "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'missingItemBeforeAChainWithAnOffsetANullsafeOperatorShortCircuits' => [
+                'code' => '<?php
+                    final class Row {
+                        /** @var array<string, Row> */
+                        public array $rows = [];
+                    }
+
+                    /** @param array<string, Row> $a */
+                    function coalesced(array $a, string $k): ?Row {
+                        return $a[$k]?->rows[strtolower($k)] ?? null;
+                    }
+
+                    /** @param array<string, Row> $a */
+                    function isPresent(array $a, string $k): bool {
+                        return isset($a["x"]?->rows[strtolower($k)]);
+                    }
+
+                    /** @param array{x?: Row} $a */
+                    function isEmpty(array $a, string $k): bool {
+                        return empty($a["x"]?->rows[strtolower($k)]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'assignmentBeforeAChainWithAnOffsetANullsafeOperatorShortCircuits' => [
+                'code' => '<?php
+                    final class Row {
+                        /** @var array<string, Row> */
+                        public array $rows = [];
+                    }
+
+                    function find(): ?Row {
+                        return rand(0, 1) ? new Row() : null;
+                    }
+
+                    function f(string $k): ?Row {
+                        return ($row = find())?->rows[strtolower($k)];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'assertionOfAStaticCallANullsafeOperatorShortCircuits' => [
+                'code' => '<?php
+                    final class Row {
+                        public function self(): self {
+                            return $this;
+                        }
+
+                        /** @psalm-assert-if-true string $value */
+                        public static function isString(mixed $value): bool {
+                            return is_string($value);
+                        }
+                    }
+
+                    function length(?Row $row, mixed $value): int {
+                        return $row?->self()::isString($value) ? strlen($value) : 0;
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -10151,6 +10343,38 @@ final class MethodCallTest extends TestCase
                         return $entry?->date->diff($other->date);
                     }',
                 'error_message' => 'PossiblyNullPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'variableAssignedInAnOffsetANullsafeOperatorShortCircuits' => [
+                'code' => '<?php
+                    final class Row {
+                        public string $key = "k";
+                        /** @var array<string, Row> */
+                        public array $rows = [];
+                    }
+
+                    function f(?Row $row): void {
+                        $row?->rows[$key = "a"];
+                        echo $key;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullItemAfterANullsafeOperatorThatShortCircuitsItsOffset' => [
+                'code' => '<?php
+                    final class Row {
+                        public string $key = "k";
+                        /** @var array<string, ?Row> */
+                        public array $gaps = [];
+                    }
+
+                    function f(?Row $row): ?string {
+                        return $row?->gaps[$row->key]->key;
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:9:32 - Cannot get property on possibly null variable $row?->gaps[$row->key] of type Row|null',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

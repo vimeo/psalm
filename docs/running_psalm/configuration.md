@@ -744,6 +744,8 @@ Whether or not to ignore side effects of includes.
 
 Ignoring include side effects can significantly speed up scans on legacy codebases, but changes to variables or variables defined inside of included files will not be visible to Psalm (functions, constants and classes will still be visible anyway, especially if the hoistConstants, allConstantsGlobal, allFunctionsGlobal configuration parameters are set to true).  
 
+The variables that are set before the include count as used, and an empty array may have been filled by the included file.
+
 Defaults to `false`.
 
 #### respectIncludeOnce
