@@ -21,6 +21,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
 use Psalm\Internal\Codebase\VariableUseGraph;
+use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Scope\IfConditionalScope;
 use Psalm\Internal\Scope\IfScope;
 use Psalm\Internal\Type\AssertionReconciler;
@@ -447,6 +448,10 @@ final class IfElseAnalyzer
             }
         }
 
+        if ($statements_analyzer->taint_flow_graph) {
+            self::keepTaintsNarrowedInTheBranches($context, $if_scope);
+        }
+
         self::keepWhatTheBranchesLeave(
             $context,
             $vars_before_redefinitions,
@@ -689,6 +694,49 @@ final class IfElseAnalyzer
         }
 
         $context->vars_in_scope[$var_id] = $combined_type;
+    }
+
+    /**
+     * After `if (!preg_match('/^[a-z]+$/D', $x)) { $x = ''; }`, no branch leaves in `$x` what it held before the if
+     * with all its taints. As the check doesn't change the type, only the data flow of the branches tells it.
+     */
+    private static function keepTaintsNarrowedInTheBranches(Context $context, IfScope $if_scope): void
+    {
+        // those a branch changed, and those the condition tests: only narrowed, they are not redefined
+        $var_ids = $if_scope->possibly_redefined_vars + $if_scope->negated_types;
+
+        foreach ($var_ids as $var_id => $_) {
+            if (!isset($context->vars_in_scope[$var_id])) {
+                continue;
+            }
+
+            $parent_nodes = [];
+
+            foreach ($if_scope->end_contexts as $end_context) {
+                if (!isset($end_context->vars_in_scope[$var_id])) {
+                    continue 2;
+                }
+
+                $parent_nodes = DataFlowNode::combineParentNodes(
+                    $parent_nodes,
+                    $end_context->vars_in_scope[$var_id]->parent_nodes,
+                );
+            }
+
+            foreach ($parent_nodes as $parent_node) {
+                $narrowed_node_id = $parent_node->getNarrowedNodeId();
+
+                // every branch narrowed the value from before the if or replaced it
+                if ($narrowed_node_id !== null
+                    && !isset($parent_nodes[$narrowed_node_id])
+                    && isset($context->vars_in_scope[$var_id]->parent_nodes[$narrowed_node_id])
+                ) {
+                    $context->vars_in_scope[$var_id] = $context->vars_in_scope[$var_id]
+                        ->setParentNodes($parent_nodes);
+                    break;
+                }
+            }
+        }
     }
 
     /**

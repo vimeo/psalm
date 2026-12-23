@@ -1115,6 +1115,26 @@ abstract class CallAnalyzer
             $method_params[$i] = $param;
         }
 
+        // the method accepts the arguments each declaration does: a parameter another declaration makes optional, or
+        // doesn't have, may be left out
+        foreach ($method_params as $i => $param) {
+            if ($param->is_optional) {
+                continue;
+            }
+
+            foreach ($declared_params as [, $other_params]) {
+                $other_param = $other_params[$i] ?? null;
+
+                if ($other_param === null || $other_param->is_optional || $other_param->is_variadic) {
+                    $param = clone $param;
+                    $param->is_optional = true;
+                    $method_params[$i] = $param;
+
+                    break;
+                }
+            }
+        }
+
         return $method_params;
     }
 
