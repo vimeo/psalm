@@ -151,7 +151,7 @@ final class ProjectBootstrap
             $project_analyzer,
             $find_references_to,
             $find_unused_code,
-            isset($options['find-unused-variables']),
+            self::shouldFindUnusedVariables($options, $config),
             $run_taint_analysis,
         );
 
@@ -246,6 +246,17 @@ final class ProjectBootstrap
     }
 
     /**
+     * @psalm-mutation-free
+     */
+    private static function shouldFindUnusedVariables(array $options, Config $config): bool
+    {
+        return isset($options['find-unused-variables'])
+            || isset($options['find-unused-code'])
+            || isset($options['find-dead-code'])
+            || $config->find_unused_variables;
+    }
+
+    /**
      * @param false|'always'|'auto' $find_unused_code
      */
     private static function configureProjectAnalyzer(
@@ -274,8 +285,11 @@ final class ProjectBootstrap
             $project_analyzer->getCodebase()->reportUnusedCode($find_unused_code);
         }
 
-        if ($config->find_unused_variables || $find_unused_variables) {
+        if ($find_unused_variables) {
             $project_analyzer->getCodebase()->reportUnusedVariables();
+        } else {
+            // reportUnusedCode() turns it on
+            $project_analyzer->getCodebase()->find_unused_variables = false;
         }
 
         if ($config->run_taint_analysis || $run_taint_analysis) {

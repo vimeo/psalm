@@ -215,12 +215,15 @@ final class Session
         $codebase->record_string_starts = true;
         $codebase->collectLocations();
 
-        if ($config->find_unused_variables) {
-            $codebase->reportUnusedVariables();
-        }
-
         if ($config->find_unused_code) {
             $codebase->reportUnusedCode();
+        }
+
+        if ($config->find_unused_variables) {
+            $codebase->reportUnusedVariables();
+        } else {
+            // reportUnusedCode() turns it on
+            $codebase->find_unused_variables = false;
         }
 
         $project_analyzer = new ProjectAnalyzer(
