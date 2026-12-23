@@ -470,7 +470,7 @@ final class ReturnAnalyzer
             $inferred_type->ignore_falsable_issues,
             $comparison_result,
         )
-            // as for a return type, a value only of a mixed part is not reported here
+            // like a return type, a value that only mismatches because of a nested `mixed` is not reported
             && !$comparison_result->type_coerced_from_mixed
         ) {
             IssueBuffer::maybeAdd(
