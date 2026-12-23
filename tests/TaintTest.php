@@ -22642,6 +22642,51 @@ final class TaintTest extends TestCase
                     ($exec->run)("ls");
                     ($skip->run)((string) $_GET["x"]);',
             ],
+            'dontTaintTheResultOfAnUnknownClosureNextToAKnownOneThatEscapes' => [
+                'code' => '<?php
+                    final class Factory {
+                        /** @return Closure(string): string */
+                        public static function make(): Closure {
+                            return fn(string $value): string => htmlspecialchars($value, ENT_QUOTES);
+                        }
+                    }
+
+                    $format = rand(0, 1)
+                        ? Factory::make()
+                        : fn(string $value): string => htmlspecialchars($value, ENT_QUOTES);
+                    echo $format((string) $_GET["x"]);',
+            ],
+            'dontTaintTheResultOfAMethodOfATaintedImmutableObjectNextToAnUnknownClosure' => [
+                'code' => '<?php
+                    /** @psalm-immutable */
+                    final class Page {
+                        public function __construct(private string $title) {}
+
+                        public function escape(string $value): string {
+                            return htmlspecialchars($value, ENT_QUOTES);
+                        }
+
+                        public function getTitle(): string {
+                            return $this->title;
+                        }
+                    }
+
+                    /** @param ?Closure(string): string $format */
+                    function show(Page $page, ?Closure $format = null): void {
+                        $format ??= $page->escape(...);
+                        echo $format("a");
+                    }
+
+                    show(new Page((string) $_GET["x"]));',
+                'php_version' => '8.1',
+            ],
+            'dontTaintTheResultOfTwoKnownClosures' => [
+                'code' => '<?php
+                    $escape = fn(string $value): string => htmlspecialchars($value, ENT_QUOTES);
+                    $number = fn(string $value): string => (string) (int) $value;
+                    $format = rand(0, 1) ? $escape : $number;
+                    echo $format((string) $_GET["x"]);',
+            ],
             'dontTaintTheClosureAClosureCalledReturns' => [
                 'code' => '<?php
                     final class Factory {
@@ -52586,6 +52631,45 @@ final class TaintTest extends TestCase
                     $commands->register();
                     $commands->run((string) $_GET["x"], "run");',
                 'error_message' => 'TaintedShell',
+            ],
+            'taintReturnedByAnUnknownClosureNextToAKnownOne' => [
+                'code' => '<?php
+                    final class Factory {
+                        /** @return Closure(string): string */
+                        public static function make(): Closure {
+                            return fn(string $value): string => $value . (string) $_GET["x"];
+                        }
+                    }
+
+                    $format = rand(0, 1) ? Factory::make() : htmlspecialchars(...);
+                    echo $format("a");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintPassedToAnUnknownClosureNextToAKnownOne' => [
+                'code' => '<?php
+                    final class Factory {
+                        /** @return Closure(string): string */
+                        public static function make(): Closure {
+                            return fn(string $value): string => $value;
+                        }
+                    }
+
+                    $format = rand(0, 1)
+                        ? Factory::make()
+                        : fn(string $value): string => htmlspecialchars($value, ENT_QUOTES);
+                    echo $format((string) $_GET["x"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintReturnedByAClosureParamWithAKnownDefault' => [
+                'code' => '<?php
+                    /** @param ?Closure(string): string $format */
+                    function show(?Closure $format): void {
+                        $format ??= htmlspecialchars(...);
+                        echo $format("a");
+                    }
+
+                    show(fn(string $value): string => $value . (string) $_GET["x"]);',
+                'error_message' => 'TaintedHtml',
             ],
             'taintPassedToTheClosureKeptUnderOneOfTheKeysCalled' => [
                 'code' => '<?php
