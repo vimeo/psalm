@@ -554,8 +554,10 @@ final class PropertyAccessAnalyzer
 
         $class_storage = $codebase->classlike_storage_provider->get($fq_class_name_lc);
 
-        // a readonly class can only have typed properties, and a property of its docblock is read through __get()
+        // a readonly class can only have typed properties, a static property can't share its name with another one,
+        // and a property of its docblock is read through __get()
         if ($class_storage->readonly
+            || isset($class_storage->declaring_property_ids[$property_name])
             || isset($class_storage->pseudo_property_get_types['$' . $property_name])
             || isset($class_storage->pseudo_property_set_types['$' . $property_name])
         ) {
