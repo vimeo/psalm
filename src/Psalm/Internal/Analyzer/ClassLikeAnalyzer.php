@@ -252,18 +252,15 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     {
         $stmts = $method->getStmts() ?? [];
 
-        // without a `return`, it may only throw, or call what never returns
-        return in_array(
-            ScopeAnalyzer::ACTION_RETURN,
-            ScopeAnalyzer::getControlActions($stmts, null, [], false),
-            true,
-        ) && (new NodeFinder())->findFirst(
-            $stmts,
-            // a method called statically gets `$this` if it is not static
-            static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\StaticCall
-                || $node instanceof PhpParser\Node\Expr\Include_
-                || ($node instanceof PhpParser\Node\Expr\Variable && $node->name === 'this'),
-        ) === null;
+        // the constructor may end at the call of a method that only throws
+        return ScopeAnalyzer::getControlActions($stmts, null, [], false) !== [ScopeAnalyzer::ACTION_END]
+            && (new NodeFinder())->findFirst(
+                $stmts,
+                // a method called statically gets `$this` if it is not static
+                static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\StaticCall
+                    || $node instanceof PhpParser\Node\Expr\Include_
+                    || ($node instanceof PhpParser\Node\Expr\Variable && $node->name === 'this'),
+            ) === null;
     }
 
     /**
