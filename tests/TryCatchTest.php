@@ -2723,6 +2723,93 @@ final class TryCatchTest extends TestCase
                         return 0;
                     }',
             ],
+            'variableAssignedInTryIsDefinedWhenTheCatchJumpsBackBeforeItOrRethrows' => [
+                'code' => '<?php
+                    /** @param Closure(): int $insert */
+                    function retry(Closure $insert): int
+                    {
+                        insert:
+                        try {
+                            $result = $insert();
+                        } catch (LogicException $e) {
+                            if (rand(0, 1)) {
+                                goto insert;
+                            }
+
+                            throw $e;
+                        }
+
+                        return $result;
+                    }',
+            ],
+            'variableAssignedInTryIsDefinedWhenTheCatchAlwaysJumpsBackBeforeIt' => [
+                'code' => '<?php
+                    /** @param Closure(): int $insert */
+                    function retry(Closure $insert): int
+                    {
+                        $result = null;
+                        insert:
+                        try {
+                            $result = $insert();
+                        } catch (LogicException $e) {
+                            goto insert;
+                        } finally {
+                            echo "done";
+                        }
+
+                        return $result;
+                    }',
+            ],
+            'catchThatJumpsBackBeforeTheTryKeepsWhatItAssigned' => [
+                'code' => '<?php
+                    /** @param Closure(): int $insert */
+                    function retry(Closure $insert): int
+                    {
+                        $retries = 0;
+                        insert:
+                        try {
+                            $result = $insert();
+                        } catch (LogicException $e) {
+                            $retries++;
+                            $last = $e;
+                            if (rand(0, 1)) {
+                                goto insert;
+                            }
+
+                            throw $e;
+                        }
+
+                        if ($retries > 0) {
+                            echo "retried";
+                        }
+
+                        if (isset($last)) {
+                            echo $last->getMessage();
+                        }
+
+                        return $result;
+                    }',
+            ],
+            'catchThatJumpsBackKeepsWhatItAssignedWhenAnotherCatchGoesOn' => [
+                'code' => '<?php
+                    /** @param Closure(): int $insert */
+                    function retry(Closure $insert): void
+                    {
+                        $result = null;
+                        insert:
+                        try {
+                            $result = $insert();
+                        } catch (LogicException $e) {
+                            $result = "failed";
+                            goto insert;
+                        } catch (RuntimeException $e) {
+                            echo "runtime";
+                        }
+
+                        /** @psalm-check-type-exact $result = "failed"|int|null */
+                        echo "done";
+                    }',
+            ],
             'variableAssignedInTryIsDefinedWhenTheCatchBreaksOrReturns' => [
                 'code' => '<?php
                     function getData(int $test): int {

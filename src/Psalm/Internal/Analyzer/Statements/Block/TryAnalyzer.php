@@ -359,6 +359,13 @@ final class TryAnalyzer
             self::setMixedAssignmentOffsets($context, $mixed_assignment_offsets);
         }
 
+        $statements_analyzer->addVarsOfJumpsBack(
+            $stmt,
+            $context,
+            $old_context->parent_remove_vars,
+            $definitely_newly_assigned_var_ids,
+        );
+
         self::defineVars($context, $definitely_newly_assigned_var_ids);
 
         $context->mergeExceptions($old_context);
