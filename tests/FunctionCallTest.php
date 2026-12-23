@@ -342,6 +342,14 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'filterVarOfANonEmptyShapeIsNonEmpty' => [
+                'code' => '<?php
+                    /** @param non-empty-array{a?: string, b?: string} $a */
+                    function f(array $a): void {
+                        $r = filter_var($a, FILTER_VALIDATE_INT, FILTER_REQUIRE_ARRAY);
+                        /** @psalm-check-type-exact $r = non-empty-array{a?: false|int, b?: false|int} */;
+                    }',
+            ],
             'filterVarOfAnArrayOnlyFailsForItsElements' => [
                 'code' => '<?php
                     /**
@@ -544,6 +552,25 @@ final class FunctionCallTest extends TestCase
                     function f(array $a): void {
                         if (!array_is_list($a)) {
                             /** @psalm-check-type-exact $a = array<int, int> */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'arrayIsListKeepsAShapeNonEmpty' => [
+                'code' => '<?php
+                    /** @param non-empty-array{0?: int, 1?: int} $a */
+                    function f(array $a): void {
+                        if (array_is_list($a)) {
+                            /** @psalm-check-type-exact $a = list{0: int, 1?: int} */;
+                        }
+                    }
+
+                    /** @param non-empty-array{0?: int, 1?: int, x?: int} $a */
+                    function withAStringKey(array $a): void {
+                        if (array_is_list($a)) {
+                            /** @psalm-check-type-exact $a = list{0: int, 1?: int} */;
                         }
                     }',
                 'assertions' => [],
