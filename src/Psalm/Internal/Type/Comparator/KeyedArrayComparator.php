@@ -27,12 +27,14 @@ use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonDecimalIntString;
+use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTraitString;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_filter;
 use function array_values;
 use function count;
@@ -904,10 +906,57 @@ final class KeyedArrayComparator
         ?TypeComparisonResult $atomic_comparison_result,
         bool $allow_float_int_equality,
     ): bool {
+        return self::arePropertiesContainedBy(
+            $codebase,
+            self::getIntersectionMembers($input_type_part),
+            $container_type_part,
+            $allow_interface_equality,
+            $atomic_comparison_result,
+            $allow_float_int_equality,
+        );
+    }
+
+    /**
+     * Whether an object of all of $input_members has the properties of a shape
+     *
+     * @param list<Atomic> $input_members
+     */
+    private static function arePropertiesContainedBy(
+        Codebase $codebase,
+        array $input_members,
+        TObjectWithProperties $container_type_part,
+        bool $allow_interface_equality,
+        ?TypeComparisonResult $atomic_comparison_result,
+        bool $allow_float_int_equality,
+    ): bool {
+        foreach ($input_members as $offset => $input_member) {
+            if (!$input_member instanceof TTemplateParam) {
+                continue;
+            }
+
+            unset($input_members[$offset]);
+
+            // a template is of any of the types of its bound that are objects
+            return array_all(
+                array_filter(
+                    $input_member->as->getAtomicTypes(),
+                    static fn(Atomic $type): bool => $type->isObjectType(),
+                ) ?: [new TObject()],
+                static fn(Atomic $type): bool => self::arePropertiesContainedBy(
+                    $codebase,
+                    [...array_values($input_members), ...self::getIntersectionMembers($type)],
+                    $container_type_part,
+                    $allow_interface_equality,
+                    $atomic_comparison_result,
+                    $allow_float_int_equality,
+                ),
+            );
+        }
+
         // the value has the properties of every class and object shape of an intersection
         $input_property_types = [];
 
-        foreach (self::getObjectMembers($input_type_part) as $input_member) {
+        foreach ($input_members as $input_member) {
             if ($input_member instanceof TObjectWithProperties) {
                 $member_properties = $input_member->properties;
             } elseif ($input_member instanceof TNamedObject) {
@@ -956,30 +1005,17 @@ final class KeyedArrayComparator
     }
 
     /**
-     * The types an object has: those of its intersection, a template being all those of its bound
-     *
-     * @return list<Atomic>
+     * @return non-empty-list<Atomic>
      * @psalm-pure
      */
-    private static function getObjectMembers(Atomic $type): array
+    private static function getIntersectionMembers(Atomic $type): array
     {
-        if (!$type instanceof TNamedObject
-            && !$type instanceof TObjectWithProperties
-            && !$type instanceof TTemplateParam
-            && !$type instanceof TIterable
-        ) {
-            return [];
-        }
-
-        $members = $type instanceof TTemplateParam
-            ? ($type->as->isSingleAtomic() ? self::getObjectMembers($type->as->getSingleAtomic()) : [])
-            : [$type];
-
-        foreach ($type->extra_types as $extra_type) {
-            $members = [...$members, ...self::getObjectMembers($extra_type)];
-        }
-
-        return $members;
+        return $type instanceof TNamedObject
+            || $type instanceof TObjectWithProperties
+            || $type instanceof TTemplateParam
+            || $type instanceof TIterable
+                ? [$type, ...array_values($type->extra_types)]
+                : [$type];
     }
 
     /**

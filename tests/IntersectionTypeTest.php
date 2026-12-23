@@ -1485,6 +1485,7 @@ final class IntersectionTypeTest extends TestCase
                 'code' => '<?php
                     interface Marker {}
                     class Row { public string $name = ""; }
+                    class OtherRow { public string $name = ""; }
 
                     /** @param Row&object{id: int, name: string} $o */
                     function takesRow(object $o): void {}
@@ -1494,15 +1495,18 @@ final class IntersectionTypeTest extends TestCase
                     /**
                      * @template T of Row
                      * @template S of object{id: int}
+                     * @template R of Row|OtherRow
                      * @param T&object{id: int} $row
                      * @param Marker&T&object{id: int} $marked_row
                      * @param Marker&S&object{name: string} $marked_shape
+                     * @param Marker&R&object{id: int} $any_row
                      * @return T&object{id: int, name: string}
                      */
-                    function pass(object $row, object $marked_row, object $marked_shape): object {
+                    function pass(object $row, object $marked_row, object $marked_shape, object $any_row): object {
                         takesRow($row);
                         takesMarker($marked_row);
                         takesMarker($marked_shape);
+                        takesMarker($any_row);
                         return $row;
                     }',
             ],
@@ -1856,6 +1860,37 @@ final class IntersectionTypeTest extends TestCase
                     /** @param object{id: int}&object{id: string} $o */
                     function id(object $o): void {}',
                 'error_message' => 'InvalidDocblock',
+            ],
+            'incompatibleObjectShapeAssertedOnAnInterfaceIsReported' => [
+                'code' => '<?php
+                    interface Card {}
+
+                    /** @psalm-assert Card&object{last4: int} $c */
+                    function assertInt(object $c): void {}
+
+                    /** @param Card&object{last4: string} $card */
+                    function check(object $card): void {
+                        assertInt($card);
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'propertyDeclaredByOneTypeOfTheBoundOfATemplateIsNotGivenByIt' => [
+                'code' => '<?php
+                    interface Marker {}
+                    class Row { public string $name = ""; }
+                    class Unnamed {}
+
+                    /** @param Marker&object{id: int, name: string} $o */
+                    function takesMarker(object $o): void {}
+
+                    /**
+                     * @template T of Row|Unnamed
+                     * @param Marker&T&object{id: int} $row
+                     */
+                    function pass(object $row): void {
+                        takesMarker($row);
+                    }',
+                'error_message' => 'InvalidArgument',
             ],
             'objectShapeAssertedWithAClassNameInAnotherCaseIsReported' => [
                 'code' => '<?php
