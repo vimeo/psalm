@@ -181,7 +181,8 @@ final class ReturnTypeAnalyzer
         $method_id = strtolower($storage->defining_fqcln) . '::' . $method_name;
         $defining_class_storage = $codebase->classlike_storage_provider->get($storage->defining_fqcln);
 
-        // the same run may give the overrides any type that the current one contains
+        // the same run may give an override any type that the current one allows, `int` or `string` for `int|string`,
+        // so $type has to allow them all
         $contains_current_type = $type === null
             || $storage->signature_return_type === null
             || MethodComparator::isSignatureReturnTypeContainedBy(
