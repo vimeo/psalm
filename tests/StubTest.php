@@ -17,6 +17,7 @@ use Psalm\Exception\InvalidMethodOverrideException;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\CacheMode;
+use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\ParserCacheProvider;
@@ -1247,6 +1248,7 @@ final class StubTest extends DeferredAnalyzerTestCase
                     $imported = $container->get("imported");
                     $pattern = $container->get("pattern");
                     $nullable = $container->get("nullable");
+                    $only_named_here = $container->get("only_named_here");
                     $missing = $container->get("missing");
                     $not_a_class = $container->get("my-service");
                     $imported_target = $container->make("mailer");
@@ -1255,6 +1257,9 @@ final class StubTest extends DeferredAnalyzerTestCase
                     $default_class = service("any");
                 }',
         );
+
+        $code_use_graph = $this->project_analyzer->getCodebase()->code_use_graph;
+        $code_use_graph->record_edges = true;
 
         $context = new Context();
         $this->analyzeFile($file_path, $context);
@@ -1266,6 +1271,7 @@ final class StubTest extends DeferredAnalyzerTestCase
                 '$imported===' => 'App\Mailer',
                 '$pattern===' => 'App\Mailer',
                 '$nullable===' => 'App\Mailer|null',
+                '$only_named_here===' => 'Composer\Autoload\ClassLoader|null',
                 '$missing===' => 'object',
                 '$not_a_class===' => 'object',
                 '$imported_target===' => 'App\Mailer',
@@ -1275,6 +1281,12 @@ final class StubTest extends DeferredAnalyzerTestCase
             ],
             $context,
         );
+
+        // a diff run analyses the call again once a file declares the class
+        $this->assertTrue($code_use_graph->hasUse(
+            CodeUseGraph::fileNode($file_path),
+            CodeUseGraph::missingClassNode('my-service'),
+        ));
     }
 
     /** @param array<string, string> $assertions */
