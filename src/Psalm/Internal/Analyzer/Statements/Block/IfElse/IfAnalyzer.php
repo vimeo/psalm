@@ -14,6 +14,7 @@ use Psalm\Internal\Analyzer\AlgebraAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\BranchWrites;
 use Psalm\Internal\Analyzer\Statements\Block\IfElseAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Block\TryAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\AndAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
@@ -180,6 +181,8 @@ final class IfAnalyzer
         $old_if_context = clone $if_context;
 
         $codebase = $statements_analyzer->codebase;
+
+        TryAnalyzer::rememberAssignedTypes($if_context, $if_context->assigned_var_ids);
 
         $assigned_var_ids = $if_context->assigned_var_ids;
         $possibly_assigned_var_ids = $if_context->possibly_assigned_var_ids;
@@ -709,7 +712,7 @@ final class IfAnalyzer
                         || isset($assigned_in_conditional_var_ids[$new_var])
                         || (!isset($assigned_var_ids[$new_var])
                             && !isset($possibly_assigned_var_ids[$new_var])
-                            && !$branch_writes->mayAssignAsAWhole($new_var))))
+                            && !$branch_writes->mayAssignAsAWhole($new_var, true))))
             ) {
                 continue;
             }
