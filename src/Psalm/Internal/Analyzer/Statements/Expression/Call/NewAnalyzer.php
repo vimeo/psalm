@@ -804,6 +804,8 @@ final class NewAnalyzer extends CallAnalyzer
                     $args,
                     $statements_analyzer->node_data,
                     $context->strict_types,
+                    $context,
+                    $codebase,
                 ),
                 $codebase,
                 $context,

@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ReturnsThisAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\NewAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ReturnAnalyzer;
 use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\DecodingCalls;
@@ -102,7 +103,6 @@ use function strtolower;
 use function substr;
 use function substr_replace;
 use function trim;
-use function var_export;
 
 use const PREG_UNMATCHED_AS_NULL;
 
@@ -2002,7 +2002,11 @@ final class FunctionLikeDocblockScanner
         $assertions = [];
 
         foreach ($docblock_assertions as $assertion) {
-            if (str_ends_with($assertion['param_name'], ')') && !str_ends_with($assertion['param_name'], '()')) {
+            // only a call on `$this` given arguments is supported: another one is reported where it is applied
+            if (str_ends_with($assertion['param_name'], ')')
+                && !str_ends_with($assertion['param_name'], '()')
+                && preg_match('/^\$?this->/', $assertion['param_name']) === 1
+            ) {
                 $call_target = self::getCallTargetWithArgumentOffsets($storage, $location, $assertion['param_name']);
 
                 if ($call_target === null) {
@@ -2091,9 +2095,10 @@ final class FunctionLikeDocblockScanner
                 $arguments[] = '#' . $offset;
             } elseif (preg_match('/^\d+$/', $argument) === 1) {
                 $arguments[] = (string) (int) $argument;
-            } elseif (preg_match('/^([\'"])([^-\[\]{}()$:,\'"\\\\]*)\1$/', $argument, $matches) === 1) {
-                // a string holding a character that separates the parts of an id is never in the id of a call
-                $arguments[] = var_export($matches[2], true);
+            } elseif (preg_match('/^([\'"])(.*)\1$/s', $argument, $matches) === 1
+                && ($string_id = ExpressionIdentifier::getMethodCallStringArgumentId($matches[2])) !== null
+            ) {
+                $arguments[] = $string_id;
             } elseif (in_array(strtolower($argument), ['true', 'false', 'null'], true)) {
                 $arguments[] = strtolower($argument);
             } else {
