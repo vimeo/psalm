@@ -487,7 +487,8 @@ final class NodeDataProvider implements NodeTypeProvider
 
     /**
      * Records the variables of the scope that calling the callable may write through what a closure captured by
-     * reference, or for the right operand of an `&&`, the properties its calls may have written
+     * reference, or for the right operand of an `&&` or `||` and a branch of a ternary, the properties its calls may
+     * have written
      *
      * @param array<string, true> $var_ids
      */

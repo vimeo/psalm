@@ -34,6 +34,7 @@ use Psalm\Issue\UndefinedThisPropertyAssignment;
 use Psalm\Issue\UndefinedThisPropertyFetch;
 use Psalm\IssueBuffer;
 use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\PropertyStorage;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TNamedObject;
 
@@ -190,21 +191,55 @@ final class PropertyAccessAnalyzer
         $class_storage = $codebase->classlike_storage_provider->get($type->value);
         $magic_method = $is_write ? '__set' : '__get';
 
+        // one that can't be read says nothing of what the `__get()` of the class returns
+        $skips_unreadable = !$is_write
+            && !$class_storage->is_interface
+            && isset($class_storage->declaring_method_ids['__get']);
+
         return MixinLookup::findMember(
             $codebase,
             $class_storage,
             $type,
-            static fn(ClassLikeStorage $mixin_storage): bool => $codebase->propertyExists(
+            static fn(ClassLikeStorage $mixin_storage): bool => ($codebase->propertyExists(
                 $mixin_storage->name . '::$' . $prop_name,
                 !$is_write && !$in_assignment,
                 $statements_analyzer,
                 $context,
                 $code_location,
-            ) || ((isset($mixin_storage->pseudo_property_get_types['$' . $prop_name])
+            ) && !($skips_unreadable && self::isUnreadable($codebase, $mixin_storage->name . '::$' . $prop_name)))
+                || ((isset($mixin_storage->pseudo_property_get_types['$' . $prop_name])
                     || ($is_write && isset($mixin_storage->pseudo_property_set_types['$' . $prop_name])))
                 && isset(($class_storage->is_interface ? $mixin_storage : $class_storage)
                     ->declaring_method_ids[$magic_method])),
         );
+    }
+
+    /**
+     * Whether the property can't be read as one of the object from outside its class
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isUnreadable(Codebase $codebase, string $property_id): bool
+    {
+        $property = $codebase->properties->findStorage($property_id);
+
+        return $property !== null
+            && ($property->is_static
+                || $property->visibility !== ClassLikeAnalyzer::VISIBILITY_PUBLIC
+                || self::isWriteOnly($property));
+    }
+
+    /**
+     * Whether the property is a virtual one with a set hook only
+     *
+     * @psalm-mutation-free
+     */
+    public static function isWriteOnly(PropertyStorage $property): bool
+    {
+        return $property->is_virtual
+            && $property->hook_set !== null
+            && $property->hook_get === null
+            && !$property->is_abstract;
     }
 
     /**
