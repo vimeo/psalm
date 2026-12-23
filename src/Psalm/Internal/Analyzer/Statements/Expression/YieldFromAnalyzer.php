@@ -108,6 +108,8 @@ final class YieldFromAnalyzer
 
             // this should be whatever the generator above returns, but *not* the return type
             $statements_analyzer->node_data->setType($stmt, $yield_from_type ?: Type::getMixed());
+        } else {
+            $statements_analyzer->node_data->setType($stmt, Type::getMixed());
         }
 
         ObjectHandOffAnalyzer::forgetWhatMayChangeWhileSuspended($statements_analyzer, $context);
