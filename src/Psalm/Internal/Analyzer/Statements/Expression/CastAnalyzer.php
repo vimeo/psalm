@@ -9,6 +9,7 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\FileManipulation;
+use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
@@ -23,6 +24,7 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
+use Psalm\Internal\Provider\ReturnTypeProvider\GetObjectVarsReturnTypeProvider;
 use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -39,6 +41,7 @@ use Psalm\Issue\RedundantCastGivenDocblockType;
 use Psalm\Issue\RiskyCast;
 use Psalm\Issue\UnrecognizedExpression;
 use Psalm\IssueBuffer;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\Scalar;
@@ -51,6 +54,7 @@ use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TClosedResource;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TDecimalIntString;
+use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
@@ -91,6 +95,7 @@ use function array_pop;
 use function array_shift;
 use function array_values;
 use function count;
+use function explode;
 use function preg_match;
 use function range;
 use function strlen;
@@ -1414,6 +1419,10 @@ final class CastAnalyzer
                             null,
                             [Type::getArrayKey(), Type::getMixed()],
                         );
+                } elseif ($type instanceof TNamedObject
+                    && ($object_array_type = self::getArrayCastTypeOfObject($statements_analyzer->codebase, $type))
+                ) {
+                    $permissible_atomic_types[] = $object_array_type;
                 } else {
                     $permissible_atomic_types = [];
                     break 2;
@@ -1444,6 +1453,111 @@ final class CastAnalyzer
         }
 
         return $array_type;
+    }
+
+    /**
+     * What `(array)` gives for an object of a class declared in PHP code: an element for each property of the object,
+     * the private ones of its parent classes included. The key of a protected property is its name prefixed with
+     * "\0*\0", the key of a private one its name prefixed with "\0", the class and "\0". Null for a class built into
+     * PHP other than an exception or error, or extending one.
+     */
+    private static function getArrayCastTypeOfObject(Codebase $codebase, TNamedObject $object_type): ?Atomic
+    {
+        if ($object_type instanceof TEnumCase) {
+            return GetObjectVarsReturnTypeProvider::getEnumCaseVars($codebase, $object_type);
+        }
+
+        $class_storage = $codebase->classlikes->getStorageFor($object_type->value);
+
+        if ($class_storage === null) {
+            return null;
+        }
+
+        $class_storages = [$class_storage];
+
+        foreach ($class_storage->parent_classes as $parent_class) {
+            $class_storages[] = $codebase->classlikes->getStorageFor($parent_class);
+        }
+
+        $properties = [];
+        $has_unknown_properties = false;
+
+        foreach ($class_storages as $storage) {
+            if ($storage === null) {
+                return null;
+            }
+
+            if (!$storage->user_defined) {
+                // other classes built into PHP may give what they hold instead (an ArrayObject its array)
+                if (!self::isBuiltInThrowableClass($storage)) {
+                    return null;
+                }
+
+                // its stub may leave properties out
+                $has_unknown_properties = true;
+            }
+
+            foreach ($storage->appearing_property_ids as $name => $property_id) {
+                $property_storage = $codebase->properties->getStorage($property_id);
+
+                // a virtual property has no value to list, unlike to give to get_object_vars()
+                if ($property_storage->is_static || $property_storage->is_virtual) {
+                    continue;
+                }
+
+                if ($property_storage->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE) {
+                    // a class lists the private properties of the class it extends with that class only
+                    if (strtolower(explode('::$', $property_id)[0]) !== strtolower($storage->name)) {
+                        continue;
+                    }
+
+                    $key = "\0" . $storage->name . "\0" . $name;
+                } elseif ($storage !== $class_storage) {
+                    // the class lists the public and protected properties of the classes it extends itself
+                    continue;
+                } else {
+                    $key = $property_storage->visibility === ClassLikeAnalyzer::VISIBILITY_PROTECTED
+                        ? "\0*\0" . $name
+                        : $name;
+                }
+
+                $properties[$key] = GetObjectVarsReturnTypeProvider::getPropertyTypeOfObject(
+                    $codebase,
+                    $property_id,
+                    $object_type,
+                    $class_storage,
+                    null,
+                    null,
+                );
+            }
+        }
+
+        $fallback_params = $has_unknown_properties
+            || GetObjectVarsReturnTypeProvider::mayHaveUndeclaredProperties($codebase, $class_storage)
+                ? [Type::getArrayKey(), Type::getMixed()]
+                : null;
+
+        if ($properties === []) {
+            return $fallback_params === null ? Type::getEmptyArrayAtomic() : new TArray($fallback_params);
+        }
+
+        return TKeyedArray::make($properties, null, $fallback_params);
+    }
+
+    /**
+     * Whether the class is Exception or Error, or a class built into PHP extending one: they have no other
+     * array cast than the one of a class declared in PHP code
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isBuiltInThrowableClass(ClassLikeStorage $storage): bool
+    {
+        $name_lc = strtolower($storage->name);
+
+        return $name_lc === 'exception'
+            || $name_lc === 'error'
+            || isset($storage->parent_classes['exception'])
+            || isset($storage->parent_classes['error']);
     }
 
     /**
