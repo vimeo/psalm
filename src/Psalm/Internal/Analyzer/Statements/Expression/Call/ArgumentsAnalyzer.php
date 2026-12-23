@@ -1170,9 +1170,13 @@ final class ArgumentsAnalyzer
     }
 
     /**
-     * A closure whose parameters are typed by templates that only a later argument binds is analysed after that
-     * argument (`map(fn($x) => ..., $list)`), unless analysing the arguments in between first can change what the
+     * A closure whose parameters are typed by templates that only later arguments bind is analysed after those
+     * arguments (`map(fn($x) => ..., $list)`), unless analysing the arguments in between first can change what the
      * closure sees.
+     *
+     * One given to a constructor is typed for all the values the object will give it: it keeps its place if later
+     * code may widen the template, if it declares a type, which would be narrowed, or if what it returns widens the
+     * template.
      *
      * @param list<PhpParser\Node\Arg> $args
      * @param array<int, FunctionLikeParameter> $function_params
@@ -1196,6 +1200,17 @@ final class ArgumentsAnalyzer
             return $args;
         }
 
+        $settled_templates = $template_result->constructed_class !== null
+            ? self::getTemplatesSettledByConstructor(
+                $statements_analyzer->codebase,
+                $template_result->constructed_class,
+            )
+            : null;
+
+        if ($settled_templates === []) {
+            return $args;
+        }
+
         $bound_templates = [];
         $needed_templates = [];
 
@@ -1214,22 +1229,22 @@ final class ArgumentsAnalyzer
                 $param->type,
                 $template_result->static_class_type,
             ) as [$closure, $closure_type]) {
+                if ($settled_templates !== null && array_any(
+                    $closure->getParams(),
+                    static fn(PhpParser\Node\Param $closure_param): bool => $closure_param->type !== null,
+                )) {
+                    unset($needed_templates[$offset]);
+                    continue 2;
+                }
+
                 foreach ($closure_type->getAtomicTypes() as $atomic) {
                     if ($atomic instanceof TCallable || $atomic instanceof TClosure) {
                         $returned_templates = $atomic->return_type
                             ? self::getTemplateKeys($atomic->return_type)
                             : [];
 
-                        foreach ($atomic->params ?? [] as $param_offset => $callable_param) {
+                        foreach ($atomic->params ?? [] as $callable_param) {
                             if (!$callable_param->type) {
-                                continue;
-                            }
-
-                            // the templates of a class are open: the object may give the closure other values later,
-                            // which a declared type narrowed to those of the constructor would refuse
-                            if ($template_result->constructed_class !== null
-                                && ($closure->getParams()[$param_offset] ?? null)?->type !== null
-                            ) {
                                 continue;
                             }
 
@@ -1240,9 +1255,10 @@ final class ArgumentsAnalyzer
                             // must not fix it first
                             if (!array_intersect_key($callable_param_templates, $returned_templates)) {
                                 $needed_templates[$offset] = ($needed_templates[$offset] ?? [])
-                                    + $callable_param_templates;
-                            } elseif ($template_result->constructed_class !== null) {
-                                // it would be typed by the arguments analysed before it, whichever it waits for
+                                    + ($settled_templates === null
+                                        ? $callable_param_templates
+                                        : array_intersect_key($callable_param_templates, $settled_templates));
+                            } elseif ($settled_templates !== null) {
                                 unset($needed_templates[$offset]);
                                 continue 4;
                             }
@@ -1285,16 +1301,42 @@ final class ArgumentsAnalyzer
             return $args;
         }
 
+        // the templates the values given after each argument bind
+        $bound_after = [];
+        $bound_by_later_values = [];
+        foreach (array_reverse($args, true) as $offset => $arg) {
+            $bound_after[$offset] = $bound_by_later_values;
+
+            if (!$arg->value instanceof PhpParser\Node\Expr\Closure
+                && !$arg->value instanceof PhpParser\Node\Expr\ArrowFunction
+                && !($arg->value instanceof PhpParser\Node\Expr\Array_ && self::holdsClosure($arg->value))
+            ) {
+                $bound_by_later_values += $bound_templates[$offset];
+            }
+        }
+
         /** @var array<int, PhpParser\Node\Arg> $ordered */
         $ordered = [];
         /** @var array<int, true> $waiting */
         $waiting = [];
-        /** @psalm-capabilities read-props|write-this-props|write-refs */
-        $flush = static function () use (&$ordered, &$waiting, &$known, $waits_for, $bound_templates, $args): void {
+        /**
+         * @param array<string, true> $still_bound the templates that arguments not analysed yet may widen
+         * @psalm-capabilities read-props|write-this-props|write-refs
+         */
+        $flush = static function (array $still_bound) use (
+            &$ordered,
+            &$waiting,
+            &$known,
+            $waits_for,
+            $bound_templates,
+            $args,
+        ): void {
             do {
                 $emitted = false;
                 foreach ($waiting as $waiting_offset => $_) {
-                    if (!array_diff_key($waits_for[$waiting_offset], $known)) {
+                    if (!array_diff_key($waits_for[$waiting_offset], $known)
+                        && !array_intersect_key($waits_for[$waiting_offset], $still_bound)
+                    ) {
                         $ordered[$waiting_offset] = $args[$waiting_offset];
                         $known += $bound_templates[$waiting_offset];
                         unset($waiting[$waiting_offset]);
@@ -1312,12 +1354,16 @@ final class ArgumentsAnalyzer
 
             // the closure would see what an argument analysed before it assigns
             if ($waiting && self::mayChangeTheScope($arg, $function_params, $offset)) {
-                return $args;
+                $flush([]);
+
+                if ($waiting) {
+                    return $args;
+                }
             }
 
             $ordered[$offset] = $arg;
             $known += $bound_templates[$offset];
-            $flush();
+            $flush($bound_after[$offset]);
         }
 
         foreach ($waiting as $waiting_offset => $_) {
@@ -1733,9 +1779,8 @@ final class ArgumentsAnalyzer
     }
 
     /**
-     * A closure given to a constructor takes its params from the templates of the class and of the constructor that the
-     * arguments analysed before it bound, as from the templates of a function: they are bound from the arguments only
-     * once the whole call is checked
+     * A closure given to a constructor takes its params from the class templates the arguments analysed before it
+     * bound, as from the templates of a function: they are bound from the arguments only once the whole call is checked
      *
      * @param array<int, PhpParser\Node\Arg> $args in the order of their analysis
      * @param array<int, FunctionLikeParameter> $function_params
@@ -1756,24 +1801,16 @@ final class ArgumentsAnalyzer
         $constructed_class = $template_result->constructed_class;
         // the params are those of the class declaring the constructor, with the templates of that class
         $constructed_storage = $codebase->classlike_storage_provider->get($constructed_class);
-        $constructor_id = $constructed_storage->declaring_method_ids['__construct'] ?? null;
-        $declaring_class = $constructor_id->fq_class_name ?? $constructed_class;
+        $declaring_class = $constructed_storage->declaring_method_ids['__construct']->fq_class_name
+            ?? $constructed_class;
         $storage = $codebase->classlike_storage_provider->get($declaring_class);
-        // not `__construct` for a method of a trait used as the constructor (`use Init { init as __construct; }`)
-        $constructor_storage = $storage->methods[$constructor_id->method_name ?? '__construct'] ?? null;
 
-        $template_types = $storage->template_types ?? [];
-
-        foreach ($constructor_storage->template_types ?? [] as $template_name => $types_by_entity) {
-            $template_types[$template_name] = ($template_types[$template_name] ?? []) + $types_by_entity;
-        }
-
-        if ($template_types === []) {
+        if ($storage->template_types === null || $storage->template_types === []) {
             return $template_result;
         }
 
         $result = clone $template_result;
-        $result->template_types = $template_types;
+        $result->template_types = $storage->template_types;
 
         foreach ($args as $offset => $arg) {
             if ($offset === $argument_offset) {
@@ -1810,6 +1847,43 @@ final class ArgumentsAnalyzer
         }
 
         return $result;
+    }
+
+    /**
+     * The templates in the params of the constructor of the class that only its arguments bind: nothing done with the
+     * object later widens them
+     *
+     * @return array<string, true>
+     * @psalm-mutation-free
+     */
+    private static function getTemplatesSettledByConstructor(Codebase $codebase, string $constructed_class): array
+    {
+        $constructed_storage = $codebase->classlike_storage_provider->get($constructed_class);
+        $declaring_class = $constructed_storage->declaring_method_ids['__construct']->fq_class_name
+            ?? $constructed_class;
+        $template_types = $codebase->classlike_storage_provider->get($declaring_class)->template_types ?? [];
+
+        if ($template_types === []) {
+            return [];
+        }
+
+        $unconstrainable = NewAnalyzer::getUnconstrainableTemplates($codebase, $constructed_storage);
+        $settled = [];
+
+        foreach ($template_types as $template_name => $_) {
+            $own_templates = $declaring_class === $constructed_class ? [$template_name => true] : [];
+            $extended_type = $constructed_storage->template_extended_params[$declaring_class][$template_name] ?? null;
+
+            foreach ($extended_type?->getTemplateTypes() ?? [] as $template_type) {
+                $own_templates[$template_type->param_name] = true;
+            }
+
+            if (!array_diff_key($own_templates, $unconstrainable)) {
+                $settled[$template_name . ':' . $declaring_class] = true;
+            }
+        }
+
+        return $settled;
     }
 
     /**
