@@ -27,6 +27,7 @@ final class FailsCtype extends Assertion
     public function __construct(
         public readonly TString $string_type,
         public readonly array $int_ranges,
+        public readonly int $removed_taints = 0,
     ) {
     }
 
@@ -42,7 +43,7 @@ final class FailsCtype extends Assertion
     #[Override]
     public function getNegation(): Assertion
     {
-        return new PassesCtype($this->string_type, $this->int_ranges);
+        return new PassesCtype($this->string_type, $this->int_ranges, $this->removed_taints);
     }
 
     public function __toString(): string

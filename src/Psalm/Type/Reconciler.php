@@ -77,6 +77,7 @@ use Psalm\Storage\Assertion\MatchesPattern;
 use Psalm\Storage\Assertion\NestedAssertions;
 use Psalm\Storage\Assertion\NonEmpty;
 use Psalm\Storage\Assertion\NotNestedAssertions;
+use Psalm\Storage\Assertion\PassesCtype;
 use Psalm\Storage\Assertion\Truthy;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
@@ -4783,11 +4784,14 @@ class Reconciler
 
             foreach ($alternatives as $alternative) {
                 if (!$alternative instanceof MatchesPattern) {
-                    $removed = $alternative instanceof Falsy
-                        || $alternative instanceof Empty_
-                        || $alternative instanceof IsNotIsset
-                        ? $input_taints
-                        : self::getTaintsRemovedByCheck($alternative, $input_taints);
+                    $has_pattern = $has_pattern || $alternative instanceof PassesCtype;
+                    $removed = match (true) {
+                        $alternative instanceof PassesCtype => $alternative->removed_taints,
+                        $alternative instanceof Falsy,
+                        $alternative instanceof Empty_,
+                        $alternative instanceof IsNotIsset => $input_taints,
+                        default => self::getTaintsRemovedByCheck($alternative, $input_taints),
+                    };
                     $removed_by_alternatives = ($removed_by_alternatives ?? $removed) & $removed;
                     continue;
                 }
