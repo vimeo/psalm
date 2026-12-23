@@ -1113,52 +1113,6 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
     }
 
     /**
-     * Reports a redundant assertion, or one that leaves no type, and returns $result, or never when there is none
-     *
-     * @param string[] $suppressed_issues
-     * @param Reconciler::RECONCILIATION_* $failed_reconciliation
-     */
-    private static function finishReconciliation(
-        ?Union $result,
-        bool $redundant,
-        bool $report,
-        Union $existing_var_type,
-        ?string $key,
-        Assertion $assertion,
-        bool $negated,
-        ?CodeLocation $code_location,
-        array $suppressed_issues,
-        int &$failed_reconciliation,
-    ): Union {
-        if ($redundant || $result === null) {
-            if ($report && $key && $code_location) {
-                self::triggerIssueForImpossible(
-                    $existing_var_type,
-                    $existing_var_type->getId(),
-                    $key,
-                    $assertion,
-                    $redundant,
-                    $negated,
-                    $code_location,
-                    $suppressed_issues,
-                );
-            }
-
-            if ($redundant) {
-                $failed_reconciliation = Reconciler::RECONCILIATION_REDUNDANT;
-            }
-        }
-
-        if ($result !== null) {
-            return $result;
-        }
-
-        $failed_reconciliation = Reconciler::RECONCILIATION_EMPTY;
-
-        return Type::getNever();
-    }
-
-    /**
      * Whether the value is compared with one value of a type that has more than one: not being equal to it, the
      * value can still be of that type
      *
