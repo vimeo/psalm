@@ -155,6 +155,36 @@ final class PsalmTimeoutEndToEndTest extends TestCase
         );
     }
 
+    public function testARunStoppedWhileScanningEndsTheAnalysisPhase(): void
+    {
+        $project_dir = $this->createProject();
+
+        try {
+            $process = self::newProcess(
+                [
+                    PHP_BINARY,
+                    $this->psalm,
+                    '--no-cache',
+                    '--long-progress',
+                    '--threads=1',
+                    '--timeout=5',
+                    '--output-format=compact',
+                ],
+                $project_dir,
+                ['PSALM_DEADLINE' => '1:5'] + self::agentEnvVarsToUnset(),
+            );
+            $process->run();
+        } finally {
+            self::removeDirectory($project_dir);
+        }
+
+        $this->assertSame(124, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
+        $this->assertMatchesRegularExpression(
+            '/Analyzing files\.\.\.\n+Analysis took [0-9.]+ seconds\.\n/',
+            $process->getErrorOutput(),
+        );
+    }
+
     /**
      * @param list<string> $args
      */

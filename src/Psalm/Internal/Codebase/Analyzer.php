@@ -337,6 +337,8 @@ final class Analyzer
     ): void {
         // the deadline passed while scanning: the codebase lacks some files
         if (Deadline::hasStopped()) {
+            $this->progress->finish();
+
             return;
         }
 
