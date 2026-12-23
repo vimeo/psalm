@@ -74,3 +74,20 @@ class Child extends Foo { public function bar(): void {} }                      
 
 class Items implements Countable { public function count(): int { return 0; } }       // refused: Countable isn't yours
 ```
+
+## Renaming properties and constants
+
+```
+vendor/bin/psalm-refactor --rename 'Ns1\Foo::$bar' --to 'Ns1\Foo::$baz'
+vendor/bin/psalm-refactor --rename 'Ns1\Foo::BAR' --to 'Ns1\Foo::BAZ'
+```
+
+As for methods, the declarations that override the property or the constant, and those it overrides, are renamed too:
+
+```php
+<?php
+class Foo { public int $bar = 1; const BAR = 1; }                                     // renamed
+class Child extends Foo { public int $bar = 2; const BAR = 2; }                       // renamed
+
+class Failure extends Exception { protected $message = 'failed'; }                    // refused: Exception isn't yours
+```

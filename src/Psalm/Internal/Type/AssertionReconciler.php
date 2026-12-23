@@ -2601,33 +2601,16 @@ final class AssertionReconciler extends Reconciler
             return $iterable instanceof TNonEmptyArray ? null : Type::getEmptyArrayAtomic();
         }
 
-        $filtered_atomic_type = TKeyedArray::make(
-            $type_1_properties,
-            $keyed_array->class_strings,
-            $fallback_types,
-            $keyed_array->is_list,
-            $keyed_array->from_docblock,
-        );
+        // $keyed_array may be the array compared with the narrowed one, whose next key is not known then
+        $filtered_atomic_type = $keyed_array
+            ->setNextKey($keyed_array->next_key === null ? null : false)
+            ->withItems($type_1_properties, $fallback_types);
 
         if (!$filtered_atomic_type instanceof TKeyedArray) {
             return $filtered_atomic_type;
         }
 
-        $filtered_atomic_type = $filtered_atomic_type->setIsCallable($keyed_array->is_callable);
-
-        // a non-empty array that is a list has a first item
-        if ($iterable instanceof TNonEmptyArray
-            && $filtered_atomic_type->is_list
-            && $filtered_atomic_type->fallback_params !== null
-            && !$filtered_atomic_type->isNonEmpty()
-        ) {
-            $properties = $filtered_atomic_type->properties;
-            $properties[0] = ($properties[0] ?? $filtered_atomic_type->fallback_params[1])
-                ->setPossiblyUndefined(false);
-            $filtered_atomic_type = $filtered_atomic_type->setProperties($properties);
-        }
-
-        return $filtered_atomic_type;
+        return $iterable instanceof TNonEmptyArray ? $filtered_atomic_type->setNonEmpty() : $filtered_atomic_type;
     }
 
     /**

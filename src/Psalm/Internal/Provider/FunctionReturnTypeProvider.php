@@ -4,11 +4,9 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Provider;
 
-use Closure;
 use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Context;
-use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArrayChangeKeyCaseReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArrayChunkReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArrayColumnReturnTypeProvider;
@@ -96,18 +94,11 @@ use function strtolower;
  */
 final class FunctionReturnTypeProvider
 {
-    /**
-     * @var array<
-     *   lowercase-string,
-     *   array<Closure(FunctionReturnTypeProviderEvent): ?Union>
-     * >
-     */
-    private static array $handlers = [];
+    /** @use HookHandlersTrait<FunctionReturnTypeProviderEvent, ?Union> */
+    use HookHandlersTrait;
 
     public function __construct()
     {
-        self::$handlers = [];
-
         $this->registerClass(ArrayChangeKeyCaseReturnTypeProvider::class);
         $this->registerClass(ArrayChunkReturnTypeProvider::class);
         $this->registerClass(ArrayColumnReturnTypeProvider::class);
@@ -190,30 +181,18 @@ final class FunctionReturnTypeProvider
     public function registerClass(string $class): void
     {
         if (is_subclass_of($class, FunctionReturnTypeProviderInterface::class, true)) {
-            $callable = $class::getFunctionReturnType(...);
-
-            foreach ($class::getFunctionIds() as $function_id) {
-                $this->registerClosure($function_id, $callable);
-            }
+            $this->registerHandler($class::getFunctionIds(), $class::getFunctionReturnType(...));
         }
     }
 
     /**
-     * @param Closure(FunctionReturnTypeProviderEvent): ?Union $c
-     */
-    public function registerClosure(string $function_id, Closure $c): void
-    {
-        self::$handlers[strtolower($function_id)][] = Perf\Collector::wrap($c, 'FunctionReturnType');
-    }
-
-    /**
-     * @psalm-external-mutation-free
+     * @psalm-mutation-free
      */
     public function has(string $function_id): bool
     {
         $function_id = strtolower($function_id);
 
-        return isset(self::$handlers[$function_id]) || LiteralCallEvaluator::has($function_id);
+        return isset($this->handlers[$function_id]) || LiteralCallEvaluator::has($function_id);
     }
 
     /**
@@ -236,7 +215,7 @@ final class FunctionReturnTypeProvider
             $code_location,
         );
 
-        foreach (self::$handlers[$function_id] ?? [] as $function_handler) {
+        foreach ($this->handlers[$function_id] ?? [] as $function_handler) {
             $return_type = $function_handler($event);
 
             if ($return_type) {

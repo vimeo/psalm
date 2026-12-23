@@ -150,7 +150,9 @@ final class ArrayReverseReturnTypeProvider implements FunctionReturnTypeProvider
                 $reversed_array_items[$i] = $reversed_array_items[$i]->setPossiblyUndefined(true);
             }
 
-            return new Union([$first_arg_array->setNextKey(null)->setProperties($reversed_array_items)]);
+            return new Union([
+                $first_arg_array->setIsCallable(false)->setNextKey(null)->setProperties($reversed_array_items),
+            ]);
         }
 
         $generic_array = $first_arg_array instanceof TKeyedArray

@@ -1404,7 +1404,7 @@ final class CallableTest extends TestCase
                      */
                     function f(array $sealed, array $unsealed): void {
                         if (is_callable($sealed)) {
-                            /** @psalm-check-type-exact $sealed = callable-array{0: class-string, 1: non-empty-string} */
+                            /** @psalm-check-type-exact $sealed = callable-list{class-string, non-empty-string} */
                         }
 
                         if (is_callable($unsealed)) {
@@ -1421,16 +1421,91 @@ final class CallableTest extends TestCase
                      */
                     function f(array $list, array $nonEmptyList, array $objectOrStringList): void {
                         if (is_callable($list)) {
-                            /** @psalm-check-type-exact $list = callable-array{0: class-string, 1: non-empty-string} */
+                            /** @psalm-check-type-exact $list = callable-list{class-string, non-empty-string} */
                         }
 
                         if (is_callable($nonEmptyList)) {
-                            /** @psalm-check-type-exact $nonEmptyList = callable-array{0: class-string, 1: non-empty-string} */
+                            /** @psalm-check-type-exact $nonEmptyList = callable-list{class-string, non-empty-string} */
                         }
 
                         if (is_callable($objectOrStringList)) {
-                            /** @psalm-check-type-exact $objectOrStringList = callable-array{0: class-string|object, 1: non-empty-string} */
+                            /** @psalm-check-type-exact $objectOrStringList = callable-list{class-string|object, non-empty-string} */
                         }
+                    }',
+            ],
+            'isCallableOnAListOfTwoItemsKeepsTheList' => [
+                'code' => '<?php
+                    /** @param list<mixed> $list */
+                    function takesList(array $list): void {
+                        echo count($list);
+                    }
+
+                    /**
+                     * @param list{object, string} $list
+                     * @param array{0: object, 1?: string} $optional
+                     */
+                    function f(array $list, array $optional): void {
+                        if (is_callable($list)) {
+                            /** @psalm-check-type-exact $list = callable-list{object, string} */;
+                            takesList($list);
+                        }
+
+                        if (is_callable($optional)) {
+                            /** @psalm-check-type-exact $optional = callable-array{0: object, 1: string} */;
+                        }
+                    }',
+            ],
+            'arrayWithOtherItemsThanACallableArrayIsNotCallable' => [
+                'code' => '<?php
+                    /** @return callable-list{object, string} */
+                    function c(): array {
+                        return [new ArrayObject(), "count"];
+                    }
+
+                    $item = c();
+                    $item[1] = 5;
+                    $character = c();
+                    $character[1][0] = "x";
+                    $otherKey = c();
+                    $otherKey["x"] = 1;
+                    $popped = c();
+                    array_pop($popped);
+                    $reversed = array_reverse(c());',
+                'assertions' => [
+                    '$item===' => 'list{object, 5}',
+                    '$character===' => 'list{object, non-empty-string}',
+                    '$otherKey===' => 'array{0: object, 1: string, x: 1}',
+                    '$popped===' => 'list{object}',
+                    '$reversed===' => 'list{string, object}',
+                ],
+            ],
+            'arrayWithItemsOfACallableArrayWrittenInALoopIsNotCallable' => [
+                'code' => '<?php
+                    /** @return callable-list{object, string} */
+                    function c(): array {
+                        return [new ArrayObject(), "count"];
+                    }
+
+                    $byKey = c();
+                    foreach ($byKey as $key => $_) {
+                        $byKey[$key] = 5;
+                    }
+                    $byReference = c();
+                    foreach ($byReference as &$item) {
+                        $item = 5;
+                    }
+                    unset($item);',
+                'assertions' => [
+                    '$byKey===' => 'list{5|object, 5|string}',
+                    '$byReference===' => 'list{5, 5}',
+                ],
+            ],
+            'writeToAnOffsetOfTheObjectOfACallableArrayKeepsItCallable' => [
+                'code' => '<?php
+                    /** @param callable-list{ArrayAccess<string, int>, "run"} $c */
+                    function f(array $c): callable {
+                        $c[0]["x"] = 5;
+                        return $c;
                     }',
             ],
             'intKeyedGenericArrayOfStringsCanBeIdenticalToACallable' => [

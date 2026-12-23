@@ -4,10 +4,8 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Provider;
 
-use Closure;
 use Psalm\CodeLocation;
 use Psalm\Context;
-use Psalm\Internal\Perf;
 use Psalm\Plugin\EventHandler\Event\PropertyExistenceProviderEvent;
 use Psalm\Plugin\EventHandler\PropertyExistenceProviderInterface;
 use Psalm\StatementsSource;
@@ -20,21 +18,8 @@ use function strtolower;
  */
 final class PropertyExistenceProvider
 {
-    /**
-     * @var array<
-     *   lowercase-string,
-     *   array<Closure(PropertyExistenceProviderEvent): ?bool>
-     * >
-     */
-    private static array $handlers = [];
-
-    /**
-     * @psalm-mutation-free
-     */
-    public function __construct()
-    {
-        self::$handlers = [];
-    }
+    /** @use HookHandlersTrait<PropertyExistenceProviderEvent, ?bool> */
+    use HookHandlersTrait;
 
     /**
      * @param class-string<PropertyExistenceProviderInterface> $class
@@ -42,28 +27,8 @@ final class PropertyExistenceProvider
     public function registerClass(string $class): void
     {
         if (is_subclass_of($class, PropertyExistenceProviderInterface::class, true)) {
-            $callable = $class::doesPropertyExist(...);
-
-            foreach ($class::getClassLikeNames() as $fq_classlike_name) {
-                $this->registerClosure($fq_classlike_name, $callable);
-            }
+            $this->registerHandler($class::getClassLikeNames(), $class::doesPropertyExist(...));
         }
-    }
-
-    /**
-     * @param Closure(PropertyExistenceProviderEvent): ?bool $c
-     */
-    public function registerClosure(string $fq_classlike_name, Closure $c): void
-    {
-        self::$handlers[strtolower($fq_classlike_name)][] = Perf\Collector::wrap($c, 'PropertyExistence');
-    }
-
-    /**
-     * @psalm-external-mutation-free
-     */
-    public function has(string $fq_classlike_name): bool
-    {
-        return isset(self::$handlers[strtolower($fq_classlike_name)]);
     }
 
     public function doesPropertyExist(
@@ -74,7 +39,7 @@ final class PropertyExistenceProvider
         ?Context $context = null,
         ?CodeLocation $code_location = null,
     ): ?bool {
-        foreach (self::$handlers[strtolower($fq_classlike_name)] ?? [] as $property_handler) {
+        foreach ($this->handlers[strtolower($fq_classlike_name)] ?? [] as $property_handler) {
             $event = new PropertyExistenceProviderEvent(
                 $fq_classlike_name,
                 $property_name,
