@@ -387,6 +387,31 @@ final public const FOO_BAR = 15;
                     'Ns\A::FOO' => 'Ns\A::BAR',
                 ],
             ],
+            'renameClassConstantOverriddenInAnAnonymousClass' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        const FOO = 1;
+                    }
+
+                    echo (new class extends A {
+                        const FOO = 2;
+                    })::FOO;',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        const BAR = 1;
+                    }
+
+                    echo (new class extends A {
+                        const BAR = 2;
+                    })::BAR;',
+                'migrations' => [
+                    'Ns\A::FOO' => 'Ns\A::BAR',
+                ],
+            ],
             'renamePrivateClassConstantLeavesTheOneOfTheChildClass' => [
                 'input' => '<?php
                     namespace Ns;
