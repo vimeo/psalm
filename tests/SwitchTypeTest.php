@@ -608,6 +608,9 @@ final class SwitchTypeTest extends TestCase
                             exit;
                         case ($s = getInt()) === 1:
                             exit;
+                    }
+
+                    switch (true) {
                         case $holder->property === null:
                             exit;
                         case $holder->reset():
@@ -768,6 +771,119 @@ final class SwitchTypeTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment'],
+            ],
+            'switchWhoseConditionsWriteOutOfSightIsExhaustive' => [
+                'code' => '<?php
+                    function getBool(): bool { return rand(0, 1) === 1; }
+                    function setBool(bool &$x): bool { $x = getBool(); return false; }
+                    function readsGlobal(): bool { global $g; return $g === 5; }
+
+                    function writesFirst(bool $b): int {
+                        $a = getBool();
+                        $r = &$a;
+                        switch (true) {
+                            case setBool($r):
+                                $z = 5;
+                                break;
+                            case $a && $b:
+                                $z = 1;
+                                break;
+                            case $a && !$b:
+                                $z = 2;
+                                break;
+                            case !$a:
+                                $z = 3;
+                                break;
+                        }
+
+                        return $z;
+                    }
+
+                    function onlyReads(bool $b): int {
+                        global $g;
+                        if (!is_bool($g)) {
+                            return 0;
+                        }
+
+                        switch (true) {
+                            case $g && $b:
+                                $z = 1;
+                                break;
+                            case readsGlobal():
+                                $z = 5;
+                                break;
+                            case $g && !$b:
+                                $z = 2;
+                                break;
+                            case !$g:
+                                $z = 3;
+                                break;
+                        }
+
+                        return $z;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantCondition'],
+            ],
+            'switchComparingWithAVariableItsConditionWritesThroughAReferenceDoesNotNarrow' => [
+                'code' => '<?php
+                    function getString(): ?string { return rand(0, 1) ? "a" : null; }
+                    function setNull(?string &$x): bool { $x = null; return false; }
+
+                    function f(?string $b): string {
+                        $a = getString();
+                        $r = &$a;
+                        switch (true) {
+                            case $a === null:
+                                return "a";
+                            case setNull($r):
+                                return "b";
+                            case $b !== $a:
+                                return "c";
+                        }
+
+                        return $b === null ? "null" : "string";
+                    }',
+            ],
+            'switchWhoseConditionsCallAMethodNarrowsWhatTheyTest' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 0;
+
+                        public function increment(): bool {
+                            $this->n++;
+                            return $this->n > 3;
+                        }
+                    }
+
+                    function f(?Counter $a, ?Counter $b): int {
+                        switch (true) {
+                            case $a === null && $b === null:
+                                return 0;
+                            case $a !== null && $a->increment():
+                                return 1;
+                            case $a !== null:
+                                return 2;
+                        }
+
+                        return $b->n;
+                    }',
+            ],
+            'switchOnAVariableWhoseConditionsWriteAnotherOutOfSightNarrowsIt' => [
+                'code' => '<?php
+                    function setNull(?string &$x): string { $x = null; return "c"; }
+
+                    function f(?string $x, ?string $a): string {
+                        $r = &$a;
+                        switch ($x) {
+                            case null:
+                                return "a";
+                            case setNull($r):
+                                return "b";
+                        }
+
+                        return $x;
+                    }',
             ],
             'switchOverAReferenceWhoseConditionsCallAFunctionIsExhaustive' => [
                 'code' => '<?php
