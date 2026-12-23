@@ -4817,7 +4817,6 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
      * unless an interface declares it first: ClassAnalyzer compares with that one
      *
      * @psalm-capabilities read-props
-     *
      * @return array<string, MethodIdentifier>
      */
     private static function getFirstAbstractConstructor(Codebase $codebase, string $fq_class_name): array
