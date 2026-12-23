@@ -6146,6 +6146,23 @@ final class RedundantConditionTest extends TestCase
                         return strlen($a->p) + strlen($given->p) + count($all);
                     }',
             ],
+            'assigningThePropertyOfACreatedObjectPassedByValueKeepsTheTypeOfOthers' => [
+                'code' => '<?php
+                    final class C {
+                        public ?string $p = null;
+                    }
+                    function show(C $c): void {
+                        echo $c->p ?? "none";
+                    }
+                    function f(C $c): int {
+                        $new = new C();
+                        show($new);
+                        $c->p = "a";
+                        $new->p = null;
+
+                        return strlen($c->p);
+                    }',
+            ],
             'assigningACapturedVariableANewObjectForgetsWhatTheClausesSayOfItsAlias' => [
                 'code' => '<?php
                     final class C {
@@ -6755,6 +6772,41 @@ final class RedundantConditionTest extends TestCase
                         return strlen($new->p);
                     }',
                 'error_message' => 'PossiblyNullArgument',
+            ],
+            'assigningNullToThePropertyOfAnObjectPassedByReferenceMayMakeItsAliasNull' => [
+                'code' => '<?php
+                    final class C {
+                        public ?string $p = null;
+                    }
+                    function replace(C &$c, C $other): void {
+                        $c = $other;
+                    }
+                    function f(C $c): int {
+                        $new = new C();
+                        $c->p = "a";
+                        replace($new, $c);
+                        $new->p = null;
+
+                        return strlen($c->p);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'assigningNullToThePropertyOfAnObjectHeldByReferenceMayMakeItsAliasNull' => [
+                'code' => '<?php
+                    final class C {
+                        public ?string $p = null;
+                    }
+                    function f(C $c): int {
+                        $new = new C();
+                        $holder = [&$new];
+                        $holder[0] = $c;
+                        $c->p = "a";
+                        $new->p = null;
+
+                        return strlen($c->p);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => ['MixedPropertyAssignment'],
             ],
             'writingNullToANestedItemOfThePropertyOfAnotherObjectMayMakeTheItemOfItsAliasNull' => [
                 'code' => '<?php

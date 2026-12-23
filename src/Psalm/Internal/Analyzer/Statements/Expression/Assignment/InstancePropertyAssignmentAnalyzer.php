@@ -979,7 +979,7 @@ final class InstancePropertyAssignmentAnalyzer
             return true;
         }
 
-        $origins = VariableOrigins::get($source->getFunctionLikeNode());
+        $origins = VariableOrigins::get($source->getFunctionLikeNode(), $statements_analyzer->node_data);
         $first_is_created = $origins[$first_id] ?? null;
         $second_is_created = $origins[$second_id] ?? null;
 

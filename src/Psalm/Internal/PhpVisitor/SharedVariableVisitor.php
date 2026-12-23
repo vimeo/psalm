@@ -8,7 +8,9 @@ use Override;
 use PhpParser;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Stmt;
+use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 
 /**
  * Tells whether a closure tests a variable it captures by reference, and finds the nodes that may write the variable
@@ -220,10 +222,62 @@ final class SharedVariableVisitor extends PhpParser\NodeVisitorAbstract
     }
 
     /**
+     * Whether a node that getWrites() found gives an offset of the variable a value, or a reference to it: the variable
+     * is then an array that isn't empty
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function writesAnOffset(PhpParser\Node $write, string $var_name): bool
+    {
+        $targets = match (true) {
+            $write instanceof Expr\AssignRef => [$write->var, $write->expr],
+            ExpressionIdentifier::isVarWrite($write) => [$write->var],
+            $write instanceof PhpParser\Node\ArrayItem => [$write->value],
+            $write instanceof Stmt\Foreach_ => [$write->valueVar, $write->keyVar],
+            default => [],
+        };
+
+        foreach ($targets as $target) {
+            if ($target instanceof Expr\ArrayDimFetch) {
+                $root = self::getArray($target);
+
+                if ($root instanceof Expr\Variable && $root->name === $var_name) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether a node that getWrites() found only may write the variable: a call that is given it, or what may write any
+     * variable
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function isPossibleWrite(PhpParser\Node $write): bool
+    {
+        return $write instanceof Expr\CallLike || ExpressionIdentifier::mayWriteAnyVariable($write);
+    }
+
+    /**
      * @psalm-mutation-free
      */
     private function isWrite(PhpParser\Node $node): bool
     {
+        if (ExpressionIdentifier::mayWriteAnyVariable($node)) {
+            return true;
+        }
+
+        // `[&$item] = $x` creates the item
+        if ($node instanceof Expr\Assign
+            && FormulaGenerator::bindsItemByReference($node->var)
+            && $this->isVariableOrOffset($node->expr)
+        ) {
+            return true;
+        }
+
         if ($node instanceof Expr\Assign
             || $node instanceof Expr\AssignOp
             || $node instanceof Expr\AssignRef
@@ -243,12 +297,13 @@ final class SharedVariableVisitor extends PhpParser\NodeVisitorAbstract
         }
 
         if ($node instanceof Stmt\Foreach_) {
-            return $this->isTarget($node->valueVar) || $this->isVariable($node->keyVar);
+            return $this->isTarget($node->valueVar)
+                || ($node->keyVar !== null && $this->isTarget($node->keyVar));
         }
 
         if ($node instanceof Expr\CallLike && !$node->isFirstClassCallable()) {
             foreach ($node->getArgs() as $arg) {
-                if ($this->isVariable($arg->value)) {
+                if ($this->isVariableOrOffset($arg->value)) {
                     return true;
                 }
             }
@@ -258,14 +313,17 @@ final class SharedVariableVisitor extends PhpParser\NodeVisitorAbstract
     }
 
     /**
-     * `$alias = &$x` and `[&$x]`: the variable can then be written through something else, whenever it is bound
+     * `$alias = &$x`, `[&$x]`, `$alias = &$x['k']`: the variable can then be written through something else, whenever
+     * it is bound
      *
      * @psalm-mutation-free
      */
     private function isReferenceTo(PhpParser\Node $node): bool
     {
-        return ($node instanceof Expr\AssignRef && $this->isVariable($node->expr))
-            || ($node instanceof PhpParser\Node\ArrayItem && $node->byRef && $this->isVariable($node->value));
+        return ($node instanceof Expr\AssignRef && $this->isVariableOrOffset($node->expr))
+            || ($node instanceof PhpParser\Node\ArrayItem
+                && $node->byRef
+                && $this->isVariableOrOffset($node->value));
     }
 
     /**
@@ -285,11 +343,29 @@ final class SharedVariableVisitor extends PhpParser\NodeVisitorAbstract
             return false;
         }
 
-        while ($target instanceof Expr\ArrayDimFetch) {
-            $target = $target->var;
+        return $this->isVariableOrOffset($target);
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private function isVariableOrOffset(Expr $expr): bool
+    {
+        return $this->isVariable(self::getArray($expr));
+    }
+
+    /**
+     * What an offset, at any depth, is one of
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getArray(Expr $expr): Expr
+    {
+        while ($expr instanceof Expr\ArrayDimFetch) {
+            $expr = $expr->var;
         }
 
-        return $this->isVariable($target);
+        return $expr;
     }
 
     /**
