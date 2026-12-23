@@ -41990,6 +41990,7 @@ final class TaintTest extends TestCase
                     }
                     (new FileStorage())->reset((string) $_GET["id"]);',
                 'error_message' => 'TaintedFile',
+                'php_version' => '8.1',
             ],
             'taintThePropertyOfASubclassWithWhatACallOfTheMethodItOverridesInItsClassSets' => [
                 'code' => '<?php
@@ -42038,6 +42039,7 @@ final class TaintTest extends TestCase
                         $storage->reset((string) $_GET["id"]);
                     }',
                 'error_message' => 'TaintedFile',
+                'php_version' => '8.1',
             ],
             'taintThePropertyOfASubclassWithTheInputACallableOfTheMethodItOverridesReads' => [
                 'code' => '<?php
@@ -42057,6 +42059,7 @@ final class TaintTest extends TestCase
                         }
                     }',
                 'error_message' => 'TaintedFile',
+                'php_version' => '8.1',
             ],
             'taintThePropertyOfASubclassDeclaringAPrivateMethodOfItsParentAgain' => [
                 'code' => '<?php
@@ -42180,6 +42183,7 @@ final class TaintTest extends TestCase
                         $storage->reset((string) $_GET["id"]);
                     }',
                 'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
             ],
             'taintThePropertyOfASubclassWithWhatACallableOfItsOverrideThroughThisGets' => [
                 'code' => '<?php
@@ -42204,6 +42208,7 @@ final class TaintTest extends TestCase
                         $storage->reset((string) $_GET["id"]);
                     }',
                 'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
             ],
             'taintThePropertyOfASubclassWithWhatItGivesTheMethodItOverridesOfAClassInAVariable' => [
                 'code' => '<?php
