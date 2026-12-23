@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\PhpVisitor;
 
+use Exception;
 use LogicException;
 use Override;
 use PhpParser;
@@ -426,12 +427,20 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
 
     private function addTypeAliasesOfDocblock(PhpParser\Comment\Doc $comment, PhpParser\Node $node): void
     {
+        $report = function (Exception $e) use ($node): void {
+            $this->file_storage->docblock_issues[] = new InvalidDocblock(
+                $e->getMessage(),
+                new CodeLocation($this->file_scanner, $node, null, true),
+            );
+        };
+
         try {
             $type_aliases = ClassLikeNodeScanner::getTypeAliasesFromComment(
                 $comment,
                 $this->aliases,
                 $this->type_aliases,
                 null,
+                $report,
             );
 
             foreach ($type_aliases as $type_alias) {
@@ -441,10 +450,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
 
             $this->type_aliases += $type_aliases;
         } catch (DocblockParseException | TypeParseTreeException $e) {
-            $this->file_storage->docblock_issues[] = new InvalidDocblock(
-                $e->getMessage(),
-                new CodeLocation($this->file_scanner, $node, null, true),
-            );
+            $report($e);
         }
     }
 
