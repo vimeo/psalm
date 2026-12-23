@@ -5660,16 +5660,6 @@ final class CallableTest extends TestCase
                     }
 
                     /**
-                     * @psalm-pure
-                     * @psalm-purity-template Q
-                     * @psalm-purity-from-template Q
-                     * @param null|callable[Q](): int $c
-                     */
-                    function maybeCall(int $i, ?callable $c = null): int {
-                        return $c ? $c() : $i;
-                    }
-
-                    /**
                      * @template R
                      * @param pure-callable(int): R $c
                      * @return R
@@ -10680,16 +10670,6 @@ final class CallableTest extends TestCase
                     }
 
                     /**
-                     * @psalm-pure
-                     * @psalm-purity-template Q
-                     * @psalm-purity-from-template Q
-                     * @param null|callable[Q](): int $c
-                     */
-                    function maybeCall(int $i, ?callable $c = null): int {
-                        return $c ? $c() : $i;
-                    }
-
-                    /**
                      * @template R
                      * @param pure-callable(int): R $c
                      * @return R
@@ -10704,22 +10684,45 @@ final class CallableTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
-            'highOrderFunctionStringWithAPurityTemplateIsNotPure' => [
+            'highOrderInvokableArgReturnsWhatTheArgumentsOfNewBind' => [
                 'code' => '<?php
-                    /** @psalm-purity-template P */
-                    final class Task {
-                        /** @param Closure[P](int): int $f */
-                        public function __construct(private Closure $f) {}
+                    /** @template T */
+                    final class Pair {
+                        /** @param T $first */
+                        public function __construct(private mixed $first) {}
 
                         /**
-                         * @psalm-pure
-                         * @psalm-purity-from-template P
+                         * @template S
+                         * @param S $second
+                         * @return array{T, S}
                          */
-                        public function __invoke(int $i): int {
-                            return $i;
+                        public function __invoke(mixed $second): array {
+                            return [$this->first, $second];
                         }
                     }
 
+                    /**
+                     * @template A
+                     * @template R
+                     * @param A $a
+                     * @param callable(A): R $c
+                     * @return R
+                     */
+                    function run(mixed $a, callable $c): mixed {
+                        return $c($a);
+                    }
+
+                    /** @param array{string, string} $_pair */
+                    function takesStrings(array $_pair): void {}
+
+                    takesStrings(run("q", new Pair(5)));
+                ',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'highOrderFunctionStringWithAPurityTemplateIsNotPure' => [
+                'code' => '<?php
                     /**
                      * @psalm-pure
                      * @psalm-purity-template Q
@@ -10747,20 +10750,6 @@ final class CallableTest extends TestCase
             ],
             'highOrderFirstClassFunctionWithAPurityTemplateIsNotPure' => [
                 'code' => '<?php
-                    /** @psalm-purity-template P */
-                    final class Task {
-                        /** @param Closure[P](int): int $f */
-                        public function __construct(private Closure $f) {}
-
-                        /**
-                         * @psalm-pure
-                         * @psalm-purity-from-template P
-                         */
-                        public function __invoke(int $i): int {
-                            return $i;
-                        }
-                    }
-
                     /**
                      * @psalm-pure
                      * @psalm-purity-template Q
