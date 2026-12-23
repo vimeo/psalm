@@ -17,6 +17,7 @@ use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\BranchWrites;
 use Psalm\Internal\Analyzer\Statements\Block\IfConditionalAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElseAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Block\TryAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\AndAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\OrAnalyzer;
@@ -24,10 +25,17 @@ use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
 use Psalm\Internal\Scope\IfScope;
+use Psalm\Storage\Assertion;
+use Psalm\Storage\Assertion\IsIsset;
+use Psalm\Storage\Assertion\IsNotIsset;
 use Psalm\Type\Reconciler;
+use Psalm\Type\Union;
 
+use function array_all;
+use function array_any;
 use function array_diff_assoc;
 use function array_filter;
+use function array_key_first;
 use function array_merge;
 use function array_values;
 use function count;
@@ -174,7 +182,11 @@ final class ElseIfAnalyzer
 
         // this will see whether any of the clauses in set A conflict with the clauses in set B
         AlgebraAnalyzer::checkForParadox(
-            $entry_clauses,
+            self::withoutIssetsReportedFromTheType(
+                $entry_clauses,
+                $elseif_clauses,
+                $if_conditional_scope->pre_condition_vars_in_scope,
+            ),
             $elseif_clauses,
             $statements_analyzer,
             $elseif->cond,
@@ -246,6 +258,11 @@ final class ElseIfAnalyzer
         }
 
         $old_elseif_context = clone $elseif_context;
+
+        TryAnalyzer::rememberAssignedTypes(
+            $elseif_context,
+            $elseif_context->assigned_var_ids + $if_scope->elseif_cond_assigned_var_ids,
+        );
 
         $pre_stmts_assigned_var_ids = $elseif_context->assigned_var_ids;
         $elseif_context->assigned_var_ids = [];
@@ -391,6 +408,47 @@ final class ElseIfAnalyzer
         }
 
         return $changed_var_ids;
+    }
+
+    /**
+     * An isset() that failed and is tested again is reported when the type is known to be null
+     *
+     * @param list<Clause> $entry_clauses
+     * @param list<Clause> $cond_clauses
+     * @param array<string, Union> $types
+     * @return list<Clause>
+     */
+    private static function withoutIssetsReportedFromTheType(
+        array $entry_clauses,
+        array $cond_clauses,
+        array $types,
+    ): array {
+        $null_var_ids_tested = [];
+
+        foreach ($cond_clauses as $clause) {
+            foreach ($clause->possibilities as $var_id => $assertions) {
+                if (isset($types[$var_id])
+                    && $types[$var_id]->isNull()
+                    && array_any($assertions, static fn(Assertion $assertion): bool => $assertion instanceof IsIsset)
+                ) {
+                    $null_var_ids_tested[$var_id] = true;
+                }
+            }
+        }
+
+        if ($null_var_ids_tested === []) {
+            return $entry_clauses;
+        }
+
+        return array_values(array_filter(
+            $entry_clauses,
+            static fn(Clause $clause): bool => count($clause->possibilities) !== 1
+                || !isset($null_var_ids_tested[array_key_first($clause->possibilities)])
+                || !array_all(
+                    $clause->possibilities[array_key_first($clause->possibilities)],
+                    static fn(Assertion $assertion): bool => $assertion instanceof IsNotIsset,
+                ),
+        ));
     }
 
     /**
