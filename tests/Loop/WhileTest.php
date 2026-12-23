@@ -1242,6 +1242,220 @@ final class WhileTest extends TestCase
                     }
                     PHP,
             ],
+            'whilePropertyChangedByAStaticCallIsCheckedAgain' => [
+                'code' => '<?php
+                    abstract class Base {
+                        public ?string $name = null;
+
+                        public function setName(): void {
+                            $this->name = "a";
+                        }
+                    }
+
+                    final class A extends Base {
+                        private static ?string $last = null;
+
+                        private static function setLast(): void {
+                            self::$last = "a";
+                        }
+
+                        public static function inAStaticMethod(): void {
+                            self::$last = null;
+
+                            while (rand(0, 1)) {
+                                if (self::$last !== null) {
+                                    echo self::$last;
+                                }
+
+                                self::setLast();
+                            }
+                        }
+
+                        public function inAMethod(): void {
+                            $this->name = null;
+
+                            while (rand(0, 1)) {
+                                if ($this->name !== null) {
+                                    echo $this->name;
+                                }
+
+                                parent::setName();
+                            }
+                        }
+                    }',
+            ],
+            'whilePropertyChangedByANullsafeCallIsCheckedAgain' => [
+                'code' => '<?php
+                    final class A {
+                        public ?string $name = null;
+
+                        public function setName(): void {
+                            $this->name = "a";
+                        }
+                    }
+
+                    function f(A $a): void {
+                        $a->name = null;
+
+                        while (rand(0, 1)) {
+                            if ($a->name !== null) {
+                                echo $a->name;
+                            }
+
+                            $a?->setName();
+                        }
+                    }',
+                'assertions' => [],
+                // $a is never null
+                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainNull'],
+                'php_version' => '8.0',
+            ],
+            'whilePropertyChangedByACallableIsCheckedAgain' => [
+                'code' => '<?php
+                    final class A {
+                        private ?string $name = null;
+
+                        public function setName(): void {
+                            $this->name = "a";
+                        }
+
+                        public function calledByAFunction(): void {
+                            $this->name = null;
+
+                            while (rand(0, 1)) {
+                                if ($this->name !== null) {
+                                    echo $this->name;
+                                }
+
+                                call_user_func([$this, "setName"]);
+                            }
+                        }
+
+                        public function calledDirectly(): void {
+                            $this->name = null;
+                            $set_name = $this->setName(...);
+
+                            while (rand(0, 1)) {
+                                if ($this->name !== null) {
+                                    echo $this->name;
+                                }
+
+                                $set_name();
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'loopPropertyChangedByAPipedMethodIsCheckedAgain' => [
+                'code' => '<?php
+                    final class A {
+                        public ?string $name = null;
+
+                        public function setName(string $name): void {
+                            $this->name = $name;
+                        }
+                    }
+
+                    function f(A $a): void {
+                        $a->name = null;
+
+                        for (;;) {
+                            if ($a->name !== null) {
+                                echo $a->name;
+                            }
+
+                            "a" |> $a->setName(...);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.5',
+            ],
+            'loopStaticPropertyChangedByAPipedMethodIsCheckedAgain' => [
+                'code' => '<?php
+                    final class A {
+                        private static ?string $last = null;
+
+                        private static function setLast(string $last): void {
+                            self::$last = $last;
+                        }
+
+                        public static function f(): void {
+                            self::$last = null;
+
+                            for (;;) {
+                                if (self::$last !== null) {
+                                    echo self::$last;
+                                }
+
+                                "a" |> self::setLast(...);
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.5',
+            ],
+            'whileGlobalChangedByAFunctionIsCheckedAgain' => [
+                'code' => '<?php
+                    function set_last(): void {
+                        $GLOBALS["last"] = 1;
+                    }
+
+                    function f(): void {
+                        /** @var ?int $last */
+                        global $last;
+                        $last = null;
+
+                        while (rand(0, 1)) {
+                            if ($last !== null) {
+                                echo "again";
+                            }
+
+                            set_last();
+                        }
+                    }',
+            ],
+            'whileVariableChangedByExtractIsCheckedAgain' => [
+                'code' => '<?php
+                    function g(): void {
+                        $x = null;
+
+                        while (rand(0, 1)) {
+                            if ($x !== null) {
+                                echo "again";
+                            }
+
+                            extract(["x" => "a"]);
+                        }
+                    }',
+            ],
+            'whilePropertyWithAQuotedNameIsCheckedAgain' => [
+                'code' => '<?php
+                    final class A {
+                        public ?int $j = null;
+                    }
+
+                    function num(): ?int {
+                        return rand(0, 1) ? 1 : null;
+                    }
+
+                    function f(A $a): int {
+                        $a->{"j"} = null;
+
+                        for (;;) {
+                            if ($a->{"j"} !== null) {
+                                break;
+                            }
+
+                            $a->{"j"} = num();
+                        }
+
+                        return $a->{"j"};
+                    }',
+            ],
             'whileVariableOnlyACatchWritesIsReadByTheNextIteration' => [
                 'code' => <<<'PHP'
                     <?php
@@ -3748,6 +3962,110 @@ final class WhileTest extends TestCase
                         }
                     }',
             ],
+            'variableAssignedBeforeABreakOfTwoLoopsInAnIf' => [
+                'code' => '<?php
+                    /** @param list<int> $l */
+                    function f(bool $b, array $l): string {
+                        $x = null;
+                        if ($b) {
+                            while (true) {
+                                foreach ($l as $i) {
+                                    if ($i > 3) {
+                                        $x = "a";
+                                        break 2;
+                                    }
+                                }
+                            }
+                        }
+                        return $x === null ? "" : $x;
+                    }',
+            ],
+            'codeAfterAnInfiniteLoopLeftByAContinueOfTheLoopAroundItIsNotReached' => [
+                'code' => '<?php
+                    /** @param list<int> $l */
+                    function f(?string $a, array $l): void {
+                        foreach ($l as $i) {
+                            if ($a === null) {
+                                while (true) {
+                                    if (random_int(0, 5) > $i) {
+                                        continue 2;
+                                    }
+                                }
+                            }
+                            echo strlen($a);
+                        }
+                    }',
+            ],
+            'codeAfterAnInfiniteLoopLeftByABreakOfTheLoopAroundItIsNotReached' => [
+                'code' => '<?php
+                    /** @param list<int> $l */
+                    function f(?string $a, array $l): void {
+                        foreach ($l as $i) {
+                            if ($a === null) {
+                                while (true) {
+                                    if (random_int(0, 5) > $i) {
+                                        break 2;
+                                    }
+                                }
+                            }
+                            echo strlen($a);
+                        }
+                    }',
+            ],
+            'forEnteredOnlyByTheFirstPassOfTheLoopAroundIt' => [
+                'code' => '<?php
+                    /** @param list<list<int>> $ll */
+                    function f(array $ll): string {
+                        $r = null;
+                        $n = 3;
+                        foreach ($ll as $l) {
+                            foreach ($l as $_i) {
+                                for ($j = 0; $j < $n; $j++) {
+                                    return "";
+                                }
+                                $r = "a";
+                            }
+                            $n = 0;
+                        }
+                        return $r === null ? "none" : $r;
+                    }',
+            ],
+            'whileEnteredOnlyByTheFirstPassOfTheLoopAroundIt' => [
+                'code' => '<?php
+                    /** @param list<list<int>> $ll */
+                    function f(array $ll): string {
+                        $r = null;
+                        $n = 3;
+                        foreach ($ll as $l) {
+                            foreach ($l as $_i) {
+                                while ($n > 0) {
+                                    return "";
+                                }
+                                $r = "a";
+                            }
+                            $n = 0;
+                        }
+                        return $r === null ? "none" : $r;
+                    }',
+            ],
+            'foreachEnteredOnlyByTheFirstPassOfTheLoopAroundIt' => [
+                'code' => '<?php
+                    /** @param list<list<int>> $ll */
+                    function f(array $ll): string {
+                        $r = null;
+                        $n = [3];
+                        foreach ($ll as $l) {
+                            foreach ($l as $_i) {
+                                foreach ($n as $_j) {
+                                    return "";
+                                }
+                                $r = "a";
+                            }
+                            $n = [];
+                        }
+                        return $r === null ? "none" : $r;
+                    }',
+            ],
             'variableAssignedInTheRightOperandOfOrIsDefinedAfterTheLoop' => [
                 'code' => <<<'PHP'
                     <?php
@@ -4011,6 +4329,56 @@ final class WhileTest extends TestCase
                         echo $z;
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'codeAfterALoopTrueByItsTypeIsAnalysed' => [
+                'code' => '<?php
+                    final class Worker {
+                        /** @var true */
+                        private bool $running = true;
+
+                        public function run(): void {
+                            while ($this->running) {
+                                echo "a";
+                            }
+                            echo strlen(1);
+                        }
+                    }',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => ['RedundantCondition', 'RedundantPropertyInitializationCheck'],
+            ],
+            'forEnteredInOnlyOneClassUsingTheTrait' => [
+                'code' => '<?php
+                    trait T {
+                        /**
+                         * @param list<int> $l
+                         * @return null
+                         */
+                        public function f(array $l): ?string {
+                            $r = null;
+                            foreach ($l as $_i) {
+                                for ($j = 0; $j < $this->n; $j++) {
+                                    return null;
+                                }
+                                $r = "a";
+                            }
+                            return $r;
+                        }
+                    }
+
+                    final class A {
+                        use T;
+
+                        /** @var 3 */
+                        private int $n = 3;
+                    }
+
+                    final class B {
+                        use T;
+
+                        /** @var 0|3 */
+                        private int $n = 3;
+                    }',
+                'error_message' => 'InvalidReturnType',
             ],
             'whileTrueVariableUndefinedAtABreakIsPossiblyUndefined' => [
                 'code' => '<?php

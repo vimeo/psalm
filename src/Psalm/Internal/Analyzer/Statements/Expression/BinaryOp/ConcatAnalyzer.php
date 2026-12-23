@@ -259,28 +259,56 @@ final class ConcatAnalyzer
     }
 
     /**
-     * Adds the sinks of position $context (see StringContext) for a value with $parent_nodes at $location, a part of
-     * the string being built, which can't carry $removed_taints
+     * Adds the sinks of the positions $contexts (see StringContext) for a value with $parent_nodes at $location, put
+     * in each of them in the string being built, which can't carry $removed_taints
      *
+     * @param list<StringContext> $contexts
      * @param array<string, DataFlowNode> $parent_nodes
      */
     public static function addPositionSinks(
         StatementsAnalyzer $statements_analyzer,
-        StringContext $context,
+        array $contexts,
         array $parent_nodes,
         int $removed_taints,
         CodeLocation $location,
     ): void {
-        $sink_taints = $context->getSinkTaints() & ~$removed_taints;
         $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
 
-        if ($sink_taints === 0 || $graph === null || $parent_nodes === []) {
+        if ($graph === null || $parent_nodes === []) {
+            return;
+        }
+
+        $sink_taints = 0;
+        $restored_taints = 0;
+        $attribute = '';
+
+        // one sink for all the positions, named after the first one with a URL if any, so none is reported twice
+        foreach ($contexts as $context) {
+            $context_taints = $context->getSinkTaints() & ~$removed_taints;
+
+            if ($context_taints === 0) {
+                continue;
+            }
+
+            if ($sink_taints === 0 || ($context_taints & ~$sink_taints & TaintKind::INPUT_URL_SCHEME) !== 0) {
+                $attribute = $context->getAttribute();
+            }
+
+            $sink_taints |= $context_taints;
+
+            // an unquoted value has no scheme to restore
+            if (($context_taints & TaintKind::INPUT_URL_SCHEME) !== 0) {
+                $restored_taints |= $context->getPositionRestoredTaints();
+            }
+        }
+
+        if ($sink_taints === 0) {
             return;
         }
 
         $sink = DataFlowNode::getForTaint(
             (($sink_taints & TaintKind::INPUT_URL_SCHEME) !== 0 ? 'URL' : 'unquoted value')
-                . ' of attribute ' . $context->getAttribute(),
+                . ' of attribute ' . $attribute,
             $location,
             $sink_taints,
         );
@@ -288,7 +316,7 @@ final class ConcatAnalyzer
         $graph->addSink($sink);
 
         foreach ($parent_nodes as $parent_node) {
-            $graph->addPath($parent_node, $sink, 'arg', 0, $removed_taints, 0, $context->getPositionRestoredTaints());
+            $graph->addPath($parent_node, $sink, 'arg', 0, $removed_taints, 0, $restored_taints);
         }
     }
 

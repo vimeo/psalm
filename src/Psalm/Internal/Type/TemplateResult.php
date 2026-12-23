@@ -404,6 +404,20 @@ final class TemplateResult
     }
 
     /**
+     * Adds the bounds of the templates that have none yet: templates of the same name, of a class and a method, are
+     * different ones
+     *
+     * @param array<string, array<string, non-empty-list<TemplateBound>>> $lower_bounds
+     * @psalm-capabilities read-props|write-this-props
+     */
+    public function addMissingLowerBounds(array $lower_bounds): void
+    {
+        foreach ($lower_bounds as $template_name => $bounds_by_class) {
+            $this->lower_bounds[$template_name] = ($this->lower_bounds[$template_name] ?? []) + $bounds_by_class;
+        }
+    }
+
+    /**
      * @psalm-capabilities read-props
      */
     public function merge(TemplateResult $result): TemplateResult

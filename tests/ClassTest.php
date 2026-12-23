@@ -5564,6 +5564,30 @@ final class ClassTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.4',
             ],
+            'directConstructorCallOnAProperty' => [
+                'code' => '<?php
+                    class A {
+                        public function __construct() {}
+                    }
+                    class B {
+                        public function __construct(public A $a) {}
+                    }
+                    (new B(new A))->a->__construct();
+                ',
+                'error_message' => 'DirectConstructorCall',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'directConstructorCallByALiteralName' => [
+                'code' => '<?php
+                    class A {
+                        public function __construct() {}
+                    }
+                    $name = "__construct";
+                    (new A)->$name();
+                ',
+                'error_message' => 'DirectConstructorCall',
+            ],
             'directConstructorCallOnThis' => [
                 'code' => '<?php
                     class A {

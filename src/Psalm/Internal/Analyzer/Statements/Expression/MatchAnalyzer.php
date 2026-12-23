@@ -13,6 +13,7 @@ use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Type\AssertionReconciler;
+use Psalm\Internal\Type\AtomicKind;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Issue\ParadoxicalCondition;
 use Psalm\Issue\UnhandledMatchCondition;
@@ -31,31 +32,21 @@ use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualArrayItem;
 use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Type;
-use Psalm\Type\Atomic;
-use Psalm\Type\Atomic\TEnumCase;
+use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TFalse;
-use Psalm\Type\Atomic\TLiteralFloat;
-use Psalm\Type\Atomic\TLiteralInt;
-use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNull;
-use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
-use UnexpectedValueException;
 
+use function array_all;
 use function array_any;
-use function array_filter;
 use function array_map;
-use function array_merge;
 use function array_reverse;
-use function array_shift;
 use function array_slice;
-use function array_values;
 use function count;
 use function in_array;
 use function intdiv;
 use function spl_object_id;
-use function str_starts_with;
 use function substr;
 
 /**
@@ -84,105 +75,18 @@ final class MatchAnalyzer
 
         $context->inside_conditional = $was_inside_conditional;
 
-        $switch_var_id = ExpressionIdentifier::getExtendedVarId(
-            $stmt->cond,
-            null,
-            $statements_analyzer,
-        );
-
-        $match_condition = $stmt->cond;
-
         // the conditions of `match (true)` and `match (false)` are assertions on their own
-        $is_match_on_a_bool = $stmt->cond instanceof PhpParser\Node\Expr\ConstFetch
-            && in_array($stmt->cond->name->toString(), ['true', 'false'], true);
+        $is_match_on_a_bool = AssertionFinder::isBoolLiteral($stmt->cond);
 
-        if (!$switch_var_id) {
-            if ($stmt->cond instanceof PhpParser\Node\Expr\FuncCall
-                && $stmt->cond->name instanceof PhpParser\Node\Name
-                && ($stmt->cond->name->getParts() === ['get_class']
-                    || $stmt->cond->name->getParts() === ['gettype']
-                    || $stmt->cond->name->getParts() === ['get_debug_type']
-                    || $stmt->cond->name->getParts() === ['count']
-                    || $stmt->cond->name->getParts() === ['sizeof'])
-                && !$stmt->cond->isPartialFunctionApplication()
-                && $stmt->cond->getArgs()
-            ) {
-                $first_arg = $stmt->cond->getArgs()[0];
+        [$match_condition, $switch_var_id] = $is_match_on_a_bool
+            ? [$stmt->cond, null]
+            : self::getSubject($statements_analyzer, $stmt->cond, $context);
 
-                if (!$first_arg->value instanceof PhpParser\Node\Expr\Variable) {
-                    $switch_var_id = '$__tmp_switch__' . (int) $first_arg->value->getAttribute('startFilePos');
-
-                    $condition_type = $statements_analyzer->node_data->getType($first_arg->value) ?? Type::getMixed();
-
-                    $context->vars_in_scope[$switch_var_id] = $condition_type;
-
-                    $match_condition = new VirtualFuncCall(
-                        $stmt->cond->name,
-                        [
-                            new VirtualArg(
-                                new VirtualVariable(
-                                    substr($switch_var_id, 1),
-                                    $first_arg->value->getAttributes(),
-                                ),
-                                false,
-                                false,
-                                $first_arg->getAttributes(),
-                            ),
-                        ],
-                        $stmt->cond->getAttributes(),
-                    );
-                }
-            } elseif ($stmt->cond instanceof PhpParser\Node\Expr\ClassConstFetch
-                && $stmt->cond->name instanceof PhpParser\Node\Identifier
-                && $stmt->cond->name->toLowerString() === 'class'
-            ) {
-                // do nothing
-            } elseif ($is_match_on_a_bool) {
-                // do nothing
-            } else {
-                $switch_var_id = '$__tmp_switch__' . (int) $stmt->cond->getAttribute('startFilePos');
-
-                $condition_type = $statements_analyzer->node_data->getType($stmt->cond) ?? Type::getMixed();
-
-                $context->vars_in_scope[$switch_var_id] = $condition_type;
-
-                $match_condition = new VirtualVariable(
-                    substr($switch_var_id, 1),
-                    $stmt->cond->getAttributes(),
-                );
-
-                // `match (empty($a)) { true => ..., false => ... }`: each arm asserts what the condition tests
-                if ($condition_type->isBool()) {
-                    AssignmentAnalyzer::addClausesOfBoolCondition(
-                        $statements_analyzer,
-                        $context,
-                        $switch_var_id,
-                        spl_object_id($match_condition),
-                        $stmt->cond,
-                    );
-                }
-            }
-        }
-
-        $arms = [];
-        $last_arm = null;
-
-        foreach ($stmt->arms as $arm) {
-            if ($arm->conds === null) {
-                $last_arm = $arm;
-            } else {
-                $arms[] = $arm;
-            }
-        }
-
-        $arms = array_reverse($arms);
-        $last_arm ??= array_shift($arms);
-
-        if (!$last_arm) {
+        if ($stmt->arms === []) {
             IssueBuffer::maybeAdd(
                 new UnhandledMatchCondition(
                     'This match expression does not match anything',
-                    new CodeLocation($statements_analyzer, $match_condition),
+                    new CodeLocation($statements_analyzer, $stmt->cond),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -190,33 +94,34 @@ final class MatchAnalyzer
             return false;
         }
 
-        if ($last_arm->conds === null || $last_arm->conds === []) {
-            $ternary = $last_arm->body;
-        } else {
-            $ternary = new VirtualTernary(
-                self::getArmCondition($last_arm->conds, $match_condition, $last_arm->getAttributes()),
-                $last_arm->body,
-                new VirtualThrow(
-                    new VirtualNew(
-                        new VirtualFullyQualified(
-                            'UnhandledMatchError',
-                            $stmt->getAttributes(),
-                        ),
-                        [],
-                        $stmt->getAttributes(),
-                    ),
-                ),
-                $stmt->getAttributes(),
-            );
+        $arms = [];
+        $all_conds = [];
+        $ternary = null;
+
+        foreach ($stmt->arms as $arm) {
+            if ($arm->conds !== null && $arm->conds !== []) {
+                $arms[] = [$arm->conds, $arm];
+                $all_conds = [...$all_conds, ...$arm->conds];
+            } else {
+                $ternary = $arm->body;
+            }
         }
 
-        foreach ($arms as $arm) {
-            if ($arm->conds === null || $arm->conds === []) {
-                continue;
-            }
+        $has_default = $ternary !== null;
+        $ternary ??= new VirtualThrow(
+            new VirtualNew(
+                new VirtualFullyQualified(
+                    'UnhandledMatchError',
+                    $stmt->getAttributes(),
+                ),
+                [],
+                $stmt->getAttributes(),
+            ),
+        );
 
+        foreach (array_reverse($arms) as [$conds, $arm]) {
             $ternary = new VirtualTernary(
-                self::getArmCondition($arm->conds, $match_condition, $arm->getAttributes()),
+                self::getArmCondition($conds, $match_condition, $arm->getAttributes()),
                 $arm->body,
                 $ternary,
                 $arm->getAttributes(),
@@ -234,7 +139,10 @@ final class MatchAnalyzer
         }
 
         // the arms narrow the subject for what follows the match, but its exhaustiveness is judged on the type it had
-        $subject_type_before_arms = $switch_var_id !== null ? ($context->vars_in_scope[$switch_var_id] ?? null) : null;
+        $subject_type_before_arms = $switch_var_id !== null && !$match_condition instanceof VirtualFuncCall
+            ? $context->vars_in_scope[$switch_var_id] ?? null
+            : null;
+        $context_before_arms = $switch_var_id !== null && !$has_default ? clone $context : null;
 
         $v = ExpressionAnalyzer::analyze($statements_analyzer, $ternary, $context);
 
@@ -256,181 +164,15 @@ final class MatchAnalyzer
             }
         }
 
-        if ($switch_var_id && $last_arm->conds !== null && $last_arm->conds !== []) {
-            $codebase = $statements_analyzer->codebase;
-
-            $all_conds = $last_arm->conds;
-
-            foreach ($arms as $arm) {
-                if ($arm->conds === null || $arm->conds === []) {
-                    throw new UnexpectedValueException('bad');
-                }
-
-                $all_conds = array_merge($arm->conds, $all_conds);
-            }
-
-            // an array of more values than the config allows is not a shape, and `in_array()` over it
-            // says nothing of the values left out by its negation
-            $all_match_condition_is_a_chain = count($all_conds) > $codebase->config->max_shaped_array_size;
-
-            if ($all_match_condition_is_a_chain) {
-                Perf\Collector::cap('match.chain');
-            }
-
-            $chained_conditions = [];
-
-            if ($all_match_condition_is_a_chain) {
-                $all_match_condition = null;
-
-                foreach ($all_conds as $all_cond) {
-                    $cond_identical = new VirtualIdentical(
-                        $match_condition,
-                        $all_cond,
-                        $match_condition->getAttributes(),
-                    );
-
-                    $chained_conditions[] = $cond_identical;
-
-                    $all_match_condition = $all_match_condition
-                        ? new VirtualBooleanOr(
-                            $all_match_condition,
-                            $cond_identical,
-                            $match_condition->getAttributes(),
-                        )
-                        : $cond_identical;
-                }
-            } else {
-                $all_match_condition = self::getConditionOfAllArms(
-                    $all_conds,
-                    $match_condition,
-                    $match_condition->getAttributes(),
-                );
-            }
-
-            // each arm's comparison was checked already: checking every value against the subject again only repeats it
-            $suppressed_by_the_analysis = $all_match_condition_is_a_chain
-                ? [
-                    'IntMaskComparison',
-                    'RedundantCondition',
-                    'RedundantConditionGivenDocblockType',
-                    'TypeDoesNotContainType',
-                    'DocblockTypeContradiction',
-                ]
-                : ['IntMaskComparison'];
-
-            $analysis_suppressions = array_values(array_filter(
-                $suppressed_by_the_analysis,
-                static fn(string $issue_type): bool => !in_array($issue_type, $suppressed_issues, true),
-            ));
-
-            $statements_analyzer->addSuppressedIssues($analysis_suppressions);
-
-            if ($all_match_condition_is_a_chain) {
-                // analysed as a whole, each `||` of the chain would narrow the subject by every value before it
-                foreach ($chained_conditions as $chained_condition) {
-                    ExpressionAnalyzer::analyze($statements_analyzer, $chained_condition, $context);
-                }
-            } else {
-                ExpressionAnalyzer::analyze($statements_analyzer, $all_match_condition, $context);
-            }
-
-            $clauses = FormulaGenerator::getFormula(
-                spl_object_id($all_match_condition),
-                spl_object_id($all_match_condition),
-                $all_match_condition,
-                $context->self,
+        if ($switch_var_id !== null && $context_before_arms !== null && $all_conds !== []) {
+            self::checkExhaustiveness(
                 $statements_analyzer,
-                $codebase,
-                false,
-                false,
+                $stmt,
+                $match_condition,
+                $switch_var_id,
+                $all_conds,
+                $context_before_arms,
             );
-
-            $statements_analyzer->removeSuppressedIssues($analysis_suppressions);
-
-            $reconcilable_types = Algebra::getTruthsFromFormula(
-                FormulaGenerator::getNegatedFormula(
-                    $clauses,
-                    $all_match_condition,
-                    spl_object_id($all_match_condition),
-                    $context->self,
-                    $statements_analyzer,
-                    $codebase,
-                ),
-            );
-
-            // if the if has an || in the conditional, we cannot easily reason about it
-            if ($reconcilable_types) {
-                $changed_var_ids = [];
-
-                $vars_in_scope_before_arms = $context->vars_in_scope;
-
-                if ($subject_type_before_arms) {
-                    $vars_in_scope_before_arms[$switch_var_id] = $subject_type_before_arms;
-                }
-
-                [$vars_in_scope_reconciled, $_] = Reconciler::reconcileKeyedTypes(
-                    $reconcilable_types,
-                    [],
-                    $vars_in_scope_before_arms,
-                    $context->references_in_scope,
-                    $changed_var_ids,
-                    [],
-                    $statements_analyzer,
-                    [],
-                    $context->inside_loop,
-                    null,
-                );
-
-                if (isset($vars_in_scope_reconciled[$switch_var_id])) {
-                    $array_literal_types = array_any(
-                        $vars_in_scope_reconciled[$switch_var_id]->getAtomicTypes(),
-                        static fn(Atomic $type): bool => $type instanceof TLiteralInt
-                            || $type instanceof TLiteralString
-                            || $type instanceof TLiteralFloat
-                            || $type instanceof TEnumCase,
-                    );
-
-                    if ($array_literal_types) {
-                        IssueBuffer::maybeAdd(
-                            new UnhandledMatchCondition(
-                                'This match expression is not exhaustive - consider values '
-                                    . $vars_in_scope_reconciled[$switch_var_id]->getId(),
-                                new CodeLocation($statements_analyzer, $match_condition),
-                            ),
-                            $statements_analyzer->getSuppressedIssues(),
-                        );
-                    }
-                }
-            }
-
-            // Without a default arm, a match throws an UnhandledMatchError for any value its arms don't match: past
-            // it, the subject is one of the values they match
-            $match_truths = Algebra::getTruthsFromFormula($clauses);
-
-            if (!str_starts_with($switch_var_id, '$__tmp_switch__')
-                && isset($match_truths[$switch_var_id], $context->vars_in_scope[$switch_var_id])
-            ) {
-                $changed_var_ids = [];
-
-                [$narrowed_vars_in_scope, $_] = Reconciler::reconcileKeyedTypes(
-                    [$switch_var_id => $match_truths[$switch_var_id]],
-                    [],
-                    $context->vars_in_scope,
-                    $context->references_in_scope,
-                    $changed_var_ids,
-                    [],
-                    $statements_analyzer,
-                    [],
-                    $context->inside_loop,
-                    null,
-                );
-
-                if (isset($narrowed_vars_in_scope[$switch_var_id])
-                    && !$narrowed_vars_in_scope[$switch_var_id]->isNever()
-                ) {
-                    $context->vars_in_scope[$switch_var_id] = $narrowed_vars_in_scope[$switch_var_id];
-                }
-            }
         }
 
         $stmt_expr_type = $statements_analyzer->node_data->getType($ternary);
@@ -440,6 +182,270 @@ final class MatchAnalyzer
         $context->inside_call = $was_inside_call;
 
         return true;
+    }
+
+    /**
+     * Reports the values of the subject that no arm of a match without default handles
+     *
+     * @param non-empty-list<PhpParser\Node\Expr> $all_conds
+     */
+    private static function checkExhaustiveness(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\Match_ $stmt,
+        PhpParser\Node\Expr $match_condition,
+        string $switch_var_id,
+        array $all_conds,
+        Context $context,
+    ): void {
+        $codebase = $statements_analyzer->codebase;
+        $attributes = $match_condition->getAttributes();
+
+        // an array of more values than the config allows is not a shape, and `in_array()` over it
+        // says nothing of the values left out by its negation
+        if (count($all_conds) > $codebase->config->max_shaped_array_size) {
+            Perf\Collector::cap('match.chain');
+
+            // analysed as a whole, each `||` of the chain would narrow the subject by every value before it
+            $analyzed_conditions = array_map(
+                static fn(PhpParser\Node\Expr $cond): PhpParser\Node\Expr =>
+                    new VirtualIdentical($match_condition, $cond, $attributes),
+                $all_conds,
+            );
+            $all_match_condition = self::joinWithOr($analyzed_conditions, $attributes);
+        } else {
+            $all_match_condition = self::getConditionOfAllArms($all_conds, $match_condition, $attributes);
+            $analyzed_conditions = [$all_match_condition];
+        }
+
+        // every condition was checked in its arm already, with what the arms before it leave
+        IssueBuffer::startRecording();
+
+        foreach ($analyzed_conditions as $analyzed_condition) {
+            ExpressionAnalyzer::analyze($statements_analyzer, $analyzed_condition, $context);
+        }
+
+        IssueBuffer::clearRecordingLevel();
+        IssueBuffer::stopRecording();
+
+        $clauses = FormulaGenerator::getFormula(
+            spl_object_id($all_match_condition),
+            spl_object_id($all_match_condition),
+            $all_match_condition,
+            $context->self,
+            $statements_analyzer,
+            $codebase,
+            false,
+            false,
+        );
+
+        $reconcilable_types = Algebra::getTruthsFromFormula(
+            FormulaGenerator::getNegatedFormula(
+                $clauses,
+                $all_match_condition,
+                spl_object_id($all_match_condition),
+                $context->self,
+                $statements_analyzer,
+                $codebase,
+            ),
+        );
+
+        // if the if has an || in the conditional, we cannot easily reason about it
+        if ($reconcilable_types) {
+            $changed_var_ids = [];
+
+            [$vars_in_scope_reconciled, $_] = Reconciler::reconcileKeyedTypes(
+                $reconcilable_types,
+                [],
+                $context->vars_in_scope,
+                $context->references_in_scope,
+                $changed_var_ids,
+                [],
+                $statements_analyzer,
+                [],
+                $context->inside_loop,
+                null,
+            );
+
+            $unhandled_type = $vars_in_scope_reconciled[$switch_var_id] ?? null;
+
+            if ($unhandled_type !== null
+                && self::isUnhandledTypeReported($statements_analyzer, $unhandled_type, $all_conds)
+            ) {
+                IssueBuffer::maybeAdd(
+                    new UnhandledMatchCondition(
+                        'This match expression is not exhaustive - consider values ' . $unhandled_type->getId(),
+                        new CodeLocation($statements_analyzer, $stmt->cond),
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
+            }
+        }
+    }
+
+    /**
+     * A match can't list every value of an open type like `string`: null and booleans are only reported when nothing
+     * else is left, and when no arm may match them through a value that is not known (`$a => 1, !$a => 2`)
+     *
+     * @param non-empty-list<PhpParser\Node\Expr> $all_conds
+     * @psalm-capabilities read-props
+     */
+    private static function isUnhandledTypeReported(
+        StatementsAnalyzer $statements_analyzer,
+        Union $type,
+        array $all_conds,
+    ): bool {
+        $only_null_or_bool = !$type->isUnionEmpty()
+            && array_all($all_conds, static function (PhpParser\Node\Expr $cond) use ($statements_analyzer): bool {
+                $cond_type = $statements_analyzer->node_data->getType($cond);
+
+                return $cond_type !== null
+                    && $cond_type->isSingleAtomic()
+                    && AtomicKind::isSingleValue($cond_type->getSingleAtomic());
+            });
+
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TNull) {
+                $only_null_or_bool = $only_null_or_bool && !$type->ignore_nullable_issues;
+            } elseif ($atomic_type instanceof TBool) {
+                $only_null_or_bool = $only_null_or_bool
+                    && !($atomic_type instanceof TFalse && $type->ignore_falsable_issues);
+            } elseif (AtomicKind::isSingleValue($atomic_type)) {
+                return true;
+            } else {
+                $only_null_or_bool = false;
+            }
+        }
+
+        return $only_null_or_bool;
+    }
+
+    /**
+     * What the arms compare to their values, and the id of the variable they narrow: the condition is evaluated once,
+     * so one that is not a mere read is replaced by the variable holding its value
+     *
+     * @return array{PhpParser\Node\Expr, string|null}
+     */
+    private static function getSubject(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $cond,
+        Context $context,
+    ): array {
+        $subject = self::getVariableHoldingValue($statements_analyzer, $cond, $context);
+
+        if ($subject !== null) {
+            return $subject;
+        }
+
+        if ($cond instanceof PhpParser\Node\Expr\ClassConstFetch
+            && $cond->name instanceof PhpParser\Node\Identifier
+            && $cond->name->toLowerString() === 'class'
+        ) {
+            return [$cond, null];
+        }
+
+        if ($cond instanceof PhpParser\Node\Expr\FuncCall
+            && $cond->name instanceof PhpParser\Node\Name
+            && in_array(
+                $cond->name->toLowerString(),
+                ['get_class', 'gettype', 'get_debug_type', 'count', 'sizeof'],
+                true,
+            )
+            && !$cond->isPartialFunctionApplication()
+            && $cond->getArgs()
+            && !array_any(
+                array_slice($cond->getArgs(), 1),
+                static fn(PhpParser\Node\Arg $arg): bool =>
+                    self::isWriting($statements_analyzer, $arg->value, $context),
+            )
+        ) {
+            $args = $cond->getArgs();
+            $first_arg = $args[0];
+
+            [$variable, $var_id] = self::getVariableHoldingValue($statements_analyzer, $first_arg->value, $context)
+                ?? self::keepInTemporaryVariable($statements_analyzer, $first_arg->value, $context);
+
+            $args[0] = new VirtualArg(
+                $variable,
+                false,
+                $first_arg->unpack,
+                $first_arg->getAttributes(),
+                $first_arg->name,
+            );
+
+            return [new VirtualFuncCall($cond->name, $args, $cond->getAttributes()), $var_id];
+        }
+
+        $subject = self::keepInTemporaryVariable($statements_analyzer, $cond, $context);
+
+        // `match (empty($a)) { true => ..., false => ... }`: each arm asserts what the condition tests
+        if ($context->vars_in_scope[$subject[1]]->isBool()) {
+            AssignmentAnalyzer::addClausesOfBoolCondition(
+                $statements_analyzer,
+                $context,
+                $subject[1],
+                spl_object_id($subject[0]),
+                $cond,
+            );
+        }
+
+        return $subject;
+    }
+
+    /**
+     * @return array{PhpParser\Node\Expr, string}|null the variable and its id
+     */
+    private static function getVariableHoldingValue(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+        Context $context,
+    ): ?array {
+        $variable = ExpressionIdentifier::getVariableHoldingValue($expr);
+        $var_id = ExpressionIdentifier::getExtendedVarId($variable, $context->self, $statements_analyzer);
+
+        if ($var_id === null || self::isWriting($statements_analyzer, $variable, $context)) {
+            return null;
+        }
+
+        // an offset of an object or a magic property may not read what was assigned to it
+        if ($variable !== $expr
+            && !$variable instanceof PhpParser\Node\Expr\Variable
+            && ($context->vars_in_scope[$var_id] ?? null)?->getId()
+                !== $statements_analyzer->node_data->getType($expr)?->getId()
+        ) {
+            return null;
+        }
+
+        return [$variable, $var_id];
+    }
+
+    /**
+     * Whether evaluating the expression again could give something else, as it writes a variable (`$a[$i++]`)
+     */
+    private static function isWriting(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+        Context $context,
+    ): bool {
+        return FormulaGenerator::getAssignedVarIds(
+            $expr,
+            $context->self,
+            $statements_analyzer->node_data,
+        ) !== [];
+    }
+
+    /**
+     * @return array{VirtualVariable, string} the variable and its id
+     */
+    private static function keepInTemporaryVariable(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+        Context $context,
+    ): array {
+        $var_id = '$__tmp_switch__' . (int) $expr->getAttribute('startFilePos');
+
+        $context->vars_in_scope[$var_id] = $statements_analyzer->node_data->getType($expr) ?? Type::getMixed();
+
+        return [new VirtualVariable(substr($var_id, 1), $expr->getAttributes()), $var_id];
     }
 
     /**
@@ -464,14 +470,7 @@ final class MatchAnalyzer
 
             $value = $cond_type->getSingleAtomic();
 
-            if (!$value instanceof TLiteralInt
-                && !$value instanceof TLiteralString
-                && !$value instanceof TLiteralFloat
-                && !$value instanceof TEnumCase
-                && !$value instanceof TNull
-                && !$value instanceof TTrue
-                && !$value instanceof TFalse
-            ) {
+            if (!AtomicKind::isSingleValue($value)) {
                 continue;
             }
 
@@ -539,17 +538,29 @@ final class MatchAnalyzer
             );
         }
 
-        $conditional = null;
+        return self::joinWithOr(
+            array_map(
+                static fn(PhpParser\Node\Expr $cond): PhpParser\Node\Expr =>
+                    new VirtualIdentical($match_condition, $cond, $cond->getAttributes()),
+                $conds,
+            ),
+            $attributes,
+        );
+    }
 
-        foreach ($conds as $cond) {
-            $cond_identical = new VirtualIdentical($match_condition, $cond, $cond->getAttributes());
+    /**
+     * @param non-empty-list<PhpParser\Node\Expr> $conditions
+     * @param array<string, mixed> $attributes
+     */
+    private static function joinWithOr(array $conditions, array $attributes): PhpParser\Node\Expr
+    {
+        $joined = $conditions[0];
 
-            $conditional = $conditional
-                ? new VirtualBooleanOr($conditional, $cond_identical, $attributes)
-                : $cond_identical;
+        foreach (array_slice($conditions, 1) as $condition) {
+            $joined = new VirtualBooleanOr($joined, $condition, $attributes);
         }
 
-        return $conditional;
+        return $joined;
     }
 
     /**

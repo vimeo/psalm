@@ -13,7 +13,6 @@ use Psalm\Internal\Analyzer\ClassAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
-use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\ConstructorExits;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
@@ -41,7 +40,6 @@ use Psalm\Issue\MixedReturnStatement;
 use Psalm\Issue\NoValue;
 use Psalm\Issue\NonVariableReferenceReturn;
 use Psalm\IssueBuffer;
-use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type;
@@ -136,7 +134,7 @@ final class ReturnAnalyzer
         PhpParser\Node\Stmt\Return_ $stmt,
         Context $context,
     ): void {
-        $var_comment_type = self::applyVarComments($statements_analyzer, $stmt, $context);
+        $var_comment_type = AssignmentAnalyzer::applyVarComments($statements_analyzer, $stmt, $context, false);
 
         if ($stmt->expr) {
             // a `return` of a file included in the returned expression must not end that expression's use
@@ -180,55 +178,6 @@ final class ReturnAnalyzer
         } else {
             self::analyzeReturnInFunctionLike($statements_analyzer, $source, $stmt, $stmt_type, $context);
         }
-    }
-
-    /**
-     * Gives the variables the types the `@var` tags above the statement declare
-     *
-     * @return ?Union the type of the `@var` that names no variable: that of the returned value
-     */
-    private static function applyVarComments(
-        StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Stmt\Return_ $stmt,
-        Context $context,
-    ): ?Union {
-        $doc_comment = $stmt->getDocComment();
-
-        if ($doc_comment === null) {
-            return null;
-        }
-
-        $returned_type = null;
-
-        foreach (CommentAnalyzer::getVarComments($doc_comment, $statements_analyzer, $stmt) as $var_comment) {
-            if (!$var_comment->type) {
-                continue;
-            }
-
-            [$comment_type, $type_location] = AssignmentAnalyzer::getVarDocblockType(
-                $statements_analyzer,
-                $var_comment,
-                $var_comment->type,
-                $context,
-            );
-
-            if (!$var_comment->var_id) {
-                $returned_type = $comment_type;
-                continue;
-            }
-
-            AssignmentAnalyzer::setVarTypeFromDocblock(
-                $statements_analyzer,
-                $var_comment,
-                $var_comment->var_id,
-                $comment_type,
-                $type_location,
-                $context,
-                false,
-            );
-        }
-
-        return $returned_type;
     }
 
     private static function getReturnedType(
@@ -1350,14 +1299,12 @@ final class ReturnAnalyzer
 
         $codebase = $statements_analyzer->codebase;
 
-        $event = new AddRemoveTaintsEvent($expr, $context, $statements_analyzer, $codebase);
-
         // what is removed from this returned expression only applies to this return, not to the function's other
         // returns or to its calls
-        $expr_removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
+        [$expr_added_taints, $expr_removed_taints] = $statements_analyzer->getHandlerTaints($expr, $context);
 
         // what is added to it makes the calls of the function a source (see taintUsingStorage())
-        $expr_added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event) & ~$expr_removed_taints;
+        $expr_added_taints &= ~$expr_removed_taints;
         $storage->returned_taints |= $expr_added_taints;
         $storage->added_taints |= $expr_added_taints;
 

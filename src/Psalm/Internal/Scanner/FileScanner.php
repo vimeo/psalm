@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Scanner;
 
+use Generator;
 use Override;
 use PhpParser;
 use PhpParser\NodeFinder;
@@ -280,22 +281,34 @@ class FileScanner implements FileSource
      */
     private static function scanConstStatements(FileStorage $file_storage, array $stmts): void
     {
-        foreach ($stmts as $stmt) {
-            $namespace = $stmt instanceof PhpParser\Node\Stmt\Namespace_ && $stmt->name !== null
-                ? $stmt->name->toString() . '\\'
-                : '';
-
-            foreach ($stmt instanceof PhpParser\Node\Stmt\Namespace_ ? $stmt->stmts : [$stmt] as $namespace_stmt) {
-                foreach ($namespace_stmt instanceof PhpParser\Node\Stmt\Declare_
-                    ? $namespace_stmt->stmts ?? []
-                    : [$namespace_stmt] as $declaration
-                ) {
-                    if ($declaration instanceof PhpParser\Node\Stmt\Const_) {
-                        foreach ($declaration->consts as $const) {
-                            self::addDeclaredConstant($file_storage, $namespace . $const->name->name);
-                        }
-                    }
+        foreach (self::getTopLevelStatements($stmts) as $namespace => $declaration) {
+            if ($declaration instanceof PhpParser\Node\Stmt\Const_) {
+                foreach ($declaration->consts as $const) {
+                    self::addDeclaredConstant($file_storage, $namespace . $const->name->name);
                 }
+            }
+        }
+    }
+
+    /**
+     * The statements PHP always runs when it includes the file, those of its namespaces and `declare` blocks included,
+     * each with the prefix of the names it declares as its key: `Foo\` in the namespace `Foo`
+     *
+     * @param array<PhpParser\Node\Stmt> $stmts
+     * @return Generator<string, PhpParser\Node\Stmt>
+     */
+    public static function getTopLevelStatements(array $stmts, string $namespace = ''): Generator
+    {
+        foreach ($stmts as $stmt) {
+            if ($stmt instanceof PhpParser\Node\Stmt\Namespace_) {
+                yield from self::getTopLevelStatements(
+                    $stmt->stmts,
+                    $stmt->name !== null ? $stmt->name->toString() . '\\' : '',
+                );
+            } elseif ($stmt instanceof PhpParser\Node\Stmt\Declare_ && $stmt->stmts !== null) {
+                yield from self::getTopLevelStatements($stmt->stmts, $namespace);
+            } else {
+                yield $namespace => $stmt;
             }
         }
     }

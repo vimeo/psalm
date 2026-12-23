@@ -587,9 +587,17 @@ final class MethodCallPurityAnalyzer
             'method ' . $cased_method_id,
         );
 
-        if ($call_is_mutation_free) {
-            self::memoize($codebase, $stmt, $method_id, $method_storage, $class_storage, $context, $config, $result);
-        }
+        self::memoize(
+            $codebase,
+            $stmt,
+            $method_id,
+            $method_storage,
+            $class_storage,
+            $context,
+            $config,
+            $result,
+            $call_is_mutation_free,
+        );
 
         if (!$context->inside_unset
             && $method_storage->isMutationFree()
@@ -889,9 +897,17 @@ final class MethodCallPurityAnalyzer
             $class_template_params,
         );
 
-        if (Capabilities::allowsAnyOf(Capabilities::MUTATION_FREE, $method_capabilities)) {
-            self::memoize($codebase, $stmt, $method_id, $method_storage, $class_storage, $context, $config, $result);
-        }
+        self::memoize(
+            $codebase,
+            $stmt,
+            $method_id,
+            $method_storage,
+            $class_storage,
+            $context,
+            $config,
+            $result,
+            Capabilities::allowsAnyOf(Capabilities::MUTATION_FREE, $method_capabilities),
+        );
 
         self::forgetMemoizedCalls(
             $codebase,
@@ -928,7 +944,7 @@ final class MethodCallPurityAnalyzer
     }
 
     /**
-     * Records whether the call, which is mutation-free, returns what the same call returned before
+     * Records whether the call returns what the same call returned before
      */
     private static function memoize(
         Codebase $codebase,
@@ -939,8 +955,15 @@ final class MethodCallPurityAnalyzer
         Context $context,
         Config $config,
         AtomicMethodCallAnalysisResult $result,
+        bool $call_is_mutation_free,
     ): void {
-        if ($context->inside_unset || !$method_storage->isMutationFree()) {
+        if ($context->inside_unset) {
+            return;
+        }
+
+        if (!$call_is_mutation_free || !$method_storage->isMutationFree()) {
+            self::markUnmemoizable($stmt, $result);
+
             return;
         }
 
@@ -978,6 +1001,7 @@ final class MethodCallPurityAnalyzer
             if ($context->inside_conditional
                 && !$method_storage->assertions
                 && !$method_storage->if_true_assertions
+                && !$result->has_unmemoizable_call
             ) {
                 $stmt->setAttribute('memoizable', true);
 
@@ -991,6 +1015,23 @@ final class MethodCallPurityAnalyzer
             if (!$class_is_mutation_free) {
                 $result->memoized_result_has_mutations = true;
             }
+        } else {
+            self::markUnmemoizable($stmt, $result);
+        }
+    }
+
+    /**
+     * One method that may return something else each time is enough for the call to do so, whatever the methods of the
+     * other types of the receiver do
+     */
+    public static function markUnmemoizable(
+        PhpParser\Node\Expr\MethodCall $stmt,
+        AtomicMethodCallAnalysisResult $result,
+    ): void {
+        $result->has_unmemoizable_call = true;
+
+        if ($stmt->hasAttribute('memoizable')) {
+            $stmt->setAttribute('memoizable', false);
         }
     }
 

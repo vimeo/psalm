@@ -111,6 +111,7 @@ use const PHP_INT_MAX;
  *      function_docblock_manipulators: array<string, array<int, FunctionDocblockManipulator>>,
  *      property_docblock_manipulators: array<string, array<int, PropertyDocblockManipulator>>,
  *      mutable_classes: array<string, CapabilitySet>,
+ *      used_traits: array<lowercase-string, true>,
  *      issue_handlers: array{type: string, index: int, count: int}[],
  *      perf?: WorkerPerf,
  * }
@@ -242,6 +243,13 @@ final class Analyzer
      * @var array<string, CapabilitySet>
      */
     public array $mutable_classes = [];
+
+    /**
+     * The traits that the classes analysed use
+     *
+     * @var array<lowercase-string, true>
+     */
+    public array $used_traits = [];
 
     public bool $analyzed_data_consolidated = false;
 
@@ -637,6 +645,8 @@ final class Analyzer
         foreach ($pool_data['mutable_classes'] as $class => $capabilities) {
             $this->addMutableClass($class, $capabilities);
         }
+
+        $this->used_traits += $pool_data['used_traits'];
 
         FunctionDocblockManipulator::addManipulators($pool_data['function_docblock_manipulators']);
         PropertyDocblockManipulator::addManipulators($pool_data['property_docblock_manipulators']);
