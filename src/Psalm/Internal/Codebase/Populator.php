@@ -495,7 +495,11 @@ final class Populator
 
             $alias = $alias_storage->type_aliases[$atomic->alias_name] ?? null;
 
-            if (!$alias instanceof ClassTypeAlias || $alias->replacement_atomic_types === []) {
+            // the types of an alias with templates depend on its arguments: TypeExpander puts them in
+            if (!$alias instanceof ClassTypeAlias
+                || $alias->replacement_atomic_types === []
+                || $alias->template_params !== []
+            ) {
                 return null;
             }
 
@@ -1095,7 +1099,10 @@ final class Populator
 
                 $alias = $alias_storage->type_aliases[$atomic->alias_name] ?? null;
 
-                if (!$alias instanceof ClassTypeAlias || $alias->replacement_atomic_types === []) {
+                if (!$alias instanceof ClassTypeAlias
+                    || $alias->replacement_atomic_types === []
+                    || $alias->template_params !== []
+                ) {
                     return Capabilities::ALL;
                 }
 

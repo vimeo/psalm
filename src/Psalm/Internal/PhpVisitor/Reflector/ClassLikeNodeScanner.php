@@ -88,6 +88,7 @@ use function array_column;
 use function array_diff;
 use function array_diff_key;
 use function array_fill_keys;
+use function array_key_exists;
 use function array_keys;
 use function array_map;
 use function array_merge;
@@ -1355,10 +1356,23 @@ final class ClassLikeNodeScanner
         $converted_aliases = [];
         foreach ($this->classlike_type_aliases as $key => $type) {
             try {
+                $template_params = [];
+                $template_type_map = [];
+                $template_defining_class = ClassTypeAlias::getTemplateDefiningClass($fq_classlike_name, $key);
+
+                foreach ($type->template_params as $template_param => $bound_tokens) {
+                    $template_params[$template_param] = $bound_tokens === []
+                        ? Type::getMixed()
+                        : TypeParser::parseTokens($bound_tokens, null, [], $this->type_aliases, true);
+                    $template_type_map[$template_param] = [
+                        $template_defining_class => $template_params[$template_param],
+                    ];
+                }
+
                 $union = TypeParser::parseTokens(
                     $type->replacement_tokens,
                     null,
-                    [],
+                    $template_type_map,
                     $this->type_aliases,
                     true,
                 );
@@ -1366,6 +1380,7 @@ final class ClassLikeNodeScanner
                 $converted_aliases[$key] = new ClassTypeAlias(
                     array_values($union->getAtomicTypes()),
                     $union->int_mask_bits,
+                    $template_params,
                 );
             } catch (TypeParseTreeException $e) {
                 $classlike_storage->docblock_issues[] = new InvalidDocblock(
@@ -2719,6 +2734,7 @@ final class ClassLikeNodeScanner
         array $template_names,
     ): array {
         $declarations = [];
+        $alias_template_params = [];
 
         foreach ($type_alias_comment_lines as $var_line) {
             $declaration = self::parseTypeAliasDeclarationLine($var_line);
@@ -2727,6 +2743,7 @@ final class ClassLikeNodeScanner
                 // Last declaration wins; dedupe before ordering so an earlier
                 // declaration can't be reordered after the winner and overwrite it.
                 $declarations[$declaration[0]] = $declaration[1];
+                $alias_template_params[$declaration[0]] = $declaration[2];
             }
         }
 
@@ -2749,11 +2766,32 @@ final class ClassLikeNodeScanner
         }
 
         foreach ($declarations as $type_alias => $type_string) {
+            $own_template_params = $alias_template_params[$type_alias] ?? [];
+
+            if ($own_template_params !== [] && isset($recursive_aliases[$type_alias])) {
+                throw new DocblockParseException(
+                    'Type alias ' . $type_alias . ' has templates, so it cannot refer to itself',
+                );
+            }
+            $template_param_tokens = [];
+
             try {
+                foreach ($own_template_params as $template_param => $bound) {
+                    $template_param_tokens[$template_param] = $bound === null
+                        ? []
+                        : TypeTokenizer::getFullyQualifiedTokens(
+                            $bound,
+                            $aliases,
+                            $template_names,
+                            $type_alias_tokens + $type_aliases,
+                            $self_fqcln,
+                        );
+                }
+
                 $type_tokens = TypeTokenizer::getFullyQualifiedTokens(
                     $type_string,
                     $aliases,
-                    $template_names,
+                    $template_names + array_fill_keys(array_keys($own_template_params), true),
                     $recursive_aliases + $type_alias_tokens + $type_aliases,
                     $self_fqcln,
                 );
@@ -2790,6 +2828,7 @@ final class ClassLikeNodeScanner
                 }
 
                 if (isset($template_names[$type_token[0]])
+                    && !array_key_exists($type_token[0], $own_template_params)
                     && !in_array($type_token[0], array_column($bound_templates, 0), true)
                     && !TypeTokenizer::isShapeKey($type_tokens, $i)
                 ) {
@@ -2802,6 +2841,7 @@ final class ClassLikeNodeScanner
             $type_alias_tokens[$type_alias] = new InlineTypeAlias(
                 $type_tokens,
                 isset($recursive_aliases[$type_alias]),
+                $template_param_tokens,
             );
         }
 
@@ -2809,14 +2849,24 @@ final class ClassLikeNodeScanner
     }
 
     /**
-     * @return array{0: string, 1: string}|null
+     * The name, the type and the templates of `@psalm-type Name<T, U of bound> = type`, with the bound of each
+     *
+     * @return array{0: string, 1: string, 2: array<string, ?string>}|null
      * @throws DocblockParseException if there was a problem parsing the docblock
      * @psalm-pure
      */
     private static function parseTypeAliasDeclarationLine(string $var_line): ?array
     {
+        $var_line = trim($var_line);
+        $template_params = [];
+
+        if (preg_match('/^([^ =<]++)</', $var_line, $matches)) {
+            [$template_params, $end] = self::parseTypeAliasTemplateParams($matches[1], $var_line, strlen($matches[1]));
+            $var_line = $matches[1] . ' ' . ltrim(substr($var_line, $end + 1));
+        }
+
         // `Alias = type`, where the `=` is optional
-        if (!preg_match('/^(=|[^ =]++) *+=?+ *+(.+)$/s', trim($var_line), $matches)) {
+        if (!preg_match('/^(=|[^ =]++) *+=?+ *+(.+)$/s', $var_line, $matches)) {
             return null;
         }
 
@@ -2830,7 +2880,64 @@ final class ClassLikeNodeScanner
             throw new DocblockParseException($type_string . ' is not a valid type: '.$e->getMessage(), 0, $e);
         }
 
-        return [$type_alias, CommentAnalyzer::sanitizeDocblockType($type_string)];
+        return [$type_alias, CommentAnalyzer::sanitizeDocblockType($type_string), $template_params];
+    }
+
+    /**
+     * The templates between the `<` at $start and the `>` closing it, with their bounds, and the offset of the `>`
+     *
+     * @return array{array<string, ?string>, int}
+     * @throws DocblockParseException
+     * @psalm-pure
+     */
+    private static function parseTypeAliasTemplateParams(string $type_alias, string $var_line, int $start): array
+    {
+        $depth = 0;
+        $params = [];
+        $param_start = $start + 1;
+
+        for ($i = $start, $l = strlen($var_line); $i < $l; $i++) {
+            $char = $var_line[$i];
+
+            if ($char === '<' || $char === '{' || $char === '(' || $char === '[') {
+                $depth++;
+            } elseif ($char === '>' || $char === '}' || $char === ')' || $char === ']') {
+                $depth--;
+            }
+
+            if (($depth === 1 && $char === ',') || $depth === 0) {
+                $params[] = trim(substr($var_line, $param_start, $i - $param_start));
+                $param_start = $i + 1;
+            }
+
+            if ($depth === 0) {
+                break;
+            }
+        }
+
+        if ($depth !== 0) {
+            throw new DocblockParseException('The templates of type alias ' . $type_alias . ' are not closed');
+        }
+
+        $template_params = [];
+
+        foreach ($params as $param) {
+            if (!preg_match('/^([A-Za-z_][A-Za-z0-9_]*+)(?:\s++(?:of|as)\s++(.++))?$/s', $param, $matches)) {
+                throw new DocblockParseException(
+                    'Type alias ' . $type_alias . ' has an invalid template ' . ($param === '' ? '(empty)' : $param),
+                );
+            }
+
+            if (isset($template_params[$matches[1]])) {
+                throw new DocblockParseException(
+                    'Type alias ' . $type_alias . ' declares the template ' . $matches[1] . ' twice',
+                );
+            }
+
+            $template_params[$matches[1]] = isset($matches[2]) ? trim($matches[2]) : null;
+        }
+
+        return [$template_params, $i];
     }
 
     /**
