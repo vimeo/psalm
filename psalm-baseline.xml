@@ -733,17 +733,6 @@
       <code><![CDATA[$context->self]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
-  <file src="src/Psalm/Internal/Analyzer/Statements/Expression/IncludeAnalyzer.php">
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[!$evaled_path]]></code>
-      <code><![CDATA[!$var_id]]></code>
-      <code><![CDATA[$include_path]]></code>
-      <code><![CDATA[$left_string]]></code>
-      <code><![CDATA[$path_to_file]]></code>
-      <code><![CDATA[$right_string]]></code>
-      <code><![CDATA[$var_id]]></code>
-    </RiskyTruthyFalsyComparison>
-  </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/Expression/MagicConstAnalyzer.php">
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$context->self]]></code>
@@ -1172,11 +1161,6 @@
       <code><![CDATA[$this->aliases->namespace]]></code>
       <code><![CDATA[$this->aliases->namespace]]></code>
       <code><![CDATA[empty($imported_type_data[4])]]></code>
-    </RiskyTruthyFalsyComparison>
-  </file>
-  <file src="src/Psalm/Internal/PhpVisitor/Reflector/ExpressionScanner.php">
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$include_path]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/PhpVisitor/Reflector/FunctionLikeDocblockScanner.php">
