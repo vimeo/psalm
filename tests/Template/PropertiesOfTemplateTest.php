@@ -9,6 +9,8 @@ use Psalm\Tests\TestCase;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use const DIRECTORY_SEPARATOR;
+
 final class PropertiesOfTemplateTest extends TestCase
 {
     use ValidCodeAnalysisTestTrait;
@@ -554,6 +556,28 @@ final class PropertiesOfTemplateTest extends TestCase
 
                     check(new A(), "bar");',
                 'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'keyOfPropertiesOfAClassTemplateBoundByAClassString' => [
+                'code' => '<?php
+                    final class User {
+                        private string $name = "test";
+                    }
+
+                    /** @template T of object */
+                    final class QueryBuilder {
+                        /** @param class-string<T> $entityClass */
+                        public function __construct(private string $entityClass) {}
+
+                        /** @param key-of<properties-of<T>> $property */
+                        public function where(string $property): void {}
+                    }
+
+                    $qb = new QueryBuilder(User::class);
+                    $qb->where("name");
+                    $qb->where("incorrectProperty");',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:32',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
