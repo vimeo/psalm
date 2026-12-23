@@ -1926,6 +1926,49 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                     'Bar\Bat' => 'Target\Bat',
                 ],
             ],
+            'renameTheClassesUsingATraitAndTheirParentsAndTheTypeOfItsProperty' => [
+                'input' => '<?php
+                    namespace Foo {
+                        trait T {
+                            public ?self $a = null;
+                            public ?parent $b = null;
+                            public ?Near $c = null;
+
+                            public function doSomething(?self $a, ?parent $b, ?Near $c): void {}
+                        }
+                        class Near {}
+                        class P {}
+                        class A extends P {
+                            use T;
+                        }
+                        class B extends Near {
+                            use T;
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Foo {
+                        trait T {
+                            public ?self $a = null;
+                            public ?parent $b = null;
+                            public ?Far $c = null;
+
+                            public function doSomething(?self $a, ?parent $b, ?Far $c): void {}
+                        }
+                        class Far {}
+                        class Q {}
+                        class C extends Q {
+                            use T;
+                        }
+                        class B extends Far {
+                            use T;
+                        }
+                    }',
+                'migrations' => [
+                    'Foo\Near' => 'Foo\Far',
+                    'Foo\P' => 'Foo\Q',
+                    'Foo\A' => 'Foo\C',
+                ],
+            ],
             'moveImportedClassWithTheClassesUnderIt' => [
                 'input' => '<?php
                     namespace Foo {
