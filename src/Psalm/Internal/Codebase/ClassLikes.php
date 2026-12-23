@@ -704,9 +704,9 @@ final class ClassLikes
                 foreach ($parts as $other_part) {
                     if ($other_part instanceof TNamedObject
                         && $this->classlike_storage_provider->has($other_part->value)
-                        && ($other_part_storage = $this->classlike_storage_provider->get($other_part->value))
-                        && (strtolower($other_part_storage->name) === strtolower($required_class)
-                            || isset($other_part_storage->parent_classes[strtolower($required_class)]))
+                        && (strtolower($this->classlike_storage_provider->get($other_part->value)->name)
+                                === strtolower($required_class)
+                            || $this->classExtends($other_part->value, $required_class))
                     ) {
                         continue 2;
                     }
