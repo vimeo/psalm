@@ -21,7 +21,6 @@ use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Storage\Capabilities;
-use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
@@ -236,23 +235,6 @@ final class HighOrderFunctionArgHandler
     }
 
     /**
-     * Whether the constructor names templates the class doesn't have: its own, or those of the other class or of the
-     * trait that declares it
-     */
-    private static function hasConstructorWithOtherTemplates(
-        Codebase $codebase,
-        ClassLikeStorage $class_storage,
-    ): bool {
-        $constructor_id = $codebase->methods->getDeclaringMethodId(
-            new MethodIdentifier($class_storage->name, '__construct'),
-        );
-
-        return $constructor_id !== null
-            && (strtolower($constructor_id->fq_class_name) !== strtolower($class_storage->name)
-                || $codebase->methods->getStorage($constructor_id)->template_types);
-    }
-
-    /**
      * Binds the templates of the class of an object to its type arguments
      */
     private static function addBoundsOfObject(
@@ -266,7 +248,7 @@ final class HighOrderFunctionArgHandler
             return;
         }
 
-        $class_template_types = $codebase->classlikes->getStorageFor($object->value)?->template_types ?? [];
+        $class_template_types = $codebase->classlikes->getStorageFor($object->value)->template_types ?? [];
 
         foreach (array_keys($class_template_types) as $offset => $template_name) {
             foreach ($class_template_types[$template_name] as $defining_class => $_) {
@@ -374,14 +356,25 @@ final class HighOrderFunctionArgHandler
                     return null;
                 }
 
+                $constructor_id = $codebase->methods->getDeclaringMethodId(
+                    new MethodIdentifier($class_storage->name, '__construct'),
+                );
+                $inherits_constructor = $constructor_id !== null
+                    && strtolower($constructor_id->fq_class_name) !== strtolower($class_storage->name);
+
                 return self::fromMethod(
                     $statements_analyzer,
                     HighOrderFunctionArgInfo::TYPE_CLASS_CALLABLE,
                     new MethodIdentifier($class_storage->name, '__invoke'),
                     // `new static()` may be of a subclass
                     $input_arg_expr->class->toLowerString() !== 'static',
-                    $class_storage->template_types ?? [],
-                    self::hasConstructorWithOtherTemplates($codebase, $class_storage),
+                    array_replace_recursive(
+                        $class_storage->template_types ?? [],
+                        $constructor_id !== null && !$inherits_constructor
+                            ? $codebase->methods->getStorage($constructor_id)->template_types ?? []
+                            : [],
+                    ),
+                    $inherits_constructor,
                 );
             }
         } catch (UnexpectedValueException) {
