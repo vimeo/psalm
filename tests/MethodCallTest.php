@@ -3302,6 +3302,136 @@ final class MethodCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'offsetsAndNamesANullsafeOperatorShortCircuits' => [
+                'code' => '<?php
+                    final class Row {
+                        public string $key = "k";
+                        /** @var "row" */
+                        public string $name = "row";
+                        /** @var array<string, Row> */
+                        public array $rows = [];
+                        /** @var array<string, ?Row> */
+                        public array $gaps = [];
+                        public Row $row;
+                        public ?Row $next = null;
+                        public static int $count = 0;
+
+                        public function __construct() {
+                            $this->row = $this;
+                        }
+
+                        public static function size(string $s): int {
+                            return strlen($s);
+                        }
+
+                        public function find(string $key): ?Row {
+                            return $this->rows[$key] ?? null;
+                        }
+                    }
+
+                    function offset(?Row $row): ?Row {
+                        return $row?->rows[$row->key];
+                    }
+
+                    function offsetOfALaterLink(?Row $row): ?string {
+                        return $row?->row->rows[strtolower($row->key)]->row->key;
+                    }
+
+                    function offsetAfterTwoOperators(?Row $row): ?string {
+                        return $row?->next?->rows[$row->next->key]->key;
+                    }
+
+                    function coalesced(?Row $row): string {
+                        return $row?->rows[$row->key]->key ?? "";
+                    }
+
+                    function propertyName(?Row $row): ?Row {
+                        return $row?->row->{$row->name};
+                    }
+
+                    function staticArgument(?Row $row): ?int {
+                        return $row?->row::size($row->key);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'conditionOnAChainWithAnOffsetANullsafeOperatorShortCircuits' => [
+                'code' => '<?php
+                    final class Row {
+                        public string $key = "k";
+                        /** @var "row" */
+                        public string $name = "row";
+                        /** @var array<string, Row> */
+                        public array $rows = [];
+                        /** @var array<string, ?Row> */
+                        public array $gaps = [];
+                        public Row $row;
+                        public ?Row $next = null;
+                        public static int $count = 0;
+
+                        public function __construct() {
+                            $this->row = $this;
+                        }
+
+                        public static function size(string $s): int {
+                            return strlen($s);
+                        }
+
+                        public function find(string $key): ?Row {
+                            return $this->rows[$key] ?? null;
+                        }
+                    }
+
+                    function compared(?Row $row): string {
+                        return $row?->gaps[$row->key] !== null ? $row->key : "";
+                    }
+
+                    function isPresent(?Row $row): string {
+                        return isset($row?->gaps[$row->key]) ? $row->key : "";
+                    }
+
+                    function isNotEmpty(?Row $row): string {
+                        return !empty($row?->gaps[$row->key]) ? $row->key : "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'issetOfAChainWithArgumentsNarrowsTheReceiverOfItsNullsafeOperator' => [
+                'code' => '<?php
+                    final class Row {
+                        public string $key = "k";
+                        /** @var "row" */
+                        public string $name = "row";
+                        /** @var array<string, Row> */
+                        public array $rows = [];
+                        /** @var array<string, ?Row> */
+                        public array $gaps = [];
+                        public Row $row;
+                        public ?Row $next = null;
+                        public static int $count = 0;
+
+                        public function __construct() {
+                            $this->row = $this;
+                        }
+
+                        public static function size(string $s): int {
+                            return strlen($s);
+                        }
+
+                        public function find(string $key): ?Row {
+                            return $this->rows[$key] ?? null;
+                        }
+                    }
+
+                    function keyOf(?Row $row): string {
+                        return isset($row?->row->find("a")->next) ? $row->key : "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'memoizedResultForgottenWhenAPropertyOfTheObjectIsWritten' => [
                 'code' => '<?php
                     final class Tokens {
@@ -10151,6 +10281,76 @@ final class MethodCallTest extends TestCase
                         return $entry?->date->diff($other->date);
                     }',
                 'error_message' => 'PossiblyNullPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'variableAssignedInAnOffsetANullsafeOperatorShortCircuits' => [
+                'code' => '<?php
+                    final class Row {
+                        public string $key = "k";
+                        /** @var "row" */
+                        public string $name = "row";
+                        /** @var array<string, Row> */
+                        public array $rows = [];
+                        /** @var array<string, ?Row> */
+                        public array $gaps = [];
+                        public Row $row;
+                        public ?Row $next = null;
+                        public static int $count = 0;
+
+                        public function __construct() {
+                            $this->row = $this;
+                        }
+
+                        public static function size(string $s): int {
+                            return strlen($s);
+                        }
+
+                        public function find(string $key): ?Row {
+                            return $this->rows[$key] ?? null;
+                        }
+                    }
+
+                    function f(?Row $row): void {
+                        $row?->rows[$key = "a"];
+                        echo $key;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullItemAfterANullsafeOperatorThatShortCircuitsItsOffset' => [
+                'code' => '<?php
+                    final class Row {
+                        public string $key = "k";
+                        /** @var "row" */
+                        public string $name = "row";
+                        /** @var array<string, Row> */
+                        public array $rows = [];
+                        /** @var array<string, ?Row> */
+                        public array $gaps = [];
+                        public Row $row;
+                        public ?Row $next = null;
+                        public static int $count = 0;
+
+                        public function __construct() {
+                            $this->row = $this;
+                        }
+
+                        public static function size(string $s): int {
+                            return strlen($s);
+                        }
+
+                        public function find(string $key): ?Row {
+                            return $this->rows[$key] ?? null;
+                        }
+                    }
+
+                    function f(?Row $row): ?string {
+                        return $row?->gaps[$row->key]->key;
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:28:32 - Cannot get property on possibly null variable $row?->gaps[$row->key] of type Row|null',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
