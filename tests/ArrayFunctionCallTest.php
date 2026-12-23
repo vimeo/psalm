@@ -6448,6 +6448,16 @@ final class ArrayFunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.2',
             ],
+            'arrayColumnOfObjectsOfAnUnknownClassGivesMixed' => [
+                'code' => '<?php
+                    /** @var list<Missing> $rows */
+                    $rows = [];
+                    $a = array_column($rows, "name");',
+                'assertions' => [
+                    '$a===' => 'list<mixed>',
+                ],
+                'ignored_issues' => ['UndefinedDocblockClass'],
+            ],
             'arrayColumnKeepsTheClassNamesOfTheIndexColumn' => [
                 'code' => '<?php
                     /** @param class-string $class */
