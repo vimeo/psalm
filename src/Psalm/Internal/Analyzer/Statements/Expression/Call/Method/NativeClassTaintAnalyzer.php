@@ -20,6 +20,7 @@ use Psalm\Internal\MethodIdentifier;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
 use function array_all;
@@ -445,19 +446,62 @@ final class NativeClassTaintAnalyzer
             $graph->addPath($parent_node, $object_node, '=');
         }
 
+        self::assignObject($statements_analyzer, $graph, $stmt->var, $object_id, $context, $object_node);
+    }
+
+    /**
+     * Makes the variable or the property holding the object keep what flows into $object_node (a statement that
+     * prepares another query). A variable forgets what the object kept, but the node of a property holds all that is
+     * put in it.
+     */
+    public static function replaceObject(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $object_expr,
+        Context $context,
+        DataFlowNode $object_node,
+    ): void {
+        $graph = $statements_analyzer->getDataFlowGraphWithSuppressed();
+
+        if (!$graph) {
+            return;
+        }
+
+        // no taint goes through: it tells the variable use graph that the call uses the variable
+        foreach ($statements_analyzer->node_data->getType($object_expr)->parent_nodes ?? [] as $parent_node) {
+            $graph->addPath($parent_node, $object_node, '=', 0, TaintKind::ALL);
+        }
+
+        self::assignObject(
+            $statements_analyzer,
+            $graph,
+            $object_expr,
+            ExpressionIdentifier::getExtendedVarId($object_expr, null, $statements_analyzer),
+            $context,
+            $object_node,
+        );
+    }
+
+    private static function assignObject(
+        StatementsAnalyzer $statements_analyzer,
+        DataFlowGraph $graph,
+        PhpParser\Node\Expr $object_expr,
+        ?string $object_id,
+        Context $context,
+        DataFlowNode $object_node,
+    ): void {
         if ($object_id !== null && isset($context->vars_in_scope[$object_id])) {
             $context->vars_in_scope[$object_id] = $context->vars_in_scope[$object_id]->setParentNodes(
                 [$object_node->id => $object_node],
             );
         }
 
-        $property_ids = self::getPropertyIds($statements_analyzer, $stmt->var, $context);
+        $property_ids = self::getPropertyIds($statements_analyzer, $object_expr, $context);
 
         foreach ($property_ids as $property_id => $class_storage) {
             InstancePropertyAssignmentAnalyzer::taintUnspecializedProperty(
                 $statements_analyzer,
                 $graph,
-                $stmt->var,
+                $object_expr,
                 $property_id,
                 $class_storage,
                 Type::getMixed()->setParentNodes([$object_node->id => $object_node]),
