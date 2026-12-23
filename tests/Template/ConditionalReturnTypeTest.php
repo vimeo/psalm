@@ -4623,6 +4623,315 @@ final class ConditionalReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'conditionalOnAnInterfaceTakesBothBranchesForAClassWhoseChildMayImplementIt' => [
+                'code' => '<?php
+                    interface HasId {}
+                    interface HasName {}
+                    interface HasSlug extends HasId {}
+                    class User {}
+                    class Post {}
+                    final class Tag {}
+                    enum Status implements HasName { case Open; case Closed; }
+
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @return (T is HasId ? int : string)
+                     */
+                    function idOf(mixed $v): int|string {
+                        return $v instanceof HasId ? 1 : "a";
+                    }
+
+                    /** @var User $user */
+                    $user = new User();
+                    /** @var HasName $named */
+                    $named = Status::Open;
+                    /** @var User|Tag $userOrTag */
+                    $userOrTag = new Tag();
+                    /** @var User&HasName $namedUser */
+                    $namedUser = new User();
+
+                    $ofClass = idOf($user);
+                    $ofInterface = idOf($named);
+                    $ofUnion = idOf($userOrTag);
+                    $ofIntersection = idOf($namedUser);',
+                'assertions' => [
+                    '$ofClass===' => 'int|string',
+                    '$ofInterface===' => 'int|string',
+                    '$ofUnion===' => 'int|string',
+                    '$ofIntersection===' => 'int|string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'conditionalOnAnInterfaceTakesTheElseBranchForAClassWithoutAChildImplementingIt' => [
+                'code' => '<?php
+                    interface HasId {}
+                    interface HasName {}
+                    interface HasSlug extends HasId {}
+                    class User {}
+                    class Post {}
+                    final class Tag {}
+                    enum Status implements HasName { case Open; case Closed; }
+
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @return (T is HasId ? int : string)
+                     */
+                    function idOf(mixed $v): int|string {
+                        return $v instanceof HasId ? 1 : "a";
+                    }
+
+                    /** @var Tag $tag */
+                    $tag = new Tag();
+                    /** @var Status $status */
+                    $status = Status::Open;
+                    /** @var User|Post $userOrPost */
+                    $userOrPost = new User();
+
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @return (T is UnitEnum ? int : string)
+                     */
+                    function enumKey(mixed $v): int|string {
+                        return $v instanceof UnitEnum ? 1 : "a";
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @return (T is User ? int : string)
+                     */
+                    function userKey(mixed $v): int|string {
+                        return $v instanceof User ? 1 : "a";
+                    }
+
+                    /** @var Post $post */
+                    $post = new Post();
+
+                    $ofFinal = idOf($tag);
+                    $ofEnum = idOf($status);
+                    $ofCase = idOf(Status::Open);
+                    $ofNew = idOf(new User());
+                    $ofAnonymous = idOf(new class extends User {});
+                    $enumOfClass = enumKey($userOrPost);
+                    $classOfClass = userKey($post);',
+                'assertions' => [
+                    '$ofFinal===' => 'string',
+                    '$ofEnum===' => 'string',
+                    '$ofCase===' => 'string',
+                    '$ofNew===' => 'string',
+                    '$ofAnonymous===' => 'string',
+                    '$enumOfClass===' => 'string',
+                    '$classOfClass===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'conditionalOnAnInterfaceNarrowsTheTemplateInTheBranchOfAChildImplementingIt' => [
+                'code' => '<?php
+                    interface HasId {}
+                    interface HasName {}
+                    interface HasSlug extends HasId {}
+                    class User {}
+                    class Post {}
+                    final class Tag {}
+                    enum Status implements HasName { case Open; case Closed; }
+
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @return (T is HasId ? int : string)
+                     */
+                    function idOf(mixed $v): int|string {
+                        return $v instanceof HasId ? 1 : "a";
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @return (T is HasId ? T : null)
+                     */
+                    function withId(mixed $v): mixed {
+                        return $v instanceof HasId ? $v : null;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @return (T is not HasId ? T : null)
+                     */
+                    function withoutId(mixed $v): mixed {
+                        return $v instanceof HasId ? null : $v;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @return (T is HasId&HasName ? int : string)
+                     */
+                    function both(mixed $v): int|string {
+                        return $v instanceof HasId && $v instanceof HasName ? 1 : "a";
+                    }
+
+                    /** @var User $user */
+                    $user = new User();
+                    /** @var Tag $tag */
+                    $tag = new Tag();
+                    /** @var User&HasName $namedUser */
+                    $namedUser = new User();
+
+                    $with = withId($user);
+                    $without = withoutId($user);
+                    $withoutOfFinal = withoutId($tag);
+                    $bothOfClass = both($namedUser);
+                    $bothOfFinal = both($tag);',
+                'assertions' => [
+                    '$with===' => 'User&HasId|null',
+                    '$without===' => 'User|null',
+                    '$withoutOfFinal===' => 'Tag',
+                    '$bothOfClass===' => 'int|string',
+                    '$bothOfFinal===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'conditionalOnAClassStringOfAnInterfaceTakesBothBranchesForAClassWhoseChildMayImplementIt' => [
+                'code' => '<?php
+                    interface HasId {}
+                    interface HasName {}
+                    interface HasSlug extends HasId {}
+                    class User {}
+                    class Post {}
+                    final class Tag {}
+                    enum Status implements HasName { case Open; case Closed; }
+
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @return (T is HasId ? int : string)
+                     */
+                    function idOf(mixed $v): int|string {
+                        return $v instanceof HasId ? 1 : "a";
+                    }
+
+                    /**
+                     * @template T of class-string
+                     * @param T $v
+                     * @return (T is class-string<HasId> ? int : string)
+                     */
+                    function classKey(string $v): int|string {
+                        return is_a($v, HasId::class, true) ? 1 : "a";
+                    }
+
+                    /** @var class-string<User> $userClass */
+                    $userClass = User::class;
+                    /** @var class-string<Tag> $tagClass */
+                    $tagClass = Tag::class;
+
+                    $ofClass = classKey($userClass);
+                    $ofFinal = classKey($tagClass);
+                    $ofLiteral = classKey(User::class);',
+                'assertions' => [
+                    '$ofClass===' => 'int|string',
+                    '$ofFinal===' => 'string',
+                    '$ofLiteral===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'conditionalOnAnInterfaceTakesBothBranchesForStaticAndATemplateBound' => [
+                'code' => '<?php
+                    interface HasId {}
+                    interface HasName {}
+                    interface HasSlug extends HasId {}
+                    class User {}
+                    class Post {}
+                    final class Tag {}
+                    enum Status implements HasName { case Open; case Closed; }
+
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @return (T is HasId ? int : string)
+                     */
+                    function idOf(mixed $v): int|string {
+                        return $v instanceof HasId ? 1 : "a";
+                    }
+
+                    class Model {
+                        /** @return int|string */
+                        public function id() {
+                            $id = idOf($this);
+                            /** @psalm-check-type-exact $id = int|string */
+                            return $id;
+                        }
+                    }
+
+                    final class Row {
+                        public function id(): string {
+                            return idOf($this);
+                        }
+                    }
+
+                    /**
+                     * @template TUser of User
+                     * @param TUser $user
+                     */
+                    function ofBound(User $user): int|string {
+                        $id = idOf($user);
+                        /** @psalm-check-type-exact $id = int|string */
+                        return $id;
+                    }
+
+                    /**
+                     * @template TTag of Tag
+                     * @param TTag $tag
+                     */
+                    function ofFinalBound(Tag $tag): string {
+                        return idOf($tag);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'conditionalOnAGenericInterfaceTakesTheElseBranchForOtherTypeArguments' => [
+                'code' => '<?php
+                    /** @template-covariant TValue */
+                    interface Producer {}
+                    /** @extends Producer<int> */
+                    interface IntProducer extends Producer {}
+                    class User {}
+
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @return (T is Producer<string> ? int : string)
+                     */
+                    function idOf(mixed $v): int|string {
+                        throw new RuntimeException();
+                    }
+
+                    /**
+                     * @param Producer<int> $ints
+                     * @param User&Producer<int> $userOfInts
+                     */
+                    function f(Producer $ints, IntProducer $intProducer, User $userOfInts, User $user): void {
+                        $ofInts = idOf($ints);
+                        /** @psalm-check-type-exact $ofInts = string */
+                        $ofIntProducer = idOf($intProducer);
+                        /** @psalm-check-type-exact $ofIntProducer = string */
+                        $ofUserOfInts = idOf($userOfInts);
+                        /** @psalm-check-type-exact $ofUserOfInts = string */
+                        $ofUser = idOf($user);
+                        /** @psalm-check-type-exact $ofUser = int|string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'conditionalReturnTypeMakesATemplateArrayNonEmpty' => [
                 'code' => '<?php
                     /**
