@@ -1532,6 +1532,56 @@ final class AssignmentAnalyzer
     }
 
     /**
+     * Gives the variables the types the `@var` tags above a `return` or a `yield` declare
+     *
+     * @return ?Union the type of the `@var` that names no variable: that of the returned or yielded value
+     */
+    public static function applyVarComments(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Stmt\Return_|PhpParser\Node\Expr\Yield_ $stmt,
+        Context $context,
+        bool $can_be_unnecessary,
+    ): ?Union {
+        $doc_comment = $stmt->getDocComment();
+
+        if ($doc_comment === null) {
+            return null;
+        }
+
+        $value_type = null;
+
+        foreach (CommentAnalyzer::getVarComments($doc_comment, $statements_analyzer, $stmt) as $var_comment) {
+            if (!$var_comment->type) {
+                continue;
+            }
+
+            [$comment_type, $type_location] = self::getVarDocblockType(
+                $statements_analyzer,
+                $var_comment,
+                $var_comment->type,
+                $context,
+            );
+
+            if (!$var_comment->var_id) {
+                $value_type = $comment_type;
+                continue;
+            }
+
+            self::setVarTypeFromDocblock(
+                $statements_analyzer,
+                $var_comment,
+                $var_comment->var_id,
+                $comment_type,
+                $type_location,
+                $context,
+                $can_be_unnecessary,
+            );
+        }
+
+        return $value_type;
+    }
+
+    /**
      * Gives a variable that is not assigned by the statement the type its @var declares
      */
     public static function setVarTypeFromDocblock(
