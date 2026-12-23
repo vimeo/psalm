@@ -447,7 +447,7 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
 
                     /**
                      * @psalm-type Al = array{x: int}
-                     * @psalm-import-type Imported from Types
+                     * @psalm-import-type Imported from \Ns\Types
                      * @template T of Al
                      * @template U of Imported
                      * @template V of \Ns\A
@@ -461,6 +461,400 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                     }',
                 'migrations' => [
                     'Ns\C' => 'Other\C',
+                ],
+            ],
+            'renameClassInAssertionsAndOutTypes' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    /** @template T */
+                    class A {}
+
+                    /** @psalm-assert !A $value */
+                    function f(mixed $value): void {
+                        if ($value instanceof A) {
+                            throw new \Exception();
+                        }
+                    }
+
+                    /**
+                     * @psalm-assert-if-true =A<int> $value
+                     * @phpstan-assert-if-false string $value
+                     */
+                    function g(mixed $value): bool {
+                        return $value instanceof A;
+                    }
+
+                    /** @param-out A<int> $value */
+                    function h(mixed &$value): void {
+                        /** @var A<int> */
+                        $value = new A();
+                        /** @psalm-check-type $value = A<int> */
+                    }
+
+                    /** @template T */
+                    class Box {
+                        /**
+                         * @psalm-self-out self<A<int>>
+                         * @psalm-if-this-is self<A<string>>
+                         */
+                        public function set(): void {}
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    /** @template T */
+                    class B {}
+
+                    /** @psalm-assert !B $value */
+                    function f(mixed $value): void {
+                        if ($value instanceof B) {
+                            throw new \Exception();
+                        }
+                    }
+
+                    /**
+                     * @psalm-assert-if-true =B<int> $value
+                     * @phpstan-assert-if-false string $value
+                     */
+                    function g(mixed $value): bool {
+                        return $value instanceof B;
+                    }
+
+                    /** @param-out B<int> $value */
+                    function h(mixed &$value): void {
+                        /** @var B<int> */
+                        $value = new B();
+                        /** @psalm-check-type $value = B<int> */
+                    }
+
+                    /** @template T */
+                    class Box {
+                        /**
+                         * @psalm-self-out self<B<int>>
+                         * @psalm-if-this-is self<B<string>>
+                         */
+                        public function set(): void {}
+                    }',
+                'migrations' => [
+                    'Ns\A' => 'Ns\B',
+                ],
+            ],
+            'renameClassInTheReferencesOfADocblock' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        const C = 1;
+                        public int $p = 1;
+                        public function m(): void {}
+                    }
+
+                    /**
+                     * See {@see A} and {@link \Ns\A::m() the method}.
+                     *
+                     * @see A
+                     * @see A::m()
+                     * @see A::$p the property
+                     * @link A the class
+                     * @uses \Ns\A::C
+                     */
+                    function f(): void {
+                        /** @see A */
+                        echo 1;
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class B {
+                        const C = 1;
+                        public int $p = 1;
+                        public function m(): void {}
+                    }
+
+                    /**
+                     * See {@see B} and {@link \Ns\B::m() the method}.
+                     *
+                     * @see B
+                     * @see B::m()
+                     * @see B::$p the property
+                     * @link B the class
+                     * @uses \Ns\B::C
+                     */
+                    function f(): void {
+                        /** @see B */
+                        echo 1;
+                    }',
+                'migrations' => [
+                    'Ns\A' => 'Ns\B',
+                ],
+            ],
+            'renameClassInTheTagsOfClassLikes' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {}
+
+                    /** @template T */
+                    interface I {}
+
+                    /** @template T */
+                    trait Tr {}
+
+                    /**
+                     * @template T
+                     * @mixin T
+                     */
+                    class P {}
+
+                    /**
+                     * The docblock *  keeps   its spacing
+                     *
+                     * @mixin A
+                     * @property A $one
+                     * @property-read ?A $two the two
+                     * @psalm-property-write list<A> $three
+                     * @method A foo(A $a, callable(A): A $b = null)
+                     * @method static bar(): A|int
+                     * @extends P<A>
+                     * @implements I<\Ns\A>
+                     * @psalm-type Foo = array{
+                     *     A: A, // the key A
+                     *     \'A\': \'A\',
+                     *     b?: list<A>,
+                     * }
+                     */
+                    class C extends P implements I {
+                        /** @use Tr<A> */
+                        use Tr;
+                    }
+
+                    /** @psalm-import-type Foo from C */
+                    class D {}',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class B {}
+
+                    /** @template T */
+                    interface I {}
+
+                    /** @template T */
+                    trait Tr {}
+
+                    /**
+                     * @template T
+                     * @mixin T
+                     */
+                    class P {}
+
+                    /**
+                     * The docblock *  keeps   its spacing
+                     *
+                     * @mixin B
+                     * @property B $one
+                     * @property-read ?B $two the two
+                     * @psalm-property-write list<B> $three
+                     * @method B foo(B $a, callable(B): B $b = null)
+                     * @method static bar(): B|int
+                     * @extends P<B>
+                     * @implements I<\Ns\B>
+                     * @psalm-type Foo = array{
+                     *     A: B, // the key A
+                     *     \'A\': \'A\',
+                     *     b?: list<B>,
+                     * }
+                     */
+                    class C extends P implements I {
+                        /** @use Tr<B> */
+                        use Tr;
+                    }
+
+                    /** @psalm-import-type Foo from C */
+                    class D {}',
+                'migrations' => [
+                    'Ns\A' => 'Ns\B',
+                ],
+            ],
+            'renameClassKeepsTheSameWordInDocblocks' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {}
+
+                    /**
+                     * A class with A in its description, @mixin A
+                     *
+                     * @template A2
+                     * @property int $A the A
+                     * @method int A(string $A = \'A\') an A
+                     * @see https://example.com/A
+                     * @see A/readme.md
+                     * @see a thing
+                     * @see Other\A
+                     * @author A
+                     */
+                    class C {
+                        /**
+                         * @template A
+                         * @param A $value
+                         * @psalm-assert !A $other
+                         * @return A
+                         */
+                        public function m($value, mixed $other) { return $value; }
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class B {}
+
+                    /**
+                     * A class with A in its description, @mixin A
+                     *
+                     * @template A2
+                     * @property int $A the A
+                     * @method int A(string $A = \'A\') an A
+                     * @see https://example.com/A
+                     * @see A/readme.md
+                     * @see a thing
+                     * @see Other\A
+                     * @author A
+                     */
+                    class C {
+                        /**
+                         * @template A
+                         * @param A $value
+                         * @psalm-assert !A $other
+                         * @return A
+                         */
+                        public function m($value, mixed $other) { return $value; }
+                    }',
+                'migrations' => [
+                    'Ns\A' => 'Ns\B',
+                ],
+            ],
+            'renameEnum' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    enum Suit: string {
+                        case Hearts = \'h\';
+                        case Spades = \'s\';
+                        const Wild = self::Spades;
+
+                        public static function first(): self {
+                            return Suit::Hearts;
+                        }
+
+                        public function label(): string {
+                            return match ($this) {
+                                self::Hearts => \'Suit\',
+                                Suit::Spades => $this->value,
+                            };
+                        }
+                    }
+
+                    class Card {
+                        /** @var list<Suit> */
+                        private array $all = [Suit::Hearts];
+
+                        public function __construct(private Suit $suit = Suit::Wild) {}
+
+                        /** @param Suit::Hearts $suit */
+                        public function is(Suit $suit): bool {
+                            return $this->suit === $suit && Suit::from(\'h\') instanceof Suit;
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    enum Color: string {
+                        case Hearts = \'h\';
+                        case Spades = \'s\';
+                        const Wild = self::Spades;
+
+                        public static function first(): self {
+                            return Color::Hearts;
+                        }
+
+                        public function label(): string {
+                            return match ($this) {
+                                self::Hearts => \'Suit\',
+                                Color::Spades => $this->value,
+                            };
+                        }
+                    }
+
+                    class Card {
+                        /** @var list<Color> */
+                        private array $all = [Color::Hearts];
+
+                        public function __construct(private Color $suit = Color::Wild) {}
+
+                        /** @param Color::Hearts $suit */
+                        public function is(Color $suit): bool {
+                            return $this->suit === $suit && Color::from(\'h\') instanceof Color;
+                        }
+                    }',
+                'migrations' => [
+                    'Ns\Suit' => 'Ns\Color',
+                ],
+            ],
+            'renameInterfaceAndMoveIt' => [
+                'input' => '<?php
+                    namespace Ns {
+                        interface A {
+                            const C = 1;
+                            public static function make(): static;
+                            public function same(self $a, A $b): self;
+                        }
+                    }
+
+                    namespace Other {
+                        use Ns\A;
+
+                        interface Child extends A, \Countable {}
+
+                        abstract class Foo implements A {
+                            public A $a;
+
+                            public function get(?A $a): A|int {
+                                return $a instanceof A ? $a : A::C;
+                            }
+                        }
+
+                        function f(\Ns\A $a): string {
+                            return A::class;
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Lib\Deep {
+                        interface B {
+                            const C = 1;
+                            public static function make(): static;
+                            public function same(self $a, self $b): self;
+                        }
+                    }
+
+                    namespace Other {
+                        use Lib\Deep\B;
+
+                        interface Child extends B, \Countable {}
+
+                        abstract class Foo implements B {
+                            public B $a;
+
+                            public function get(?B $a): B|int {
+                                return $a instanceof B ? $a : B::C;
+                            }
+                        }
+
+                        function f(B $a): string {
+                            return B::class;
+                        }
+                    }',
+                'migrations' => [
+                    'Ns\A' => 'Lib\Deep\B',
                 ],
             ],
             'renameClassInTheParamTypeOfAParameterOfAConditionalReturnType' => [

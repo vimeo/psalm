@@ -1867,6 +1867,7 @@ final class ClassLikes
                 [$source_namespace, $uses_flipped, $migrated_source_fqcln] = self::getMigratedNames(
                     $codebase,
                     $source,
+                    $calling_fq_class_name,
                 );
 
                 $replacement = Type::getStringFromFQCLN(
@@ -1981,15 +1982,15 @@ final class ClassLikes
     }
 
     /**
-     * The namespace of $source, its `use` names and its class once the classes are renamed
+     * The namespace of $source, its `use` names and its class $fq_class_name once the classes are renamed
      *
      * @return array{?string, array<lowercase-string, string>, ?string}
      */
-    private static function getMigratedNames(
+    public static function getMigratedNames(
         Codebase $codebase,
         StatementsSource $source,
+        ?string $fq_class_name,
     ): array {
-        $fq_class_name = $source->getFQCLN();
         $namespace = $source->getNamespace();
         $migrated_fq_class_name = $fq_class_name === null
             ? null
@@ -2062,6 +2063,7 @@ final class ClassLikes
             [$source_namespace, $uses_flipped, $migrated_source_fqcln] = self::getMigratedNames(
                 $codebase,
                 $source,
+                $calling_fq_class_name,
             );
 
             foreach ($codebase->class_transforms as $old_fq_class_name => $new_fq_class_name) {
