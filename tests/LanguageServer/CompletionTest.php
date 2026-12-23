@@ -806,6 +806,14 @@ final class CompletionTest extends TestCase
         $this->assertSame(['x:y as z', 'enum(A::B)', "a\nb:c as d", 'sql', 'case'], $texts);
     }
 
+    public function testCompletionOfThePropertiesOfAReflectedClass(): void
+    {
+        $this->assertCompletions(
+            'function f(Directory $directory): void { $directory->| }',
+            ['close()', 'handle', 'path', 'read()', 'rewind()'],
+        );
+    }
+
     public function testCompletionOfTheCasesOfAnEnum(): void
     {
         $enum = 'enum Suit {

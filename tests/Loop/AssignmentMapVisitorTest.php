@@ -6,6 +6,7 @@ namespace Psalm\Tests\Loop;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use PhpParser\NodeTraverser;
 use PhpParser\ParserFactory;
 use Psalm\Internal\PhpVisitor\AssignmentMapVisitor;
 
@@ -29,6 +30,24 @@ final class AssignmentMapVisitorTest extends TestCase
         sort($feeding);
 
         self::assertSame($expected_feeding, $feeding);
+    }
+
+    /**
+     * psalm/plugin-symfony finds the properties a `#[Required]` method initializes this way
+     */
+    public function testAssignmentMapFromAnotherTraverser(): void
+    {
+        $stmts = (new ParserFactory)->createForNewestSupportedVersion()->parse(
+            '<?php $this->a = $a; if ($b) { $this->b = $b; } $c = $this->d;',
+        );
+        self::assertNotNull($stmts);
+
+        $visitor = new AssignmentMapVisitor(null);
+        $traverser = new NodeTraverser();
+        $traverser->addVisitor($visitor);
+        $traverser->traverse($stmts);
+
+        self::assertSame(['$this->a', '$this->b', '$c'], array_keys($visitor->getAssignmentMap()));
     }
 
     /**

@@ -1107,8 +1107,12 @@ final class TryAnalyzer
 
             if ($type_after_finally !== null) {
                 $context->vars_in_scope[$var_id] = $type_after_finally;
+                $context->vars_possibly_in_scope[$var_id] = true;
             }
         }
+
+        $context->assigned_var_ids = [...$context->assigned_var_ids, ...$finally_context->assigned_var_ids];
+        $context->possibly_assigned_var_ids += $finally_context->possibly_assigned_var_ids;
 
         // what the finally forgot by assigning its object, array or key isn't known after the try
         foreach ($context->getItemsForgottenIn(
