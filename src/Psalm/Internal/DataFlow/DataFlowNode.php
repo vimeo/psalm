@@ -997,14 +997,20 @@ final class DataFlowNode implements Stringable
     }
 
     /**
-     * $id without the suffixes of getTraitUserSuffix(): the same for all the classes using a trait
+     * $id without the suffixes of a body analyzed for several classes (see $location_suffix and $method_suffixes): the
+     * same for all the classes using a trait or inheriting a method
      *
      * @psalm-pure
      */
-    public static function withoutTraitUser(string $id): string
+    public static function withoutClassOfBody(string $id): string
     {
-        return str_contains($id, self::TRAIT_USER)
-            ? (string) preg_replace('/' . self::TRAIT_USER . '[0-9a-f]{8}/', '', $id)
+        if (str_contains($id, self::TRAIT_USER)) {
+            $id = (string) preg_replace('/' . self::TRAIT_USER . '[0-9a-f]{8}/', '', $id);
+        }
+
+        // after a method, a parameter or a location: a key or the id a plugin gives a source may have a ` for ` too
+        return str_contains($id, ' for ')
+            ? (string) preg_replace('/(^[^ ]+::[^ ]+|:\d+(?:-\d+)?) for [\\\\\w\x80-\xff]+/', '$1', $id)
             : $id;
     }
 
