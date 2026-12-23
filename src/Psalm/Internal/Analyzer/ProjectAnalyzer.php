@@ -15,6 +15,7 @@ use Psalm\Exception\UnsupportedIssueToFixException;
 use Psalm\FileManipulation;
 use Psalm\Internal\Codebase\ClassLikes;
 use Psalm\Internal\Codebase\TaintFlowGraph;
+use Psalm\Internal\Deadline;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\LanguageServer\LanguageServer;
 use Psalm\Internal\MethodIdentifier;
@@ -535,6 +536,10 @@ final class ProjectAnalyzer
 
     private function finishScan(): void
     {
+        if (Deadline::hasStopped()) {
+            return;
+        }
+
         Perf\Collector::step('stubs');
         $this->config->visitStubFiles($this->codebase, $this->progress);
 

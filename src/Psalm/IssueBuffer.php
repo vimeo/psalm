@@ -11,6 +11,7 @@ use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\BaselineMatcher;
 use Psalm\Internal\Codebase\ClassLikes;
+use Psalm\Internal\Deadline;
 use Psalm\Internal\ExecutionEnvironment\BuildInfoCollector;
 use Psalm\Internal\ExecutionEnvironment\GitInfoCollector;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
@@ -104,6 +105,11 @@ use const STDOUT;
 final class IssueBuffer
 {
     private const SUCCESS_MESSAGE = 'No errors found!';
+
+    /**
+     * The exit status of a run stopped at its deadline (--timeout), as GNU timeout(1) and PHPUnit use
+     */
+    private const TIMEOUT_EXIT_CODE = 124;
 
     /**
      * @var array<string, list<IssueData>>
@@ -1184,6 +1190,10 @@ final class IssueBuffer
 
         $codebase = $project_analyzer->getCodebase();
 
+        // a run stopped at its deadline (--timeout) only knows the files it analysed
+        $stopped = Deadline::hasStopped();
+        $is_complete = $is_full && !$stopped;
+
         foreach ($codebase->config->config_issues as $issue) {
             self::maybeAdd($issue);
         }
@@ -1222,10 +1232,10 @@ final class IssueBuffer
         self::$baselined_issue_counts = [];
 
         if ($issue_baseline !== []) {
-            $issues_data = self::applyBaseline($codebase, $issues_data, $issue_baseline);
+            $issues_data = self::applyBaseline($codebase, $issues_data, $issue_baseline, !$stopped);
         }
 
-        if ($codebase->config->find_unused_issue_handler_suppression && $is_full && !$codebase->diff_run) {
+        if ($codebase->config->find_unused_issue_handler_suppression && $is_complete && !$codebase->diff_run) {
             foreach (self::getUnusedIssueHandlerSuppressions($codebase->config) as $issue_data) {
                 $issues_data['config'][] = $issue_data;
             }
@@ -1307,12 +1317,12 @@ final class IssueBuffer
 
             self::printUnusedIssueHandlerNotice($codebase, $is_full);
         } elseif ($prints_to_console) {
-            self::printConsoleSummary($report_options, $error_count, $info_count);
+            self::printConsoleSummary($report_options, $error_count, $info_count, $stopped);
 
             if ($start_time) {
                 $printed_peak_bytes = self::printTiming($start_time);
 
-                echo $codebase->analyzer->getTypeInferenceSummary($codebase) . "\n";
+                echo self::getTypeInferenceLine($codebase, $stopped);
 
                 if ($add_stats) {
                     echo self::statsBlock($codebase);
@@ -1326,25 +1336,38 @@ final class IssueBuffer
 
             $project_analyzer->progress->write(
                 self::timingLine($start_time, $printed_peak_bytes)
-                . $codebase->analyzer->getTypeInferenceSummary($codebase) . "\n"
+                . self::getTypeInferenceLine($codebase, $stopped)
                 . ($add_stats ? self::statsBlock($codebase) : ''),
             );
         }
 
+        if ($stopped) {
+            // after the report, so that it ends with it
+            $summary = Deadline::getSummary($codebase->config) . "\n";
+
+            if ($prints_to_console || $report_options->agent_output) {
+                echo $summary;
+            } else {
+                fwrite(STDERR, $summary);
+            }
+        }
+
         Perf\Collector::step('cache.write');
 
-        if ($is_full && $start_time) {
+        if ($is_complete && $start_time) {
             $project_analyzer->finish($start_time, PSALM_VERSION);
         }
 
         // Persist the custom taint name->bit mapping on every run that populated the cache (not just full
         // runs), so cached taint sinks/sources keep matching after the analysis is reused from cache.
-        $project_analyzer->persistCustomTaints();
+        if (!$stopped) {
+            $project_analyzer->persistCustomTaints();
+        }
 
         $min_type_coverage = $codebase->config->min_type_coverage;
 
         // a run of specific files doesn't measure the type coverage of the whole project
-        $type_coverage_message = $is_full && $min_type_coverage !== null
+        $type_coverage_message = $is_complete && $min_type_coverage !== null
             ? self::getTypeCoverageBelowMinimumMessage($type_coverage, $min_type_coverage)
             : null;
 
@@ -1361,6 +1384,11 @@ final class IssueBuffer
                 $start_time > 0 && !$prints_alter_summary,
                 !$prints_to_console && !$report_options->agent_output,
             );
+        }
+
+        // whatever it found: its result is incomplete
+        if ($stopped) {
+            exit(self::TIMEOUT_EXIT_CODE);
         }
 
         // a taint analysis run in GitHub Actions that writes a SARIF report exits successfully, so that a following
@@ -1384,14 +1412,19 @@ final class IssueBuffer
     }
 
     /**
-     * Makes the issues the baseline covers info issues, and adds one for each of its entries that covers none
+     * Makes the issues the baseline covers info issues, and adds one for each of its entries that covers none, unless
+     * the run stopped at its deadline: the files it didn't analyse may have those issues
      *
      * @param array<string, list<IssueData>> $issues_data
      * @param array<string,array<string,array{o:int, s:array<int, string>}>> $issue_baseline
      * @return array<string, list<IssueData>>
      */
-    private static function applyBaseline(Codebase $codebase, array $issues_data, array $issue_baseline): array
-    {
+    private static function applyBaseline(
+        Codebase $codebase,
+        array $issues_data,
+        array $issue_baseline,
+        bool $reports_unused_entries,
+    ): array {
         $baselined_issue_counts = [];
 
         foreach ($issues_data as $file_issues) {
@@ -1413,7 +1446,7 @@ final class IssueBuffer
         ksort($baselined_issue_counts);
         self::$baselined_issue_counts = $baselined_issue_counts;
 
-        if (!$codebase->config->find_unused_baseline_entry) {
+        if (!$codebase->config->find_unused_baseline_entry || !$reports_unused_entries) {
             return $issues_data;
         }
 
@@ -1433,8 +1466,12 @@ final class IssueBuffer
         return $issues_data;
     }
 
-    private static function printConsoleSummary(ReportOptions $report_options, int $error_count, int $info_count): void
-    {
+    private static function printConsoleSummary(
+        ReportOptions $report_options,
+        int $error_count,
+        int $info_count,
+        bool $stopped,
+    ): void {
         $separator = str_repeat('-', 30) . "\n";
         $use_color = $report_options->use_color;
         $show_info = $report_options->show_info;
@@ -1444,7 +1481,7 @@ final class IssueBuffer
 
         if ($error_count) {
             echo ($use_color ? "\e[0;31m" . $error_count . " errors\e[0m" : $error_count . ' errors') . ' found' . "\n";
-        } else {
+        } elseif (!$stopped) {
             self::printResultBlock(self::SUCCESS_MESSAGE, $use_color);
         }
 
@@ -1479,6 +1516,14 @@ final class IssueBuffer
     private static function highlightOption(string $option, bool $use_color): string
     {
         return $use_color ? "\e[30;48;5;195m" . $option . "\e[0m" : $option;
+    }
+
+    /**
+     * The type coverage of the files is only gathered at the end of a run that wasn't stopped at its deadline
+     */
+    private static function getTypeInferenceLine(Codebase $codebase, bool $stopped): string
+    {
+        return $stopped ? '' : $codebase->analyzer->getTypeInferenceSummary($codebase) . "\n";
     }
 
     private static function statsBlock(Codebase $codebase): string

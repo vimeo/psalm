@@ -57,7 +57,8 @@ At the end of a run Psalm prints (except [for an AI agent](ai_agents.md#what-cha
 Psalm exits with status `0` when it successfully completed and found no issues,
 `1` when there was a problem running Psalm and `2` when it completed
 successfully but found issues or the [type coverage](#minimum-type-coverage) is
-below the minimum. Any exit status apart from those indicates some internal problem.
+below the minimum, and `124` when it stopped at its [time limit](#time-limit).
+Any exit status apart from those indicates some internal problem.
 
 ## Minimum type coverage
 
@@ -73,6 +74,18 @@ Type coverage is the number in Psalm's summary line and on [Shepherd](#shepherd)
 Only full runs are checked: the option can't be combined with file paths, `--set-baseline` or `--update-baseline`, and the config attribute is skipped on such runs.
 
 With `--overlay` or `--overlays-from` the exit statuses differ: `0` no new error, `2` new errors, `255` no answer.
+
+## Time limit
+
+`--timeout=SECONDS` limits the whole run, restarts of PHP included. At the limit Psalm starts no other file, waits at most 5 seconds for the files being analysed, reports the issues of the files it analysed and exits with status `124`, whatever it found:
+
+```bash
+./vendor/bin/psalm --timeout=300
+# ERROR src/A.php:12:5 InvalidReturnType: ...
+# Analysis stopped after 300s (timeout) during ANALYSIS: 1840/2000 files analyzed; in flight: src/B.php
+```
+
+With formats other than `console`, `phpstorm` and `github` the last line goes to stderr, unless [an AI agent](ai_agents.md) runs Psalm; a SARIF report has `executionSuccessful: false`. A stopped run reports no issue that needs the whole project (unused code, taint analysis, unused suppressions and baseline entries) and writes no cache of the results. `--set-baseline`, `--update-baseline`, `--alter`, `--find-references-to`, `--generate-stubs`, `--generate-json-map` and `--dump-taint-graph` can't be combined with it. If the limit passes while files are being scanned, no file is analysed.
 
 ## Overlay analysis
 
