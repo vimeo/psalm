@@ -382,12 +382,7 @@ final class NullsafeAnalyzer
         );
 
         if ($stmt instanceof PhpParser\Node\Expr\StaticCall) {
-            // a call that returned true was made
-            $if_true_assertions = $statements_analyzer->node_data->getIfTrueAssertions($ternary->else) ?? [];
-
-            if ($if_true_assertions !== []) {
-                $statements_analyzer->node_data->setIfTrueAssertions($stmt, $if_true_assertions);
-            }
+            self::copyIfTrueAssertions($statements_analyzer, $ternary->else, $stmt);
         }
 
         // the link is null when the receiver is, and otherwise as the chain without the nullsafe operator is, whose
@@ -406,6 +401,24 @@ final class NullsafeAnalyzer
     }
 
     /**
+     * What a method asserts when it returns true holds where the call that can be short-circuited is truthy (not where
+     * it is falsy: the receiver may be null)
+     */
+    private static function copyIfTrueAssertions(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $analyzed_call,
+        PhpParser\Node\Expr\NullsafeMethodCall|PhpParser\Node\Expr\StaticCall $stmt,
+    ): void {
+        $if_true_assertions = $analyzed_call instanceof PhpParser\Node\Expr\CallLike
+            ? $statements_analyzer->node_data->getIfTrueAssertions($analyzed_call) ?? []
+            : [];
+
+        if ($if_true_assertions !== []) {
+            $statements_analyzer->node_data->setIfTrueAssertions($stmt, $if_true_assertions);
+        }
+    }
+
+    /**
      * The call or the fetch of the nullsafe operator, made on the receiver without checking it
      */
     private static function getPlainLink(
@@ -419,6 +432,8 @@ final class NullsafeAnalyzer
 
     /**
      * The chain with the plain link in place of the one of the nullsafe operator
+     *
+     * @psalm-pure
      */
     private static function replaceLink(
         PhpParser\Node\Expr $link,
@@ -625,13 +640,7 @@ final class NullsafeAnalyzer
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\NullsafeMethodCall) {
-            // what the method asserts when it returns true holds where the nullsafe call is truthy (not where it is
-            // falsy: the receiver may be null)
-            $if_true_assertions = $statements_analyzer->node_data->getIfTrueAssertions($fetch_or_call) ?? [];
-
-            if ($if_true_assertions !== []) {
-                $statements_analyzer->node_data->setIfTrueAssertions($stmt, $if_true_assertions);
-            }
+            self::copyIfTrueAssertions($statements_analyzer, $fetch_or_call, $stmt);
         }
 
         // a non-null receiver never short-circuits: the null branch is dead
