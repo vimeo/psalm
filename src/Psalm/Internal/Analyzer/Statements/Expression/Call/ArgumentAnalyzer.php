@@ -2143,7 +2143,9 @@ final class ArgumentAnalyzer
 
                     foreach ($function_ids as $function_id) {
                         if (str_contains($function_id, '::')) {
-                            if ($function_id[0] === '$') {
+                            $is_instance = $function_id[0] === '$';
+
+                            if ($is_instance) {
                                 $function_id = substr($function_id, 1);
                             }
 
@@ -2213,6 +2215,8 @@ final class ArgumentAnalyzer
 
                                 if (!$codebase->methodExists($function_id_part, with_pseudo: true)
                                     && !$codebase->methodExists($call_method_id)
+                                    && ($is_instance
+                                        || !self::isMagicStaticMethod($codebase, $function_id_part))
                                     && !$codebase->methods->isPrivateMethodOfScope(
                                         $callable_fq_class_name,
                                         $method_name,
@@ -2258,6 +2262,17 @@ final class ArgumentAnalyzer
                 }
             }
         }
+    }
+
+    /**
+     * Whether the method is a `@method static` that __callStatic() runs
+     */
+    private static function isMagicStaticMethod(Codebase $codebase, MethodIdentifier $method_id): bool
+    {
+        $class_storage = $codebase->classlikes->getStorageFor($method_id->fq_class_name);
+
+        return isset($class_storage?->pseudo_static_methods[$method_id->method_name])
+            && $codebase->methodExists(new MethodIdentifier($method_id->fq_class_name, '__callstatic'));
     }
 
     /**
