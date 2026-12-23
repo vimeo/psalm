@@ -437,6 +437,12 @@ final class ClassLikeStorage implements HasAttributesInterface
     public array $declared_pseudo_property_get_names = [];
 
     /**
+     * The taints of the `@psalm-taint-source` of the class-like: what the public methods of it and of its descendants
+     * get in their parameters is a source of them
+     */
+    public int $param_taint_sources = 0;
+
+    /**
      * The taints a read of each property of the objects of the class is a source of, by name: those of its
      * `@psalm-taint-source`, or else those of the property it overrides or implements (set by the populator)
      *

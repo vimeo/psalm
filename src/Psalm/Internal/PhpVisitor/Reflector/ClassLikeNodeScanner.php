@@ -432,6 +432,15 @@ final class ClassLikeNodeScanner
                 self::addDocblockIssue($storage, $e, $fq_classlike_name, $docblock_location);
             }
 
+            if (str_contains($doc_comment->getText(), '@psalm-taint-source')) {
+                $storage->param_taint_sources = $this->getTaintSources(
+                    DocComment::parsePreservingLength($doc_comment, true),
+                    $storage,
+                    $docblock_location,
+                    'class',
+                ) ?? 0;
+            }
+
             // Keep the stubbed definition loaded on every version for analysis, but record the
             // version that introduced the class (from an `@since x.y` tag in a stub file) so its
             // use is reported as undefined when analysing an older PHP version without a polyfill.

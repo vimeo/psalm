@@ -10172,6 +10172,44 @@ final class TaintTest extends TestCase
                     fill($title, $id);
                     track($title);',
             ],
+            'taintSourceOfAClassIsNoSourceOfTheParametersOfItsOtherMethodsAndClosures' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-taint-source html
+                     */
+                    final class Endpoints {
+                        public function __construct(string $config) {
+                            echo $config;
+                        }
+
+                        public function count(int $n): void {
+                            echo $n;
+                        }
+
+                        protected function prot(string $p): void {
+                            echo $p;
+                        }
+
+                        private function priv(string $p): void {
+                            echo $p;
+                        }
+
+                        public function run(): void {
+                            $f = function (string $x): void {
+                                echo $x;
+                            };
+                            $f("a");
+                            $this->prot("a");
+                            $this->priv("a");
+                        }
+                    }
+
+                    final class Other {
+                        public function show(string $s): void {
+                            echo $s;
+                        }
+                    }',
+            ],
             'taintSourceOnAParameterOfAMethodWithoutABodyIsNoSource' => [
                 'code' => '<?php
                     /** @psalm-taint-sink tracking_id $id */
@@ -28404,6 +28442,12 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - @psalm-taint-source of a property expects a taint',
             ],
+            'conditionalTaintSourceOfAClass' => [
+                'code' => '<?php
+                    /** @psalm-taint-source ($x is "a" ? "html" : null) */
+                    final class A {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:33 - @psalm-taint-source of a class expects a taint',
+            ],
             'taintSourceNamingAParameterThatDoesNotExist' => [
                 'code' => '<?php
                     /** @psalm-taint-source html $nope */
@@ -45228,6 +45272,62 @@ final class TaintTest extends TestCase
                 'code' => '<?php
                     function show(string $title, /** @psalm-taint-source html */ string $bio): void {
                         echo $bio;
+                    }',
+                'error_message' => 'Detected tainted HTML in path: $bio (',
+            ],
+            'taintSourceOfAClassIsASourceOfTheParametersOfItsPublicMethods' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-taint-source html
+                     */
+                    final class Endpoints {
+                        public static function show(string $bio): void {
+                            echo $bio;
+                        }
+                    }',
+                'error_message' => 'Detected tainted HTML in path: $bio (',
+            ],
+            'taintSourceOfAClassIsASourceOfTheParametersOfThePublicMethodsOfItsDescendants' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-taint-source html
+                     */
+                    abstract class Endpoints {}
+
+                    final class Users extends Endpoints {
+                        public function show(string $bio): void {
+                            echo $bio;
+                        }
+                    }',
+                'error_message' => 'Detected tainted HTML in path: $bio (',
+            ],
+            'taintSourceOfAnInterfaceIsASourceOfTheParametersOfThePublicMethodsOfItsImplementations' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-taint-source html
+                     */
+                    interface Endpoint {}
+
+                    final class Users implements Endpoint {
+                        public function show(string $bio): void {
+                            echo $bio;
+                        }
+                    }',
+                'error_message' => 'Detected tainted HTML in path: $bio (',
+            ],
+            'taintSourceOfAClassIsASourceOfTheParametersOfThePublicMethodsOfItsTraits' => [
+                'code' => '<?php
+                    trait Shows {
+                        public function show(string $bio): void {
+                            echo $bio;
+                        }
+                    }
+
+                    /**
+                     * @psalm-taint-source html
+                     */
+                    final class Users {
+                        use Shows;
                     }',
                 'error_message' => 'Detected tainted HTML in path: $bio (',
             ],
