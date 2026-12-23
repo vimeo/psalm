@@ -516,6 +516,7 @@ final class InternalCallMapHandler
             unset($call_map_function_args[0], $call_map_function_args[-1], $call_map_function_args[-2]);
 
             $function_params = [];
+            $sinks = self::$taint_sink_map[$key] ?? self::$taint_sink_map[$call_map_key] ?? [];
 
             /** @var array<string, string> $call_map_function_args */
             foreach ($call_map_function_args as $arg_name => $arg_type) {
@@ -564,7 +565,7 @@ final class InternalCallMapHandler
                     $function_param->expect_variable = true;
                 }
 
-                $function_param->sinks = self::$taint_sink_map[$call_map_key][count($function_params)] ?? 0;
+                $function_param->sinks = $sinks[count($function_params)] ?? 0;
 
                 $function_params[] = $function_param;
             }

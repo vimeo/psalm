@@ -62552,7 +62552,7 @@ return array (
   array (
     -1 => 'PgSql\\Result|false',
     'connection' => 'PgSql\\Connection',
-    'query=' => 'string',
+    'query' => 'string',
   ),
   'pg_exec\'1' => 
   array (
@@ -62564,7 +62564,7 @@ return array (
     -1 => 'PgSql\\Result|false',
     'connection' => 'PgSql\\Connection',
     'statement_name' => 'string',
-    'params=' => 'array<array-key, mixed>',
+    'params' => 'array<array-key, mixed>',
   ),
   'pg_execute\'1' => 
   array (
@@ -63015,7 +63015,7 @@ return array (
     -1 => 'PgSql\\Result|false',
     'connection' => 'PgSql\\Connection',
     'statement_name' => 'string',
-    'query=' => 'string',
+    'query' => 'string',
   ),
   'pg_prepare\'1' => 
   array (
@@ -63027,7 +63027,7 @@ return array (
   array (
     -1 => 'bool',
     'connection' => 'PgSql\\Connection',
-    'query=' => 'string',
+    'query' => 'string',
   ),
   'pg_put_line\'1' => 
   array (
@@ -63038,7 +63038,7 @@ return array (
   array (
     -1 => 'PgSql\\Result|false',
     'connection' => 'PgSql\\Connection',
-    'query=' => 'string',
+    'query' => 'string',
   ),
   'pg_query\'1' => 
   array (
@@ -63050,7 +63050,7 @@ return array (
     -1 => 'PgSql\\Result|false',
     'connection' => 'PgSql\\Connection',
     'query' => 'string',
-    'params=' => 'array<array-key, mixed>',
+    'params' => 'array<array-key, mixed>',
   ),
   'pg_query_params\'1' => 
   array (

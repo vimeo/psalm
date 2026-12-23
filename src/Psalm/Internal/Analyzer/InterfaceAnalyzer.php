@@ -218,6 +218,10 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
                     );
                 }
             } elseif ($stmt instanceof PhpParser\Node\Stmt\Property) {
+                if ($codebase->alter_code) {
+                    $codebase->classlikes->handleNativeTypeInMigration($codebase, $this, $stmt->type, $class_context);
+                }
+
                 // PHP 8.4+ allows interface properties with hooks
                 if ($codebase->analysis_php_version_id >= 8_04_00 && $stmt->hooks !== []) {
                     continue;
@@ -232,6 +236,10 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
 
                 return;
             } elseif ($stmt instanceof PhpParser\Node\Stmt\ClassConst) {
+                if ($codebase->alter_code) {
+                    $codebase->classlikes->handleNativeTypeInMigration($codebase, $this, $stmt->type, $class_context);
+                }
+
                 $member_stmts[] = $stmt;
                 AttributesAnalyzer::reportPlaceholders($this, $stmt->attrGroups, $suppressed_issues);
                 self::checkDeprecatedConstantNames(

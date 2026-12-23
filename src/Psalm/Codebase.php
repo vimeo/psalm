@@ -1441,6 +1441,17 @@ final class Codebase
     }
 
     /**
+     * Whether to report the code that does nothing: calls whose result is not used, unreachable statements,
+     * unnecessary `@var` annotations. Both unused code and unused variables include it.
+     *
+     * @psalm-mutation-free
+     */
+    public function reportsUselessCode(): bool
+    {
+        return $this->find_unused_variables || $this->find_unused_code !== null;
+    }
+
+    /**
      * Whether Psalter was asked to fix $issue (`--issues=...`, `all` included) and neither $suppressed_issues nor the
      * config's issue handlers suppress it: a plugin that declares its type with PluginFixableIssuesInterface adds its
      * file replacements for it only then.

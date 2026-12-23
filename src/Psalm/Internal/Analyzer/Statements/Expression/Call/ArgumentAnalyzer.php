@@ -1562,20 +1562,23 @@ final class ArgumentAnalyzer
         // the callable form of an argument is only used to check it: the variable keeps its own type
         $variable_input_type = $input_type;
 
-        if ($param_type->hasCallableType() && $param_type->isSingleAtomic()) {
+        $param_callable_type = match (true) {
+            $param_type->hasCallableType() && $param_type->isSingleAtomic() => $param_type->getSingleAtomic(),
+            // its callback may also be null since PHP 8
+            $cased_method_id !== null && strtolower($cased_method_id) === 'array_filter'
+                => array_values($param_type->getCallableTypes())[0] ?? null,
+            default => null,
+        };
+
+        if ($param_callable_type !== null) {
             // we do this replacement early because later we don't have access to the
             // $statements_analyzer, which is necessary to understand string function names
             $input_type = $input_type->getBuilder();
             foreach ($input_type->getAtomicTypes() as $key => $atomic_type) {
-                $container_callable_type = $param_type->getSingleAtomic();
-                $container_callable_type = $container_callable_type instanceof TCallable
-                    ? $container_callable_type
-                    : null;
-
                 $candidate_callable = CallableTypeComparator::getCallableFromAtomic(
                     $codebase,
                     $atomic_type,
-                    $container_callable_type,
+                    $param_callable_type instanceof TCallable ? $param_callable_type : null,
                     $statements_analyzer,
                     $context,
                     true,
@@ -1624,7 +1627,7 @@ final class ArgumentAnalyzer
                     }
 
                     // only a closure is a Closure: an invokable object, a function name or an array is not
-                    $replaces = !$param_type->getSingleAtomic() instanceof TClosure
+                    $replaces = !$param_callable_type instanceof TClosure
                         || ($atomic_type instanceof TNamedObject && $atomic_type->value === 'Closure');
 
                     if ($replaces) {

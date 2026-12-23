@@ -9939,6 +9939,15 @@ final class FunctionCallTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.2',
             ],
+            'pgExecuteTakesTheValuesAfterTheConnectionAndTheName' => [
+                'code' => '<?php
+                    function execute(PgSql\Connection $connection): void {
+                        pg_execute($connection, "name");
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'strReplaceSubjectOfAFloatIsInvalidScalarArgument' => [
                 'code' => '<?php
                     function f(float $price): string { return (string) str_replace(".", ",", $price); }',

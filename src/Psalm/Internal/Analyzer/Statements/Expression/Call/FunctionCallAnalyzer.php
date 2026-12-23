@@ -557,6 +557,16 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             );
         }
 
+        // `[$this, 'init']()` and `call_user_func([$this, 'init'])` call the method after their arguments, as
+        // `$this->init()` does
+        if ($context->collect_initializations
+            && !$is_first_class_callable
+            && ($method_name = self::getMethodOfThisCalled($function_name)) !== null
+            && ($source = $statements_analyzer->getSource()) instanceof FunctionLikeAnalyzer
+        ) {
+            CallAnalyzer::collectSpecialInformation($source, $method_name, $context);
+        }
+
         // after the arguments, which may themselves give back `$this`
         ReturnsThisAnalyzer::markFuncCallReturningThis(
             $codebase,
@@ -1127,6 +1137,30 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 '$this',
             );
         }
+    }
+
+    /**
+     * The method a callable array `[$this, 'method']` written out in the call names
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getMethodOfThisCalled(PhpParser\Node\Name|PhpParser\Node\Expr $function_name): ?string
+    {
+        if (!$function_name instanceof PhpParser\Node\Expr\Array_ || count($function_name->items) !== 2) {
+            return null;
+        }
+
+        [$object, $method] = $function_name->items;
+
+        return $object->key === null
+            && $method->key === null
+            && !$object->unpack
+            && !$method->unpack
+            && $object->value instanceof PhpParser\Node\Expr\Variable
+            && $object->value->name === 'this'
+            && $method->value instanceof PhpParser\Node\Scalar\String_
+                ? $method->value->value
+                : null;
     }
 
     /**
@@ -2530,6 +2564,15 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         $codebase = $statements_analyzer->codebase;
         $source = $statements_analyzer->getSource();
 
+        // the first-class callable of a native function with several signatures has only the first
+        if ($var_type_part instanceof TClosure && !$stmt->isFirstClassCallable()) {
+            $var_type_part = PartialApplicationAnalyzer::getCallMapSignature(
+                $statements_analyzer,
+                $stmt->getArgs(),
+                $var_type_part,
+            ) ?? $var_type_part;
+        }
+
         $closure_capabilities = self::analyzeClosureCallCapabilities(
             $statements_analyzer,
             $context,
@@ -3405,7 +3448,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         if (!$context->collect_initializations
             && ($context->isExternalMutationFree()
-                || $codebase->find_unused_variables
+                || $codebase->reportsUselessCode()
                 || !$config->remember_property_assignments_after_call
                 || ($statements_analyzer->getSource() instanceof FunctionLikeAnalyzer
                     && $statements_analyzer->getSource()->track_mutations))
@@ -3499,7 +3542,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 && !$has_other_callees
                 && $mutations === Capabilities::NONE
                 && !$function_call_info->function_storage?->assertions
-                && $codebase->find_unused_variables
+                && $codebase->reportsUselessCode()
                 && !$context->inside_conditional
                 && !$context->inside_unset
                 && !self::isGivenAClosureWritingByReference($stmt->getArgs())

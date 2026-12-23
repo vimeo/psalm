@@ -70,7 +70,7 @@ final class NamespaceAnalyzer extends SourceAnalyzer
             } elseif ($stmt instanceof PhpParser\Node\Stmt\ClassLike) {
                 $this->source->addClassLikeAnalyzer($stmt, $this);
             } elseif ($stmt instanceof PhpParser\Node\Stmt\Use_ || $stmt instanceof PhpParser\Node\Stmt\GroupUse) {
-                $this->visitUse($stmt);
+                $this->visitUse($stmt, $this->namespace->stmts);
 
                 if ($stmt->getDocComment()) {
                     $leftover_stmts[] = new PhpParser\Node\Stmt\Nop($stmt->getAttributes());

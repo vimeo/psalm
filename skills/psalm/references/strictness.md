@@ -21,7 +21,7 @@ higher level, a suppression or a baseline is the user's call.
 | `strictBinaryOperands`, `disableSuppressAll`, `ensureOverrideAttribute`, `sealAllMethods`, `sealAllProperties`, `findUnusedCode`, `findUnusedBaselineEntry`, `findUnusedIssueHandlerSuppression` | on |
 | `findUnusedPsalmSuppress`, `ensureArrayStringOffsetsExist`, `ensureArrayIntOffsetsExist`, `ensureStringOffsetsExist`, `strictNullableComparison`, `restrictReturnTypes`, `disallowLiteralKeysOnUnshapedArrays`, `checkForThrowsDocblock`, `reportMissingIterableValueType` | off |
 | `reportMixedIssues` | on at `errorLevel` 1 and 2 |
-| `findUnusedVariablesAndParams` | copies `findUnusedCode` when that is set; otherwise on at `errorLevel="1"` unless `reportMixedIssues="false"` |
+| `findUnusedVariablesAndParams` | copies `findUnusedCode` |
 
 The last row is the trap: `findUnusedCode="false"`, common in libraries, also turns unused variables and
 parameters off at every level — set `findUnusedVariablesAndParams="true"` to keep them.
