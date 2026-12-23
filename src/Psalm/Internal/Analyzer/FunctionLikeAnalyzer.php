@@ -366,8 +366,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         $storage = $this->storage;
 
         // the variables at the returns of an earlier analysis of the body are not those of this one: it may follow
-        // calls the earlier one did not
-        $this->return_vars_in_scope = $add_mutations ? [] : null;
+        // calls the earlier one did not. $context->constructor_exits has those of the constructor being checked
+        $this->return_vars_in_scope = $add_mutations && $context->constructor_exits?->constructor !== $storage
+            ? []
+            : null;
         $this->return_vars_possibly_in_scope = [];
 
         // the code runs under the strict_types of its own file, which for a trait is not the file of the class
@@ -1184,10 +1186,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
         if ($add_mutations) {
             if ($this->return_vars_in_scope !== null) {
-                $context->vars_in_scope = TypeAnalyzer::combineKeyedTypes(
-                    $context->vars_in_scope,
-                    $this->return_vars_in_scope,
-                );
+                // the end may not be reached, e.g. after a `throw`
+                $context->vars_in_scope = $context->has_returned && $this->mayReturn()
+                    ? $this->return_vars_in_scope
+                    : TypeAnalyzer::combineKeyedTypes($context->vars_in_scope, $this->return_vars_in_scope);
             }
 
             $context->vars_possibly_in_scope = [
@@ -2296,14 +2298,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             : $param_type;
 
         if (!$default_type->hasMixed()
-            && !($default_type->isNull() && self::hasTemplateWithoutBound($default_param_type))
-            && !UnionTypeComparator::isContainedBy(
+            && !self::acceptsDefault(
                 $statements_analyzer->codebase,
                 $default_type,
                 $default_param_type,
-                false,
-                false,
-                null,
                 !$default instanceof New_,
             )
         ) {
@@ -2366,6 +2364,27 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         }
 
         return $callable !== '' && $codebase->functions->functionExists($statements_analyzer, strtolower($callable));
+    }
+
+    /**
+     * Whether a parameter of this type may have a default value of that one, which the bound of a template accepts
+     */
+    public static function acceptsDefault(
+        Codebase $codebase,
+        Union $default_type,
+        Union $param_type,
+        bool $allow_interface_equality = true,
+    ): bool {
+        return ($default_type->isNull() && self::hasTemplateWithoutBound($param_type))
+            || UnionTypeComparator::isContainedBy(
+                $codebase,
+                $default_type,
+                $param_type,
+                false,
+                false,
+                null,
+                $allow_interface_equality,
+            );
     }
 
     /**
@@ -3506,7 +3525,13 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     $this->getFilePath(),
                     $type_suppressed_issues,
                 )) {
-                    $this->addOrUpdateParamType($project_analyzer, $function_param->name, $var_type, true);
+                    $this->addOrUpdateParamType(
+                        $project_analyzer,
+                        $function_param->name,
+                        $var_type,
+                        true,
+                        true,
+                    );
 
                     continue;
                 }
@@ -3754,6 +3779,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         string $param_name,
         Union $inferred_return_type,
         bool $docblock_only = false,
+        bool $is_all_arguments_type = false,
     ): void {
         $codebase = $project_analyzer->getCodebase();
         $inferred_return_type = TemplateInferredTypeReplacer::getWritableType($inferred_return_type, $codebase);
@@ -3802,6 +3828,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 true,
             ),
             $inferred_return_type->canBeFullyExpressedInPhp($codebase->analysis_php_version_id),
+            $is_all_arguments_type,
         );
     }
 
@@ -3829,6 +3856,16 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         }
 
         $this->addReturnVars($context->vars_in_scope, $context->vars_possibly_in_scope);
+    }
+
+    /**
+     * Whether a `return` is reached in the body, once it was analysed with $add_mutations
+     *
+     * @psalm-mutation-free
+     */
+    public function mayReturn(): bool
+    {
+        return $this->return_vars_in_scope !== null && $this->return_vars_in_scope !== [];
     }
 
     /**
@@ -4157,7 +4194,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $doc_comment = $this->function->getDocComment();
 
             if ($doc_comment !== null) {
-                $parsed_docblock = DocComment::parsePreservingLength($doc_comment);
+                $parsed_docblock = DocComment::parsePreservingLength($doc_comment, true);
 
                 foreach (['psalm-param', 'phpstan-param', 'param'] as $tag) {
                     foreach ($parsed_docblock->tags[$tag] ?? [] as $param_block) {

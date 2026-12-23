@@ -26,6 +26,7 @@ use function file_put_contents;
 use function fwrite;
 use function getenv;
 use function getmypid;
+use function in_array;
 use function json_decode;
 use function json_encode;
 use function ltrim;
@@ -1934,6 +1935,41 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         }
     }
 
+    #[RequiresPhpExtension('pcntl')]
+    #[RequiresPhpExtension('posix')]
+    public function testAPurityAnnotationIsSuggestedForATraitThatOnlyWorkersSawUsed(): void
+    {
+        $this->runPsalmInit(1);
+        file_put_contents(self::$tmpDir . '/psalm.xml', str_replace(
+            '<psalm',
+            '<psalm runTaintAnalysis="false" suggestPurityAnnotations="true"',
+            (string) file_get_contents(self::$tmpDir . '/psalm.xml'),
+        ));
+        unlink(self::$tmpDir . '/src/FileWithErrors.php');
+
+        file_put_contents(self::$tmpDir . '/src/T.php', "<?php\ntrait T\n{\n    public function one(): int\n    {\n        return 1;\n    }\n}\n");
+        file_put_contents(self::$tmpDir . '/src/Unused.php', "<?php\ntrait Unused\n{\n    public function two(): int\n    {\n        return 2;\n    }\n}\n");
+        foreach (['A', 'B', 'C'] as $class) {
+            file_put_contents(self::$tmpDir . "/src/$class.php", "<?php\nfinal class $class\n{\n    use T;\n}\n");
+        }
+
+        foreach (['--threads=1', '--threads=2'] as $threads) {
+            $process = $this->runPsalmInTheProject(['--no-cache', $threads, '--output-format=json']);
+
+            /** @var list<array{type: string, file_name: string}> $issues */
+            $issues = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+            $traits = [];
+            foreach ($issues as $issue) {
+                $file_name = basename($issue['file_name']);
+                if ($issue['type'] === 'MissingImmutableAnnotation' && in_array($file_name, ['T.php', 'Unused.php'], true)) {
+                    $traits[] = $file_name;
+                }
+            }
+            // the methods of a trait that no class uses are not analysed, so nothing is known of them
+            $this->assertSame(['T.php'], $traits, $threads);
+        }
+    }
+
     public function testSetBaselineIsAnErrorWhenTheConfigForbidsAddingBaselineEntries(): void
     {
         $this->runPsalmInit(1);
@@ -2119,6 +2155,119 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringContainsString('UndefinedFunction: Function clamp ', $process->getOutput());
         $this->assertStringContainsString('RoundingMode is not defined', $process->getOutput());
         $this->assertSame(2, $process->getExitCode());
+    }
+
+    /**
+     * @psalm-pure
+     * @return iterable<string, array{array<string, string>, list<string>}>
+     */
+    public static function providerPolyfillsOfTheConfigAutoloader(): iterable
+    {
+        $register = static fn(string $vendor_dir, string $class, string $path): string => "<?php\n"
+            . '$loader = new \Composer\Autoload\ClassLoader(' . $vendor_dir . ");\n"
+            . '$loader->addClassMap([\'' . $class . '\' => __DIR__ . \'/' . $path . "']);\n"
+            . "\$loader->register(true);\n";
+
+        yield 'class map' => [
+            [
+                'autoload.php' => $register('__DIR__', 'DateInvalidTimeZoneException', 'polyfill/Exception.php'),
+                'polyfill/Exception.php' => '<?php class DateInvalidTimeZoneException extends Exception {}',
+            ],
+            ['RoundingMode'],
+        ];
+
+        yield 'class map of a loader without a vendor directory' => [
+            [
+                'autoload.php' => $register('', 'DateInvalidTimeZoneException', 'polyfill/Exception.php'),
+                'polyfill/Exception.php' => '<?php class DateInvalidTimeZoneException extends Exception {}',
+            ],
+            ['RoundingMode'],
+        ];
+
+        yield 'package in a vendor directory outside the root' => [
+            [
+                'autoload.php' => $register(
+                    "__DIR__ . '/app/vendor'",
+                    'DateInvalidTimeZoneException',
+                    'app/vendor/composer/../symfony/polyfill-php83/Exception.php',
+                ),
+                'app/vendor/symfony/polyfill-php83/Exception.php' =>
+                    '<?php class DateInvalidTimeZoneException extends Exception {}',
+                'app/vendor/composer/installed.php' => "<?php return ['root' => ['name' => 'acme/app'], 'versions' => ["
+                    . "'symfony/polyfill-php83' => ['install_path' => __DIR__ . '/../symfony/polyfill-php83']]];",
+            ],
+            ['RoundingMode'],
+        ];
+
+        // symfony/polyfill-php84, which Psalm requires, ships RoundingMode too
+        yield 'class that a package of Psalm polyfills too' => [
+            [
+                'autoload.php' => $register('__DIR__', 'RoundingMode', 'polyfill/RoundingMode.php'),
+                'polyfill/RoundingMode.php' => '<?php class RoundingMode {}',
+            ],
+            ['DateInvalidTimeZoneException', 'DateInvalidTimeZoneException'],
+        ];
+
+        yield 'no polyfill' => [
+            ['autoload.php' => '<?php'],
+            ['DateInvalidTimeZoneException', 'DateInvalidTimeZoneException', 'RoundingMode'],
+        ];
+    }
+
+    /**
+     * @param array<string, string> $files
+     * @param list<string> $undefined_classes
+     */
+    #[DataProvider('providerPolyfillsOfTheConfigAutoloader')]
+    public function testTheClassLoadersOfTheConfigAutoloaderProvidePolyfills(
+        array $files,
+        array $undefined_classes,
+    ): void {
+        $project_dir = TemporaryDirectory::create('PsalmEndToEndConfigAutoloader_');
+
+        try {
+            $files += [
+                'psalm.xml' => '<?xml version="1.0"?>'
+                    . '<psalm errorLevel="1" autoloader="autoload.php" runTaintAnalysis="false" findUnusedCode="false">'
+                    . '<projectFiles><directory name="src"/></projectFiles></psalm>',
+                'src/a.php' => <<<'PHP'
+                    <?php
+                    /** @throws DateInvalidTimeZoneException */
+                    function fail(): void {
+                        throw new DateInvalidTimeZoneException('x');
+                    }
+                    echo RoundingMode::HalfEven->name;
+                    PHP,
+            ];
+            foreach ($files as $path => $contents) {
+                if (!file_exists(dirname($project_dir . '/' . $path))) {
+                    mkdir(dirname($project_dir . '/' . $path), 0777, true);
+                }
+                file_put_contents($project_dir . '/' . $path, $contents);
+            }
+
+            $analysis = self::newProcess(
+                [
+                    PHP_BINARY,
+                    $this->psalm,
+                    '--no-cache',
+                    '--no-progress',
+                    '--php-version=8.1',
+                    '--output-format=json',
+                ],
+                $project_dir,
+                self::agentEnvVarsToUnset(),
+            );
+            $analysis->run();
+        } finally {
+            self::recursiveRemoveDirectory($project_dir);
+        }
+
+        $output = $analysis->getOutput() . $analysis->getErrorOutput();
+        /** @var list<array{selected_text: string}> $issues */
+        $issues = json_decode($analysis->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame($undefined_classes, array_column($issues, 'selected_text'), $output);
+        $this->assertSame(2, $analysis->getExitCode(), $output);
     }
 
     /*
@@ -2865,6 +3014,7 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         yield 'paths' => ['', ['src/Typed.php']];
         yield '--no-cache' => ['', ['--no-cache']];
         yield '--no-reference-cache' => ['', ['--no-reference-cache']];
+        yield '--read-only-cache' => ['', ['--read-only-cache']];
         yield 'noCache in the config' => ['noCache="true"', []];
     }
 
