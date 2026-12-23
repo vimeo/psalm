@@ -3712,9 +3712,18 @@ final class ArrayFunctionCallTest extends TestCase
                     $r = array_reverse($a);
                     $first = $r[0];',
                 'assertions' => [
-                    '$r===' => "list{'c', 'b'}",
-                    '$first===' => "'c'",
+                    '$r===' => "list{'b'|'c', 'b'|'c'}",
+                    '$first===' => "'b'|'c'",
                 ],
+            ],
+            'arrayReverseNonListShapeDoesntFixItsOrder' => [
+                'code' => '<?php
+                    /** @param array{1: string, 2: int} $a */
+                    function f(array $a): string {
+                        $r = array_reverse($a);
+                        return is_string($r[0]) ? $r[0] : "int";
+                    }
+                    f([2 => 1, 1 => "a"]);',
             ],
             'arrayReverseGenericIntKeysDontPreserveKey' => [
                 'code' => '<?php
@@ -3749,8 +3758,27 @@ final class ArrayFunctionCallTest extends TestCase
                         return array_reverse($b)[0];
                     }',
                 'assertions' => [
-                    '$r===' => 'array<int<0, max>|string, string>',
+                    '$r===' => 'array<array-key, string>',
                 ],
+            ],
+            'arrayReverseTemplateKeyThatMayBeIntDontPreserveKey' => [
+                'code' => '<?php
+                    /**
+                     * @template TArrayKey of array-key
+                     * @template TIntOrString of int|string
+                     * @template TString of string
+                     * @param array<TArrayKey, string> $a
+                     * @param array<TIntOrString, string> $b
+                     * @param array<TString, string> $c
+                     */
+                    function f(array $a, array $b, array $c): void {
+                        $ra = array_reverse($a);
+                        /** @psalm-check-type-exact $ra = array<int<0, max>|TArrayKey, string> */
+                        $rb = array_reverse($b);
+                        /** @psalm-check-type-exact $rb = array<int<0, max>|TIntOrString, string> */
+                        $rc = array_reverse($c);
+                        /** @psalm-check-type-exact $rc = array<TString, string> */
+                    }',
             ],
             'arrayReverseKeepsCountWithUnknownPreserveKey' => [
                 'code' => '<?php
@@ -3760,6 +3788,13 @@ final class ArrayFunctionCallTest extends TestCase
                             return count(array_reverse($a, $keep)) >= 3 ? 1 : 0;
                         }
                         return 0;
+                    }
+                    /** @param array<int|"tag", string> $a */
+                    function g(array $a, bool $keep): void {
+                        if (count($a) === 2) {
+                            $count = count(array_reverse($a, $keep));
+                            /** @psalm-check-type-exact $count = 2 */
+                        }
                     }',
             ],
             'arrayReverseKeepsCountOfIntKeyedArray' => [
@@ -10284,6 +10319,18 @@ final class ArrayFunctionCallTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'arrayReverseTemplateKeyThatMayBeIntIsNotPreserved' => [
+                'code' => '<?php
+                    /**
+                     * @template K of array-key
+                     * @param array<K, string> $a
+                     * @return array<K, string>
+                     */
+                    function f(array $a): array {
+                        return array_reverse($a);
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
             'arrayMergeOfShapesTooBigToKeepWithAGenericArrayKeepsTheirValues' => [
                 'code' => '<?php
                     /** @param list<float> $c */
