@@ -652,7 +652,7 @@ final class AssignmentAnalyzer
         $was_in_assignment = $context->inside_assignment;
 
         // PHP evaluates these before the value, which sees the variables they write
-        $keys = $assign_value !== null ? self::getKeysEvaluatedFirst($assign_var) : [];
+        $keys = $assign_value !== null ? self::getKeysEvaluatedFirst($statements_analyzer, $assign_var) : [];
 
         if (!$keys) {
             $loop_var_id = $context->loop_scope !== null
@@ -750,19 +750,26 @@ final class AssignmentAnalyzer
      * @return list<PhpParser\Node\Expr>
      * @psalm-capabilities read-props
      */
-    private static function getKeysEvaluatedFirst(PhpParser\Node $target): array
-    {
+    private static function getKeysEvaluatedFirst(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node $target,
+    ): array {
+        // `$a[$i++]->b += 1` has evaluated `$a[$i++]`, keys included
+        if ($target instanceof PhpParser\Node\Expr && $statements_analyzer->node_data->isEvaluated($target)) {
+            return [];
+        }
+
         if ($target instanceof PhpParser\Node\Expr\Variable) {
             $keys = [];
             $key = $target->name;
         } elseif ($target instanceof PhpParser\Node\Expr\ArrayDimFetch) {
-            $keys = self::getKeysEvaluatedFirst($target->var);
+            $keys = self::getKeysEvaluatedFirst($statements_analyzer, $target->var);
             $key = $target->dim;
         } elseif ($target instanceof PhpParser\Node\Expr\PropertyFetch) {
-            $keys = self::getKeysEvaluatedFirst($target->var);
+            $keys = self::getKeysEvaluatedFirst($statements_analyzer, $target->var);
             $key = $target->name;
         } elseif ($target instanceof PhpParser\Node\Expr\StaticPropertyFetch) {
-            $keys = self::getKeysEvaluatedFirst($target->class);
+            $keys = self::getKeysEvaluatedFirst($statements_analyzer, $target->class);
             $key = $target->name;
         } else {
             // the items of a destructuring are evaluated after the value
@@ -833,7 +840,10 @@ final class AssignmentAnalyzer
         ) {
             $value_goes_to_general_use = $value_goes_to_general_use
                 || self::isGeneralUseTarget($base_assign_value->var);
-            $base_value_keys = [...$base_value_keys, ...self::getKeysEvaluatedFirst($base_assign_value->var)];
+            $base_value_keys = [
+                ...$base_value_keys,
+                ...self::getKeysEvaluatedFirst($statements_analyzer, $base_assign_value->var),
+            ];
             $base_assign_value = $base_assign_value->expr;
         }
 
@@ -844,7 +854,11 @@ final class AssignmentAnalyzer
             $context->inside_general_use = true;
 
             foreach ($base_value_keys as $key) {
-                ExpressionAnalyzer::analyze($statements_analyzer, $key, $context);
+                if (ExpressionAnalyzer::analyze($statements_analyzer, $key, $context) === false) {
+                    $context->inside_general_use = $was_inside_general_use;
+
+                    return null;
+                }
             }
 
             $context->inside_general_use = $was_inside_general_use;
