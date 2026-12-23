@@ -4743,9 +4743,11 @@ final class AssertionReconciler extends Reconciler
             return false;
         }
 
-        $is_name = $type instanceof TClassString;
+        $is_name = $type instanceof TClassString || $type instanceof TLiteralClassString;
         if ($type instanceof TClassString) {
             $type = $type->as_type;
+        } elseif ($type instanceof TLiteralClassString) {
+            $type = new TNamedObject($type->value);
         }
 
         if (!$type instanceof TNamedObject) {
