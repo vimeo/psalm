@@ -6598,6 +6598,27 @@ final class ConditionalReturnTypeTest extends TestCase
                     }',
                 'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:36',
             ],
+            'returnOfTheElseBranchWhereTheParamOnlyNamesAnOffsetWrittenIntoIsReported' => [
+                'code' => '<?php
+                    final class Counter {
+                        /** @var array<int, int> */
+                        public static array $calls = [];
+
+                        /**
+                         * @return ($absolute is true ? int<0, max> : int)
+                         */
+                        public static function get(int $value, bool $absolute): int {
+                            self::$calls[(int) $absolute] = 1;
+
+                            if ($absolute) {
+                                return $value;
+                            }
+
+                            return $value;
+                        }
+                    }',
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:40',
+            ],
             'returnOfTheWrongBranchOfANestedConditionalIsReported' => [
                 'code' => '<?php
                     /**
