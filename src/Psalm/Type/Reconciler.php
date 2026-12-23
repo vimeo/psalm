@@ -994,7 +994,7 @@ class Reconciler
             $key_parts = self::breakUpPathIntoParts($key);
             $offset_possibly_unset = false;
 
-            if ($type_changed || $failed_reconciliation === self::RECONCILIATION_EMPTY) {
+            if ($type_changed || $failed_reconciliation) {
                 $changed_var_ids[$key] = true;
 
                 if (!$has_inverted_isset
@@ -1042,7 +1042,11 @@ class Reconciler
                         // nothing says the offset exists, and reading one the array doesn't have gives null too
                         !$has_isset && !$has_inverted_isset && self::mayHoldNull($array_value_type),
                     );
-                } elseif ($key !== '$this' && $is_real) {
+                } elseif ($key !== '$this'
+                    && $is_real
+                    // a redundant assertion says nothing new of the parts of the value
+                    && ($type_changed || $failed_reconciliation === self::RECONCILIATION_EMPTY)
+                ) {
                     foreach ($existing_types as $new_key => $_) {
                         // the cheap checks come first: the calls below copy the whole scope or look up storage
                         if ($new_key === $key
