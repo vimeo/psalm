@@ -6363,6 +6363,82 @@ final class ArrayFunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $c = list<mixed> */
                     }',
             ],
+            'arrayColumnByAColumnThatMayBeNullKeepsRowsWithoutColumns' => [
+                'code' => '<?php
+                    /**
+                     * @template C of string|null
+                     * @param C $template
+                     */
+                    function f(?string $nullable, mixed $mixed, $template): void {
+                        $a = array_column([1, 2], $nullable);
+                        /** @psalm-check-type-exact $a = list<mixed> */
+                        $b = array_column([[]], $nullable);
+                        /** @psalm-check-type-exact $b = list<mixed> */
+                        $c = array_column([1, 2], $mixed);
+                        /** @psalm-check-type-exact $c = list<mixed> */
+                        $d = array_column([1, 2], $template);
+                        /** @psalm-check-type-exact $d = list<mixed> */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument'],
+                'php_version' => '8.0',
+            ],
+            'arrayColumnByOneOfSeveralColumnsReadsOnlyThose' => [
+                'code' => '<?php
+                    /** @var non-empty-list<array{name: string, schema: string|null, qualified: string, size?: int}> $tables */
+                    $tables = [["name" => "a", "schema" => null, "qualified" => "s.a"]];
+                    $a = array_column($tables, rand(0, 1) ? "qualified" : "name");
+                    $b = array_column($tables, rand(0, 1) ? "size" : "name");
+                    $c = array_column($tables, "size", rand(0, 1) ? "qualified" : "name");
+                    $d = array_column([["x" => 1, "y" => 2]], rand(0, 1) ? "x" : "y");',
+                'assertions' => [
+                    '$a===' => 'non-empty-list<string>',
+                    '$b===' => 'list<int|string>',
+                    '$c===' => 'array<string, int>',
+                    '$d===' => 'list{1|2}',
+                ],
+            ],
+            'arrayColumnOfObjectsThatMayHaveOtherPropertiesKeepsMixed' => [
+                'code' => '<?php
+                    #[AllowDynamicProperties]
+                    final class Bag {
+                        public int $id = 1;
+                    }
+
+                    /** @var list<object{id: int}|array{name: string}> $objects */
+                    $objects = [];
+                    $a = array_column($objects, "name");
+
+                    /** @var list<UnitEnum|array{value: float}> $enums */
+                    $enums = [];
+                    $b = array_column($enums, "value");
+
+                    /** @var array{Bag|null} $bags */
+                    $bags = [null];
+                    $c = array_column($bags, "name");
+
+                    /** @param list<object{id: int}> $rows */
+                    function byAnyColumn(array $rows, string $column): void {
+                        $d = array_column($rows, $column);
+                        /** @psalm-check-type-exact $d = list<mixed> */
+                    }
+
+                    /**
+                     * @template T of object{id: int}
+                     * @param T $row
+                     */
+                    function ofTemplate(object $row): void {
+                        $e = array_column([$row], "name");
+                        /** @psalm-check-type-exact $e = list<mixed> */
+                    }',
+                'assertions' => [
+                    '$a===' => 'list<mixed>',
+                    '$b===' => 'list<mixed>',
+                    '$c===' => 'list<mixed>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
             'arrayColumnKeepsTheClassNamesOfTheIndexColumn' => [
                 'code' => '<?php
                     /** @param class-string $class */
