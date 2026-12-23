@@ -47,28 +47,41 @@ use function strtolower;
 final class PropertyAccessAnalyzer
 {
     /**
-     * The first of the types that is a class declaring the property: of an interface intersected with classes, the
-     * property accessed is the one of the class
+     * The first of the types that is a class declaring the property, preferably not as a private property of another
+     * class than $self
      *
      * @param array<Atomic> $types
      */
-    public static function findClassWithProperty(Codebase $codebase, array $types, string $prop_name): ?TNamedObject
-    {
+    public static function findClassWithProperty(
+        Codebase $codebase,
+        array $types,
+        string $prop_name,
+        ?string $self,
+    ): ?TNamedObject {
+        $class_with_private_property = null;
+
         foreach ($types as $type) {
-            if ($type instanceof TNamedObject
-                && $codebase->classExists($type->value)
-                && isset($codebase->classlike_storage_provider->get($type->value)->declaring_property_ids[$prop_name])
+            if (!$type instanceof TNamedObject
+                || !$codebase->classExists($type->value)
+                || !isset($codebase->classlike_storage_provider->get($type->value)->declaring_property_ids[$prop_name])
             ) {
+                continue;
+            }
+
+            if (!self::isPrivateToAnotherClass($codebase, $type->value, $prop_name, $self)) {
                 return $type;
             }
+
+            $class_with_private_property ??= $type;
         }
 
-        return null;
+        return $class_with_private_property;
     }
 
     /**
      * The part of an intersection that declares the property: a class, or else an interface with a hook for the
-     * access, unless a part is a final class, which would have to declare the property
+     * access, unless a part is a final class, which would have to declare the property. The hook wins over a private
+     * property, which a child of the class can redeclare.
      *
      * @param array<Atomic> $parts
      */
@@ -76,11 +89,14 @@ final class PropertyAccessAnalyzer
         Codebase $codebase,
         array $parts,
         string $prop_name,
+        ?string $self,
         bool $is_write,
     ): ?TNamedObject {
-        $declaring_class = self::findClassWithProperty($codebase, $parts, $prop_name);
+        $declaring_class = self::findClassWithProperty($codebase, $parts, $prop_name, $self);
 
-        if ($declaring_class !== null) {
+        if ($declaring_class !== null
+            && !self::isPrivateToAnotherClass($codebase, $declaring_class->value, $prop_name, $self)
+        ) {
             return $declaring_class;
         }
 
@@ -89,11 +105,25 @@ final class PropertyAccessAnalyzer
                 && $codebase->classExists($part->value)
                 && $codebase->classlike_storage_provider->get($part->value)->final
             ) {
-                return null;
+                return $declaring_class;
             }
         }
 
-        return self::findInterfaceWithPropertyHook($codebase, $parts, $prop_name, $is_write);
+        return self::findInterfaceWithPropertyHook($codebase, $parts, $prop_name, $is_write) ?? $declaring_class;
+    }
+
+    private static function isPrivateToAnotherClass(
+        Codebase $codebase,
+        string $fq_class_name,
+        string $prop_name,
+        ?string $self,
+    ): bool {
+        $declaring_class = $codebase->classlike_storage_provider->get($fq_class_name)
+            ->declaring_property_ids[$prop_name];
+
+        return $declaring_class !== $self
+            && ($codebase->classlike_storage_provider->get($declaring_class)->properties[$prop_name] ?? null)
+                ?->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE;
     }
 
     /**
@@ -135,7 +165,8 @@ final class PropertyAccessAnalyzer
 
     /**
      * The mixin of the class that has the property, real or `@property`. A `@property` is accessed through the
-     * `__get()` or `__set()` of the class, or of the mixin for an interface.
+     * `__get()` or `__set()` of the class, or of the mixin for an interface. The first mixin with the property is the
+     * one accessed, also for a write it doesn't allow.
      *
      * @return array{type: TNamedObject, storage: ClassLikeStorage, ...}|null
      */
@@ -162,9 +193,8 @@ final class PropertyAccessAnalyzer
                 $statements_analyzer,
                 $context,
                 $code_location,
-            ) || (isset(($is_write
-                    ? $mixin_storage->pseudo_property_set_types
-                    : $mixin_storage->pseudo_property_get_types)['$' . $prop_name])
+            ) || ((isset($mixin_storage->pseudo_property_get_types['$' . $prop_name])
+                    || ($is_write && isset($mixin_storage->pseudo_property_set_types['$' . $prop_name])))
                 && isset(($class_storage->is_interface ? $mixin_storage : $class_storage)
                     ->declaring_method_ids[$magic_method])),
         );
