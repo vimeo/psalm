@@ -1503,7 +1503,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
         if (!$is_unevaluated) {
             $analysis_result = $this->analyzeStatementOfItsKind($stmt, $context, $global_context);
-        } elseif ($this->codebase->find_unused_variables) {
+        } elseif ($this->codebase->reportsUselessCode()) {
             IssueBuffer::maybeAdd(
                 new UnevaluatedCode(
                     'Expressions after return/throw/continue',

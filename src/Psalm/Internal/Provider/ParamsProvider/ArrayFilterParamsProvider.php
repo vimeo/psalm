@@ -19,6 +19,7 @@ use Psalm\Plugin\EventHandler\FunctionParamsProviderInterface;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type;
 use Psalm\Type\Atomic\TCallable;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
 
 use function strtolower;
@@ -48,7 +49,10 @@ final class ArrayFilterParamsProvider implements FunctionParamsProviderInterface
     public static function getFunctionParams(FunctionParamsProviderEvent $event): ?array
     {
         $call_args = $event->getCallArgs();
-        if (!isset($call_args[0]) || !isset($call_args[1])) {
+        $array_arg = ArgumentsAnalyzer::getArgByPositionOrName($call_args, 0, 'array', stop_at_unpack: false);
+        $callback_arg = ArgumentsAnalyzer::getArgByPositionOrName($call_args, 1, 'callback', stop_at_unpack: false);
+        $mode_arg = ArgumentsAnalyzer::getArgByPositionOrName($call_args, 2, 'mode', stop_at_unpack: false);
+        if (!$array_arg || !$callback_arg) {
             return null;
         }
 
@@ -62,7 +66,7 @@ final class ArrayFilterParamsProvider implements FunctionParamsProviderInterface
 
         $function_id = $event->getFunctionId();
         $code_location = $event->getCodeLocation();
-        if (isset($call_args[2])) {
+        if ($mode_arg) {
             if ($function_id !== 'array_filter') {
                 if ($code_location) {
                     IssueBuffer::maybeAdd(
@@ -76,8 +80,8 @@ final class ArrayFilterParamsProvider implements FunctionParamsProviderInterface
                 }
 
                 return null;
-            } elseif ($call_args[1]->value instanceof ConstFetch
-                && strtolower($call_args[1]->value->name->toString()) === 'null'
+            } elseif ($callback_arg->value instanceof ConstFetch
+                && strtolower($callback_arg->value->name->toString()) === 'null'
             ) {
                 if ($code_location) {
                     // using e.g. ARRAY_FILTER_USE_KEY as 3rd arg won't have any effect if the 2nd arg is null
@@ -97,7 +101,10 @@ final class ArrayFilterParamsProvider implements FunctionParamsProviderInterface
         }
 
         $context = $event->getContext();
-        $first_arg_type = SimpleTypeInferer::inferArgType($statements_source, $call_args[0]->value, $context);
+        // the arguments before the array may write it
+        $first_arg_type = $array_arg === ($call_args[0] ?? null)
+            ? SimpleTypeInferer::inferArgType($statements_source, $array_arg->value, $context)
+            : null;
         $first_arg_array = $first_arg_type !== null ? ArrayType::getOnlyArray($first_arg_type) : null;
         $array_type = $first_arg_array ? ArrayType::infer($first_arg_array) : null;
 
@@ -113,8 +120,8 @@ final class ArrayFilterParamsProvider implements FunctionParamsProviderInterface
         $key_type = ArrayAnalyzer::getReadKeyType($key_type);
 
         $has_both = false;
-        if (isset($call_args[2])) {
-            $mode_type = SimpleTypeInferer::inferArgType($statements_source, $call_args[2]->value, $context);
+        if ($mode_arg) {
+            $mode_type = SimpleTypeInferer::inferArgType($statements_source, $mode_arg->value, $context);
 
             if (!$mode_type || !$mode_type->allIntLiterals()) {
                 // if we have multiple possible types, keep the default args
@@ -186,9 +193,15 @@ final class ArrayFilterParamsProvider implements FunctionParamsProviderInterface
             Type::getMixed(),
         );
 
+        $callback_type = new Union([$callable]);
+
+        if ($function_id === 'array_filter' && $statements_source->codebase->analysis_php_version_id >= 8_00_00) {
+            $callback_type = $callback_type->getBuilder()->addType(new TNull())->freeze();
+        }
+
         return [
             new FunctionLikeParameter('array', false, Type::getArray(), Type::getArray(), is_optional: false),
-            new FunctionLikeParameter('callback', false, new Union([$callable])),
+            new FunctionLikeParameter('callback', false, $callback_type),
             new FunctionLikeParameter('mode', false, Type::getInt(), Type::getInt()),
         ];
     }
