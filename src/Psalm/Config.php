@@ -4807,6 +4807,7 @@ final class Config
      *
      * @param array<array-key, mixed> $composer_json
      * @psalm-suppress MixedAssignment
+     * @psalm-suppress MixedArrayAccess
      */
     private static function getLowestPhpVersion(array $composer_json): ?string
     {
