@@ -4378,12 +4378,14 @@ final class TaintFlowGraph extends DataFlowGraph
     /**
      * What tells the node $id from the others in the flows reported: the same for all the classes a body is analyzed
      * for (see DataFlowNode::withoutClassOfBody()), and those `$this` calls a method they inherit on in it
+     *
+     * @psalm-capabilities read-props
      */
     public static function getReportedId(string $id, Codebase $codebase): string
     {
         $id = DataFlowNode::withoutClassOfBody($id);
 
-        if (preg_match('/^(call to |)([^ :#]+)::([^ :#$]+)/', $id, $matches) !== 1
+        if (preg_match('/^(call to |)([^ :#]+)::([^ :#$-]+)/', $id, $matches) !== 1
             || !$codebase->classlike_storage_provider->has($matches[2])
         ) {
             return $id;
@@ -4395,7 +4397,7 @@ final class TaintFlowGraph extends DataFlowGraph
 
         return $declaring_method_id === null
             ? $id
-            : $matches[1] . $declaring_method_id . substr($id, strlen($matches[0]));
+            : $matches[1] . (string) $declaring_method_id . substr($id, strlen($matches[0]));
     }
 
     /**
