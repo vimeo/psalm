@@ -1677,6 +1677,29 @@ final class GeneratorTest extends TestCase
                 ],
                 'ignored_issues' => ['MissingClosureReturnType'],
             ],
+            'yieldFromAGeneratorThatYieldsNothing' => [
+                'code' => '<?php
+                    /**
+                     * @param Generator<never, never, mixed, null> $g
+                     * @return Generator<int, string>
+                     */
+                    function delegate(Generator $g): Generator {
+                        yield from $g;
+                        yield 1 => "a";
+                    }
+
+                    $empty = function () { return; yield; };
+                    $outer = function () use ($empty) { yield from $empty(); };
+                    foreach ($empty() as $k => $v) {
+                        echo $k ?? $v;
+                    }
+                    $array = iterator_to_array($empty());',
+                'assertions' => [
+                    '$outer' => 'Closure[pure]():Generator[pure]<never, never, mixed, null>',
+                    '$array' => 'array<never, never>',
+                ],
+                'ignored_issues' => ['MissingClosureReturnType'],
+            ],
             'yieldFromTwiceWithVoidSend' => [
                 'code' => '<?php
                     /**

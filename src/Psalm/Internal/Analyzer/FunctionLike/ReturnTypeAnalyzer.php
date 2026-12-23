@@ -168,6 +168,7 @@ final class ReturnTypeAnalyzer
      *
      * @param list<Union> $return_type_parts
      * @return list<Union>
+     * @psalm-pure
      */
     public static function addImplicitNullReturn(
         array $return_type_parts,
@@ -194,6 +195,7 @@ final class ReturnTypeAnalyzer
      *
      * @param list<Union> $return_type_parts
      * @return list<Union>
+     * @psalm-pure
      */
     public static function addImplicitVoidReturn(
         array $return_type_parts,
@@ -944,7 +946,7 @@ final class ReturnTypeAnalyzer
     /**
      * What is wrong with the way the body ends for a function that declares $return_type, null if nothing is
      *
-     * @psalm-capabilities read-props
+     * @psalm-pure
      */
     private static function getMissingReturnMessage(
         Union $return_type,

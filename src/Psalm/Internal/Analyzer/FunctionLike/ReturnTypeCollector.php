@@ -29,7 +29,7 @@ final class ReturnTypeCollector
     /**
      * The types of the return statements, and a never for each statement that ends the function without returning
      *
-     * psalm/plugin-phpunit calls it too.
+     * psalm/plugin-phpunit calls it too, with the codebase first.
      *
      * @param array<PhpParser\Node\Stmt> $stmts
      * @param list<Union> $yield_types gets a type for each yield
@@ -37,7 +37,7 @@ final class ReturnTypeCollector
      * @return list<Union>
      */
     public static function getReturnTypes(
-        Codebase $codebase,
+        Codebase $_codebase,
         NodeDataProvider $nodes,
         array $stmts,
         array &$yield_types,
