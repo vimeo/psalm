@@ -93,7 +93,9 @@ final class AndAnalyzer
         $left_context->reconciled_expression_clauses = [];
 
         // the right side of `!($a || $b) && ...` is analysed from where the left one started: both operands ran
-        $pre_left_context = IfConditionalAnalyzer::isTrueOnlyAfterANegatedOr($stmt->left) ? clone $context : null;
+        $pre_left_context = IfConditionalAnalyzer::isWorthAnalyzingAgain($statements_analyzer, $stmt->left)
+            ? clone $context
+            : null;
 
         if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->left, $left_context) === false) {
             return false;

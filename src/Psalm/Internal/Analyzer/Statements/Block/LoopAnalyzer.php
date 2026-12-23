@@ -2994,7 +2994,8 @@ final class LoopAnalyzer
         );
 
         // the body of `!($a || $b)` is analysed from where the condition started: both operands ran before it
-        $pre_condition_context = $decides && IfConditionalAnalyzer::isTrueOnlyAfterANegatedOr($pre_condition)
+        $pre_condition_context = $decides
+            && IfConditionalAnalyzer::isWorthAnalyzingAgain($statements_analyzer, $pre_condition)
             ? clone $loop_context
             : null;
 
