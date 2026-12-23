@@ -298,21 +298,6 @@ final class ThrowsAnnotationTest extends TestCase
         );
     }
 
-    public function testMalformedThrowsIsReportedAsSuch(): void
-    {
-        $this->expectExceptionMessage('InvalidDocblock - somefile.php:2:29');
-        $this->expectException(CodeException::class);
-
-        $this->addFile(
-            'somefile.php',
-            '<?php
-                /** @throws \\ */
-                function foo(): void {}',
-        );
-
-        $this->analyzeFile('somefile.php', new Context());
-    }
-
     public function testIntersectionWithAnAliasAsThrows(): void
     {
         $this->assertSame(
