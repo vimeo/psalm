@@ -26,7 +26,9 @@ use Psalm\Type\TypeNode;
 use Psalm\Type\Union;
 
 use function array_any;
+use function array_filter;
 use function array_key_first;
+use function array_values;
 
 /**
  * Gives the overriding method the templates of an overridden method that the types it inherits name, as if it repeated
@@ -70,8 +72,8 @@ final class OverriddenTemplateReplacer extends MutableTypeVisitor
     }
 
     /**
-     * The assertions of the overriding method, with those of the overridden method naming its templates that it
-     * doesn't make on the same parameter
+     * The assertions of the overriding method, with those of the overridden method on a parameter one of them names
+     * its templates on, that it doesn't make on the same parameter
      *
      * @param array<int, Possibilities> $assertions
      * @param 'assertions'|'if_true_assertions'|'if_false_assertions' $kind
@@ -85,7 +87,8 @@ final class OverriddenTemplateReplacer extends MutableTypeVisitor
             'if_false_assertions' => $this->overridden_storage->if_false_assertions,
         };
 
-        $templated_assertions = [];
+        $replaced_assertions = [];
+        $templated_var_ids = [];
 
         foreach ($overridden_assertions as $possibilities) {
             $rule = [];
@@ -108,10 +111,18 @@ final class OverriddenTemplateReplacer extends MutableTypeVisitor
                 }
             }
 
+            $replaced_assertions[] = new Possibilities($possibilities->var_id, $rule);
+
             if ($names_template) {
-                $templated_assertions[] = new Possibilities($possibilities->var_id, $rule);
+                $templated_var_ids[$possibilities->var_id] = true;
             }
         }
+
+        // the others on the same parameter too, as the override asserting on it leaves out all it inherits there
+        $templated_assertions = array_values(array_filter(
+            $replaced_assertions,
+            static fn(Possibilities $possibilities): bool => isset($templated_var_ids[$possibilities->var_id]),
+        ));
 
         return AssertionsFromInheritanceResolver::addInherited($assertions, $templated_assertions);
     }

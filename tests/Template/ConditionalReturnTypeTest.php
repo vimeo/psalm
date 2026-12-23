@@ -890,6 +890,51 @@ final class ConditionalReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'overrideWithoutADocblockInheritsEveryAssertionOnAParamOneOfThemNamesATemplateOn' => [
+                'code' => '<?php
+                    interface HasName {
+                        public function name(): string;
+                    }
+
+                    abstract class Base {
+                        /**
+                         * @template T of object
+                         * @param class-string<T> $class
+                         * @psalm-assert-if-true HasName $value
+                         * @psalm-assert-if-true T $value
+                         */
+                        abstract public function is(mixed $value, string $class): bool;
+
+                        /**
+                         * @template T of object
+                         * @param class-string<T> $class
+                         * @psalm-assert-if-true T $value
+                         * @psalm-assert-if-true HasName $value
+                         */
+                        abstract public function isToo(mixed $value, string $class): bool;
+                    }
+
+                    final class Impl extends Base {
+                        public function is(mixed $value, string $class): bool {
+                            return $value instanceof $class && $value instanceof HasName;
+                        }
+
+                        public function isToo(mixed $value, string $class): bool {
+                            return $value instanceof $class && $value instanceof HasName;
+                        }
+                    }
+
+                    function f(Impl $impl, mixed $x, mixed $y): string {
+                        if ($impl->is($x, Exception::class) && $impl->isToo($y, Exception::class)) {
+                            return $x->name() . $x->getMessage() . $y->name() . $y->getMessage();
+                        }
+
+                        return "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'assertionOfAnOverrideOnAnotherParamKeepsTheTemplatedAssertionItInherits' => [
                 'code' => '<?php
                     abstract class Base {
