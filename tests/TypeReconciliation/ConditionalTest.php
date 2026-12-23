@@ -3376,6 +3376,12 @@ final class ConditionalTest extends TestCase
                         if ((($b = make())?->m() ?? null) !== null) {
                             $b->run();
                         }
+                    }
+                    function matched(?B $b): void {
+                        match ($b?->m() ?? null) {
+                            1 => $b->run(),
+                            default => null,
+                        };
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -13938,13 +13944,10 @@ final class ConditionalTest extends TestCase
             'nullsafeChainCoalescedWithNullKeepsTheReceiverNullableWhereItIsNull' => [
                 'code' => '<?php
                     final class B {
-                        public ?int $p = 1;
-                        public ?B $n = null;
-                        public function m(?B $_b = null): ?int { return rand(0, 1) ? 1 : null; }
+                        public function m(): ?int { return rand(0, 1) ? 1 : null; }
                         public function run(): void {}
                     }
-                    function make(): ?B { return rand(0, 1) ? new B : null; }
-                    function f(?B $b, ?int $o): void {
+                    function f(?B $b): void {
                         if (($b?->m() ?? null) === null) {
                             $b->run();
                         }
@@ -13956,13 +13959,10 @@ final class ConditionalTest extends TestCase
             'nullsafeChainCoalescedWithNullKeepsTheReceiverNullableWhereItDiffersFromAValue' => [
                 'code' => '<?php
                     final class B {
-                        public ?int $p = 1;
-                        public ?B $n = null;
-                        public function m(?B $_b = null): ?int { return rand(0, 1) ? 1 : null; }
+                        public function m(): ?int { return rand(0, 1) ? 1 : null; }
                         public function run(): void {}
                     }
-                    function make(): ?B { return rand(0, 1) ? new B : null; }
-                    function f(?B $b, ?int $o): void {
+                    function f(?B $b): void {
                         if (($b?->m() ?? null) !== 1) {
                             $b->run();
                         }
@@ -13974,12 +13974,9 @@ final class ConditionalTest extends TestCase
             'nullsafeChainCoalescedWithANullableKeepsTheReceiverNullable' => [
                 'code' => '<?php
                     final class B {
-                        public ?int $p = 1;
-                        public ?B $n = null;
-                        public function m(?B $_b = null): ?int { return rand(0, 1) ? 1 : null; }
+                        public function m(): ?int { return rand(0, 1) ? 1 : null; }
                         public function run(): void {}
                     }
-                    function make(): ?B { return rand(0, 1) ? new B : null; }
                     function f(?B $b, ?int $o): void {
                         if (($b?->m() ?? $o) !== null) {
                             $b->run();
@@ -13992,12 +13989,9 @@ final class ConditionalTest extends TestCase
             'typeCheckOfANullsafeChainCoalescedWithANullableKeepsTheReceiverNullable' => [
                 'code' => '<?php
                     final class B {
-                        public ?int $p = 1;
-                        public ?B $n = null;
-                        public function m(?B $_b = null): ?int { return rand(0, 1) ? 1 : null; }
+                        public function m(): ?int { return rand(0, 1) ? 1 : null; }
                         public function run(): void {}
                     }
-                    function make(): ?B { return rand(0, 1) ? new B : null; }
                     function f(?B $b, ?int $o): void {
                         if (is_int($b?->m() ?? $o)) {
                             $b->run();
@@ -14010,13 +14004,11 @@ final class ConditionalTest extends TestCase
             'nullsafeChainCoalescedWithNullThatReassignsItsReceiverDoesNotAssertIt' => [
                 'code' => '<?php
                     final class B {
-                        public ?int $p = 1;
-                        public ?B $n = null;
                         public function m(?B $_b = null): ?int { return rand(0, 1) ? 1 : null; }
                         public function run(): void {}
                     }
                     function make(): ?B { return rand(0, 1) ? new B : null; }
-                    function f(?B $b, ?int $o): void {
+                    function f(?B $b): void {
                         if (($b?->m($b = make()) ?? null) !== null) {
                             $b->run();
                         }
