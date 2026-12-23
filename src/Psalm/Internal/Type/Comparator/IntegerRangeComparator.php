@@ -15,6 +15,7 @@ use const PHP_INT_MAX;
 use const PHP_INT_MIN;
 
 /**
+ * @psalm-pure
  * @internal
  */
 final class IntegerRangeComparator
