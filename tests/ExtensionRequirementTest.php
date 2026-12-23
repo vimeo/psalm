@@ -175,6 +175,39 @@ final class ExtensionRequirementTest extends TestCase
                     '$saved===' => 'bool',
                 ],
             ],
+            'interfaceInheritingSeveralRequirementsGivesTheMembersOfTheMostSpecificClass' => [
+                'code' => '<?php
+                    abstract class Model {}
+
+                    abstract class User extends Model {
+                        public string $email = "";
+
+                        public function notify(): int {
+                            return 1;
+                        }
+                    }
+
+                    /** @psalm-require-extends Model */
+                    interface SoftDeletes {}
+
+                    /** @psalm-require-extends User */
+                    interface Notifiable {}
+
+                    interface Both extends SoftDeletes, Notifiable {}
+
+                    /** @psalm-require-extends Model */
+                    interface Own extends Notifiable {}
+
+                    function both(Both $b): int {
+                        $b->email = "a";
+                        return $b->notify();
+                    }
+
+                    function own(Own $o): int {
+                        $o->email = "a";
+                        return $o->notify();
+                    }',
+            ],
             'interfaceRequirementMetThroughAParentClass' => [
                 'code' => '<?php
                     abstract class Model {}
