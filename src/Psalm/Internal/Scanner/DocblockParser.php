@@ -26,7 +26,6 @@ use function str_replace;
 use function str_starts_with;
 use function strcspn;
 use function strlen;
-use function strpos;
 use function substr;
 use function substr_count;
 use function trim;
@@ -96,8 +95,6 @@ final class DocblockParser
 
         $special = [];
 
-        $first_line_padding = null;
-
         $last = false;
         foreach ($lines as $k => $line) {
             if (str_contains($line, '@') && preg_match('/^ *\*?\s*@\w/', $line)) {
@@ -117,16 +114,6 @@ final class DocblockParser
             $original_line_length = strlen($line);
             if ($has_r) {
                 $line = str_replace("\r", '', $line);
-            }
-
-            if ($first_line_padding === null) {
-                $asterisk_pos = strpos($line, '*');
-
-                if ($asterisk_pos === 0 || $asterisk_pos === 1) {
-                    $first_line_padding = '';
-                } elseif ($asterisk_pos > 1) {
-                    $first_line_padding = substr($line, 0, $asterisk_pos - 1);
-                }
             }
 
             if (str_contains($line, '@')
@@ -163,7 +150,7 @@ final class DocblockParser
         // the lines have no indentation left, only the empty ones around the description are to remove
         $docblock = rtrim(ltrim(implode("\n", $lines), "\n"));
 
-        $parsed = new ParsedDocblock($docblock, $special, $first_line_padding ?: '');
+        $parsed = new ParsedDocblock($docblock, $special);
 
         if ($special !== []) {
             self::resolveTags($parsed);
