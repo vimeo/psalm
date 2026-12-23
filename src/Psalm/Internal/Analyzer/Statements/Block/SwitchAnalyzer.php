@@ -185,7 +185,16 @@ final class SwitchAnalyzer
             }
 
             if ($no_case_goes_on && $unmatched_clauses) {
-                $context->clauses = Algebra::simplifyCNF([...$context->clauses, ...$unmatched_clauses]);
+                $context->clauses = Algebra::simplifyCNF([
+                    ...array_filter(
+                        $context->clauses,
+                        static fn(Clause $clause): bool => !FormulaGenerator::mentionsAnyAssigned(
+                            $clause,
+                            $switch_scope->vars_changed_by_conditions,
+                        ),
+                    ),
+                    ...$unmatched_clauses,
+                ]);
             }
 
             self::addPossiblyRedefinedVars(
@@ -361,30 +370,24 @@ final class SwitchAnalyzer
         $still_holds = static fn(Clause $clause): bool => !array_any(
             $clause->possibilities,
             static fn(array $_, string $var_id): bool
-                => self::mayBeChangedByTheConditions($var_id, $changed_var_ids, $has_call),
+                => self::mayBeChangedByTheConditions(
+                    $var_id,
+                    $changed_var_ids,
+                    $has_call && $var_id !== $switch_var_id,
+                ),
         );
 
         $negated_clauses = array_values(array_filter($switch_scope->negated_clauses, $still_holds));
 
-        // a variable they test changes through a reference, or as a global or a property: what they say of the others
-        // may relate them to a value it no longer has
-        $change_out_of_sight = array_any(
-            [...$switch_scope->negated_clauses, ...array_values($switch_scope->switch_var_negations)],
-            static fn(Clause $clause): bool => array_any(
-                $clause->possibilities,
-                static fn(array $_, string $var_id): bool
-                    => FormulaGenerator::isChangedByAnyAssigned($var_id, $switch_scope->vars_changed_by_conditions)
-                        && !FormulaGenerator::isChangedByAnyAssigned($var_id, $changed_var_ids),
-            ),
-        );
-
-        $clauses = !$change_out_of_sight && count($negated_clauses) < 50
+        $clauses = !$switch_scope->has_condition_reading_a_changed_var && count($negated_clauses) < 50
             ? array_values(array_filter(
                 $negated_clauses,
-                static fn(Clause $clause): bool => !$clause->wedge && !array_any(
-                    $clause->possibilities,
-                    static fn(array $_, string $var_id): bool => str_starts_with($var_id, '$__tmp_switch__'),
-                ),
+                static fn(Clause $clause): bool => !$clause->wedge
+                    && !FormulaGenerator::mentionsAnyAssigned($clause, $switch_scope->vars_changed_by_conditions)
+                    && !array_any(
+                        $clause->possibilities,
+                        static fn(array $_, string $var_id): bool => str_starts_with($var_id, '$__tmp_switch__'),
+                    ),
             ))
             : [];
 
@@ -416,16 +419,20 @@ final class SwitchAnalyzer
 
         foreach ($vars_in_scope as $var_id => $type) {
             // `isset($a['k'])` narrows `$a` too
-            if ((isset($truths[$var_id]) || ($original_context->vars_in_scope[$var_id] ?? null) !== $type)
-                && !self::mayBeChangedByTheConditions($var_id, $changed_var_ids, $has_call)
-                // the types that no value is left for still tell that a case always matches
-                && ($type->isNever()
-                    || !$change_out_of_sight
-                    || ($var_id === $switch_var_id && !FormulaGenerator::isChangedByAnyAssigned(
-                        $var_id,
-                        $switch_scope->vars_changed_by_conditions,
-                    )))
-            ) {
+            if (!isset($truths[$var_id]) && ($original_context->vars_in_scope[$var_id] ?? null) === $type) {
+                continue;
+            }
+
+            // the types that no value is left for tell that a case always matches
+            $is_kept = $type->isNever()
+                ? !self::mayBeChangedByTheConditions($var_id, $changed_var_ids, $has_call)
+                : !FormulaGenerator::isChangedByAnyAssigned($var_id, $switch_scope->vars_changed_by_conditions)
+                    && ($var_id === $switch_var_id
+                        ? !FormulaGenerator::isChangedByAnyAssigned($var_id, $changed_var_ids)
+                        : !$switch_scope->has_condition_reading_a_changed_var
+                            && !self::mayBeChangedByTheConditions($var_id, $changed_var_ids, $has_call));
+
+            if ($is_kept) {
                 $types[$var_id] = $type;
             }
         }
