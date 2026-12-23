@@ -87,12 +87,7 @@ final class CaseScope
             StatementsAnalyzer::getMixedAssignmentOffsets($context),
         );
 
-        foreach ($context->parent_remove_vars as $var_id => $stamp) {
-            $this->parent_remove_vars_at_breaks[$var_id] = max(
-                $stamp,
-                $this->parent_remove_vars_at_breaks[$var_id] ?? 0,
-            );
-        }
+        $this->addChangesAtBreak($context->parent_remove_vars);
         $this->null_array_offsets_read_at_breaks = $this->null_array_offsets_read_at_breaks === null
             ? $context->null_array_offsets_read
             : array_intersect_key($this->null_array_offsets_read_at_breaks, $context->null_array_offsets_read);
@@ -103,6 +98,20 @@ final class CaseScope
         $this->released_references_at_breaks = $this->released_references_at_breaks === null
             ? $released_references
             : array_intersect_key($this->released_references_at_breaks, $released_references);
+    }
+
+    /**
+     * @param array<string, int> $parent_remove_vars see Context::$parent_remove_vars
+     * @psalm-external-mutation-free
+     */
+    public function addChangesAtBreak(array $parent_remove_vars): void
+    {
+        foreach ($parent_remove_vars as $var_id => $stamp) {
+            $this->parent_remove_vars_at_breaks[$var_id] = max(
+                $stamp,
+                $this->parent_remove_vars_at_breaks[$var_id] ?? 0,
+            );
+        }
     }
 
     /**
