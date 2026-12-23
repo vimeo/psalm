@@ -2211,11 +2211,16 @@ final class EnumTest extends TestCase
                     }
 
                     enum E: string {
-                        use T;
+                        use T { cases as traitCases; }
 
                         case A = "a";
-                    }',
-                'assertions' => [],
+                    }
+                    $cases = E::cases();
+                    $from = E::from("a");',
+                'assertions' => [
+                    '$cases===' => 'list{enum(E::A)}',
+                    '$from===' => 'enum(E::A)',
+                ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
