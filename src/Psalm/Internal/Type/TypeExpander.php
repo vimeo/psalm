@@ -66,7 +66,6 @@ use Psalm\Type\Atomic\TTemplateIndexedAccess;
 use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
-use Psalm\Type\Atomic\TTemplatePropertiesOf;
 use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\Atomic\TTypeVariable;
@@ -646,8 +645,9 @@ final class TypeExpander
     }
 
     /**
-     * The type with key-of<T> and value-of<T> replaced by their bound, the keys or values of T's `as`, also in the
-     * `as` of a template param, for the operations that read a template param through its `as`
+     * The type with key-of<T> and value-of<T> replaced by their bound, the keys or values of T's `as` (or what
+     * key-of or value-of properties-of<T> stands for), also in the `as` of a template param, for the operations that
+     * read a template param through its `as`
      */
     public static function expandTemplateKeyOfAndValueOf(Codebase $codebase, Union $type): Union
     {
@@ -671,13 +671,15 @@ final class TypeExpander
                 $atomic = $atomic->getValueOf() ?? $atomic;
             }
 
-            if (!$atomic instanceof TTemplateKeyOf && !$atomic instanceof TTemplateValueOf) {
+            if ($atomic instanceof TTemplateKeyOf || $atomic instanceof TTemplateValueOf) {
+                $bound = $atomic instanceof TTemplateKeyOf
+                    ? TKeyOf::getArrayKeyType($atomic->as)
+                    : TValueOf::getValueType($atomic->as, $codebase);
+            } elseif ($atomic instanceof TKeyOf || $atomic instanceof TValueOf) {
+                $bound = TemplateKeyOrValueOf::getPropertiesOfBound($atomic, $codebase);
+            } else {
                 continue;
             }
-
-            $bound = $atomic instanceof TTemplateKeyOf
-                ? TKeyOf::getArrayKeyType($atomic->as)
-                : TValueOf::getValueType($atomic->as, $codebase);
 
             if ($bound === null) {
                 continue;
@@ -2679,7 +2681,7 @@ final class TypeExpander
         $type = new Union(TypeCombiner::combineSharingKey($type_atomics, $this->codebase));
 
         // the properties of a template are known once it is
-        if (array_any($type_atomics, static fn(Atomic $atomic): bool => $atomic instanceof TTemplatePropertiesOf)) {
+        if (TemplateKeyOrValueOf::holdsPropertiesOfATemplate($type)) {
             return [$return_type];
         }
 

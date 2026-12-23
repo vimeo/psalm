@@ -10,6 +10,7 @@ use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\StringRefinement;
+use Psalm\Internal\Type\TemplateKeyOrValueOf;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\ClassStringMapBoundReplacer;
@@ -150,22 +151,22 @@ final class AtomicTypeComparator
 
         // like key-of<T> (see below): what the properties of a template are is known once the template is
         if (($container_type_part instanceof TKeyOf || $container_type_part instanceof TValueOf)
-            && self::holdsPropertiesOfATemplate($container_type_part->type)
+            && TemplateKeyOrValueOf::holdsPropertiesOfATemplate($container_type_part->type)
         ) {
             return ($container_type_part instanceof TKeyOf
                     ? $input_type_part instanceof TKeyOf
                     : $input_type_part instanceof TValueOf)
-                && UnionTypeComparator::isContainedBy($codebase, $input_type_part->type, $container_type_part->type);
+                && UnionTypeComparator::isContainedBy($codebase, $input_type_part->type, $container_type_part->type)
+                && ($container_type_part->bound === null
+                    || (($input_bound = TemplateKeyOrValueOf::getPropertiesOfBound($input_type_part, $codebase))
+                            !== null
+                        && UnionTypeComparator::isContainedBy($codebase, $input_bound, $container_type_part->bound)));
         }
 
         if (($input_type_part instanceof TKeyOf || $input_type_part instanceof TValueOf)
-            && self::holdsPropertiesOfATemplate($input_type_part->type)
+            && ($bound = TemplateKeyOrValueOf::getPropertiesOfBound($input_type_part, $codebase)) !== null
         ) {
-            $bound = $input_type_part instanceof TKeyOf
-                ? TKeyOf::getArrayKeyType($input_type_part->type)
-                : TValueOf::getValueType($input_type_part->type, $codebase);
-
-            return $bound !== null && self::isEveryContainedBy(
+            return self::isEveryContainedBy(
                 $codebase,
                 $bound->getAtomicTypes(),
                 $container_type_part,
@@ -2233,17 +2234,6 @@ final class AtomicTypeComparator
         }
 
         return $primary->setIntersectionTypes($extra_types);
-    }
-
-    /**
-     * @psalm-pure
-     */
-    private static function holdsPropertiesOfATemplate(Union $type): bool
-    {
-        return array_any(
-            $type->getAtomicTypes(),
-            static fn(Atomic $atomic): bool => $atomic instanceof TTemplatePropertiesOf,
-        );
     }
 
     /**

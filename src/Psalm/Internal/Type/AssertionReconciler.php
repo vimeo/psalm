@@ -94,7 +94,6 @@ use Psalm\Type\Atomic\TTemplateIndexedAccess;
 use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
-use Psalm\Type\Atomic\TTemplatePropertiesOf;
 use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Atomic\TTypeVariable;
@@ -1054,13 +1053,8 @@ final class AssertionReconciler extends Reconciler
                 $bound = $template_of instanceof TTemplateKeyOf
                     ? TKeyOf::getArrayKeyType($template_of->as)
                     : TValueOf::getValueType($template_of->as, $codebase);
-            } elseif (($template_of instanceof TKeyOf || $template_of instanceof TValueOf)
-                && self::holdsPropertiesOfATemplate($template_of->type)
-            ) {
-                // the properties of a template are known once it is
-                $bound = $template_of instanceof TKeyOf
-                    ? TKeyOf::getArrayKeyType($template_of->type)
-                    : TValueOf::getValueType($template_of->type, $codebase);
+            } elseif ($template_of instanceof TKeyOf || $template_of instanceof TValueOf) {
+                $bound = TemplateKeyOrValueOf::getPropertiesOfBound($template_of, $codebase);
             } else {
                 continue;
             }
@@ -1079,19 +1073,8 @@ final class AssertionReconciler extends Reconciler
     }
 
     /**
-     * @psalm-pure
-     */
-    private static function holdsPropertiesOfATemplate(Union $type): bool
-    {
-        return array_any(
-            $type->getAtomicTypes(),
-            static fn(Atomic $atomic): bool => $atomic instanceof TTemplatePropertiesOf,
-        );
-    }
-
-    /**
-     * The types a part of the bound of a key-of<T>, value-of<T> or T[K] stands for: the type itself when the part is
-     * the whole bound, otherwise key-of<T> or value-of<T> of T with its bound narrowed to the part
+     * The types a part of the bound of a key-of<T>, value-of<T>, T[K] or key-of or value-of properties-of<T> stands
+     * for: the type itself when the part is the whole bound, otherwise the type with its bound narrowed to the part
      *
      * @param non-empty-list<Atomic> $narrowed_atomics the atomics of the bound the type is narrowed to
      * @return non-empty-list<Atomic>
@@ -1108,8 +1091,9 @@ final class AssertionReconciler extends Reconciler
             return [$template_of];
         }
 
+        // a narrowed key-of or value-of properties-of<T> keeps standing for T
         if ($template_of instanceof TKeyOf || $template_of instanceof TValueOf) {
-            return $narrowed_atomics;
+            return [TemplateKeyOrValueOf::withBound($template_of, $narrowed_bound)];
         }
 
         // a narrowed T[K] is one of the narrowed values of T
