@@ -509,6 +509,26 @@ final class ScopeTest extends TestCase
                         return $g() ? 1 : strlen($x);
                     }',
             ],
+            'globalInAClosureHasTheTypeTheFunctionAroundItBindsItWith' => [
+                'code' => '<?php
+                    final class Db { public function prepare(string $q): string { return $q; } }
+                    $file_db = new Db();
+                    /** @global Db $db */
+                    function f(): string {
+                        global $db, $file_db;
+                        /** @var Db $var_db */
+                        global $var_db;
+                        $g = function (): string {
+                            global $db, $file_db, $var_db;
+                            $h = function (): string {
+                                global $db;
+                                return $db->prepare("h");
+                            };
+                            return $h() . $db->prepare("a") . $file_db->prepare("b") . $var_db->prepare("c");
+                        };
+                        return $g();
+                    }',
+            ],
             'globalInAClosureCapturingItByReference' => [
                 'code' => '<?php
                     function f(): void {
