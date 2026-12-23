@@ -8,6 +8,7 @@ use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\ClassAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
@@ -52,11 +53,22 @@ final class YieldAnalyzer
 
         $codebase = $statements_analyzer->codebase;
 
+        $source = $statements_analyzer->getSource();
+
+        $declared_send_type = $source instanceof FunctionLikeAnalyzer
+            ? self::getDeclaredSendType(
+                $codebase,
+                $context,
+                $source->getFunctionLikeStorage($statements_analyzer)->return_type,
+            )
+            : null;
+
         $awaited_type = $stmt->value
             ? self::getAwaitedType(
                 $codebase,
                 $context,
                 $var_comment_type ?? $statements_analyzer->node_data->getType($stmt->value) ?? Type::getMixed(),
+                $declared_send_type,
             )
             : null;
 
@@ -73,25 +85,19 @@ final class YieldAnalyzer
 
         ObjectHandOffAnalyzer::forgetWhatMayChangeWhileSuspended($statements_analyzer, $context);
 
-        $source = $statements_analyzer->getSource();
-        $declared_return_type = null;
-
-        if ($source instanceof FunctionLikeAnalyzer) {
-            if (!$source->getSource() instanceof TraitAnalyzer) {
-                $source->examineParamTypes($statements_analyzer, $context, $codebase, $stmt);
-            }
-
-            $declared_return_type = $source->getFunctionLikeStorage($statements_analyzer)->return_type;
+        if ($source instanceof FunctionLikeAnalyzer && !$source->getSource() instanceof TraitAnalyzer) {
+            $source->examineParamTypes($statements_analyzer, $context, $codebase, $stmt);
         }
-
-        // without a declared Generator, what the caller sends is unknown
-        $result_type = $awaited_type
-            ?? self::getDeclaredSendType($codebase, $context, $declared_return_type)
-            ?? Type::getMixed();
 
         $statements_analyzer->node_data->setType(
             $stmt,
-            self::taintYieldResult($statements_analyzer, $context, $stmt, $result_type),
+            self::taintYieldResult(
+                $statements_analyzer,
+                $context,
+                $stmt,
+                // without a declared Generator, what the caller sends is unknown
+                $awaited_type ?? $declared_send_type ?? Type::getMixed(),
+            ),
         );
 
         return true;
@@ -126,32 +132,48 @@ final class YieldAnalyzer
     }
 
     /**
-     * What a coroutine runner sends back for a yielded value: what the `@psalm-yield` of its class says, or the value
-     * itself for a part of the union without one. Null when no part has a `@psalm-yield`.
+     * What a coroutine runner sends back for a yielded value: what the `@psalm-yield` of its class says. For a part of
+     * the union without one, it is the declared send type or, if that says nothing, the value itself. Null when no
+     * part has a `@psalm-yield`.
      */
-    private static function getAwaitedType(Codebase $codebase, Context $context, Union $yielded_type): ?Union
-    {
-        $awaited_type = null;
-        $is_awaitable = false;
+    private static function getAwaitedType(
+        Codebase $codebase,
+        Context $context,
+        Union $yielded_type,
+        ?Union $declared_send_type,
+    ): ?Union {
+        $awaited_types = [];
 
-        foreach ($yielded_type->getAtomicTypes() as $atomic_type) {
-            $awaited_atomic_type = $atomic_type instanceof TNamedObject
+        foreach ($yielded_type->getAtomicTypes() as $key => $atomic_type) {
+            $awaited_type = $atomic_type instanceof TNamedObject
                 ? self::getAwaitedTypeOfObject($codebase, $context, $atomic_type)
                 : null;
 
-            $is_awaitable = $is_awaitable || $awaited_atomic_type !== null;
+            if ($awaited_type !== null) {
+                $awaited_types[$key] = $awaited_type;
+            }
+        }
 
-            $awaited_type = Type::combineUnionTypes(
-                $awaited_type,
-                $awaited_atomic_type ?? new Union([$atomic_type]),
+        if ($awaited_types === []) {
+            return null;
+        }
+
+        if ($declared_send_type?->isMixed()) {
+            $declared_send_type = null;
+        }
+
+        $sent_type = null;
+
+        foreach ($yielded_type->getAtomicTypes() as $key => $atomic_type) {
+            $sent_type = Type::combineUnionTypes(
+                $sent_type,
+                $awaited_types[$key] ?? $declared_send_type ?? new Union([$atomic_type]),
                 $codebase,
             );
         }
 
         // keeps the data flow of the yielded value
-        return $is_awaitable
-            ? $yielded_type->getBuilder()->substitute($yielded_type, $awaited_type)->freeze()
-            : null;
+        return $yielded_type->getBuilder()->substitute($yielded_type, $sent_type)->freeze();
     }
 
     private static function getAwaitedTypeOfObject(
@@ -208,10 +230,12 @@ final class YieldAnalyzer
     {
         foreach ($return_type?->getAtomicTypes() ?? [] as $atomic_type) {
             if ($atomic_type instanceof TGenericObject && $atomic_type->value === 'Generator') {
+                $send_type = $atomic_type->type_params[2] ?? Type::getMixed();
+
                 // nothing is sent to a generator of a void send type: `yield` is null there
-                return $atomic_type->type_params[2]->isVoid()
+                return $send_type->isVoid()
                     ? Type::getNull()
-                    : self::expandSendType($codebase, $context, $atomic_type->type_params[2]);
+                    : self::expandSendType($codebase, $context, $send_type);
             }
         }
 
@@ -219,11 +243,25 @@ final class YieldAnalyzer
     }
 
     /**
-     * The send type of the declared return type, with `self`, `static` and constants resolved
+     * The send type of the declared return type, with constants, `self` and `static` resolved: `static` has the
+     * templates of the class
      */
     public static function expandSendType(Codebase $codebase, Context $context, Union $send_type): Union
     {
-        return TypeExpander::expandUnion($codebase, $send_type, $context->self, $context->self, $context->parent);
+        $class_storage = $context->self !== null
+            ? $codebase->classlike_storage_provider->get($context->self)
+            : null;
+
+        return TypeExpander::expandUnion(
+            $codebase,
+            $send_type,
+            $context->self,
+            $class_storage !== null
+                ? ClassAnalyzer::getThisObjectType($class_storage, $class_storage->name, !$class_storage->final)
+                : null,
+            $context->parent,
+            final: $class_storage !== null && $class_storage->final,
+        );
     }
 
     /**

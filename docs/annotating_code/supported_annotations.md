@@ -985,6 +985,24 @@ function decode(): Generator {
     return json_decode($data);
 }
 ```
+The parts of a yielded union without `@psalm-yield` are sent back as they are, unless the declared `Generator` has a send type:
+
+```php
+<?php
+/** @param Promise<int>|null $promise */
+function f($promise): iterable {
+    $a = yield $promise; // int|null
+}
+
+/**
+ * @param Promise<int>|null $promise
+ * @return Generator<int, Promise<int>|null, int, void>
+ */
+function g($promise): Generator {
+    $a = yield $promise; // int
+}
+```
+
 Psalm only reads the types: at runtime a coroutine runner (for instance the one of amphp or Revolt) has to resume the generator with the value of the yielded object.
 
 ### `@api`, `@psalm-api`

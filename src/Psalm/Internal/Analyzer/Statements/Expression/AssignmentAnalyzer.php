@@ -1562,7 +1562,7 @@ final class AssignmentAnalyzer
                 $context,
             );
 
-            if (!$var_comment->var_id) {
+            if ($var_comment->var_id === null) {
                 $value_type = $comment_type;
                 continue;
             }
