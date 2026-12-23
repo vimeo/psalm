@@ -97,6 +97,7 @@ use function count;
 use function in_array;
 use function is_int;
 use function ltrim;
+use function max;
 use function reset;
 use function strtolower;
 
@@ -1175,7 +1176,7 @@ final class NewAnalyzer extends CallAnalyzer
         $statements_analyzer->taint_flow_graph->addNode($method_source);
 
         if ($method_storage && $method_storage->return_source_params !== []) {
-            self::taintUsingConstructorFlows($statements_analyzer, $stmt, $method_storage, $method_source);
+            self::taintUsingConstructorFlows($statements_analyzer, $stmt, $method_storage, $method_source, $context);
         }
 
         if ($method_storage) {
@@ -1296,6 +1297,7 @@ final class NewAnalyzer extends CallAnalyzer
         PhpParser\Node\Expr\New_ $stmt,
         MethodStorage $method_storage,
         DataFlowNode $method_source,
+        Context $context,
     ): void {
         $graph = $statements_analyzer->taint_flow_graph;
 
@@ -1313,9 +1315,25 @@ final class NewAnalyzer extends CallAnalyzer
             );
 
             foreach ($arg_indices as $arg_index) {
-                $arg_type = $statements_analyzer->node_data->getType($args[$arg_index]->value);
+                $arg = $args[$arg_index];
+                $arg_type = $statements_analyzer->node_data->getType($arg->value);
 
-                foreach ($arg_type->parent_nodes ?? [] as $parent_node) {
+                if ($arg_type && $arg->unpack) {
+                    $arg_type = ArgumentAnalyzer::getUnpackedArgumentElement(
+                        $statements_analyzer,
+                        $arg->value,
+                        $arg_type,
+                        $method_storage->params[$param_offset],
+                        max(0, $param_offset - $arg_index),
+                        $context,
+                    );
+                }
+
+                if (!$arg_type) {
+                    continue;
+                }
+
+                foreach ($arg_type->parent_nodes as $parent_node) {
                     $graph->addPath(
                         $parent_node,
                         $method_source,
