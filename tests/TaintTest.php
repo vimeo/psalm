@@ -19277,6 +19277,57 @@ final class TaintTest extends TestCase
                     $query->filter["a"] = (string) $_GET["x"];
                     echo $query->declared;',
             ],
+            'otherElementOfTheItemsOfAForeachAssignedToAMagicPropertyOfADynamicName' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    final class Query {
+                        /** @var array<string, mixed> */
+                        private array $properties = [];
+
+                        public function __get(string $name): mixed {
+                            return $this->properties[$name];
+                        }
+
+                        public function __set(string $name, mixed $value): void {
+                            $this->properties[$name] = $value;
+                        }
+
+                        public function get(string $name): mixed {
+                            return $this->properties[$name] ?? null;
+                        }
+                    }
+
+                    $query = new Query();
+                    $name = "filter_" . (string) getenv("NAME");
+                    foreach (["a" => ["a" => "safe", "b" => (string) $_GET["x"]]] as $query->$name) {}
+                    echo (string) ((array) $query->get("filter_a"))["a"];',
+            ],
+            'safeItemOfAListAssignedToAMagicPropertyOfADynamicName' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    final class Query {
+                        /** @var array<string, mixed> */
+                        private array $properties = [];
+
+                        public function __get(string $name): mixed {
+                            return $this->properties[$name];
+                        }
+
+                        public function __set(string $name, mixed $value): void {
+                            $this->properties[$name] = $value;
+                        }
+
+                        public function get(string $name): mixed {
+                            return $this->properties[$name] ?? null;
+                        }
+                    }
+
+                    $query = new Query();
+                    $name = "filter_" . (string) getenv("NAME");
+                    [$query->$name, $other] = ["safe", (string) $_GET["x"]];
+                    echo (string) $query->get("filter_a");
+                    strlen($other);',
+            ],
             'taintFreeByRefParamOverwrittenBeforeReturning' => [
                 'code' => '<?php
                     function fill(string &$out): void {
@@ -23606,6 +23657,136 @@ final class TaintTest extends TestCase
                     $items = [(string) $_GET["x"]];
                     foreach ($items as $query->filter) {}
                     show($query, "filter");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedAssignmentOfAMagicPropertyOfADynamicNameInAList' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    final class Query {
+                        /** @var array<string, mixed> */
+                        private array $properties = [];
+
+                        public function __get(string $name): mixed {
+                            return $this->properties[$name];
+                        }
+
+                        public function __set(string $name, mixed $value): void {
+                            $this->properties[$name] = $value;
+                        }
+
+                        public function get(string $name): mixed {
+                            return $this->properties[$name] ?? null;
+                        }
+                    }
+
+                    $query = new Query();
+                    $name = "filter_" . (string) getenv("NAME");
+                    [$query->$name] = [(string) $_GET["x"]];
+                    echo (string) $query->get("filter_a");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedAssignmentOfAMagicPropertyOfADynamicNameToTheKeysOfAForeach' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    final class Query {
+                        /** @var array<string, mixed> */
+                        private array $properties = [];
+
+                        public function __get(string $name): mixed {
+                            return $this->properties[$name];
+                        }
+
+                        public function __set(string $name, mixed $value): void {
+                            $this->properties[$name] = $value;
+                        }
+
+                        public function get(string $name): mixed {
+                            return $this->properties[$name] ?? null;
+                        }
+                    }
+
+                    $query = new Query();
+                    $name = "filter_" . (string) getenv("NAME");
+                    foreach ([(string) $_GET["x"] => 1] as $query->$name => $_value) {}
+                    echo (string) $query->get("filter_a");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedAssignmentOfAMagicPropertyOfADynamicNameToTheItemsOfAForeach' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    final class Query {
+                        /** @var array<string, mixed> */
+                        private array $properties = [];
+
+                        public function __get(string $name): mixed {
+                            return $this->properties[$name];
+                        }
+
+                        public function __set(string $name, mixed $value): void {
+                            $this->properties[$name] = $value;
+                        }
+
+                        public function get(string $name): mixed {
+                            return $this->properties[$name] ?? null;
+                        }
+                    }
+
+                    $query = new Query();
+                    $name = "filter_" . (string) getenv("NAME");
+                    foreach ([(string) $_GET["x"]] as $query->$name) {}
+                    echo (string) $query->get("filter_a");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedAssignmentOfAnElementOfAMagicPropertyOfADynamicName' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    final class Query {
+                        /** @var array<string, mixed> */
+                        private array $properties = [];
+
+                        public function __get(string $name): mixed {
+                            return $this->properties[$name];
+                        }
+
+                        public function __set(string $name, mixed $value): void {
+                            $this->properties[$name] = $value;
+                        }
+
+                        public function get(string $name): mixed {
+                            return $this->properties[$name] ?? null;
+                        }
+                    }
+
+                    $query = new Query();
+                    $name = "filter_" . (string) getenv("NAME");
+                    $query->{$name}["a"] = (string) $_GET["x"];
+                    echo (string) ((array) $query->get("filter_a"))["a"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedMagicPropertyOfADynamicNameSetByReference' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    final class Query {
+                        /** @var array<string, mixed> */
+                        private array $properties = [];
+
+                        public function __get(string $name): mixed {
+                            return $this->properties[$name];
+                        }
+
+                        public function __set(string $name, mixed $value): void {
+                            $this->properties[$name] = $value;
+                        }
+
+                        public function get(string $name): mixed {
+                            return $this->properties[$name] ?? null;
+                        }
+                    }
+
+                    $query = new Query();
+                    $name = "filter_" . (string) getenv("NAME");
+                    preg_match("/.*/", (string) $_GET["x"], $query->$name);
+                    echo (string) ((array) $query->get("filter_a"))[0];',
                 'error_message' => 'TaintedHtml',
             ],
             'taintedArgumentOfAMethodCalledThroughCallUserFunc' => [
