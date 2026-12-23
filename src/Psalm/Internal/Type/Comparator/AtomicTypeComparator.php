@@ -1694,6 +1694,30 @@ final class AtomicTypeComparator
     }
 
     /**
+     * Whether a class could be of every part of two intersections: the parts that no object is of both are unrelated
+     * types that can share a child
+     */
+    public static function mayShareAChild(Codebase $codebase, TNamedObject $first, TNamedObject $second): bool
+    {
+        $second_parts = [$second->setIntersectionTypes([]), ...array_values($second->extra_types)];
+
+        foreach ([$first->setIntersectionTypes([]), ...array_values($first->extra_types)] as $first_part) {
+            foreach ($second_parts as $second_part) {
+                if ($first_part instanceof TNamedObject
+                    && $second_part instanceof TNamedObject
+                    && !self::canBeIdentical($codebase, $first_part, $second_part, false)
+                    && !(AssertionReconciler::canBeIntersected($codebase, $first_part, $second_part)
+                        && self::canUnrelatedObjectsShareAChild($codebase, $first_part, $second_part))
+                ) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * Whether a class could be both of two types neither of which extends the other, as `Producer<int>` and
      * `Consumer<string>`: one of them is an interface, the other one is not final, and the type arguments they give the
      * generic interfaces they both extend can be the same
