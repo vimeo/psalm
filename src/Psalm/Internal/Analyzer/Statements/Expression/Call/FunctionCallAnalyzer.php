@@ -1067,8 +1067,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
      * the closure holds: what the closures it may be return (see ClosureAnalyzer::analyzeExpression()). Other callable
      * values hold more than what calling them gives, as the object of a callable array.
      *
-     * @param list<string> $callable_ids the callables the callee may be that are known. The closure of a method may
-     *                                   hold more too: its object.
+     * @param list<non-empty-lowercase-string> $callable_ids the callables the callee may be that are known. The
+     *                                                       closure of a method may hold more too: its object.
      */
     private static function taintCallOfUnknownCallable(
         StatementsAnalyzer $statements_analyzer,

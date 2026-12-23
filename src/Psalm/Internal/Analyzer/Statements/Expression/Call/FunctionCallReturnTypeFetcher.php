@@ -1236,6 +1236,8 @@ final class FunctionCallReturnTypeFetcher
     /**
      * Whether the closure of the callable holds the object its method is called on (see
      * MethodCallReturnTypeFetcher::getClosureOfCall())
+     *
+     * @param non-empty-lowercase-string $callable_id
      */
     public static function isMethodHeldWithItsObject(
         StatementsAnalyzer $statements_analyzer,
