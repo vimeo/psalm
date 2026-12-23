@@ -580,6 +580,39 @@ final class ConditionalTest extends TestCase
         );
     }
 
+    public function testRepeatedNullCheckOfTheReceiverOfANullsafeCallIsReportedOnce(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            final class Node {
+                public ?Node $next = null;
+                public ?int $value = null;
+                public function next(): ?Node { return $this->next; }
+            }
+
+            function f(?Node $node): string {
+                if ($node?->next()?->value !== null && $node !== null) {
+                    return "y";
+                }
+
+                return "n";
+            }');
+
+        $this->analyzeFile($file_path, new Context());
+
+        $repeated = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if (str_ends_with($issue->message, ' has already been asserted')) {
+                $repeated[] = $issue->message;
+            }
+        }
+
+        self::assertSame(['$node is not null has already been asserted'], $repeated);
+    }
+
     public function testNarrowingUndefinedClassWithAnotherUndefinedClassOnlyReportsUndefinedClass(): void
     {
         $this->testConfig->throw_exception = false;
@@ -7723,6 +7756,109 @@ final class ConditionalTest extends TestCase
                         }
 
                         return false;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafePropertyOfACallComparedWithNull' => [
+                'code' => '<?php
+                    final class Node {
+                        public ?Node $next = null;
+                        public ?int $value = null;
+                        public function next(): ?Node { return $this->next; }
+                    }
+
+                    function get(): ?Node { return rand(0, 1) ? new Node() : null; }
+
+                    function notIdentical(): int {
+                        if (get()?->value !== null) {
+                            return 1;
+                        }
+
+                        return 0;
+                    }
+
+                    function reversed(): int {
+                        if (null !== get()?->value) {
+                            return 1;
+                        }
+
+                        return 0;
+                    }
+
+                    function loose(): int {
+                        if (get()?->next != null) {
+                            return 1;
+                        }
+
+                        return 0;
+                    }
+
+                    function identical(): int {
+                        if (get()?->value === null) {
+                            return 0;
+                        } elseif (get()?->value === null) {
+                            return 1;
+                        }
+
+                        return 2;
+                    }
+
+                    function negated(): int {
+                        if (!(get()?->value === null)) {
+                            return 1;
+                        }
+
+                        return 0;
+                    }
+
+                    function chain(): int {
+                        if (get()?->next?->next?->value !== null) {
+                            return 1;
+                        }
+
+                        return 0;
+                    }
+
+                    function chainOfCalls(?Node $node): ?Node {
+                        if ($node?->next()?->next()?->value !== null) {
+                            /** @psalm-check-type-exact $node = Node */
+                            return $node->next();
+                        }
+
+                        /** @psalm-check-type-exact $node = Node|null */
+                        return null;
+                    }
+
+                    function ternary(): int {
+                        return get()?->value !== null ? 1 : 0;
+                    }
+
+                    function andCondition(bool $flag): bool {
+                        return $flag && get()?->value !== null && get()?->value !== null;
+                    }
+
+                    function orCondition(bool $flag): bool {
+                        return $flag || get()?->value !== null || get()?->value === null;
+                    }
+
+                    function comparedWithTrue(): int {
+                        if ((get()?->value !== null) === true) {
+                            return 1;
+                        }
+
+                        return 0;
+                    }
+
+                    function asserted(): void {
+                        assert(get()?->value !== null);
+                    }
+
+                    function loop(): void {
+                        while (get()?->value !== null) {
+                            echo "again";
+                        }
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
