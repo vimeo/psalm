@@ -6,6 +6,7 @@ namespace Psalm\Internal\Analyzer\Statements\Expression\BinaryOp;
 
 use PhpParser;
 use Psalm\CodeLocation;
+use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
@@ -171,27 +172,10 @@ final class AndAnalyzer
             }
         }
 
-        $context_clauses = array_merge($left_context->clauses, $left_clauses);
-
-        if ($left_context->reconciled_expression_clauses) {
-            $reconciled_expression_clauses = $left_context->reconciled_expression_clauses;
-
-            $context_clauses = array_values(
-                array_filter(
-                    $context_clauses,
-                    static fn(Clause $c): bool => !in_array($c->hash, $reconciled_expression_clauses, true),
-                ),
-            );
-
-            if (count($context_clauses) === 1
-                && $context_clauses[0]->wedge
-                && !$context_clauses[0]->possibilities
-            ) {
-                $context_clauses = [];
-            }
-        }
-
-        $simplified_clauses = Algebra::simplifyCNF($context_clauses);
+        $simplified_clauses = Algebra::simplifyCNF(self::withoutReconciledExpressionClauses(
+            array_merge($left_context->clauses, $left_clauses),
+            $left_context->reconciled_expression_clauses,
+        ));
 
         $active_left_assertions = [];
 
@@ -246,16 +230,7 @@ final class AndAnalyzer
 
         $right_context->inside_logical_operand = true;
         $right_context->is_and_operand_of_and = self::isAnd($stmt->right);
-        // the classes the right side is only reached for when they exist, and those of checks on the left whose
-        // result GuardedClasses doesn't follow (`(bool) class_exists(A::class)`), which every check adds
-        $right_context->phantom_classes = [
-            ...$context->phantom_classes,
-            ...GuardedClasses::notCheckedIn(
-                array_diff_key($right_context->phantom_classes, $context->phantom_classes),
-                $stmt->left,
-            ),
-            ...GuardedClasses::unknownWhenResult($stmt->left, true, $codebase),
-        ];
+        self::guardClassesOfRight($stmt->left, $context, $right_context, $codebase);
 
         $partitioned_clauses = AlgebraAnalyzer::removeReconciledClauses(
             [...$left_context->clauses, ...$left_clauses],
@@ -379,6 +354,30 @@ final class AndAnalyzer
         return true;
     }
 
+    /**
+     * @param list<Clause> $clauses
+     * @param array<string|int> $reconciled_expression_clauses their hashes
+     * @return list<Clause>
+     * @psalm-pure
+     */
+    private static function withoutReconciledExpressionClauses(
+        array $clauses,
+        array $reconciled_expression_clauses,
+    ): array {
+        if (!$reconciled_expression_clauses) {
+            return $clauses;
+        }
+
+        $clauses = array_values(
+            array_filter(
+                $clauses,
+                static fn(Clause $c): bool => !in_array($c->hash, $reconciled_expression_clauses, true),
+            ),
+        );
+
+        return count($clauses) === 1 && $clauses[0]->wedge && !$clauses[0]->possibilities ? [] : $clauses;
+    }
+
     private static function addVarsAssignedWhereLeftHolds(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr $left,
@@ -400,6 +399,26 @@ final class AndAnalyzer
             true,
             true,
         );
+    }
+
+    /**
+     * The classes the right side is only reached for when they exist, and those of checks on the left whose result
+     * GuardedClasses doesn't follow (`(bool) class_exists(A::class)`), which every check adds
+     */
+    private static function guardClassesOfRight(
+        PhpParser\Node\Expr $left,
+        Context $context,
+        Context $right_context,
+        Codebase $codebase,
+    ): void {
+        $right_context->phantom_classes = [
+            ...$context->phantom_classes,
+            ...GuardedClasses::notCheckedIn(
+                array_diff_key($right_context->phantom_classes, $context->phantom_classes),
+                $left,
+            ),
+            ...GuardedClasses::unknownWhenResult($left, true, $codebase),
+        ];
     }
 
     /**

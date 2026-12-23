@@ -66,6 +66,8 @@ use function str_starts_with;
  */
 final class IfConditionalAnalyzer
 {
+    private const MAX_NESTED_CONDITIONS = 4;
+
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr $cond,
@@ -795,7 +797,8 @@ final class IfConditionalAnalyzer
 
     /**
      * Whether the condition is only true after both operands of an `||` it negates, or of an `&&` it compares with
-     * `true`, were evaluated
+     * `true`, were evaluated. Not for deeply nested conditions: the variables they assign are derived by analysing
+     * them again, which takes twice as long for each level.
      *
      * @psalm-mutation-free
      */
@@ -807,7 +810,48 @@ final class IfConditionalAnalyzer
             return self::isTrueOnlyAfterANegatedOr($cond->left) || self::isTrueOnlyAfterANegatedOr($cond->right);
         }
 
-        return count(FormulaGenerator::getExprsEvaluatedWhere($cond, true)) > 1;
+        return count(FormulaGenerator::getExprsEvaluatedWhere($cond, true)) > 1
+            && !self::nestsConditionsDeeperThan($cond, self::MAX_NESTED_CONDITIONS);
+    }
+
+    /**
+     * Whether more than $depth `!` or comparisons apply to an `&&` or an `||` inside one another
+     *
+     * @psalm-mutation-free
+     */
+    private static function nestsConditionsDeeperThan(PhpParser\Node\Expr $expr, int $depth): bool
+    {
+        if ($expr instanceof PhpParser\Node\Expr\BooleanNot) {
+            return self::isAndOrOr($expr->expr) && $depth === 0
+                || self::nestsConditionsDeeperThan($expr->expr, $depth - (int) self::isAndOrOr($expr->expr));
+        }
+
+        if (!$expr instanceof PhpParser\Node\Expr\BinaryOp) {
+            return false;
+        }
+
+        foreach ([$expr->left, $expr->right] as $operand) {
+            $is_compared_condition = !self::isAndOrOr($expr) && self::isAndOrOr($operand);
+
+            if ($is_compared_condition && $depth === 0
+                || self::nestsConditionsDeeperThan($operand, $depth - (int) $is_compared_condition)
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private static function isAndOrOr(PhpParser\Node\Expr $expr): bool
+    {
+        return $expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr;
     }
 
     /**
