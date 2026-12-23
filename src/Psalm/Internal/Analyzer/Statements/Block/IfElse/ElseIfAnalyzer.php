@@ -90,6 +90,7 @@ final class ElseIfAnalyzer
             ...$phantom_classes_before_cond,
             ...GuardedClasses::unknownWhenResult($elseif->cond, false, $codebase),
         ];
+        $else_context->phantom_functions += GuardedClasses::functionsWhenResult($elseif->cond, false);
 
         // the condition is analysed on a copy of $else_context where the earlier conditions being false narrow
         // it: what the condition assigns is assigned for the elseifs and the else after it too
