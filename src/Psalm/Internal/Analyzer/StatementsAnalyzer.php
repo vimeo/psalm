@@ -215,7 +215,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
     private int $depth = 0;
 
     /** The file scope the outermost statements are analysed in, which the blocks nested in them are analysed in too */
-    private ?Context $global_context = null;
+    public ?Context $global_context = null;
 
     /** Whether the analysis stopped at a statement: the ones after it, in the blocks around it too, aren't analysed */
     public bool $analysis_stopped = false;
@@ -1597,7 +1597,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         } elseif ($stmt instanceof PhpParser\Node\Stmt\Function_) {
             FunctionAnalyzer::analyzeStatement($this, $stmt, $context);
         } elseif ($stmt instanceof PhpParser\Node\Stmt\Expression) {
-            $result = ExpressionAnalyzer::analyze($this, $stmt->expr, $context, false, $global_context, $stmt);
+            $result = ExpressionAnalyzer::analyze($this, $stmt->expr, $context, false, $stmt);
 
             if ($result !== false && $stmt->expr instanceof PhpParser\Node\Expr\New_) {
                 $new_type = $this->node_data->getType($stmt->expr);
