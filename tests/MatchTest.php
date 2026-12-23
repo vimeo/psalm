@@ -473,6 +473,19 @@ final class MatchTest extends TestCase
                         };
                     }
 
+                    final class Shared {
+                        /** @var 1|2|3|4 */
+                        public static int $count = 1;
+
+                        public static function assigned(): int {
+                            return match (self::$count = number()) {
+                                1 => 0,
+                                2 => 0,
+                                default => threeOrFour(self::$count),
+                            };
+                        }
+                    }
+
                     function assignedIfNull(?int $x): int {
                         return match ($x ??= number()) { 1 => 0, 2 => 0, default => $x };
                     }
@@ -1337,6 +1350,34 @@ final class MatchTest extends TestCase
 
                     function f(Holder $holder): int {
                         return match (gettype($holder->value)) { "integer" => 1 };
+                    }',
+                'error_message' => 'This match expression is not exhaustive',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticPropertyMatchForgetsAValue' => [
+                'code' => '<?php
+                    final class Holder {
+                        /** @var 1|2|3 */
+                        public static int $value = 1;
+
+                        public static function f(): int {
+                            return match (self::$value) { 1 => 0, 2 => 0 };
+                        }
+                    }',
+                'error_message' => 'This match expression is not exhaustive - consider values 3',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'typeOfAStaticPropertyMatchForgetsAValue' => [
+                'code' => '<?php
+                    final class Holder {
+                        /** @var "a"|"b"|int */
+                        public static int|string $value = 1;
+
+                        public static function f(): int {
+                            return match (gettype(self::$value)) { "integer" => 1 };
+                        }
                     }',
                 'error_message' => 'This match expression is not exhaustive',
                 'error_levels' => [],

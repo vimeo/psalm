@@ -287,6 +287,7 @@ final class MatchAnalyzer
      * else is left, and when no arm may match them through a value that is not known (`$a => 1, !$a => 2`)
      *
      * @param non-empty-list<PhpParser\Node\Expr> $all_conds
+     * @psalm-capabilities read-props
      */
     private static function isUnhandledTypeReported(
         StatementsAnalyzer $statements_analyzer,
@@ -399,7 +400,7 @@ final class MatchAnalyzer
         Context $context,
     ): ?array {
         $variable = ExpressionIdentifier::getVariableHoldingValue($expr);
-        $var_id = ExpressionIdentifier::getExtendedVarId($variable, null, $statements_analyzer);
+        $var_id = ExpressionIdentifier::getExtendedVarId($variable, $context->self, $statements_analyzer);
 
         if ($var_id === null || self::isWriting($statements_analyzer, $variable, $context)) {
             return null;
