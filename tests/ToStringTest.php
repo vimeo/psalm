@@ -664,6 +664,51 @@ final class ToStringTest extends TestCase
                     fooFoo(new A());',
                 'error_message' => 'ImplicitToStringCast',
             ],
+            'covariantArgumentWithToString' => [
+                'code' => '<?php
+                    /** @template-covariant T */
+                    interface Getter {}
+
+                    /** @param Getter<string> $_getter */
+                    function takesString(Getter $_getter): void {}
+
+                    /** @param Getter<Stringable> $getter */
+                    function give(Getter $getter): void {
+                        takesString($getter);
+                    }',
+                'error_message' => 'ImplicitToStringCast',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'iteratorWithToStringForAnIterable' => [
+                'code' => '<?php
+                    /** @param iterable<int, string> $_strings */
+                    function takesStrings(iterable $_strings): void {}
+
+                    /** @param Iterator<int, Stringable> $iterator */
+                    function give(Iterator $iterator): void {
+                        takesStrings($iterator);
+                    }',
+                'error_message' => 'ImplicitToStringCast',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'intersectionWithACovariantArgumentWithToString' => [
+                'code' => '<?php
+                    /** @template-covariant T */
+                    interface Getter {}
+
+                    /** @param Getter<string>&Countable $_getter */
+                    function takesString(Getter $_getter): void {}
+
+                    /** @param Getter<Stringable>&Countable $getter */
+                    function give(Getter $getter): void {
+                        takesString($getter);
+                    }',
+                'error_message' => 'ImplicitToStringCast',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'implicitCastToUnion' => [
                 'code' => '<?php
                     class A {
