@@ -60,6 +60,25 @@ final class PsalmCacheKeyEndToEndTest extends TestCase
         $this->assertWarmIsCold([], ['-d', 'disable_functions=phpinfo']);
     }
 
+    public function testACacheOfARuntimeWithAnotherExtensionIsNotRead(): void
+    {
+        $this->writeConfig();
+        file_put_contents(
+            $this->project . '/src/A.php',
+            "<?php\n\nif (!function_exists('cal_info')) {\n    final class A { public const VALUE = 'polyfill'; }\n"
+                . "} else {\n    final class A { public const VALUE = 123; }\n}\n",
+        );
+        file_put_contents($this->project . '/src/b.php', "<?php\n\nfunction value(): int\n{\n    return A::VALUE;\n}\n");
+        $disable = '--disable-extension=calendar';
+        if ($this->psalm(['--no-cache']) === $this->psalm(['--no-cache', $disable])) {
+            $this->markTestSkipped('php.ini doesn\'t load the calendar extension');
+        }
+
+        $this->psalm([]);
+
+        $this->assertWarmIsCold([$disable]);
+    }
+
     public function testAChangedFileOfAPluginDirectoryIsSeen(): void
     {
         $this->writeConfig('<plugins><plugin filename="tools/Deprecator.php"/></plugins>');

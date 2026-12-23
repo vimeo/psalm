@@ -2414,8 +2414,8 @@ final class Config
 
     /**
      * What keys the storage caches on the plugins, known before they are loaded:
-     * - each plugin file, and the files under its directory when that directory is inside the project, where the
-     *   code it requires usually is;
+     * - each plugin file, custom file scanner and checker, and the files under its directory when that directory is
+     *   inside the project, where the code it requires usually is;
      * - for each plugin class, the files under the directory of its file, where its hooks usually are, and the
      *   installed.json of the Composer vendor directory that provides it, which changes when Composer installs or
      *   updates a package there.
@@ -2434,9 +2434,16 @@ final class Config
             $base_dir = $this->base_dir;
         }
 
+        // every run changes the cache, which may be below the directory of a plugin
+        $cache_directory = $this->global_cache_directory === null
+            ? false
+            : realpath(Path::makeAbsolute($this->global_cache_directory, $base_dir));
+
         $plugin_entries = [];
-        foreach ($this->plugin_paths as $path) {
-            $plugin_entries[] = [$path, false];
+        foreach ([$this->plugin_paths, $this->filetype_scanner_paths, $this->filetype_analyzer_paths] as $paths) {
+            foreach ($paths as $path) {
+                $plugin_entries[] = [$path, false];
+            }
         }
 
         foreach ($this->plugin_classes as $plugin_entry) {
@@ -2487,8 +2494,12 @@ final class Config
                 $iterator->rewind();
 
                 while ($iterator->valid()) {
-                    if ($iterator->isFile()) {
-                        $plugin_files[] = $iterator->getPathname();
+                    $path = $iterator->getPathname();
+                    if ($iterator->isFile()
+                        && ($cache_directory === false
+                            || !str_starts_with($path, $cache_directory . DIRECTORY_SEPARATOR))
+                    ) {
+                        $plugin_files[] = $path;
                     }
 
                     $iterator->next();
