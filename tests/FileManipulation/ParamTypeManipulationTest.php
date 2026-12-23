@@ -162,6 +162,66 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MismatchingDocblockParamType'],
                 'safe_types' => true,
             ],
+            'keepTheDescriptionOfAPrefixedDocblockParam' => [
+                'input' => '<?php
+                    /**
+                     * @param string $s
+                     * @psalm-param int $s the string:
+                     *
+                     *
+                     *  first
+                     *
+                     * second
+                     */
+                    function foo(string $s): void {}',
+                'output' => '<?php
+                    /**
+                     * @param string $s the string:
+                     *
+                     *
+                     *  first
+                     *
+                     * second
+                     */
+                    function foo(string $s): void {}',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MismatchingDocblockParamType'],
+                'safe_types' => true,
+            ],
+            'fixPrefixedListTypeOfVariadicParam' => [
+                'input' => '<?php
+                    /**
+                     * @phpstan-param list<string> $s
+                     */
+                    function foo(string ...$s): void {}',
+                'output' => '<?php
+                    /**
+                     * @phpstan-param list<string> $s
+                     *
+                     * @param string[] $s
+                     *
+                     * @psalm-param array<string> $s
+                     */
+                    function foo(string ...$s): void {}',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MismatchingDocblockParamType'],
+                'safe_types' => true,
+            ],
+            'fixDocblockTypeOfReferenceParamAfterASpace' => [
+                'input' => '<?php
+                    /**
+                     * @param int & $s the string
+                     */
+                    function foo(string &$s): void {}',
+                'output' => '<?php
+                    /**
+                     * @param string & $s the string
+                     */
+                    function foo(string &$s): void {}',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MismatchingDocblockParamType'],
+                'safe_types' => true,
+            ],
             'fixMismatchingDocblockParamTypeNextToAMalformedOne' => [
                 'input' => '<?php
                     /**
@@ -1056,6 +1116,31 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
 
                     (new C)->foo(["hello"]);',
                 'php_version' => '8.2',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => true,
+            ],
+            'addMissingArrayTypeOfDescribedVariadicParam' => [
+                'input' => '<?php
+                    class C {
+                        /**
+                         * @param $bar the bars
+                         */
+                        public function foo(...$bar) {}
+                    }
+
+                    (new C)->foo(["hello"]);',
+                'output' => '<?php
+                    class C {
+                        /**
+                         * @param string[] ...$bar the bars
+                         *
+                         * @psalm-param list{\'hello\'} ...$bar
+                         */
+                        public function foo(...$bar) {}
+                    }
+
+                    (new C)->foo(["hello"]);',
+                'php_version' => '5.6',
                 'issues_to_fix' => ['MissingParamType'],
                 'safe_types' => true,
             ],

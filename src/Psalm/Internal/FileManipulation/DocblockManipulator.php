@@ -12,7 +12,6 @@ use PhpParser\Node\Stmt\Function_;
 use PhpParser\Node\Stmt\Property;
 use Psalm\Internal\Scanner\ParsedDocblock;
 
-use function str_contains;
 use function str_replace;
 use function strlen;
 use function strpos;
@@ -64,9 +63,9 @@ abstract class DocblockManipulator
             $this->docblock_end = $stmt_start;
         }
 
-        $this->has_crlf = str_contains($file_contents, "\r\n");
-
         $newline_pos = strrpos($file_contents, "\n", $stmt_start - strlen($file_contents));
+
+        $this->has_crlf = $newline_pos !== false && $newline_pos > 0 && $file_contents[$newline_pos - 1] === "\r";
 
         $this->indentation = $newline_pos === false
             ? ''
@@ -74,7 +73,7 @@ abstract class DocblockManipulator
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-props
      */
     protected function renderDocblock(ParsedDocblock $parsed_docblock): string
     {

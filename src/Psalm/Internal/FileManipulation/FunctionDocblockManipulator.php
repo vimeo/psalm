@@ -76,6 +76,13 @@ final class FunctionDocblockManipulator extends DocblockManipulator
     /** @var array<string, string> */
     private array $new_psalm_param_types = [];
 
+    /**
+     * The variadic params whose new type is the one of all the arguments, not of each
+     *
+     * @var array<string, true>
+     */
+    private array $all_arguments_types = [];
+
     /** @var array<string, int> */
     private array $param_offsets = [];
 
@@ -233,6 +240,7 @@ final class FunctionDocblockManipulator extends DocblockManipulator
     /**
      * Sets a new param type
      *
+     * @param bool $is_all_arguments_type whether it is the type of all the arguments of a variadic param, not of each
      * @psalm-external-mutation-free
      */
     public function setParamType(
@@ -241,8 +249,13 @@ final class FunctionDocblockManipulator extends DocblockManipulator
         string $new_type,
         string $phpdoc_type,
         bool $is_php_compatible,
+        bool $is_all_arguments_type = false,
     ): void {
         $new_type = str_replace(['<mixed, mixed>', '<array-key, mixed>', '<never, never>'], '', $new_type);
+
+        if ($is_all_arguments_type) {
+            $this->all_arguments_types[$param_name] = true;
+        }
 
         if ($php_type === 'static') {
             $php_type = '';
@@ -311,8 +324,14 @@ final class FunctionDocblockManipulator extends DocblockManipulator
                         unset($parsed_docblock->tags[$tag]);
                     }
 
-                    if (self::findParamTag($parsed_docblock, 'param', $param_name) === null) {
-                        $parsed_docblock->tags['param'][] = $phpdoc_type . $stale_tag['text'];
+                    $param_tag = self::findParamTag($parsed_docblock, 'param', $param_name);
+
+                    if ($param_tag === null) {
+                        $parsed_docblock->tags['param'][] = $phpdoc_type
+                            . $stale_tag['name']
+                            . $stale_tag['description'];
+                    } elseif ($param_tag['description'] === '') {
+                        $parsed_docblock->tags['param'][$param_tag['offset']] .= $stale_tag['description'];
                     }
                 }
             }
@@ -341,7 +360,9 @@ final class FunctionDocblockManipulator extends DocblockManipulator
                 $new_type = PurityWildcardPaths::addToTypeString($param_tag['type'], $paths);
 
                 if ($new_type !== null) {
-                    $parsed_docblock->tags[$tag][$param_tag['offset']] = $new_type . $param_tag['text'];
+                    $parsed_docblock->tags[$tag][$param_tag['offset']] = $new_type
+                        . $param_tag['name']
+                        . $param_tag['description'];
                 }
             }
 
@@ -362,28 +383,32 @@ final class FunctionDocblockManipulator extends DocblockManipulator
 
     private function updateReturnTags(ParsedDocblock $parsed_docblock, bool $has_docblock): void
     {
-        if (!$this->new_phpdoc_return_type || !$this->new_psalm_return_type) {
+        if ($this->new_phpdoc_return_type === null || $this->new_psalm_return_type === null) {
             return;
         }
 
-        $has_compatible_php_type = $this->new_php_return_type && $this->return_type_is_php_compatible;
+        $has_compatible_php_type = $this->new_php_return_type !== null
+            && $this->new_php_return_type !== ''
+            && $this->return_type_is_php_compatible;
 
-        if (self::getFirstTag($parsed_docblock, 'return') !== $this->new_phpdoc_return_type) {
-            $description = '';
+        $description = '';
 
-            foreach (['return', 'psalm-return', 'phpstan-return'] as $tag) {
-                $description = self::splitTag(self::getFirstTag($parsed_docblock, $tag) ?? '')[1];
+        foreach (['return', 'psalm-return', 'phpstan-return'] as $tag) {
+            $description = self::splitTag(self::getFirstTag($parsed_docblock, $tag) ?? '')[1];
 
-                if ($description !== '') {
-                    break;
-                }
+            if ($description !== '') {
+                break;
             }
+        }
 
+        $new_return_tag = $this->new_phpdoc_return_type . $description;
+
+        if (self::getFirstTag($parsed_docblock, 'return') !== $new_return_tag) {
             //only add the type if it's different than signature or if there's a description
             if ($description !== ''
                 || ($this->new_phpdoc_return_type !== $this->new_php_return_type && !$has_compatible_php_type)
             ) {
-                self::setFirstTag($parsed_docblock, 'return', $this->new_phpdoc_return_type . $description);
+                self::setFirstTag($parsed_docblock, 'return', $new_return_tag);
             } else {
                 unset($parsed_docblock->tags['return']);
             }
@@ -427,42 +452,46 @@ final class FunctionDocblockManipulator extends DocblockManipulator
     ): void {
         $param_tag = self::findParamTag($parsed_docblock, $tag, $param_name);
 
-        if ($param_tag !== null) {
-            $parsed_docblock->tags[$tag][$param_tag['offset']] = $type . $param_tag['text'];
+        $name = $param_tag['name'] ?? ' $' . $param_name;
 
-            return;
+        if ($this->getParam($param_name)?->variadic) {
+            // without the `...`, an array is the type of all the arguments
+            $name = str_replace('...', '', $name);
+
+            if (!isset($this->all_arguments_types[$param_name])) {
+                $name = str_replace('$', '...$', $name);
+            }
         }
 
-        // without the `...`, an array is the type of all the arguments
-        $typed_param_tag = self::findParamTag($parsed_docblock, 'param', $param_name);
-        $is_variadic = $typed_param_tag !== null && $typed_param_tag['type'] !== ''
-            ? $typed_param_tag['is_variadic']
-            : $this->getParam($param_name)?->variadic;
-
-        $parsed_docblock->tags[$tag][] = $type . ($is_variadic ? ' ...$' : ' $') . $param_name;
+        if ($param_tag === null) {
+            $parsed_docblock->tags[$tag][] = $type . $name;
+        } else {
+            $parsed_docblock->tags[$tag][$param_tag['offset']] = $type . $name . $param_tag['description'];
+        }
     }
 
     /**
-     * The tag of a parameter: its type, empty if it has none, and the text that follows, from the space before the
-     * name
+     * The tag of a parameter: its type, empty if it has none, its name with the space before it, the `&` and the
+     * `...`, and its description with the space before it
      *
-     * @return array{offset: int, type: string, text: string, is_variadic: bool}|null
+     * @return array{offset: int, type: string, name: string, description: string}|null
+     * @psalm-capabilities read-props
      */
-    private static function findParamTag(ParsedDocblock $parsed_docblock, string $tag, string $param_name): ?array
+    public static function findParamTag(ParsedDocblock $parsed_docblock, string $tag, string $param_name): ?array
     {
-        $name_pattern = '/^[\s*]*&?(\.\.\.)?&?\$' . $param_name . '(?![\w\x80-\xff])/';
+        $pattern = '/^([\s*]*(?:&\s*)?(?:\.\.\.\s*)?(?:&\s*)?\$' . $param_name . ')(?![\w\x80-\xff])(.*)$/s';
 
         foreach ($parsed_docblock->tags[$tag] ?? [] as $offset => $tag_text) {
-            [$type, $text] = preg_match($name_pattern, $tag_text)
+            [$type, $text] = preg_match($pattern, $tag_text)
                 ? ['', ' ' . $tag_text]
                 : self::splitTag($tag_text);
 
-            if (preg_match($name_pattern, $text, $matches)) {
+            if (preg_match($pattern, $text, $matches)) {
                 return [
                     'offset' => $offset,
                     'type' => $type,
-                    'text' => $text,
-                    'is_variadic' => isset($matches[1]),
+                    'name' => $matches[1],
+                    'description' => $matches[2],
                 ];
             }
         }
@@ -474,6 +503,7 @@ final class FunctionDocblockManipulator extends DocblockManipulator
      * The type a tag starts with and the text after it as written, both empty if the type is malformed
      *
      * @return array{string, string}
+     * @psalm-pure
      */
     private static function splitTag(string $tag_text): array
     {
@@ -619,14 +649,44 @@ final class FunctionDocblockManipulator extends DocblockManipulator
 
     /**
      * @param array<string, array<int, FunctionDocblockManipulator>> $manipulators
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-props|read-globals|write-globals
      */
     public static function addManipulators(array $manipulators): void
     {
         // several workers may fix the same file: the one of a trait, and those of the classes using it
         foreach ($manipulators as $file_path => $file_manipulators) {
-            self::$manipulators[$file_path] = (self::$manipulators[$file_path] ?? []) + $file_manipulators;
+            foreach ($file_manipulators as $function_start => $manipulator) {
+                if (isset(self::$manipulators[$file_path][$function_start])) {
+                    self::$manipulators[$file_path][$function_start]->merge($manipulator);
+                } else {
+                    self::$manipulators[$file_path][$function_start] = $manipulator;
+                }
+            }
         }
+    }
+
+    /**
+     * Adds the changes another worker found for the same function
+     *
+     * @psalm-external-mutation-free
+     */
+    private function merge(self $other): void
+    {
+        if ($this->new_phpdoc_return_type === null) {
+            $this->new_php_return_type = $other->new_php_return_type;
+            $this->new_phpdoc_return_type = $other->new_phpdoc_return_type;
+            $this->new_psalm_return_type = $other->new_psalm_return_type;
+            $this->return_type_is_php_compatible = $other->return_type_is_php_compatible;
+            $this->keep_php_return_type = $other->keep_php_return_type;
+        }
+
+        $this->new_php_param_types += $other->new_php_param_types;
+        $this->new_phpdoc_param_types += $other->new_phpdoc_param_types;
+        $this->new_psalm_param_types += $other->new_psalm_param_types;
+        $this->all_arguments_types += $other->all_arguments_types;
+        $this->capabilities ??= $other->capabilities;
+        $this->purity_wildcards += $other->purity_wildcards;
+        $this->addThrowsDocblock($other->throwsExceptions);
     }
 
     /**

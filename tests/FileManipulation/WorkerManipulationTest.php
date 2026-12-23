@@ -69,9 +69,70 @@ final class WorkerManipulationTest extends DeferredAnalyzerTestCase
                 use T;
             }');
 
+        $this->alterTraitWithWorkers(['trait.php', 'class.php']);
+
+        $this->assertSame('<?php
+            trait T {
+                /**
+                 * @throws LogicException
+                 */
+                public function foo(): void {
+                    throw new LogicException();
+                }
+            }
+
+            function bar(): stdClass {
+                return new stdClass();
+            }', $this->project_analyzer->getCodebase()->getFileContents(self::$src_dir_path . 'trait.php'));
+    }
+
+    public function testFixesOfTheSameMethodByTwoWorkersAreMerged(): void
+    {
+        $this->project_analyzer = $this->createProjectAnalyzer();
+        $this->addFile(self::$src_dir_path . 'trait.php', '<?php
+            trait T {
+                public function foo(): void {
+                    $this->bar();
+                }
+
+                abstract public function bar(): void;
+            }');
+
+        foreach (['a.php' => 'LogicException', 'b.php' => 'RuntimeException'] as $file_name => $exception) {
+            $this->addFile(self::$src_dir_path . $file_name, '<?php
+                final class UsesT' . $exception . ' {
+                    use T;
+
+                    /** @throws ' . $exception . ' */
+                    public function bar(): void {
+                        throw new ' . $exception . '();
+                    }
+                }');
+        }
+
+        $this->alterTraitWithWorkers(['a.php', 'b.php']);
+
+        $this->assertSame('<?php
+            trait T {
+                /**
+                 * @throws LogicException|RuntimeException
+                 */
+                public function foo(): void {
+                    $this->bar();
+                }
+
+                abstract public function bar(): void;
+            }', $this->project_analyzer->getCodebase()->getFileContents(self::$src_dir_path . 'trait.php'));
+    }
+
+    /**
+     * @param list<string> $analyzed_files the file each worker analyses
+     */
+    private function alterTraitWithWorkers(array $analyzed_files): void
+    {
         $data = [];
 
-        foreach (['trait.php', 'class.php'] as $file_name) {
+        foreach ($analyzed_files as $file_name) {
             RuntimeCaches::clearAll();
             $this->project_analyzer = $this->createProjectAnalyzer(['MissingReturnType', 'MissingThrowsDocblock']);
             $codebase = $this->project_analyzer->getCodebase();
@@ -91,20 +152,6 @@ final class WorkerManipulationTest extends DeferredAnalyzerTestCase
         }
 
         $codebase->analyzer->updateFile(self::$src_dir_path . 'trait.php', false);
-
-        $this->assertSame('<?php
-            trait T {
-                /**
-                 * @throws LogicException
-                 */
-                public function foo(): void {
-                    throw new LogicException();
-                }
-            }
-
-            function bar(): stdClass {
-                return new stdClass();
-            }', $codebase->getFileContents(self::$src_dir_path . 'trait.php'));
     }
 
     /**
