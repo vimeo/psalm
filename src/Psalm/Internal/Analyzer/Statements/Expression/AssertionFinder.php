@@ -5626,7 +5626,7 @@ final class AssertionFinder
                 $if_types[$first_var_name] = [$first_var_type && $source instanceof StatementsAnalyzer
                     ? self::getPossibleKeyAssertions($literal_assertions, $first_var_type, $source->getCodebase())
                     : $literal_assertions];
-            } elseif ($source instanceof StatementsAnalyzer) {
+            } else {
                 // like in_array(), finding the key narrows it, but not finding it says nothing of it
                 $key_types = [];
 

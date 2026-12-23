@@ -1123,6 +1123,8 @@ final class IfElseAnalyzer
     /**
      * The assertion a condition checking the value a branch leaves a variable with makes, if it is one literal and
      * the variable may have another after the if
+     *
+     * @psalm-pure
      */
     private static function getAssertionOfTheValue(Union $branch_type, Union $type): ?Assertion
     {

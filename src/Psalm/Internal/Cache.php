@@ -359,7 +359,7 @@ final class Cache
                 continue;
             }
 
-            if ($recompress_previous && $consolidated_zstd !== null && $previous_zstd !== null) {
+            if ($recompress_previous && $consolidated_zstd !== null) {
                 $record = $this->readConsolidated($key, null);
                 if ($record !== null) {
                     [$header, $payload] = self::recompress($record, $previous_zstd, $consolidated_zstd);
