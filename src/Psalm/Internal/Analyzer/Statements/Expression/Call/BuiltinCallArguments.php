@@ -29,7 +29,6 @@ use function is_array;
 use function is_int;
 use function is_string;
 use function ksort;
-use function strtolower;
 
 /**
  * The arguments of the calls of builtin functions by the position of their parameters: what is known of the builtins
@@ -85,18 +84,10 @@ final class BuiltinCallArguments
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Name $function_name,
     ): ?string {
-        $function_id = strtolower($function_name->toString());
-
-        if (!$function_name instanceof PhpParser\Node\Name\FullyQualified) {
-            $functions = $statements_analyzer->codebase->functions;
-            $qualified_id = strtolower(
-                $functions->getFullyQualifiedFunctionNameFromString($function_name->toString(), $statements_analyzer),
-            );
-
-            if ($functions->functionExists($statements_analyzer, $qualified_id)) {
-                $function_id = $qualified_id;
-            }
-        }
+        $function_id = $statements_analyzer->codebase->functions->getCalledFunctionId(
+            $function_name,
+            $statements_analyzer,
+        );
 
         // clone() has a syntax of its own
         return $function_id !== 'clone' && InternalCallMapHandler::inCallMap($function_id) ? $function_id : null;

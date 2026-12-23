@@ -228,13 +228,18 @@ final class OrAnalyzer
         $right_context->phantom_classes = [
             ...$pre_phantom_classes,
             ...GuardedClasses::notCheckedIn(
+                $statements_analyzer,
                 array_diff_key($context->phantom_classes + $left_context->phantom_classes, $pre_phantom_classes),
                 $stmt->left,
             ),
-            ...GuardedClasses::unknownWhenResult($stmt->left, false, $codebase),
+            ...GuardedClasses::unknownWhenResult($statements_analyzer, $stmt->left, false),
         ];
 
-        $right_context->phantom_functions += GuardedClasses::functionsWhenResult($stmt->left, false);
+        $right_context->phantom_functions += GuardedClasses::functionsWhenResult(
+            $statements_analyzer,
+            $stmt->left,
+            false,
+        );
 
         // the classes checked with class_exists() on the left are checked after the condition too
         $context->phantom_classes = array_merge($context->phantom_classes, $left_context->phantom_classes);
