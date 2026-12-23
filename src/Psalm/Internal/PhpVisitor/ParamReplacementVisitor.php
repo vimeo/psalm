@@ -7,14 +7,11 @@ namespace Psalm\Internal\PhpVisitor;
 use Override;
 use PhpParser;
 use Psalm\FileManipulation;
-use Psalm\Internal\FileManipulation\FunctionDocblockManipulator;
-use Psalm\Internal\Scanner\DocblockParser;
 
-use function preg_replace;
-use function rtrim;
-use function str_contains;
-use function str_replace;
+use function preg_match_all;
 use function strlen;
+
+use const PREG_OFFSET_CAPTURE;
 
 /**
  * @internal
@@ -68,45 +65,39 @@ final class ParamReplacementVisitor extends PhpParser\NodeVisitorAbstract
 
                 $this->new_new_name_used = true;
             }
-        } elseif ($node instanceof PhpParser\Node\Stmt\ClassMethod
-            && ($docblock = $node->getDocComment())
-        ) {
-            $parsed_docblock = DocblockParser::parse(
-                $docblock->getText(),
-                $docblock->getStartFilePos(),
-            );
+        }
 
-            $replaced = false;
-
-            foreach (['param', 'psalm-param', 'phpstan-param', 'phan-param'] as $tag_name) {
-                $param_tag = FunctionDocblockManipulator::findParamTag($parsed_docblock, $tag_name, $this->old_name);
-
-                if ($param_tag !== null) {
-                    $parsed_docblock->tags[$tag_name][$param_tag['offset']] = (string) preg_replace(
-                        '/\$' . $this->old_name . '(?![\w\x80-\xff])/',
-                        '$' . $this->new_name,
-                        $param_tag['text'],
-                    );
-                    $replaced = true;
-                }
-            }
-
-            if ($replaced) {
-                $new_docblock = rtrim($parsed_docblock->render($parsed_docblock->first_line_padding));
-
-                $this->replacements[] = new FileManipulation(
-                    $docblock->getStartFilePos(),
-                    $docblock->getStartFilePos() + strlen($docblock->getText()),
-                    str_contains($docblock->getText(), "\r\n")
-                        ? str_replace("\n", "\r\n", $new_docblock)
-                        : $new_docblock,
-                    false,
-                    false,
-                );
+        foreach ($node->getComments() as $comment) {
+            if ($comment instanceof PhpParser\Comment\Doc) {
+                $this->replaceInDocblock($comment);
             }
         }
 
         return null;
+    }
+
+    /**
+     * Only the names change: another param of the method may be renamed in the same docblock
+     */
+    private function replaceInDocblock(PhpParser\Comment\Doc $docblock): void
+    {
+        $new_names = [
+            $this->old_name => $this->new_name,
+            $this->new_name => $this->new_name . '_new',
+        ];
+
+        // not the static property in `@see Foo::$name`
+        preg_match_all(
+            '/(?<!::)\$(' . $this->old_name . '|' . $this->new_name . ')(?![\w\x80-\xff])/',
+            $docblock->getText(),
+            $matches,
+            PREG_OFFSET_CAPTURE,
+        );
+
+        foreach ($matches[1] as [$name, $offset]) {
+            $start = $docblock->getStartFilePos() + $offset;
+            $this->replacements[] = new FileManipulation($start, $start + strlen($name), $new_names[$name]);
+        }
     }
 
     /**
