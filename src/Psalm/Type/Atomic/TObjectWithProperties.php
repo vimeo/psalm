@@ -223,11 +223,9 @@ final class TObjectWithProperties extends TObject
     ): self {
         $properties = [];
         $input_properties = $input_type instanceof self ? $input_type->properties : [];
-        $bounds_before = [];
 
         foreach ($this->properties as $offset => $property) {
             $input_type_param = $input_properties[$offset] ?? null;
-            $bounds_before[] = $template_result->lower_bounds;
 
             $properties[$offset] = TemplateStandinTypeReplacer::replace(
                 $property,
@@ -244,8 +242,6 @@ final class TObjectWithProperties extends TObject
                 $depth,
             );
         }
-
-        TemplateStandinTypeReplacer::alignDepthsOfItems($template_result, $bounds_before);
 
         $intersection = $this->replaceIntersectionTemplateTypesWithStandins(
             $template_result,

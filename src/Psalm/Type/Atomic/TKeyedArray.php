@@ -854,11 +854,9 @@ final class TKeyedArray extends Atomic
         }
 
         $properties = $this->properties;
-        $bounds_before = [];
 
         foreach ($properties as $offset => $property) {
             $input_type_param = $input_array->properties[$offset] ?? null;
-            $bounds_before[] = $template_result->lower_bounds;
 
             $properties[$offset] = TemplateStandinTypeReplacer::replace(
                 $property,
@@ -885,7 +883,6 @@ final class TKeyedArray extends Atomic
 
         foreach ($fallback_params ?? [] as $offset => $property) {
             $input_type_param = $unlisted_items[$offset] ?? null;
-            $bounds_before[] = $template_result->lower_bounds;
 
             $fallback_params[$offset] = TemplateStandinTypeReplacer::replace(
                 $property,
@@ -902,8 +899,6 @@ final class TKeyedArray extends Atomic
                 $depth,
             );
         }
-
-        TemplateStandinTypeReplacer::alignDepthsOfItems($template_result, $bounds_before);
 
         if ($properties === $this->properties && $fallback_params === $this->fallback_params) {
             return $this;

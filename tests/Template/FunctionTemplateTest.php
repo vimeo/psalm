@@ -11397,6 +11397,67 @@ final class FunctionTemplateTest extends TestCase
                     '$bare===' => "'s'|1",
                 ],
             ],
+            'alternativeOfAnItemBoundAsAnotherItemIsStaysTheDeepest' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param array{a: list<T>, b: T|iterable<int, T>} $x
+                     * @return T
+                     */
+                    function alternativeLast(array $x) {
+                        return $x["a"][0];
+                    }
+
+                    /**
+                     * @template T
+                     * @param array{b: T|iterable<int, T>, a: list<T>} $x
+                     * @return T
+                     */
+                    function alternativeFirst(array $x) {
+                        return $x["a"][0];
+                    }
+
+                    /**
+                     * @template T
+                     * @param array{a: T|iterable<int, T>, b: T} $x
+                     * @return T
+                     */
+                    function bareLast(array $x) {
+                        return $x["b"];
+                    }
+
+                    $last = alternativeLast(["a" => ["s"], "b" => ["k" => "s"]]);
+                    $first = alternativeFirst(["b" => ["k" => "s"], "a" => ["s"]]);
+                    $bareLast = bareLast(["a" => ["k" => "s"], "b" => ["k" => "s"]]);',
+                'assertions' => [
+                    '$last===' => "'s'",
+                    '$first===' => "'s'",
+                    '$bareLast===' => "'s'|array{k: 's'}",
+                ],
+            ],
+            'templateOfSeveralMembersOfAnIntersectionIsBoundByEach' => [
+                'code' => '<?php
+                    /** @template-covariant T */
+                    interface Source {}
+
+                    /** @template-covariant T */
+                    interface Group {}
+
+                    /**
+                     * @template T
+                     * @param Source<T>&Group<list<T>> $x
+                     * @return T
+                     */
+                    function first($x) {
+                        throw new Exception();
+                    }
+
+                    /** @param Source<int>&Group<list<string>> $x */
+                    function test($x): void {
+                        $first = first($x);
+                        /** @psalm-check-type-exact $first = int|string */
+                    }',
+            ],
             'itemPinnedByAnInvariantArgumentTakesTheTypeOfTheArgument' => [
                 'code' => '<?php
                     /** @template T */
@@ -11417,6 +11478,22 @@ final class FunctionTemplateTest extends TestCase
                      */
                     function boxed(array $x) {
                         return $x["a"];
+                    }
+
+                    /**
+                     * @template T
+                     * @param array{a: T, b: list<T>} $x
+                     * @param Box<T> $box
+                     * @return Box<T>
+                     */
+                    function besideABox(array $x, Box $box): Box {
+                        return $box;
+                    }
+
+                    /** @param Box<float> $box */
+                    function testArguments(Box $box): void {
+                        $pinned = besideABox(["a" => 1, "b" => [1.5]], $box);
+                        /** @psalm-check-type-exact $pinned = Box<float> */
                     }
 
                     /** @param Box<float> $box */
