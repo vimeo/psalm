@@ -3527,6 +3527,16 @@ final class TemplateStandinTypeReplacer
 
             $first_template = $mapped_type_atomic_types[0];
 
+            // a template an argument gave is the caller's own when the receiver already bound the one it is named like
+            if (self::isFromArgumentsOnly($template_types[$param_name][$defining_class])
+                && isset($template_types[$first_template->param_name][$first_template->defining_class])
+                && self::isFromReceiverOnly(
+                    $template_types[$first_template->param_name][$first_template->defining_class],
+                )
+            ) {
+                return $mapped_type;
+            }
+
             return self::getRootTemplateType(
                 $template_types,
                 $first_template->param_name,
@@ -3537,6 +3547,24 @@ final class TemplateStandinTypeReplacer
         }
 
         return null;
+    }
+
+    /**
+     * @param non-empty-list<TemplateBound> $lower_bounds
+     * @psalm-capabilities read-props
+     */
+    private static function isFromArgumentsOnly(array $lower_bounds): bool
+    {
+        return array_all($lower_bounds, static fn(TemplateBound $bound): bool => $bound->arg_offset !== null);
+    }
+
+    /**
+     * @param non-empty-list<TemplateBound> $lower_bounds
+     * @psalm-capabilities read-props
+     */
+    private static function isFromReceiverOnly(array $lower_bounds): bool
+    {
+        return array_all($lower_bounds, static fn(TemplateBound $bound): bool => $bound->arg_offset === null);
     }
 
     /**
