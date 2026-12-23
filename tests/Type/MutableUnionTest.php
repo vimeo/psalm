@@ -19,6 +19,7 @@ use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TLowercaseString;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNonFalsyString;
 use Psalm\Type\Atomic\TNull;
@@ -114,6 +115,19 @@ final class MutableUnionTest extends TestCase
 
         $union->substitute(Type::getInt());
         self::assertSame(['iterable', 'string'], array_keys($union->getAtomicTypes()));
+    }
+
+    public function testSubstitutePartOfAHalfKeepsTheWiderType(): void
+    {
+        $union = new MutableUnion([new TIterable(), new TArrayKey()]);
+
+        $union->substitute(new Union([
+            new TLiteralInt(0),
+            new TLowercaseString(),
+            new TNonEmptyArray([Type::getArrayKey(), Type::getMixed()]),
+            new TNamedObject('Traversable', false, false, ['Countable' => new TNamedObject('Countable')]),
+        ]));
+        self::assertSame(['iterable', 'array-key'], array_keys($union->getAtomicTypes()));
     }
 
     public function testSubstituteRegistersLiterals(): void
