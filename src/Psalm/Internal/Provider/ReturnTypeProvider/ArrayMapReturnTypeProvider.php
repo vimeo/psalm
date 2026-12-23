@@ -872,9 +872,12 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
         if ($array_arg_atomic_type instanceof TKeyedArray) {
             // each shape keeps its own keys, and the empty array stays empty
             return TypeCombiner::combine(array_map(
-                static fn(TKeyedArray|TArray $shape): Atomic => $shape instanceof TArray
-                    ? $shape
-                    : TKeyedArray::make(
+                static function (TKeyedArray|TArray $shape) use ($mapping_return_type): Atomic {
+                    if ($shape instanceof TArray) {
+                        return $shape;
+                    }
+
+                    $mapped = TKeyedArray::make(
                         array_map(
                             static fn(Union $in): Union => $mapping_return_type->setPossiblyUndefined(
                                 $in->possibly_undefined,
@@ -886,7 +889,10 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                             ? null
                             : [$shape->fallback_params[0], $mapping_return_type],
                         $shape->is_list,
-                    ),
+                    );
+
+                    return $mapped instanceof TKeyedArray && $shape->isNonEmpty() ? $mapped->setNonEmpty() : $mapped;
+                },
                 $array_arg_atomic_type->getDisjointMembers(),
             ), $codebase);
         }
