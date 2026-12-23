@@ -330,6 +330,19 @@ final class ReferenceConstraintTest extends TestCase
                         }
                     }',
             ],
+            'byRefParamLeftNullOrAppendedToWithAConditionalParamOutOnItsTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of string|null
+                     * @param T $arg
+                     * @param-out (T is null ? null : non-empty-string) $arg
+                     */
+                    function maybeAppendSomething(?string &$arg): void {
+                        if ($arg !== null) {
+                            $arg .= "bar";
+                        }
+                    }',
+            ],
             'byRefParamOfATemplateThatALaterArgumentBindsToo' => [
                 'code' => '<?php
                     /**
