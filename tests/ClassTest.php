@@ -3599,6 +3599,54 @@ final class ClassTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'staticMethodUsingNewStaticCalledSoThatStaticIsAConcreteClass' => [
+                'code' => '<?php
+                    abstract class Foo {
+                        final public function __construct() {}
+
+                        public static function create(): static {
+                            return new static();
+                        }
+
+                        public function copy(): static {
+                            return new static();
+                        }
+
+                        public static function viaSelf(): static {
+                            return self::create();
+                        }
+
+                        public static function viaStatic(): static {
+                            return static::create();
+                        }
+                    }
+
+                    final class Sub extends Foo {
+                        public static function viaParent(): static {
+                            return parent::create();
+                        }
+
+                        public function viaNameFromAnInstance(): Foo {
+                            return Foo::copy();
+                        }
+                    }
+
+                    Sub::create();
+                    Sub::viaSelf();
+                    Sub::viaStatic();
+                    Sub::viaParent();
+                    (new Sub())->viaNameFromAnInstance();
+                    $f = Foo::create(...);
+
+                    /** @param class-string<Sub> $c */
+                    function make(string $c): Foo {
+                        return $c::create();
+                    }
+                    make(Sub::class);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'staticOfAMethodOverriddenWithSelfIsBoundToTheCalledClass' => [
                 'code' => '<?php
                     abstract class Factory {
@@ -5050,6 +5098,57 @@ final class ClassTest extends TestCase
                     abstract class A {}
                     new A();',
                 'error_message' => 'AbstractInstantiation',
+            ],
+            'staticMethodUsingNewStaticCalledOnTheAbstractClass' => [
+                'code' => '<?php
+                    abstract class Foo {
+                        final public function __construct() {}
+
+                        public static function create(): static {
+                            return new static();
+                        }
+                    }
+
+                    Foo::create();',
+                'error_message' => 'AbstractInstantiation - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:21 - Unable to instantiate an abstract class Foo: Foo::create() uses new static',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodUsingNewStaticCalledOnAnAbstractSubclass' => [
+                'code' => '<?php
+                    abstract class Foo {
+                        final public function __construct() {}
+
+                        public static function create(): static {
+                            return new static();
+                        }
+                    }
+
+                    abstract class Bar extends Foo {}
+
+                    Bar::create();',
+                'error_message' => 'AbstractInstantiation - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:21 - Unable to instantiate an abstract class Bar: Bar::create() uses new static',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodUsingNewStaticCalledOnTheAbstractClassFromASubclass' => [
+                'code' => '<?php
+                    abstract class Foo {
+                        final public function __construct() {}
+
+                        public static function create(): static {
+                            return new static();
+                        }
+                    }
+
+                    final class Sub extends Foo {
+                        public static function make(): Foo {
+                            return Foo::create();
+                        }
+                    }',
+                'error_message' => 'AbstractInstantiation - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:36 - Unable to instantiate an abstract class Foo',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'abstractClassMethod' => [
                 'code' => '<?php
