@@ -4057,6 +4057,20 @@ final class BinaryOperationTest extends TestCase
                     '$x===' => 'int<8, 16>',
                 ],
             ],
+            'divisionOfAnIntRangeByOrOfTheLargestIntIsComputed' => [
+                'code' => '<?php
+                    final class Limits {
+                        private const MAX = 0x7FFFFFFFFFFFFFFF;
+
+                        /** @param int<1, 2> $n */
+                        public function f(int $n): void {
+                            $a = self::MAX / $n;
+                            $b = $n / 9223372036854775807;
+                            /** @psalm-check-type-exact $a = 9223372036854775807|float */;
+                            /** @psalm-check-type-exact $b = float */;
+                        }
+                    }',
+            ],
             'bitwiseNot' => [
                 'code' => '<?php
                     $a = ~4;
