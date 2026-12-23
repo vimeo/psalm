@@ -1382,6 +1382,28 @@ final class ConditionalReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'contravariantArgumentOfIntIsNotOneOfFloat' => [
+                'code' => '<?php
+                    /** @template-contravariant T */
+                    interface Sink {}
+
+                    /**
+                     * @template T of Sink
+                     * @param T $sink
+                     * @return (T is Sink<int> ? "int" : "other")
+                     */
+                    function kind(Sink $sink): string {
+                        return $sink instanceof Countable ? "int" : "other";
+                    }
+
+                    /** @var Sink<float> $sink */
+                    $sink = new class implements Sink {};
+                    $kind = kind($sink);',
+                'assertions' => [
+                    '$kind===' => '\'other\'',
+                ],
+                'ignored_issues' => ['MissingTemplateParam'],
+            ],
             'floatsInAListAreInsideAnArrayOfFloatsCondition' => [
                 'code' => '<?php
                     /**
@@ -5605,6 +5627,78 @@ final class ConditionalReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'nullCheckOfAnUnboundedTemplateReadByTheConditionalReturnType' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return ($value is null ? never : T)
+                     */
+                    function notNull(mixed $value): mixed {
+                        if ($value === null) {
+                            throw new RuntimeException();
+                        }
+
+                        return $value;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return ($value is null ? int : T)
+                     */
+                    function orZero(mixed $value): mixed {
+                        if (is_null($value)) {
+                            return 0;
+                        }
+
+                        return $value;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return ($value is null ? int : T)
+                     */
+                    function coalesceOrZero(mixed $value): mixed {
+                        return $value ?? 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullCheckOfAnUnboundedTemplatePreservesTemplateBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return ($value is null ? T : int)
+                     */
+                    function f(mixed $value): mixed {
+                        if ($value === null) {
+                            return $value;
+                        }
+
+                        return 0;
+                    }
+
+                    /**
+                     * @template T
+                     * @template U of T
+                     * @param U $value
+                     * @return ($value is null ? T : int)
+                     */
+                    function nested(mixed $value): mixed {
+                        if ($value === null) {
+                            return $value;
+                        }
+
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
         ];
     }
 
@@ -6547,6 +6641,22 @@ final class ConditionalReturnTypeTest extends TestCase
                         return pick($t);
                     }',
                 'error_message' => 'MixedReturnStatement',
+            ],
+            'nullCheckOfAnIntTemplateReadByTheConditionalReturnType' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int
+                     * @param T $value
+                     * @return ($value is null ? never : T)
+                     */
+                    function notNull(int $value): int {
+                        if ($value === null) {
+                            throw new RuntimeException();
+                        }
+
+                        return $value;
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
             ],
         ];
     }

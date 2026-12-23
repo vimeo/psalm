@@ -37,7 +37,11 @@ final class ElseAnalyzer
         Context $outer_context,
         PhpParser\Node\Expr $if_cond,
     ): ?bool {
-        if (!$else && !$if_scope->negated_clauses && !$else_context->clauses) {
+        if (!$else
+            && !$if_scope->negated_clauses
+            && !$else_context->clauses
+            && !$if_scope->vars_defined_by_elseif_conds
+        ) {
             $if_scope->final_actions = array_merge([ScopeAnalyzer::ACTION_NONE], $if_scope->final_actions);
             $if_scope->assigned_var_ids = [];
             $if_scope->new_vars = [];

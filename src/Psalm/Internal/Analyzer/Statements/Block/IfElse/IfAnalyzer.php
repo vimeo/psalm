@@ -174,8 +174,6 @@ final class IfAnalyzer
             $if_scope->if_cond_changed_var_ids = $changed_var_ids;
         }
 
-        $if_context->reconciled_expression_clauses = [];
-
         $outer_context->vars_possibly_in_scope =
             $if_context->vars_possibly_in_scope + $outer_context->vars_possibly_in_scope;
 
@@ -703,11 +701,15 @@ final class IfAnalyzer
 
             // only variables the branch defines: `$a->b` and `$a['b']` are narrowings of an expression, `isset($a)`
             // doesn't define `$a`, and the type of a variable possibly defined before the branch (by an earlier
-            // iteration) or by its condition (which the paths skipping the branch evaluate too) isn't all in it
-            if ((!isset($assigned_var_ids[$new_var]) && !isset($possibly_assigned_var_ids[$new_var]))
-                || isset($outer_context->vars_possibly_in_scope[$new_var])
-                || isset($assigned_in_conditional_var_ids[$new_var])
-                || !ExpressionIdentifier::isPlainVarId($new_var)
+            // iteration) or by its condition (which the paths skipping the branch evaluate too) isn't all in it.
+            // The paths skipping an elseif go through another elseif or the else, which has what they give it.
+            if (!ExpressionIdentifier::isPlainVarId($new_var)
+                || (!isset($if_scope->vars_defined_by_elseif_conds[$new_var])
+                    && (isset($outer_context->vars_possibly_in_scope[$new_var])
+                        || isset($assigned_in_conditional_var_ids[$new_var])
+                        || (!isset($assigned_var_ids[$new_var])
+                            && !isset($possibly_assigned_var_ids[$new_var])
+                            && !$branch_writes->mayAssignAsAWhole($new_var, true))))
             ) {
                 continue;
             }
@@ -726,7 +728,8 @@ final class IfAnalyzer
 
         foreach ($if_context->vars_possibly_in_scope as $var_id => $_) {
             if (!isset($if_context->vars_in_scope[$var_id])
-                && !isset($outer_context->vars_possibly_in_scope[$var_id])
+                && (!isset($outer_context->vars_possibly_in_scope[$var_id])
+                    || isset($if_scope->vars_defined_by_elseif_conds[$var_id]))
             ) {
                 // the assignments of the branch, not those another branch overwrote
                 $if_scope->untyped_new_vars[$var_id] = [
