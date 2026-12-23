@@ -3329,6 +3329,20 @@ final class WhileTest extends TestCase
                         }
                     }',
             ],
+            'flagAWhileIterationSetsDefinesWhatTheIterationDefined' => [
+                'code' => '<?php
+                    /** @param resource $h */
+                    function f($h): void {
+                        $any = false;
+                        while (($line = fgets($h)) !== false) {
+                            $any = true;
+                            $last = $line;
+                        }
+                        if ($any) {
+                            echo $last;
+                        }
+                    }',
+            ],
             'possiblyUndefinedInWhile' => [
                 'code' => '<?php
                     function getRenderersForClass(string $a): void {

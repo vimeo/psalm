@@ -1121,12 +1121,12 @@ final class IfElseAnalyzer
     }
 
     /**
-     * The assertion a condition checking the value a branch leaves a variable with makes, if it is one literal and
-     * the variable may have another after the if
+     * The assertion a condition checking the value a way into the code after a branching leaves a variable with
+     * makes, if it is one literal and the variable may have another after the branching
      *
      * @psalm-pure
      */
-    private static function getAssertionOfTheValue(Union $branch_type, Union $type): ?Assertion
+    public static function getAssertionOfTheValue(Union $branch_type, Union $type): ?Assertion
     {
         $atomics = $branch_type->getAtomicTypes();
 
