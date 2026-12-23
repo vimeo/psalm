@@ -1869,6 +1869,129 @@ final class ConditionalTest extends TestCase
                         echo $x;
                     }',
             ],
+            'flagAssignedInEveryBranchTellsWhetherTheBranchDefiningAVarRan' => [
+                'code' => '<?php
+                    function f(bool $condition): void {
+                        if ($condition) {
+                            $success = false;
+                            $var1 = true;
+                        } else {
+                            $success = true;
+                        }
+
+                        if ($success) {
+                            $var1 = true;
+                        }
+
+                        print_r($var1);
+                    }',
+            ],
+            'flagCheckedAgainDefinesWhatItsBranchDefined' => [
+                'code' => '<?php
+                    function f(bool $c): void {
+                        if ($c) {
+                            $s = false;
+                            $v = 1;
+                        } else {
+                            $s = true;
+                        }
+
+                        if (!$s) {
+                            echo $v;
+                        }
+                    }',
+            ],
+            'flagTheIfChangesDefinesWhatTheIfDefined' => [
+                'code' => '<?php
+                    function f(bool $c): void {
+                        $s = true;
+                        if ($c) {
+                            $s = false;
+                            $v = 1;
+                        }
+
+                        if (!$s) {
+                            echo $v;
+                        }
+                    }',
+            ],
+            'stringAndNullFlagsDefineWhatTheirBranchDefined' => [
+                'code' => '<?php
+                    function f(bool $c): void {
+                        if ($c) {
+                            $mode = "a";
+                            $v = 1;
+                        } else {
+                            $mode = "b";
+                        }
+
+                        if ($mode === "a") {
+                            echo $v;
+                        }
+                    }
+
+                    function g(bool $c): void {
+                        if ($c) {
+                            $error = null;
+                            $v = 1;
+                        } else {
+                            $error = "failed";
+                        }
+
+                        if ($error === null) {
+                            echo $v;
+                        }
+                    }',
+            ],
+            'flagOfTheElseSaysNothingWhenTheIfChangesTheCondition' => [
+                'code' => '<?php
+                    $c = (bool) rand(0, 1);
+                    $d = (bool) rand(0, 1);
+
+                    if ($c) {
+                        $s = false;
+                        $c = $d;
+                    } else {
+                        $s = true;
+                    }
+
+                    $r = !$c ? $s : null;',
+                'assertions' => [
+                    '$r===' => 'bool|null',
+                ],
+            ],
+            'flagOfTheIfSaysNothingWhenTheElseChangesTheCondition' => [
+                'code' => '<?php
+                    $c = (bool) rand(0, 1);
+                    $d = (bool) rand(0, 1);
+
+                    if ($c) {
+                        $s = false;
+                    } else {
+                        $s = true;
+                        $c = $d;
+                    }
+
+                    $r = $c ? $s : null;',
+                'assertions' => [
+                    '$r===' => 'bool|null',
+                ],
+            ],
+            'flagOfABranchNarrowsItsCondition' => [
+                'code' => '<?php
+                    $c = (bool) rand(0, 1);
+
+                    if ($c) {
+                        $s = false;
+                    } else {
+                        $s = true;
+                    }
+
+                    $r = $s ? $c : null;',
+                'assertions' => [
+                    '$r===' => 'false|null',
+                ],
+            ],
             'getClassComparedToAClassStringConstantNarrowsToItsBound' => [
                 'code' => <<<'PHP'
                     <?php
@@ -12534,6 +12657,37 @@ final class ConditionalTest extends TestCase
                         }
                         if ($b) {
                             echo $x;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'conditionTheFlagsOfTheBranchesContradictIsReported' => [
+                'code' => '<?php
+                    function f(bool $c): void {
+                        if ($c) {
+                            $s = false;
+                        } else {
+                            $s = true;
+                        }
+
+                        if ($c && $s) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'flagOfTheOtherBranchDoesNotDefineTheVar' => [
+                'code' => '<?php
+                    function f(bool $c): void {
+                        if ($c) {
+                            $s = false;
+                            $v = 1;
+                        } else {
+                            $s = true;
+                        }
+
+                        if ($s) {
+                            echo $v;
                         }
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
