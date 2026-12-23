@@ -23,6 +23,7 @@ use Psalm\Internal\Type\TemplateDefaults;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeAlias\ClassTypeAlias;
+use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\ContainsClassLikeVisitor;
 use Psalm\Internal\TypeVisitor\ContainsTemplateExpressionVisitor;
@@ -1757,7 +1758,7 @@ final class Populator
 
     /**
      * @param array<string, array<string, Union>> $parent_extended_params
-     * @psalm-mutation-free
+     * @psalm-external-mutation-free
      */
     private static function extendType(
         Union $type,
@@ -1830,7 +1831,8 @@ final class Populator
             }
         }
 
-        return new Union($extended_types);
+        // two array shapes have the same key (`@extends Base<T|array{k: 1}>`)
+        return TypeCombiner::combine($extended_types);
     }
 
     private function populateDataFromParentClass(
