@@ -19,6 +19,7 @@ use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Assignment\StaticPropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
@@ -1341,10 +1342,29 @@ final class ForeachAnalyzer
 
         $context->vars_in_scope[$array_var_id] = $array_type;
 
+        $expr = $stmt->expr;
+
+        // so do the arrays the array iterated over is an item of
+        if ($expr instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+            [$expr, $array_type] = ArrayAssignmentAnalyzer::taintArraysHoldingItem(
+                $statements_analyzer,
+                $expr,
+                $array_type,
+                $context,
+            );
+        }
+
         // the property iterated over holds them too (see InstancePropertyAssignmentAnalyzer)
-        if ($stmt->expr instanceof PhpParser\Node\Expr\PropertyFetch
-            && ($prop_name = InstancePropertyFetchAnalyzer::getPropertyName($statements_analyzer, $stmt->expr)) !== null
-            && ($object_type = $statements_analyzer->node_data->getType($stmt->expr->var))
+        if ($expr instanceof PhpParser\Node\Expr\StaticPropertyFetch) {
+            StaticPropertyAssignmentAnalyzer::taintPropertyWrittenByRef(
+                $statements_analyzer,
+                $expr,
+                $array_type,
+                $context,
+            );
+        } elseif ($expr instanceof PhpParser\Node\Expr\PropertyFetch
+            && ($prop_name = InstancePropertyFetchAnalyzer::getPropertyName($statements_analyzer, $expr)) !== null
+            && ($object_type = $statements_analyzer->node_data->getType($expr->var))
             && $object_type->isSingleAtomic()
             && ($object_atomic_type = $object_type->getSingleAtomic()) instanceof TNamedObject
         ) {
@@ -1352,19 +1372,15 @@ final class ForeachAnalyzer
             $property_id = $object_atomic_type->value . '::$' . $prop_name;
             $declaring_class = $codebase->properties->getDeclaringClassForProperty($property_id, true);
 
-            if ($declaring_class !== null
-                && !($class_storage = $codebase->classlike_storage_provider->get($declaring_class))
-                    ->specialize_instance
-            ) {
-                InstancePropertyAssignmentAnalyzer::taintUnspecializedProperty(
+            if ($declaring_class !== null) {
+                InstancePropertyAssignmentAnalyzer::taintProperty(
                     $statements_analyzer,
-                    $graph,
-                    $stmt->expr,
+                    $expr,
                     $property_id,
-                    $class_storage,
+                    $prop_name,
+                    $codebase->classlike_storage_provider->get($declaring_class),
                     $array_type,
                     $context,
-                    $array_var_id,
                 );
             }
         }
