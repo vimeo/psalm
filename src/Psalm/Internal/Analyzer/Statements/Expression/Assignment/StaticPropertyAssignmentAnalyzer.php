@@ -27,6 +27,7 @@ use function array_any;
 use function array_diff_key;
 use function count;
 use function strcspn;
+use function strncasecmp;
 use function strpos;
 use function strtolower;
 use function substr;
@@ -216,6 +217,61 @@ final class StaticPropertyAssignmentAnalyzer
             $property_id,
             $assignment_value_type,
             native_type: $class_storage->properties[$prop_name]->signature_type ?? null,
+        );
+    }
+
+    /**
+     * The id of the property $stmt names, for the class the code is in if it is `static::$p`: null if the class or the
+     * property isn't named
+     */
+    public static function getPropertyId(
+        StatementsAnalyzer $statements_analyzer,
+        StaticPropertyFetch $stmt,
+        Context $context,
+    ): ?string {
+        $self_class = $context->self ?? $statements_analyzer->getFQCLN();
+        $property_id = ExpressionIdentifier::getVarId($stmt, $self_class, $statements_analyzer);
+
+        // `static::$p` is a variable of its own, but the property it names is declared for the class the code is in
+        if ($property_id !== null && strncasecmp($property_id, 'static::$', 9) === 0 && $self_class !== null) {
+            return $self_class . substr($property_id, 6);
+        }
+
+        return $property_id;
+    }
+
+    /**
+     * The property holds what is written through a reference to it, by a call or a foreach over its items
+     */
+    public static function taintPropertyWrittenByRef(
+        StatementsAnalyzer $statements_analyzer,
+        StaticPropertyFetch $stmt,
+        Union $written_type,
+        Context $context,
+    ): void {
+        $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
+        $property_id = $graph === null ? null : self::getPropertyId($statements_analyzer, $stmt, $context);
+
+        if ($graph === null || $property_id === null) {
+            return;
+        }
+
+        $codebase = $statements_analyzer->codebase;
+        $declaring_class = $codebase->properties->getDeclaringClassForProperty($property_id, false);
+
+        if ($declaring_class === null) {
+            return;
+        }
+
+        InstancePropertyAssignmentAnalyzer::taintUnspecializedProperty(
+            $statements_analyzer,
+            $graph,
+            $stmt,
+            $property_id,
+            $codebase->classlike_storage_provider->get($declaring_class),
+            $written_type,
+            $context,
+            null,
         );
     }
 

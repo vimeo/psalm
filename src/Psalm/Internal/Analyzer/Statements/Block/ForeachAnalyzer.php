@@ -19,6 +19,7 @@ use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Assignment\StaticPropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
@@ -250,7 +251,7 @@ final class ForeachAnalyzer
 
         $var_id = ExpressionIdentifier::getExtendedVarId(
             $stmt->expr,
-            $statements_analyzer->getFQCLN(),
+            self::getClassNamingTheVar($statements_analyzer, $stmt->expr, $context),
             $statements_analyzer,
         );
 
@@ -536,6 +537,22 @@ final class ForeachAnalyzer
     }
 
     /**
+     * The class `self::$rows` is named after in the scope: in a trait, the one using it (see
+     * StaticPropertyFetchAnalyzer)
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getClassNamingTheVar(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+        Context $context,
+    ): ?string {
+        return $expr instanceof PhpParser\Node\Expr\StaticPropertyFetch && $context->self !== null
+            ? $context->self
+            : $statements_analyzer->getFQCLN();
+    }
+
+    /**
      * If the body of the loop runs, the iterated variable or property is not empty
      */
     private static function narrowIteratedVariable(
@@ -543,7 +560,11 @@ final class ForeachAnalyzer
         PhpParser\Node\Expr $expr,
         Context $foreach_context,
     ): void {
-        $var_id = ExpressionIdentifier::getVarId($expr, $statements_analyzer->getFQCLN(), $statements_analyzer);
+        $var_id = ExpressionIdentifier::getVarId(
+            $expr,
+            self::getClassNamingTheVar($statements_analyzer, $expr, $foreach_context),
+            $statements_analyzer,
+        );
 
         if ($var_id === null || !$foreach_context->hasVariable($var_id)) {
             return;
@@ -909,19 +930,23 @@ final class ForeachAnalyzer
     ): void {
         $value_var_id = self::getByRefVarId($stmt);
 
-        if ($value_var_id === null || $array_var_id === null || !isset($context->vars_in_scope[$array_var_id])) {
+        if ($value_var_id === null) {
             return;
         }
 
-        self::addItemsWrittenByRef(
-            $statements_analyzer,
-            $stmt,
-            $array_var_id,
-            $value_var_id,
-            $context,
-            $inner_loop_context,
-            $loop_scope,
-        );
+        if ($array_var_id !== null && isset($context->vars_in_scope[$array_var_id])) {
+            self::addItemsWrittenByRef(
+                $statements_analyzer,
+                $stmt,
+                $array_var_id,
+                $value_var_id,
+                $context,
+                $inner_loop_context,
+                $loop_scope,
+            );
+        } elseif (self::isItemOfAnObject($statements_analyzer, $stmt->expr)) {
+            return;
+        }
 
         self::taintItemsWrittenByRef(
             $statements_analyzer,
@@ -1294,6 +1319,24 @@ final class ForeachAnalyzer
     }
 
     /**
+     * Whether the expression is what the offsetGet() of an object gives, which is no part of what the object holds
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isItemOfAnObject(StatementsAnalyzer $statements_analyzer, PhpParser\Node\Expr $expr): bool
+    {
+        while ($expr instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+            $expr = $expr->var;
+
+            if ($statements_analyzer->node_data->getType($expr)?->hasObjectType() === true) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * What a foreach by reference writes through its value variable is in the array it iterates over
      * (see ArrayAssignmentAnalyzer): what the variable holds where an iteration ends, and where the loop
      * is left.
@@ -1301,7 +1344,7 @@ final class ForeachAnalyzer
     private static function taintItemsWrittenByRef(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Stmt\Foreach_ $stmt,
-        string $array_var_id,
+        ?string $array_var_id,
         string $value_var_id,
         Context $context,
         Context $inner_loop_context,
@@ -1322,8 +1365,13 @@ final class ForeachAnalyzer
             return;
         }
 
+        $type_in_scope = $array_var_id === null ? null : $context->vars_in_scope[$array_var_id] ?? null;
+        $array_type = $type_in_scope
+            ?? $statements_analyzer->node_data->getType($stmt->expr)
+            ?? Type::getMixed();
+
         $array_node = DataFlowNode::getForAssignment(
-            $array_var_id,
+            $array_var_id ?? 'array',
             new CodeLocation($statements_analyzer, $stmt->expr),
         );
 
@@ -1333,18 +1381,39 @@ final class ForeachAnalyzer
             $graph->addPath($parent_node, $array_node, 'arrayvalue-assignment');
         }
 
-        foreach ($context->vars_in_scope[$array_var_id]->parent_nodes as $parent_node) {
+        foreach ($array_type->parent_nodes as $parent_node) {
             $graph->addPath($parent_node, $array_node, '=');
         }
 
-        $array_type = $context->vars_in_scope[$array_var_id]->setParentNodes([$array_node->id => $array_node]);
+        $array_type = $array_type->setParentNodes([$array_node->id => $array_node]);
 
-        $context->vars_in_scope[$array_var_id] = $array_type;
+        if ($array_var_id !== null && $type_in_scope !== null) {
+            $context->vars_in_scope[$array_var_id] = $array_type;
+        }
+
+        $expr = $stmt->expr;
+
+        // so do the arrays the array iterated over is an item of
+        if ($expr instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+            [$expr, $array_type] = ArrayAssignmentAnalyzer::taintArraysHoldingItem(
+                $statements_analyzer,
+                $expr,
+                $array_type,
+                $context,
+            );
+        }
 
         // the property iterated over holds them too (see InstancePropertyAssignmentAnalyzer)
-        if ($stmt->expr instanceof PhpParser\Node\Expr\PropertyFetch
-            && ($prop_name = InstancePropertyFetchAnalyzer::getPropertyName($statements_analyzer, $stmt->expr)) !== null
-            && ($object_type = $statements_analyzer->node_data->getType($stmt->expr->var))
+        if ($expr instanceof PhpParser\Node\Expr\StaticPropertyFetch) {
+            StaticPropertyAssignmentAnalyzer::taintPropertyWrittenByRef(
+                $statements_analyzer,
+                $expr,
+                $array_type,
+                $context,
+            );
+        } elseif ($expr instanceof PhpParser\Node\Expr\PropertyFetch
+            && ($prop_name = InstancePropertyFetchAnalyzer::getPropertyName($statements_analyzer, $expr)) !== null
+            && ($object_type = $statements_analyzer->node_data->getType($expr->var))
             && $object_type->isSingleAtomic()
             && ($object_atomic_type = $object_type->getSingleAtomic()) instanceof TNamedObject
         ) {
@@ -1352,19 +1421,15 @@ final class ForeachAnalyzer
             $property_id = $object_atomic_type->value . '::$' . $prop_name;
             $declaring_class = $codebase->properties->getDeclaringClassForProperty($property_id, true);
 
-            if ($declaring_class !== null
-                && !($class_storage = $codebase->classlike_storage_provider->get($declaring_class))
-                    ->specialize_instance
-            ) {
-                InstancePropertyAssignmentAnalyzer::taintUnspecializedProperty(
+            if ($declaring_class !== null) {
+                InstancePropertyAssignmentAnalyzer::taintProperty(
                     $statements_analyzer,
-                    $graph,
-                    $stmt->expr,
+                    $expr,
                     $property_id,
-                    $class_storage,
+                    $prop_name,
+                    $codebase->classlike_storage_provider->get($declaring_class),
                     $array_type,
                     $context,
-                    $array_var_id,
                 );
             }
         }
