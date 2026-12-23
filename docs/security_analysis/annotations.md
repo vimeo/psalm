@@ -326,6 +326,14 @@ function run(Table $db): void {
 }
 ```
 
+### `@psalm-database-table <table>`
+
+On a class: its objects are rows of the table, each property the column of its name. What the code sets on a property
+is stored in that column, and what the queries store in the column is what the property holds. The properties are the
+instance properties the class declares or inherits and those of its `@property` tags; the classes extending it are rows
+of the same table. The table is named as the queries name it, with or without its schema (`users`, `app.users`). See
+[Models stored in a table](taint_flow.md#models-stored-in-a-table).
+
 ## `@psalm-flow ( <arg>, [ <arg>, ] ) -> $this-><name>` and `@psalm-flow $this-><name> -> return`
 
 `<name>` is a parameter giving the name of the property, like `$name`, or `*` for any property.

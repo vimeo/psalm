@@ -38,7 +38,7 @@ final class DocComment
         'allow-private-mutation', 'readonly-allow-private-mutation',
         'yield', 'trace', 'import-type', 'flow', 'taint-specialize', 'taint-escape', 'return-fresh',
         'database-query', 'database-prepare', 'database-execute', 'database-bind', 'database-insert',
-        'database-update', 'database-select', 'database-fetch',
+        'database-update', 'database-select', 'database-fetch', 'database-table',
         'taint-unescape', 'self-out', 'consistent-constructor', 'stub-override',
         'extends', 'implements', 'use',
         'require-extends', 'require-implements', 'param-out', 'param-closure-this', 'ignore-var',

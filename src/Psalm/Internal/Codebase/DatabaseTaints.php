@@ -13,6 +13,7 @@ use PhpParser\Node\Name;
 use PhpParser\Node\Scalar\InterpolatedString;
 use PhpParser\Node\Scalar\String_;
 use Psalm\CodeLocation;
+use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
@@ -967,6 +968,45 @@ final class DatabaseTaints
     }
 
     /**
+     * Makes the properties of the objects of the classes with a table (`@psalm-database-table`, see
+     * ClassLikeStorage::$database_table) the columns of their names in that table: what is set on a property is stored
+     * in the column, and what the queries and the other objects store in the column is what the property holds. These
+     * are the instance properties the class declares or inherits and those of its `@property` tags.
+     *
+     * @psalm-capabilities read-props|write-props
+     */
+    public static function addTableProperties(Codebase $codebase, TaintFlowGraph $graph): void
+    {
+        foreach ($codebase->classlike_storage_provider->getAll() as $class_storage) {
+            if ($class_storage->database_table === null) {
+                continue;
+            }
+
+            $columns = [];
+            foreach ($class_storage->declaring_property_ids as $property_name => $declaring_class) {
+                $property_storage = $codebase->classlike_storage_provider->has($declaring_class)
+                    ? $codebase->classlike_storage_provider->get($declaring_class)->properties[$property_name] ?? null
+                    : null;
+                if ($property_storage !== null && !$property_storage->is_static) {
+                    $columns[$property_name] = true;
+                }
+            }
+
+            $tags = [...$class_storage->pseudo_property_get_types, ...$class_storage->pseudo_property_set_types];
+            foreach ($tags as $property_name => $_) {
+                $columns[substr($property_name, 1)] = true;
+            }
+
+            foreach ($columns as $column => $_) {
+                $property_node = DataFlowNode::getForPropertyFetch($class_storage->name . '::$' . $column);
+                $graph->addNode($property_node);
+                self::addWrite($graph, $class_storage->database_table, (string) $column, $property_node);
+                self::addRead($graph, $class_storage->database_table, (string) $column, $property_node);
+            }
+        }
+    }
+
+    /**
      * Makes what the column of the table holds flow into $read, as a query selecting it reads it
      *
      * @psalm-capabilities read-props|write-props
@@ -1486,6 +1526,17 @@ final class DatabaseTaints
             return null;
         }
 
+        return self::normalizeTableName($name);
+    }
+
+    /**
+     * The table $name names as the queries write it (`users`, `app.users`, `` `users` ``): without its schema and its
+     * quotes, lowercase, as the database store names it
+     *
+     * @psalm-pure
+     */
+    public static function normalizeTableName(string $name): ?string
+    {
         return SqlStatement::parse('SELECT x FROM ' . $name)['reads'][0]['value']['columns'][0][0] ?? null;
     }
 

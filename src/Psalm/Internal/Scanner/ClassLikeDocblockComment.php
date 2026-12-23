@@ -144,6 +144,9 @@ final class ClassLikeDocblockComment
     /** The array property `@psalm-taint-property-bag` says holds the properties of the objects under their names */
     public ?string $taint_property_bag = null;
 
+    /** The table of the database `@psalm-database-table` says the objects are rows of, as the queries name it */
+    public ?string $database_table = null;
+
     /**
      * @var array<int, string>
      */

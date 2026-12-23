@@ -826,6 +826,18 @@ final class ClassLikeNodeScanner
                 }
             }
             $storage->taint_property_bag = $docblock_info->taint_property_bag;
+
+            if ($docblock_info->database_table !== null) {
+                if ($node instanceof PhpParser\Node\Stmt\Class_) {
+                    $storage->database_table = $docblock_info->database_table;
+                } else {
+                    $storage->docblock_issues[] = new InvalidDocblock(
+                        '@psalm-database-table is only allowed on a class, not on ' . $fq_classlike_name,
+                        $docblock_location,
+                    );
+                }
+            }
+
             $storage->specialize_instance = $docblock_info->taint_specialize
                 || ($docblock_info->has_mutations_annotation
                     && $deferred_capabilities === []

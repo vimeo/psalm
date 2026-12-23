@@ -2764,14 +2764,17 @@ final class TaintFlowGraph extends DataFlowGraph
             $this->stack_trace_arguments = [];
         }
 
+        $project_analyzer = ProjectAnalyzer::getInstance();
+        $codebase = $project_analyzer->getCodebase();
+
+        Perf\Collector::step('taint.prepare.database_tables');
+        DatabaseTaints::addTableProperties($codebase, $this);
+
         Perf\Collector::step('taint.prepare.sort');
 
         // the graph is dumped in the same order whichever order the analysis of the files added it in
         ksort($this->forward_edges);
         ksort($this->specializations);
-
-        $project_analyzer = ProjectAnalyzer::getInstance();
-        $codebase = $project_analyzer->getCodebase();
 
         Perf\Collector::step('taint.prepare.cli_output');
         $this->removeCliOutputTaints($codebase);
