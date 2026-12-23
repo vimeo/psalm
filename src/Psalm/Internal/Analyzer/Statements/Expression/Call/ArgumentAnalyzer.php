@@ -2154,32 +2154,28 @@ final class ArgumentAnalyzer
                             foreach ($function_id_parts as $function_id_part) {
                                 [$callable_fq_class_name, $method_name] = explode('::', $function_id_part);
 
-                                switch ($callable_fq_class_name) {
-                                    case 'self':
-                                    case 'static':
-                                    case 'parent':
-                                        $container_class = $statements_analyzer->getFQCLN();
+                                $class_in_scope = CallableStringResolver::getClassInScope(
+                                    $codebase,
+                                    $callable_fq_class_name,
+                                    $context->self,
+                                );
 
-                                        if ($callable_fq_class_name === 'parent') {
-                                            $container_class = $statements_analyzer->getParentFQCLN();
-                                            if ($container_class === null) {
-                                                IssueBuffer::accepts(
-                                                    new ParentNotFound(
-                                                        'Cannot call method on parent'
-                                                        . ' as this class does not extend another',
-                                                        $arg_location,
-                                                    ),
-                                                    $statements_analyzer->getSuppressedIssues(),
-                                                );
-                                            }
-                                        }
+                                if ($class_in_scope === null) {
+                                    if (strtolower($callable_fq_class_name) === 'parent') {
+                                        IssueBuffer::accepts(
+                                            new ParentNotFound(
+                                                'Cannot call method on parent'
+                                                . ' as this class does not extend another',
+                                                $arg_location,
+                                            ),
+                                            $statements_analyzer->getSuppressedIssues(),
+                                        );
+                                    }
 
-                                        if (!$container_class) {
-                                            continue 2;
-                                        }
-
-                                        $callable_fq_class_name = $container_class;
+                                    continue;
                                 }
+
+                                $callable_fq_class_name = $class_in_scope;
 
                                 if (ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
                                     $statements_analyzer,
