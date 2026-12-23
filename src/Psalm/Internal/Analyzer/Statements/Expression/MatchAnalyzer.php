@@ -13,6 +13,7 @@ use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Type\AssertionReconciler;
+use Psalm\Internal\Type\AtomicKind;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Issue\ParadoxicalCondition;
 use Psalm\Issue\UnhandledMatchCondition;
@@ -31,19 +32,13 @@ use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualArrayItem;
 use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Type;
-use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TBool;
-use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFalse;
-use Psalm\Type\Atomic\TLiteralFloat;
-use Psalm\Type\Atomic\TLiteralInt;
-use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNull;
-use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
-use function array_filter;
+use function array_diff;
 use function array_map;
 use function array_reverse;
 use function array_slice;
@@ -81,8 +76,7 @@ final class MatchAnalyzer
         $context->inside_conditional = $was_inside_conditional;
 
         // the conditions of `match (true)` and `match (false)` are assertions on their own
-        $is_match_on_a_bool = $stmt->cond instanceof PhpParser\Node\Expr\ConstFetch
-            && in_array($stmt->cond->name->toString(), ['true', 'false'], true);
+        $is_match_on_a_bool = AssertionFinder::isBoolLiteral($stmt->cond);
 
         [$match_condition, $switch_var_id] = $is_match_on_a_bool
             ? [$stmt->cond, null]
@@ -203,70 +197,43 @@ final class MatchAnalyzer
     ): void {
         $codebase = $statements_analyzer->codebase;
 
+        $attributes = $match_condition->getAttributes();
+        $suppressed_by_the_analysis = ['IntMaskComparison'];
+
         // an array of more values than the config allows is not a shape, and `in_array()` over it
         // says nothing of the values left out by its negation
-        $all_match_condition_is_a_chain = count($all_conds) > $codebase->config->max_shaped_array_size;
-
-        if ($all_match_condition_is_a_chain) {
+        if (count($all_conds) > $codebase->config->max_shaped_array_size) {
             Perf\Collector::cap('match.chain');
-        }
 
-        $chained_conditions = [];
-
-        if ($all_match_condition_is_a_chain) {
-            $all_match_condition = null;
-
-            foreach ($all_conds as $all_cond) {
-                $cond_identical = new VirtualIdentical(
-                    $match_condition,
-                    $all_cond,
-                    $match_condition->getAttributes(),
-                );
-
-                $chained_conditions[] = $cond_identical;
-
-                $all_match_condition = $all_match_condition
-                    ? new VirtualBooleanOr(
-                        $all_match_condition,
-                        $cond_identical,
-                        $match_condition->getAttributes(),
-                    )
-                    : $cond_identical;
-            }
-        } else {
-            $all_match_condition = self::getConditionOfAllArms(
+            // analysed as a whole, each `||` of the chain would narrow the subject by every value before it
+            $analyzed_conditions = array_map(
+                static fn(PhpParser\Node\Expr $cond): PhpParser\Node\Expr =>
+                    new VirtualIdentical($match_condition, $cond, $attributes),
                 $all_conds,
-                $match_condition,
-                $match_condition->getAttributes(),
             );
-        }
+            $all_match_condition = self::joinWithOr($analyzed_conditions, $attributes);
 
-        // each arm's comparison was checked already: checking every value against the subject again only repeats it
-        $suppressed_by_the_analysis = $all_match_condition_is_a_chain
-            ? [
-                'IntMaskComparison',
+            // each arm's comparison was checked already: checking every value against the subject again only repeats it
+            $suppressed_by_the_analysis = [
+                ...$suppressed_by_the_analysis,
                 'RedundantCondition',
                 'RedundantConditionGivenDocblockType',
                 'TypeDoesNotContainType',
                 'DocblockTypeContradiction',
-            ]
-            : ['IntMaskComparison'];
+            ];
+        } else {
+            $all_match_condition = self::getConditionOfAllArms($all_conds, $match_condition, $attributes);
+            $analyzed_conditions = [$all_match_condition];
+        }
 
-        $suppressed_issues = $statements_analyzer->getSuppressedIssues();
-        $analysis_suppressions = array_values(array_filter(
-            $suppressed_by_the_analysis,
-            static fn(string $issue_type): bool => !in_array($issue_type, $suppressed_issues, true),
-        ));
+        $analysis_suppressions = array_values(
+            array_diff($suppressed_by_the_analysis, $statements_analyzer->getSuppressedIssues()),
+        );
 
         $statements_analyzer->addSuppressedIssues($analysis_suppressions);
 
-        if ($all_match_condition_is_a_chain) {
-            // analysed as a whole, each `||` of the chain would narrow the subject by every value before it
-            foreach ($chained_conditions as $chained_condition) {
-                ExpressionAnalyzer::analyze($statements_analyzer, $chained_condition, $context);
-            }
-        } else {
-            ExpressionAnalyzer::analyze($statements_analyzer, $all_match_condition, $context);
+        foreach ($analyzed_conditions as $analyzed_condition) {
+            ExpressionAnalyzer::analyze($statements_analyzer, $analyzed_condition, $context);
         }
 
         $clauses = FormulaGenerator::getFormula(
@@ -335,14 +302,16 @@ final class MatchAnalyzer
         $only_null_or_bool = true;
 
         foreach ($type->getAtomicTypes() as $atomic_type) {
-            if (self::isLiteralValue($atomic_type)) {
+            if ($atomic_type instanceof TNull) {
+                $only_null_or_bool = $only_null_or_bool && !$type->ignore_nullable_issues;
+            } elseif ($atomic_type instanceof TBool) {
+                $only_null_or_bool = $only_null_or_bool
+                    && !($atomic_type instanceof TFalse && $type->ignore_falsable_issues);
+            } elseif (AtomicKind::isSingleValue($atomic_type)) {
                 return true;
+            } else {
+                $only_null_or_bool = false;
             }
-
-            $only_null_or_bool = $only_null_or_bool
-                && ($atomic_type instanceof TNull && !$type->ignore_nullable_issues
-                    || $atomic_type instanceof TBool
-                        && !($atomic_type instanceof TFalse && $type->ignore_falsable_issues));
         }
 
         return $only_null_or_bool;
@@ -451,15 +420,6 @@ final class MatchAnalyzer
         return [new VirtualVariable(substr($var_id, 1), $expr->getAttributes()), $var_id];
     }
 
-    /** @psalm-pure */
-    private static function isLiteralValue(Atomic $type): bool
-    {
-        return $type instanceof TLiteralInt
-            || $type instanceof TLiteralString
-            || $type instanceof TLiteralFloat
-            || $type instanceof TEnumCase;
-    }
-
     /**
      * Reports the values an arm lists twice, unless the type of the subject can exclude the value: the analysis of the
      * second comparison reported it as impossible then
@@ -482,11 +442,7 @@ final class MatchAnalyzer
 
             $value = $cond_type->getSingleAtomic();
 
-            if (!self::isLiteralValue($value)
-                && !$value instanceof TNull
-                && !$value instanceof TTrue
-                && !$value instanceof TFalse
-            ) {
+            if (!AtomicKind::isSingleValue($value)) {
                 continue;
             }
 
@@ -554,17 +510,29 @@ final class MatchAnalyzer
             );
         }
 
-        $conditional = null;
+        return self::joinWithOr(
+            array_map(
+                static fn(PhpParser\Node\Expr $cond): PhpParser\Node\Expr =>
+                    new VirtualIdentical($match_condition, $cond, $cond->getAttributes()),
+                $conds,
+            ),
+            $attributes,
+        );
+    }
 
-        foreach ($conds as $cond) {
-            $cond_identical = new VirtualIdentical($match_condition, $cond, $cond->getAttributes());
+    /**
+     * @param non-empty-list<PhpParser\Node\Expr> $conditions
+     * @param array<string, mixed> $attributes
+     */
+    private static function joinWithOr(array $conditions, array $attributes): PhpParser\Node\Expr
+    {
+        $joined = $conditions[0];
 
-            $conditional = $conditional
-                ? new VirtualBooleanOr($conditional, $cond_identical, $attributes)
-                : $cond_identical;
+        foreach (array_slice($conditions, 1) as $condition) {
+            $joined = new VirtualBooleanOr($joined, $condition, $attributes);
         }
 
-        return $conditional;
+        return $joined;
     }
 
     /**
