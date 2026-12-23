@@ -1107,7 +1107,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
      * @return list<MethodIdentifier>
      * @psalm-capabilities read-props
      */
-    private static function getIntersectionMethodIds(
+    public static function getIntersectionMethodIds(
         Codebase $codebase,
         MethodIdentifier $method_id,
         array $intersection_siblings,

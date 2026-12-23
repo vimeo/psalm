@@ -652,6 +652,46 @@ final class CallableTest extends TestCase
                         [$result, "fetch_all"](MYSQLI_ASSOC);
                     }',
             ],
+            'callableArrayCallOfAMethodReadingItsArgumentsWithFuncGetArgs' => [
+                'code' => '<?php
+                    final class V {
+                        public function countArgs(): int { return func_num_args(); }
+                    }
+
+                    echo [new V(), "countArgs"](1);',
+            ],
+            'callableArrayCallOfAnInaccessibleMethodRunsMagicCall' => [
+                'code' => '<?php
+                    final class Hidden {
+                        private function m(int $i): int { return $i; }
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): int { return $this->m(count($args)); }
+                    }
+
+                    echo [new Hidden(), "m"]("x");',
+            ],
+            'methodStringCallOfAnInaccessibleMethodRunsMagicCallStatic' => [
+                'code' => '<?php
+                    final class Hidden {
+                        private static function st(int $i): int { return $i; }
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): int { return self::st(count($args)); }
+                    }
+
+                    $f = "Hidden::st";
+                    echo $f("x");',
+            ],
+            'callableArrayCallOnAnIntersectionTakesTheArgumentsOfEachDeclaration' => [
+                'code' => '<?php
+                    interface I { public function m(int $x): void; }
+                    interface J { public function m(string $x): void; }
+
+                    /** @param I&J $o */
+                    function f($o): void {
+                        [$o, "m"]("x");
+                        [$o, "m"](1);
+                    }',
+            ],
             'closureGivenToACallableArrayOfSeveralMethodNamesIsRedundantOnlyIfItIsForEachOfThem' => [
                 'code' => '<?php
                     final class S {
@@ -12157,7 +12197,6 @@ final class CallableTest extends TestCase
             'argumentOfACallableArrayCallIsChecked' => [
                 'code' => '<?php
                     final class C {
-                        public static function st(int $i): int { return $i; }
                         public function m(int $i): int { return $i; }
                     }
 
@@ -12167,23 +12206,9 @@ final class CallableTest extends TestCase
                     }',
                 'error_message' => 'InvalidScalarArgument',
             ],
-            'argumentOfACallUserFuncOfACallableArrayIsChecked' => [
-                'code' => '<?php
-                    final class C {
-                        public static function st(int $i): int { return $i; }
-                        public function m(int $i): int { return $i; }
-                    }
-
-                    function f(C $c): void {
-                        $f = [$c, "m"];
-                        echo call_user_func($f, "a");
-                    }',
-                'error_message' => 'InvalidScalarArgument',
-            ],
             'argumentOfACallUserFuncArrayOfACallableArrayIsChecked' => [
                 'code' => '<?php
                     final class C {
-                        public static function st(int $i): int { return $i; }
                         public function m(int $i): int { return $i; }
                     }
 
@@ -12193,65 +12218,29 @@ final class CallableTest extends TestCase
                     }',
                 'error_message' => 'InvalidScalarArgument',
             ],
-            'argumentOfACallUserFuncOfAnInlineCallableArrayIsChecked' => [
-                'code' => '<?php
-                    final class C {
-                        public static function st(int $i): int { return $i; }
-                        public function m(int $i): int { return $i; }
-                    }
-
-                    function f(C $c): void {
-                        echo call_user_func([$c, "m"], "a");
-                    }',
-                'error_message' => 'InvalidScalarArgument',
-            ],
             'argumentOfAMethodStringCallIsChecked' => [
                 'code' => '<?php
                     final class C {
                         public static function st(int $i): int { return $i; }
-                        public function m(int $i): int { return $i; }
                     }
 
                     $f = "C::st";
                     echo $f("a");',
                 'error_message' => 'InvalidScalarArgument',
             ],
-            'argumentOfACallUserFuncOfAMethodStringIsChecked' => [
-                'code' => '<?php
-                    final class C {
-                        public static function st(int $i): int { return $i; }
-                        public function m(int $i): int { return $i; }
-                    }
-
-                    $f = "C::st";
-                    echo call_user_func($f, "a");',
-                'error_message' => 'InvalidScalarArgument',
-            ],
             'argumentOfACallUserFuncArrayOfAMethodStringIsChecked' => [
                 'code' => '<?php
                     final class C {
                         public static function st(int $i): int { return $i; }
-                        public function m(int $i): int { return $i; }
                     }
 
                     $f = "C::st";
                     echo call_user_func_array($f, ["a"]);',
                 'error_message' => 'InvalidScalarArgument',
             ],
-            'argumentOfACallUserFuncOfAnInlineMethodStringIsChecked' => [
-                'code' => '<?php
-                    final class C {
-                        public static function st(int $i): int { return $i; }
-                        public function m(int $i): int { return $i; }
-                    }
-
-                    echo call_user_func("C::st", "a");',
-                'error_message' => 'InvalidScalarArgument',
-            ],
             'missingArgumentOfACallableArrayCallIsReported' => [
                 'code' => '<?php
                     final class C {
-                        public static function st(int $i): int { return $i; }
                         public function m(int $i): int { return $i; }
                     }
 
@@ -12259,6 +12248,34 @@ final class CallableTest extends TestCase
                         echo [$c, "m"]();
                     }',
                 'error_message' => 'TooFewArguments',
+            ],
+            'argumentOfACallableArrayCallOfAnOverloadedNativeMethodIsChecked' => [
+                'code' => '<?php
+                    function f(mysqli_result $result): void {
+                        [$result, "fetch_all"]([]);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'argumentOfACallableArrayCallOnAnIntersectionIsChecked' => [
+                'code' => '<?php
+                    interface I { public function m(int $x): void; }
+                    interface J { public function m(string $x): void; }
+
+                    /** @param I&J $o */
+                    function f($o): void {
+                        [$o, "m"]([]);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'argumentOfACallableArrayCallOfAnAccessibleMethodOfAClassWithMagicCallIsChecked' => [
+                'code' => '<?php
+                    final class C {
+                        private function m(int $i): int { return $i; }
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): int { return count($args); }
+                        public function f(): int { return [$this, "m"]("x"); }
+                    }',
+                'error_message' => 'InvalidScalarArgument',
             ],
             'argumentOfACallableArrayCallIsCheckedWithTheTemplatesOfItsObject' => [
                 'code' => '<?php

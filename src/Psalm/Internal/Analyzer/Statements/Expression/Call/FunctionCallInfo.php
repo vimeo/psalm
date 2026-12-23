@@ -146,6 +146,13 @@ final class FunctionCallInfo
     public array $callable_methods = [];
 
     /**
+     * The one of $callable_methods that gave $function_params: the arguments are checked as those of a call of it
+     *
+     * @var array{MethodIdentifier, ?Union}|null
+     */
+    public ?array $checked_method = null;
+
+    /**
      * A callable value the call may run, what it may write and the memoized method results it cannot change
      *
      * @param CapabilitySet $capabilities
