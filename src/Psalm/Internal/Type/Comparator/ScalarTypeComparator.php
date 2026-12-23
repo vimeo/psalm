@@ -231,19 +231,18 @@ final class ScalarTypeComparator
         }
 
         if ($container_type_part instanceof TIntRange) {
-            if ($input_type_part instanceof TIntRange) {
-                return IntegerRangeComparator::isContainedBy($input_type_part, $container_type_part);
-            }
-
             if ($input_type_part instanceof TLiteralInt) {
                 return $container_type_part->contains($input_type_part->value);
             }
 
-            if ($container_type_part->min_bound === null && $container_type_part->max_bound === null) {
+            if (IntegerRangeComparator::isContainedBy(
+                TIntRange::convertToIntRange($input_type_part),
+                $container_type_part,
+            )) {
                 return true;
             }
 
-            if ($atomic_comparison_result) {
+            if ($atomic_comparison_result && !$input_type_part instanceof TIntRange) {
                 $atomic_comparison_result->type_coerced = true;
                 $atomic_comparison_result->type_coerced_from_scalar = true;
             }

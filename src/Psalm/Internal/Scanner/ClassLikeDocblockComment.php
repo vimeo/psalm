@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Scanner;
 
-use PhpParser\Node\Stmt\ClassMethod;
+use Psalm\Exception\DocblockParseException;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\NamedArguments;
 use Psalm\Storage\TemplateVariance;
@@ -15,6 +15,13 @@ use Psalm\Storage\TemplateVariance;
  */
 final class ClassLikeDocblockComment
 {
+    /**
+     * What is wrong with the tags that can't be read
+     *
+     * @var list<DocblockParseException>
+     */
+    public array $errors = [];
+
     /**
      * Whether or not the class is deprecated
      */
@@ -97,12 +104,14 @@ final class ClassLikeDocblockComment
     public ?string $yield = null;
 
     /**
-     * @var array<int, array{end?: int, line_number: int, name: string, start?: int, tag: string, type: string}>
+     * @var list<array{name: string, type: string, tag: 'property'|'property-read'|'property-write'}>
      */
     public array $properties = [];
 
     /**
-     * @var array<int, ClassMethod>
+     * The `@method` tags as written, by position in the file: reading them takes the type aliases of the class
+     *
+     * @var list<array{entry: string, offset: int, psalm_tag: bool}>
      */
     public array $methods = [];
 

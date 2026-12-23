@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\PhpVisitor;
 
+use Exception;
 use LogicException;
 use Override;
 use PhpParser;
@@ -18,6 +19,7 @@ use Psalm\Exception\CodeException;
 use Psalm\Exception\DocblockParseException;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\FileSource;
+use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
@@ -426,12 +428,20 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
 
     private function addTypeAliasesOfDocblock(PhpParser\Comment\Doc $comment, PhpParser\Node $node): void
     {
+        $report = function (Exception $e) use ($node): void {
+            $this->file_storage->docblock_issues[] = new InvalidDocblock(
+                $e->getMessage(),
+                new CodeLocation($this->file_scanner, $node, null, true),
+            );
+        };
+
         try {
             $type_aliases = ClassLikeNodeScanner::getTypeAliasesFromComment(
                 $comment,
                 $this->aliases,
                 $this->type_aliases,
                 null,
+                $report,
             );
 
             foreach ($type_aliases as $type_alias) {
@@ -441,10 +451,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
 
             $this->type_aliases += $type_aliases;
         } catch (DocblockParseException | TypeParseTreeException $e) {
-            $this->file_storage->docblock_issues[] = new InvalidDocblock(
-                $e->getMessage(),
-                new CodeLocation($this->file_scanner, $node, null, true),
-            );
+            $report($e);
         }
     }
 
@@ -1164,8 +1171,8 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         } elseif ($node instanceof PhpParser\Node\ArrayItem && $node->byRef) {
             $targets[] = $node->value;
         } elseif (($node instanceof PhpParser\Node\Stmt\Foreach_
-                && ($node->byRef || self::bindsItemsByReference($node->valueVar)))
-            || ($node instanceof PhpParser\Node\Expr\Assign && self::bindsItemsByReference($node->var))
+                && ($node->byRef || FormulaGenerator::bindsItemByReference($node->valueVar)))
+            || ($node instanceof PhpParser\Node\Expr\Assign && FormulaGenerator::bindsItemByReference($node->var))
         ) {
             $targets[] = new PhpParser\Node\Expr\ArrayDimFetch($node->expr);
         } elseif ($node instanceof PhpParser\Node\Expr\FuncCall
@@ -1179,26 +1186,6 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         foreach ($targets as $target) {
             $this->recordWrite($target);
         }
-    }
-
-    /**
-     * Whether a destructuring binds an item to a reference: `[&$a]`, `[[$a, &$b]]`
-     *
-     * @psalm-capabilities read-props
-     */
-    private static function bindsItemsByReference(PhpParser\Node\Expr $target): bool
-    {
-        if (!$target instanceof PhpParser\Node\Expr\List_ && !$target instanceof PhpParser\Node\Expr\Array_) {
-            return false;
-        }
-
-        foreach ($target->items as $item) {
-            if ($item !== null && ($item->byRef || self::bindsItemsByReference($item->value))) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /**

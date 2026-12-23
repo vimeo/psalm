@@ -614,13 +614,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                 }
 
                 if ($properties_changed) {
-                    $atomic = TKeyedArray::make(
-                        $properties,
-                        $atomic->class_strings,
-                        $fallback_params,
-                        $atomic->is_list,
-                        $atomic->from_docblock,
-                    );
+                    $atomic = $atomic->setIsCallable(false)->withItems($properties, $fallback_params);
                 }
             } elseif ($atomic instanceof TArray) {
                 $atomic = $atomic->setTypeParams([
@@ -692,17 +686,17 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             $written_type = self::getWrittenType($statements_analyzer, $write, $var_name, $context);
             $leaves_it_as_captured = $null_at_capture ? $written_type->isNull() : $written_type->isEmptyArray();
 
-            if (!$write instanceof PhpParser\Node\Expr\CallLike && !$leaves_it_as_captured) {
+            if (!SharedVariableVisitor::isPossibleWrite($write) && !$leaves_it_as_captured) {
                 $closure_fills_it = true;
                 break;
             }
         }
 
-        $is_passed_to_call = false;
+        $may_be_written = false;
 
         foreach ($writes as $write) {
-            if ($write instanceof PhpParser\Node\Expr\CallLike) {
-                $is_passed_to_call = true;
+            if (SharedVariableVisitor::isPossibleWrite($write)) {
+                $may_be_written = true;
                 continue;
             }
 
@@ -713,8 +707,8 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             }
         }
 
-        // the call may take it by reference, which only matters when nothing else writes it
-        return $is_passed_to_call && !$closure_fills_it && ($type->isNull() || $type->isEmptyArray())
+        // a call may take it by reference, which only matters when nothing else writes it
+        return $may_be_written && !$closure_fills_it && ($type->isNull() || $type->isEmptyArray())
             ? Type::getMixed()
             : $type;
     }
@@ -728,24 +722,8 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         string $var_name,
         Context $context,
     ): Union {
-        if (($write instanceof PhpParser\Node\Expr\Assign
-                || $write instanceof PhpParser\Node\Expr\AssignOp
-                || $write instanceof PhpParser\Node\Expr\AssignRef
-                || $write instanceof PhpParser\Node\Expr\PreInc
-                || $write instanceof PhpParser\Node\Expr\PostInc
-                || $write instanceof PhpParser\Node\Expr\PreDec
-                || $write instanceof PhpParser\Node\Expr\PostDec)
-            && $write->var instanceof PhpParser\Node\Expr\ArrayDimFetch
-        ) {
-            $offset_root = $write->var;
-
-            while ($offset_root instanceof PhpParser\Node\Expr\ArrayDimFetch) {
-                $offset_root = $offset_root->var;
-            }
-
-            if ($offset_root instanceof PhpParser\Node\Expr\Variable && $offset_root->name === $var_name) {
-                return new Union([new TNonEmptyArray([Type::getArrayKey(), Type::getMixed()])]);
-            }
+        if (SharedVariableVisitor::writesAnOffset($write, $var_name)) {
+            return new Union([new TNonEmptyArray([Type::getArrayKey(), Type::getMixed()])]);
         }
 
         if ((!$write instanceof PhpParser\Node\Expr\Assign && !$write instanceof PhpParser\Node\Expr\AssignOp\Coalesce)
