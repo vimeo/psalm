@@ -634,6 +634,68 @@ final class TaintFlowGraphTest extends TestCase
     }
 
     /**
+     * The messages the workers' plugins gave a sink are kept for the taints each was given for, and the first in sort
+     * order is used for a taint several were given for, whichever graph is merged first
+     */
+    #[DataProvider('providerReversed')]
+    public function testMessagesOfTheSinksOfWorkersAreMerged(bool $reversed): void
+    {
+        IssueBuffer::clear();
+
+        $this->project_analyzer->trackTaintedInputs();
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $file_contents = "<?php\necho \$x;\n";
+        $this->addFile($file_path, $file_contents);
+        $codebase->addFilesToAnalyze([$file_path => $file_path]);
+        $codebase->scanFiles();
+
+        $location = new Raw($file_contents, $file_path, 'somefile.php', 6, 10);
+        $graph = new TaintFlowGraph();
+
+        $sinks_of_the_workers = [
+            [TaintKind::INPUT_HTML, 'Shown in the page'],
+            [TaintKind::INPUT_SQL, 'Run as a query'],
+            [TaintKind::INPUT_HTML, 'Also shown in the page'],
+        ];
+
+        foreach ($reversed ? array_reverse($sinks_of_the_workers) : $sinks_of_the_workers as [$taints, $message]) {
+            $codebase->taint_flow_graph = $worker = new TaintFlowGraph();
+            $source = DataFlowNode::getForTaint('source', $location, TaintKind::INPUT_HTML | TaintKind::INPUT_SQL);
+            $worker->addSource($source);
+            $sink = $codebase->addTaintSink('sink', $location, $taints, $message);
+            self::assertNotNull($sink);
+            $worker->addPath($source, $sink, '=');
+
+            /** @var TaintFlowGraph $unserialized */
+            $unserialized = unserialize(serialize($worker));
+            $graph->addGraph($unserialized);
+        }
+
+        $codebase->taint_flow_graph = $graph;
+        $graph->connectSinksAndSources($codebase->progress);
+
+        $issues = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->type . ': ' . $issue->message;
+        }
+        sort($issues);
+
+        $this->assertSame(['TaintedHtml: Also shown in the page', 'TaintedSql: Run as a query'], $issues);
+    }
+
+    /**
+     * @return array<string, array{bool}>
+     * @psalm-pure
+     */
+    public static function providerReversed(): array
+    {
+        return ['in order' => [false], 'reversed' => [true]];
+    }
+
+    /**
      * Two workers' sources with the same id keep the taints of both, whichever graph is merged first
      *
      * @param list<int> $taints_of_the_workers
@@ -1217,9 +1279,9 @@ final class TaintFlowGraphTest extends TestCase
     }
 
     /**
-     * PHP allocates 384 bytes for an object of up to 21 properties, 448 from the 22nd.
+     * PHP allocates 320 bytes for an object of up to 17 properties, 384 from the 18th.
      */
-    public function testLocationFitsIn384Bytes(): void
+    public function testLocationFitsIn320Bytes(): void
     {
         $before = memory_get_usage();
         $locations = [];
@@ -1229,15 +1291,15 @@ final class TaintFlowGraphTest extends TestCase
         $bytes_per_location = (memory_get_usage() - $before) / 10_000;
 
         $this->assertCount(10_000, $locations);
-        // with the array holding them: ~429, ~493 with one more property
-        $this->assertLessThan(460, $bytes_per_location);
+        // with the array holding them: ~365, ~429 with 18 properties
+        $this->assertLessThan(400, $bytes_per_location);
     }
 
     public function testCompactStateReturnsTheStateItWasMadeFrom(): void
     {
         // Private, protected and public properties: their keys in (array) $this differ
         $state = [
-            'end_line_number' => 12,
+            'file_end' => 119,
             'text' => 'foo',
             'docblock_start' => 90,
             'docblock_line_number' => 8,
@@ -1252,12 +1314,20 @@ final class TaintFlowGraphTest extends TestCase
     }
 
     /**
-     * Every property but the file, raw offsets, raw line number and previous location goes in the compact state, in
-     * the order of the declarations, once it differs from its value in a location made of those alone.
+     * Every property but the file, raw offsets, raw line number, previous location and located code goes in the
+     * compact state, in the order of the declarations, once it differs from its value in a location made of those alone.
      */
     public function testCompactStateHoldsEveryOtherProperty(): void
     {
-        $kept = ['file_path', 'file_name', 'raw_line_number', 'raw_file_start', 'raw_file_end', 'previous_location'];
+        $kept = [
+            'file_path',
+            'file_name',
+            'raw_line_number',
+            'raw_file_start',
+            'raw_file_end',
+            'previous_location',
+            'located_code',
+        ];
 
         /** @var array<class-string<CodeLocation>, true> $classes */
         $classes = (new ReflectionClassConstant(CodeLocation::class, 'COMPACT_CLASSES'))->getValue();

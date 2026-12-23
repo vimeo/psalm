@@ -690,6 +690,25 @@ final class DiagnosticTest extends AsyncTestCase
             "\ntrait M { use T; }\nclass B { use M; public function f(): int { return \$this->p; } }",
             [],
         ];
+        $trait = "\ntrait T { public function m(): void {} }";
+        yield 'trait added to the class' => [
+            $trait . "\nclass A {}",
+            $trait . "\nclass A { use T; }",
+            "\nclass B { public function f(): void { (new A())->m(); } }",
+            [],
+        ];
+        yield 'trait added to the parent' => [
+            $trait . "\nclass A {}",
+            $trait . "\nclass A { use T; }",
+            "\nclass B extends A { public function f(): void { \$this->m(); } }",
+            [],
+        ];
+        yield 'trait method alias removed' => [
+            $trait . "\nclass A { use T { m as n; } }",
+            $trait . "\nclass A { use T; }",
+            "\nclass B { public function f(): void { (new A())->n(); } }",
+            ['UndefinedMethod'],
+        ];
         yield 'protected constant made public' => [
             "\nclass A { protected const C = 1; }",
             "\nclass A { public const C = 1; }",
@@ -2093,7 +2112,6 @@ final class DiagnosticTest extends AsyncTestCase
         $this->file_reference_cache->setCachedCodeUseGraph(['edges' => [], 'node_files' => [], 'mutation_info' => []]);
         $this->file_reference_cache->setCachedFileReferences([]);
         $this->file_reference_cache->setCachedMethodDependencies([]);
-        $this->file_reference_cache->setCachedMixedMemberNameReferences([]);
         $this->file_reference_cache->setAnalyzedMethodCache([$file_path => ['a::f' => 1]]);
         $this->file_reference_cache->setCachedIssues($cached_unused_variable ? [$file_path => [new IssueData(
             IssueData::SEVERITY_ERROR,

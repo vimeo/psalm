@@ -82,7 +82,10 @@ use UnexpectedValueException;
 use stdClass;
 
 use function array_any;
+use function array_fill_keys;
 use function array_filter;
+use function array_flip;
+use function array_intersect_key;
 use function array_is_list;
 use function array_key_exists;
 use function array_keys;
@@ -150,6 +153,7 @@ use function rtrim;
 use function scandir;
 use function simplexml_import_dom;
 use function sort;
+use function spl_autoload_functions;
 use function str_contains;
 use function str_ends_with;
 use function str_replace;
@@ -357,6 +361,13 @@ final class Config
     public bool $array_cache = true;
 
     private bool $cache_directory_initialized = false;
+
+    /**
+     * Whether the run only reads the cache: getCacheDirectory() then gives plugins no directory to write to
+     *
+     * @internal
+     */
+    public bool $read_only_cache = false;
 
     /**
      * The directory to store all Psalm project caches
@@ -697,6 +708,13 @@ final class Config
     /** @var list<ClassLoader> $autoloaders */
     private array $autoloaders = [];
 
+    /**
+     * The class loaders registered by the file of the `autoloader` config attribute
+     *
+     * @var list<ClassLoader>
+     */
+    private array $config_autoloader_class_loaders = [];
+
     public string $hash = '';
 
     /** Whether loading a config adds the paths passed on the command line to its project files */
@@ -966,6 +984,13 @@ final class Config
     private array $extension_stub_paths = [];
 
     /**
+     * The stubs the config and the plugins add, by the path the scanner gives them
+     *
+     * @var array<string, true>
+     */
+    private array $user_stub_paths = [];
+
+    /**
      * @internal
      * @psalm-mutation-free
      */
@@ -1056,7 +1081,6 @@ final class Config
             }
 
             $config = self::loadFromXML($base_dir, $file_contents, $current_dir, $file_path);
-            $config->hash = hash('xxh3', $file_contents . PSALM_VERSION);
         } catch (ConfigException $e) {
             throw new ConfigException(
                 'Problem parsing ' . $file_path . ":\n" . '  ' . $e->getMessage(),
@@ -1518,6 +1542,9 @@ final class Config
         $dom_document = self::loadDomDocument($base_dir, $file_contents);
 
         if (null !== $config_path) {
+            // with what it includes through XInclude
+            $config->hash = hash('xxh3', $dom_document->saveXML() . PSALM_VERSION);
+
             self::processConfigDeprecations(
                 $config,
                 $dom_document,
@@ -2394,8 +2421,8 @@ final class Config
 
     /**
      * What keys the storage caches on the plugins, known before they are loaded:
-     * - each plugin file, and the files under its directory when that directory is inside the project, where the
-     *   code it requires usually is;
+     * - each plugin file, custom file scanner and checker, and the files under its directory when that directory is
+     *   inside the project, where the code it requires usually is;
      * - for each plugin class, the files under the directory of its file, where its hooks usually are, and the
      *   installed.json of the Composer vendor directory that provides it, which changes when Composer installs or
      *   updates a package there.
@@ -2414,9 +2441,16 @@ final class Config
             $base_dir = $this->base_dir;
         }
 
+        // every run changes the cache, which may be below the directory of a plugin
+        $cache_directory = $this->global_cache_directory === null
+            ? false
+            : realpath(Path::makeAbsolute($this->global_cache_directory, $base_dir));
+
         $plugin_entries = [];
-        foreach ($this->plugin_paths as $path) {
-            $plugin_entries[] = [$path, false];
+        foreach ([$this->plugin_paths, $this->filetype_scanner_paths, $this->filetype_analyzer_paths] as $paths) {
+            foreach ($paths as $path) {
+                $plugin_entries[] = [$path, false];
+            }
         }
 
         foreach ($this->plugin_classes as $plugin_entry) {
@@ -2467,8 +2501,12 @@ final class Config
                 $iterator->rewind();
 
                 while ($iterator->valid()) {
-                    if ($iterator->isFile()) {
-                        $plugin_files[] = $iterator->getPathname();
+                    $path = $iterator->getPathname();
+                    if ($iterator->isFile()
+                        && ($cache_directory === false
+                            || !str_starts_with($path, $cache_directory . DIRECTORY_SEPARATOR))
+                    ) {
+                        $plugin_files[] = $path;
                     }
 
                     $iterator->next();
@@ -3275,7 +3313,6 @@ final class Config
             return self::REPORT_ERROR;
         }
 
-        /** @var int */
         $issue_level = $issue_class::ERROR_LEVEL;
 
         if ($issue_level > 0 && $issue_level < $this->level) {
@@ -3447,7 +3484,10 @@ final class Config
         return $this->mock_classes;
     }
 
-    public function visitPreloadedStubFiles(Codebase $codebase, ?Progress $progress = null): void
+    /**
+     * @param bool $populate false for overlay analysis, where each pass populates what it scanned
+     */
+    public function visitPreloadedStubFiles(Codebase $codebase, ?Progress $progress = null, bool $populate = true): void
     {
         if ($progress === null) {
             $progress = new VoidProgress();
@@ -3518,10 +3558,15 @@ final class Config
 
         $codebase->register_stub_files = true;
 
-        $codebase->scanFiles(1, 'scan.stubs');
+        if ($populate) {
+            $codebase->scanFiles(1, 'scan.stubs');
+        } else {
+            $codebase->scanFilesWithoutPopulating(1, 'scan.stubs');
+        }
 
         $codebase->register_stub_files = false;
 
+        $this->user_stub_paths += array_fill_keys($user_stub_paths, true);
         self::reportStubDocblockIssues($codebase, $user_stub_paths);
 
         $progress->debug('Finished registering preloaded stub files' . "\n");
@@ -3705,6 +3750,7 @@ final class Config
 
         $codebase->register_stub_files = false;
 
+        $this->user_stub_paths += array_fill_keys($user_stub_paths, true);
         self::reportStubDocblockIssues($codebase, $user_stub_paths);
     }
 
@@ -3844,6 +3890,17 @@ final class Config
     }
 
     /**
+     * Reports again the docblock issues of the stubs the config and the plugins add, which a scan of changed files
+     * doesn't visit
+     *
+     * @internal
+     */
+    public function reportUserStubDocblockIssues(Codebase $codebase): void
+    {
+        self::reportStubDocblockIssues($codebase, array_keys($this->user_stub_paths));
+    }
+
+    /**
      * Reports the docblock issues of the stubs the config and the plugins add, which aren't analyzed (the analysis
      * reports those of the code it analyzes): they are kept in the storages of the stubs, so that they are reported
      * again when those come from the cache
@@ -3888,7 +3945,7 @@ final class Config
 
     public function getCacheDirectory(): ?string
     {
-        if ($this->cache_directory === null) {
+        if ($this->cache_directory === null || $this->read_only_cache) {
             return null;
         }
 
@@ -3984,8 +4041,10 @@ final class Config
      */
     public function forgetPredefinedFunctions(array $function_names): void
     {
-        foreach ($function_names as $function_name) {
-            if (function_exists($function_name) && (new ReflectionFunction($function_name))->isUserDefined()) {
+        $functions = array_intersect_key($this->predefined_functions, array_flip($function_names));
+
+        foreach (array_keys($functions) as $function_name) {
+            if ((new ReflectionFunction($function_name))->isUserDefined()) {
                 unset($this->predefined_functions[$function_name]);
             }
         }
@@ -4371,12 +4430,19 @@ final class Config
             $codebase->classlikes->forgetMissingClassLikes();
 
             $autoloader = $this->autoloader;
+            $class_loaders_before = self::getRegisteredClassLoaders();
             $this->include_collector->runAndCollect(
                 fn() => ErrorHandler::runProjectCode(
                     'loading the autoloader ' . $autoloader,
                     $this->requireAutoloader(...),
                 ),
             );
+
+            foreach (self::getRegisteredClassLoaders() as $class_loader) {
+                if (!in_array($class_loader, $class_loaders_before, true)) {
+                    $this->config_autoloader_class_loaders[] = $class_loader;
+                }
+            }
         }
 
         $this->collectPredefinedConstants();
@@ -4411,6 +4477,46 @@ final class Config
                 return $f;
             }
         }
+        return false;
+    }
+
+    /**
+     * ClassLoader::getRegisteredLoaders() leaves out the loaders created without a vendor directory
+     *
+     * @return list<ClassLoader>
+     */
+    private static function getRegisteredClassLoaders(): array
+    {
+        $class_loaders = [];
+        foreach (spl_autoload_functions() as $autoload_function) {
+            if (is_array($autoload_function) && $autoload_function[0] instanceof ClassLoader) {
+                $class_loaders[] = $autoload_function[0];
+            }
+        }
+
+        return $class_loaders;
+    }
+
+    /**
+     * Whether a Composer class loader of the project has a file for the class-like, outside the packages the project
+     * doesn't depend on
+     *
+     * @internal
+     */
+    public function isClassLikeInProjectAutoloaders(string $fq_classlike_name): bool
+    {
+        $file_path = $this->getComposerFilePathForClassLike($fq_classlike_name);
+        if ($file_path !== false && !$this->isInUnrequiredPackage($file_path)) {
+            return true;
+        }
+
+        foreach ($this->config_autoloader_class_loaders as $class_loader) {
+            $file_path = $class_loader->findFile($fq_classlike_name);
+            if ($file_path !== false && !$this->isInUnrequiredPackage($file_path)) {
+                return true;
+            }
+        }
+
         return false;
     }
 
@@ -4459,16 +4565,7 @@ final class Config
                 }
             }
 
-            if ($file_path === null) {
-                foreach ($this->eventDispatcher->file_path_provider_interface as $provider) {
-                    /** @psalm-suppress ArgumentTypeCoercion */
-                    $candidate = $provider::getClassFilePath($fq_classlike_name);
-                    if ($candidate !== null && file_exists($candidate)) {
-                        $file_path = $candidate;
-                        break;
-                    }
-                }
-            }
+            $file_path ??= $this->eventDispatcher->dispatchClassFilePath($fq_classlike_name);
 
             if ($file_path !== null) {
                 $found[] = $file_path;
@@ -4819,6 +4916,18 @@ final class Config
     }
 
     /**
+     * @param string $path with the directory separators of the platform
+     * @internal
+     */
+    public function isInProjectVendorDir(string $path): bool
+    {
+        $this->project_vendor_dir ??= str_replace('/', DIRECTORY_SEPARATOR, $this->getProjectVendorDir());
+
+        return $path === $this->project_vendor_dir
+            || str_starts_with($path, $this->project_vendor_dir . DIRECTORY_SEPARATOR);
+    }
+
+    /**
      * @return array{extensions: array<string, true>, lowest_php_version_id: ?int}|null
      */
     private function readComposerPackageOf(string $directory): ?array
@@ -4830,10 +4939,7 @@ final class Config
             return null;
         }
 
-        $this->project_vendor_dir ??= str_replace('/', DIRECTORY_SEPARATOR, $this->getProjectVendorDir());
-        if ($directory === $this->project_vendor_dir
-            || str_starts_with($directory, $this->project_vendor_dir . DIRECTORY_SEPARATOR)
-        ) {
+        if ($this->isInProjectVendorDir($directory)) {
             return null;
         }
 

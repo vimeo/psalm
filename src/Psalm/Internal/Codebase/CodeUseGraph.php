@@ -1044,6 +1044,18 @@ final class CodeUseGraph
     // Queries
 
     /**
+     * Whether $source_node uses $target_node as soon as it is reached
+     *
+     * @psalm-mutation-free
+     */
+    public function hasUse(string $source_node, string $target_node): bool
+    {
+        $type = $this->forward_edges[$source_node][$target_node] ?? null;
+
+        return $type === self::EDGE_USE || $type === self::EDGE_ESCAPE;
+    }
+
+    /**
      * The nodes the nodes of $through reach, but that the rest of the code
      * doesn't: what is used from the entry points that $is_entry_point accepts
      * without going through a node of $through, or from a closure. Unlike
@@ -1204,6 +1216,25 @@ final class CodeUseGraph
         foreach ($this->backward_edges as $target_node => $sources) {
             foreach ($sources as $source_node => $_) {
                 $result[$target_node][$source_node] = true;
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * Class member node id => referencing node id => edge type
+     *
+     * @return array<string, array<string, string>>
+     * @psalm-mutation-free
+     */
+    public function getReferencesToMembers(): array
+    {
+        $result = [];
+
+        foreach ($this->backward_edges as $target_node => $sources) {
+            if (self::getOwnerClass($target_node) !== null && str_contains($target_node, '::')) {
+                $result[$target_node] = $sources;
             }
         }
 

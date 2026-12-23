@@ -140,6 +140,106 @@ final class IfThisIsTest extends TestCase
                     $app->start();
                 ',
             ],
+            'ifThisIsSelfInATraitIsTheClassUsingIt' => [
+                'code' => '<?php
+                    /** @template T */
+                    trait Startable {
+                        /** @psalm-if-this-is self */
+                        public function check(): void {}
+
+                        /** @psalm-if-this-is self<int> */
+                        public function start(): void {}
+                    }
+
+                    /** @template T */
+                    class App {
+                        /** @use Startable<T> */
+                        use Startable;
+
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /**
+                     * @template T
+                     * @extends App<T>
+                     */
+                    final class SubApp extends App {}
+
+                    (new App("a"))->check();
+                    (new App(1))->start();
+                    (new SubApp(1))->start();
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'ifThisIsStaticIsTheClassOfTheReceiver' => [
+                'code' => '<?php
+                    /** @template T */
+                    class App {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+
+                        /** @psalm-if-this-is static<int> */
+                        public function start(): void {}
+
+                        /** @psalm-if-this-is static */
+                        public function check(): void {}
+                    }
+
+                    /**
+                     * @template T
+                     * @extends App<T>
+                     */
+                    class SubApp extends App {}
+
+                    /**
+                     * @param App<int> $app
+                     * @param SubApp<int> $sub
+                     */
+                    function start(App $app, SubApp $sub): void {
+                        $app->start();
+                        $sub->start();
+                        $app->check();
+                        $sub->check();
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'ifThisIsParent' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Base {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    trait Startable {
+                        /** @psalm-if-this-is parent<int> */
+                        public function startFromTrait(): void {}
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Base<T>
+                     */
+                    final class App extends Base {
+                        use Startable;
+
+                        /** @psalm-if-this-is parent<int> */
+                        public function start(): void {}
+                    }
+
+                    (new App(1))->start();
+                    (new App(1))->startFromTrait();
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'ifThisIsAndThisOutAtTheSameTime' => [
                 'code' => '<?php
                     /**
@@ -294,6 +394,75 @@ final class IfThisIsTest extends TestCase
                 ],
                 'ignored_issues' => ['LessSpecificReturnType'],
             ],
+            'ifThisIsTemplateNamedAsTheTemplateOfAnOverriddenMethod' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Unwrap {
+                        /** @return mixed */
+                        public function unwrap();
+                    }
+
+                    /**
+                     * @template U
+                     * @implements Unwrap<string>
+                     */
+                    final class Box implements Unwrap {
+                        /** @param U $value */
+                        public function __construct(public mixed $value) {}
+
+                        /**
+                         * @template T
+                         * @psalm-if-this-is Box<list<T>>
+                         * @return T
+                         */
+                        public function unwrap() {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @param Box<list<int>> $box */
+                    function test(Box $box): void {
+                        $value = $box->unwrap();
+                        /** @psalm-check-type-exact $value = int */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingReturnType'],
+                'php_version' => '8.0',
+            ],
+            'ifThisIsTemplateNamedAsTheTemplateOfAnOverriddenMethodWithoutReturnType' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Unwrap {
+                        public function unwrap();
+                    }
+
+                    /**
+                     * @template U
+                     * @implements Unwrap<string>
+                     */
+                    final class Box implements Unwrap {
+                        /** @param U $value */
+                        public function __construct(public mixed $value) {}
+
+                        /**
+                         * @template T
+                         * @psalm-if-this-is Box<list<T>>
+                         * @return T
+                         */
+                        public function unwrap() {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @param Box<list<int>> $box */
+                    function test(Box $box): void {
+                        $value = $box->unwrap();
+                        /** @psalm-check-type-exact $value = int */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingReturnType'],
+                'php_version' => '8.0',
+            ],
             'ifThisIsKeepsThisLateStatic' => [
                 'code' => '<?php
                     /** @template T */
@@ -445,6 +614,42 @@ final class IfThisIsTest extends TestCase
                 $g->set("asd", 20);  // Fails
                 ',
                 'error_message' => 'IfThisIsMismatch',
+            ],
+            'failsWithWrongTemplateOfStatic' => [
+                'code' => '<?php
+                    /** @template T */
+                    class App {
+                        /** @psalm-if-this-is static<int> */
+                        public function start(): void {}
+                    }
+
+                    /** @param App<string> $app */
+                    function start(App $app): void {
+                        $app->start();
+                    }',
+                'error_message' => 'Class type must be App<int> current type App<string',
+            ],
+            'failsWithWrongTemplateOfTheClassUsingATrait' => [
+                'code' => '<?php
+                    trait Startable {
+                        /** @psalm-if-this-is self<int> */
+                        public function start(): void {}
+                    }
+
+                    /** @template T */
+                    final class App {
+                        use Startable;
+
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /** @var App<string> $app */
+                    $app = new App("a");
+                    $app->start();',
+                'error_message' => 'Class type must be App<int> current type App<string',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'failWithInvalidTemplateConstraint' => [
                 'code' => '<?php

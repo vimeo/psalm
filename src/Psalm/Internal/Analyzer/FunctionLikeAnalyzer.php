@@ -133,6 +133,7 @@ use function str_ends_with;
 use function str_starts_with;
 use function strcspn;
 use function strpos;
+use function strrpos;
 use function strtolower;
 use function strval;
 use function substr;
@@ -149,6 +150,12 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 {
     /** Whether the analysis stopped before the end of the body */
     public bool $analysis_stopped = false;
+
+    /**
+     * The name a class that uses the trait of the method has it under, when that is an alias because the class has
+     * another method of its name (`use T { show as doShow; }` beside its own `show()`)
+     */
+    public ?string $name_in_class = null;
 
     use HasSuppressedIssues;
 
@@ -520,7 +527,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 }
             }
 
-            $statements_analyzer->setByRefUses($byref_uses);
+            $statements_analyzer->byref_uses = $byref_uses;
         } elseif ($this instanceof ClosureAnalyzer
             && $this->function instanceof ArrowFunction
             && $this->source instanceof StatementsAnalyzer
@@ -1750,7 +1757,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $declaring_templates = [];
 
             foreach ($storage->throws as $expected_exception => $_) {
-                $expected_class = self::resolveThrownClass($expected_exception, $context);
+                $expected_class = $codebase->classlikes->getUnAliasedName(
+                    self::resolveThrownClass($expected_exception, $context),
+                );
 
                 if ($expected_class === $possibly_thrown_exception
                     || (
@@ -1919,7 +1928,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         $method_id_lc = strtolower((string) $method_id);
         $used_method_ids = [$method_id_lc];
 
-        foreach ($class_storage->overridden_method_ids[strtolower($storage->cased_name)] ?? [] as $parent_method_id) {
+        // a trait method the class has under an alias overrides the methods of that name
+        $method_name_lc = strtolower($this->name_in_class ?? $storage->cased_name);
+
+        foreach ($class_storage->overridden_method_ids[$method_name_lc] ?? [] as $parent_method_id) {
             $used_method_ids[] = strtolower((string) $parent_method_id);
         }
 
@@ -2026,11 +2038,49 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $declaring_method_id->method_name,
         );
 
-        // a class using a trait method under an alias only, as it declares a method of the same name, doesn't
-        // analyze the body of the trait method (see ClassAnalyzer::analyzeClassMethod())
-        return (string) $codebase->methods->getDeclaringMethodId($body_method_id) === (string) $declaring_method_id
-            ? $body_method_id
+        if ((string) $codebase->methods->getDeclaringMethodId($body_method_id) === (string) $declaring_method_id) {
+            return $body_method_id;
+        }
+
+        // a class using a trait method under an alias only, as it has another method of the same name, analyses the
+        // body of the trait method as its first alias (see ClassAnalyzer::analyzeClassMethod())
+        $alias = self::getAliasOfTraitMethod(
+            $codebase->classlike_storage_provider->get($appearing_method_id->fq_class_name),
+            $declaring_method_id,
+        );
+
+        return $alias !== null
+            ? new MethodIdentifier($appearing_method_id->fq_class_name, strtolower($alias))
             : $declaring_method_id;
+    }
+
+    /**
+     * The first name, cased as the `use` gives it, of a method of the class that is the trait method
+     * $trait_method_id under an alias, when the class has another method of the trait method's name
+     *
+     * @psalm-mutation-free
+     */
+    public static function getAliasOfTraitMethod(
+        ClassLikeStorage $class_storage,
+        MethodIdentifier $trait_method_id,
+    ): ?string {
+        foreach ($class_storage->declaring_method_ids as $method_name_lc => $declaring_method_id) {
+            if ($method_name_lc === $trait_method_id->method_name
+                || strtolower((string) $declaring_method_id) !== strtolower((string) $trait_method_id)
+            ) {
+                continue;
+            }
+
+            foreach ($class_storage->trait_alias_map_cased as $alias => $_) {
+                if (strtolower($alias) === $method_name_lc) {
+                    return $alias;
+                }
+            }
+
+            return $method_name_lc;
+        }
+
+        return null;
     }
 
     /**
@@ -2043,9 +2093,16 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     public static function getCasedBodyMethodId(Codebase $codebase, MethodIdentifier $method_id): string
     {
         $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id;
+        $body_method_id = self::getBodyMethodIdOfDeclaring($codebase, $method_id, $declaring_method_id);
 
-        return self::getBodyMethodIdOfDeclaring($codebase, $method_id, $declaring_method_id)->fq_class_name
-            . '::' . $codebase->methods->getStorage($declaring_method_id)->cased_name;
+        $name = $body_method_id->method_name === $declaring_method_id->method_name
+            ? $codebase->methods->getStorage($declaring_method_id)->cased_name
+            : self::getAliasOfTraitMethod(
+                $codebase->classlike_storage_provider->get($body_method_id->fq_class_name),
+                $declaring_method_id,
+            );
+
+        return $body_method_id->fq_class_name . '::' . ($name ?? $body_method_id->method_name);
     }
 
     /**
@@ -2075,9 +2132,12 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         $overridden_method_ids = array_map(strval(...), $overridden_method_ids);
         $class_storage = $codebase->classlike_storage_provider->get($fq_class_name);
 
+        // the name of the method in the class, which is an alias for a trait method the class also declares
+        $method_name_lc = strtolower(substr($cased_method_id, (int) strrpos($cased_method_id, '::') + 2));
+
         // the classes a method overridden is called through (see getCasedBodyMethodId())
         foreach ($class_storage->parent_classes + $class_storage->class_implements as $ancestor) {
-            $ancestor_method_id = new MethodIdentifier($ancestor, strtolower((string) $storage->cased_name));
+            $ancestor_method_id = new MethodIdentifier($ancestor, $method_name_lc);
             $declaring_method_id = $codebase->methods->getDeclaringMethodId($ancestor_method_id);
 
             if ($declaring_method_id === null
@@ -2236,14 +2296,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             : $param_type;
 
         if (!$default_type->hasMixed()
-            && !($default_type->isNull() && self::hasTemplateWithoutBound($default_param_type))
-            && !UnionTypeComparator::isContainedBy(
+            && !self::acceptsDefault(
                 $statements_analyzer->codebase,
                 $default_type,
                 $default_param_type,
-                false,
-                false,
-                null,
                 !$default instanceof New_,
             )
         ) {
@@ -2306,6 +2362,27 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         }
 
         return $callable !== '' && $codebase->functions->functionExists($statements_analyzer, strtolower($callable));
+    }
+
+    /**
+     * Whether a parameter of this type may have a default value of that one, which the bound of a template accepts
+     */
+    public static function acceptsDefault(
+        Codebase $codebase,
+        Union $default_type,
+        Union $param_type,
+        bool $allow_interface_equality = true,
+    ): bool {
+        return ($default_type->isNull() && self::hasTemplateWithoutBound($param_type))
+            || UnionTypeComparator::isContainedBy(
+                $codebase,
+                $default_type,
+                $param_type,
+                false,
+                false,
+                null,
+                $allow_interface_equality,
+            );
     }
 
     /**
@@ -2842,7 +2919,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         }
 
         $bound_type = TemplateStandinTypeReplacer::replace(
-            $narrowed_atomic_types === [] ? $type : $type->getBuilder()->setTypes($bound_atomic_types)->freeze(),
+            $narrowed_atomic_types === [] ? $type : $type->setTypes($bound_atomic_types),
             new TemplateResult($class_template_params, []),
             $codebase,
             null,
@@ -3446,7 +3523,13 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     $this->getFilePath(),
                     $type_suppressed_issues,
                 )) {
-                    $this->addOrUpdateParamType($project_analyzer, $function_param->name, $var_type, true);
+                    $this->addOrUpdateParamType(
+                        $project_analyzer,
+                        $function_param->name,
+                        $var_type,
+                        true,
+                        true,
+                    );
 
                     continue;
                 }
@@ -3694,6 +3777,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         string $param_name,
         Union $inferred_return_type,
         bool $docblock_only = false,
+        bool $is_all_arguments_type = false,
     ): void {
         $codebase = $project_analyzer->getCodebase();
         $inferred_return_type = TemplateInferredTypeReplacer::getWritableType($inferred_return_type, $codebase);
@@ -3742,6 +3826,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 true,
             ),
             $inferred_return_type->canBeFullyExpressedInPhp($codebase->analysis_php_version_id),
+            $is_all_arguments_type,
         );
     }
 
@@ -4028,7 +4113,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     public function getCorrectlyCasedMethodId(?string $context_self = null): string
     {
         if ($this->function instanceof ClassMethod) {
-            $function_name = (string)$this->function->name;
+            $function_name = $context_self !== null && $this->name_in_class !== null
+                ? $this->name_in_class
+                : (string)$this->function->name;
 
             return ($context_self ?: $this->source->getFQCLN()) . '::' . $function_name;
         }
@@ -4095,7 +4182,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $doc_comment = $this->function->getDocComment();
 
             if ($doc_comment !== null) {
-                $parsed_docblock = DocComment::parsePreservingLength($doc_comment);
+                $parsed_docblock = DocComment::parsePreservingLength($doc_comment, true);
 
                 foreach (['psalm-param', 'phpstan-param', 'param'] as $tag) {
                     foreach ($parsed_docblock->tags[$tag] ?? [] as $param_block) {
@@ -4243,7 +4330,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         return $this->codebase->functions->getStorage($statements_analyzer, $function_id);
     }
 
-    /** @return non-empty-string */
+    /**
+     * @return non-empty-string
+     * @psalm-capabilities read-props
+     */
     public function getId(): string
     {
         if ($this instanceof MethodAnalyzer) {
@@ -4487,7 +4577,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 return null;
             }
 
-            $cased_method_id = $fq_class_name . '::' . $storage->cased_name;
+            $cased_method_id = $fq_class_name . '::' . ($this->name_in_class ?? $storage->cased_name);
 
             $overridden_method_ids = $codebase->methods->getOverriddenMethodIds($method_id);
 
@@ -4784,7 +4874,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         ClassLikeStorage $class_storage,
         CodeLocation $code_location,
     ): void {
-        $method_name = strtolower($storage->cased_name ?? '');
+        $method_name = strtolower($this->name_in_class ?? $storage->cased_name ?? '');
         $parent_storage = $class_storage->parent_class !== null
             ? $codebase->classlikes->getStorageFor($class_storage->parent_class)
             : null;
