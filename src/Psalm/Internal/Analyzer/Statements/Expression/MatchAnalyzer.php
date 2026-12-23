@@ -35,6 +35,7 @@ use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualArrayItem;
 use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Type;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TNull;
@@ -291,8 +292,15 @@ final class MatchAnalyzer
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
-            } elseif ($unhandled_type !== null && !$unhandled_type->isNever() && !$unhandled_type->isMixed()) {
-                // a mixed subject is left to the Mixed* issues
+            } elseif ($unhandled_type !== null
+                && !$unhandled_type->isNever()
+                && !$unhandled_type->isMixed()
+                && !array_all(
+                    $unhandled_type->getAtomicTypes(),
+                    static fn(Atomic $type): bool => $type instanceof TNull || $type instanceof TBool,
+                )
+            ) {
+                // a mixed subject is left to the Mixed* issues, null and booleans to the rules above
                 IssueBuffer::maybeAdd(
                     new PossiblyUnhandledMatchCondition(
                         'This match expression may not be exhaustive - consider values ' . $unhandled_type->getId(),

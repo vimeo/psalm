@@ -436,7 +436,7 @@ final class MatchTest extends TestCase
                     '$x===' => '2|3',
                     '$y===' => '2|5',
                 ],
-                'ignored_issues' => [],
+                'ignored_issues' => ['PossiblyUnhandledMatchCondition'],
                 'php_version' => '8.0',
             ],
             'armOfAMatchWithoutDefaultUnsetsWhatAConditionReads' => [
@@ -456,7 +456,7 @@ final class MatchTest extends TestCase
                         };
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['PossiblyUnhandledMatchCondition'],
                 'php_version' => '8.0',
             ],
             'conditionOfAMatchWithoutDefaultReadsWhatThoseBeforeLeave' => [
@@ -473,7 +473,7 @@ final class MatchTest extends TestCase
                         return match ($x) { null => 0, $x + 1 => 1, abs($x) => 2 };
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['PossiblyUnhandledMatchCondition'],
                 'php_version' => '8.0',
             ],
             'subjectBoundByReferenceIsOneOfTheArmValuesAfterAMatchWithoutDefault' => [
@@ -506,7 +506,7 @@ final class MatchTest extends TestCase
                         return oneOrTwo($y);
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['PossiblyUnhandledMatchCondition'],
                 'php_version' => '8.0',
             ],
             'matchSubjectIsWrittenOnce' => [
@@ -1051,6 +1051,30 @@ final class MatchTest extends TestCase
                         echo match ($b) { true => 1, false => 2, null => 3 };
                         echo match ($c) { "a" => 1, "b" => 2 };
                         echo match ($d) { true => 1, false => 2 };
+                        echo match (rarelyNull()) { true => 1, false => 2 };
+                        echo match (rarelyFalse()) { 1 => 1 };
+                        echo match ($a) { $c === "a" => 1, $c !== "a" => 2 };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyUnhandledMatchCondition'],
+                'php_version' => '8.0',
+            ],
+            'matchLeavingOnlyNullOrBooleansIsNotPossiblyUnhandled' => [
+                'code' => '<?php
+                    /** @psalm-ignore-nullable-return */
+                    function rarelyNull(): ?bool {
+                        return random_int(0, 1) ? true : null;
+                    }
+
+                    /**
+                     * @return 1|false
+                     * @psalm-ignore-falsable-return
+                     */
+                    function rarelyFalse(): int|false {
+                        return random_int(0, 1) ? 1 : false;
+                    }
+
+                    function f(bool $a, ?string $c): void {
                         echo match (rarelyNull()) { true => 1, false => 2 };
                         echo match (rarelyFalse()) { 1 => 1 };
                         echo match ($a) { $c === "a" => 1, $c !== "a" => 2 };
