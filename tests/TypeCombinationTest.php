@@ -9,6 +9,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\CodeLocation\Raw;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Perf\Collector;
+use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\TypeVisitor\ClassStringMapBoundReplacer;
 use Psalm\Storage\Capabilities;
@@ -23,6 +24,7 @@ use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TFalse;
+use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TKeyedArray;
@@ -393,6 +395,18 @@ final class TypeCombinationTest extends TestCase
         }
     }
 
+    public function testTwoMixedTypesKeepTheFlagsOfEach(): void
+    {
+        $flags = Type::getMixed()->setProperties(['from_global_state' => true, 'allow_mutations' => false]);
+
+        foreach ([[$flags, Type::getMixed()], [Type::getMixed(), $flags]] as [$type_1, $type_2]) {
+            $combined = Type::combineUnionTypes($type_1, $type_2);
+            $this->assertSame('mixed', $combined->getId());
+            $this->assertTrue($combined->from_global_state);
+            $this->assertFalse($combined->allow_mutations);
+        }
+    }
+
     public function testTheSameTypesOfAUnionThatWasNotCombinedAreCombined(): void
     {
         $union = static fn(): Union => new Union([new TLiteralString(''), new TString()]);
@@ -451,6 +465,27 @@ final class TypeCombinationTest extends TestCase
         yield 'typeVariable' => [new TInt(), (new TInt())->setFromTypeVariable(true)];
         yield 'binary' => [new TString(), new TString(is_php_binary: true)];
         yield 'loopIsset' => [new TMixed(), new TMixed(true)];
+
+        $int = Type::getInt();
+        $object = new TGenericObject('A', [$int]);
+        $static = $object->setIsStatic(true, false);
+        yield 'class' => [$object, new TGenericObject('B', [$int])];
+        yield 'noTypeArgument' => [$object, new TNamedObject('A')];
+        yield 'typeArgument' => [$object, new TGenericObject('A', [Type::getInt(true)])];
+        yield 'typeArgumentCount' => [$object, new TGenericObject('A', [$int, $int])];
+        yield 'projection' => [$object, $object->setProjections([TypeArgumentProjection::Star])];
+        yield 'intersection' => [$object, new TGenericObject('A', [$int], extra_types: ['B' => new TNamedObject('B')])];
+        yield 'static' => [$object, $static];
+        yield 'boundStatic' => [$static, $object->setIsStatic(true, true)];
+        yield 'objectDocblock' => [$object, $object->setFromDocblock(true)];
+        yield 'objectTypeVariable' => [$object, $object->setFromTypeVariable(true)];
+
+        // combining drops these flags
+        yield 'remapped' => [
+            new TGenericObject('A', [$int], remapped_params: true),
+            new TGenericObject('A', [$int], remapped_params: true),
+        ];
+        yield 'fromMixed' => [$object->setFromMixed(true), $object->setFromMixed(true)];
     }
 
     #[DataProvider('providerItemsThatDifferByAProperty')]
@@ -460,6 +495,76 @@ final class TypeCombinationTest extends TestCase
         $this->assertFalse(
             TKeyedArray::make(['k' => new Union([$item_1])])->isSameAs(TKeyedArray::make(['k' => new Union([$item_2])])),
         );
+    }
+
+    /**
+     * @return iterable<string, array{list<Atomic>}>
+     * @psalm-pure
+     */
+    public static function providerTypesNextToAGenericObject(): iterable
+    {
+        yield 'none' => [[]];
+        yield 'string' => [[new TString()]];
+    }
+
+    /**
+     * @param list<Atomic> $others
+     */
+    #[DataProvider('providerTypesNextToAGenericObject')]
+    public function testArraysOfCopiesOfAGenericObjectAreNotCombinedAgain(array $others): void
+    {
+        $type_params = [Type::getInt(), Type::getString()];
+        $array = static fn(): Union => new Union([
+            TKeyedArray::make(['a' => new Union([new TGenericObject('A', $type_params), ...$others])]),
+        ]);
+
+        Collector::start(null, []);
+
+        try {
+            $combined = Type::combineUnionTypes($array(), $array());
+
+            $result = Collector::finish(0, 0);
+        } finally {
+            Collector::reset();
+        }
+
+        $this->assertSame($array()->getId(), $combined->getId());
+        $this->assertNotNull($result);
+        $this->assertSame(1, $result['work']['type.union_combinations']);
+    }
+
+    /**
+     * @return iterable<string, array{Atomic}>
+     * @psalm-pure
+     */
+    public static function providerTypesCombiningWithAGenericObject(): iterable
+    {
+        yield 'class' => [new TNamedObject('B')];
+        yield 'genericClass' => [new TGenericObject('B', [Type::getInt()])];
+        yield 'docblock' => [new TNull(true)];
+    }
+
+    #[DataProvider('providerTypesCombiningWithAGenericObject')]
+    public function testUnionsOfAGenericObjectAndATypeItCombinesWithAreNotTheSame(Atomic $other): void
+    {
+        $type_params = [Type::getInt()];
+        $union = static fn(): Union => new Union([new TGenericObject('A', $type_params), $other]);
+
+        $this->assertFalse($union()->isSameAs($union()));
+    }
+
+    public function testMixedTypeArgumentsOfCopiesAreNoLongerFromADocblock(): void
+    {
+        $array = static fn(): Union => new Union([
+            TKeyedArray::make(['a' => new Union([new TGenericObject('A', [Type::getMixed(false, true)])])]),
+        ]);
+
+        $combined = Type::combineUnionTypes($array(), $array())->getArray();
+
+        $this->assertInstanceOf(TKeyedArray::class, $combined);
+        $object = $combined->properties['a']->getSingleAtomic();
+        $this->assertInstanceOf(TGenericObject::class, $object);
+        $this->assertFalse($object->type_params[0]->from_docblock);
     }
 
     public function testEntriesOfManyKeyedArraysCombineTheirLiteralsOneArrayAtATime(): void

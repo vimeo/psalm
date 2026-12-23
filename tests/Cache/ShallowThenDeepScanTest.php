@@ -112,9 +112,7 @@ final class ShallowThenDeepScanTest extends TestCase
             new ProjectAnalyzer(...$this->createProject(CacheMode::Memory));
             gc_collect_cycles();
 
-            // the plugins of the first run changed its config, and the next run opens its caches before it loads any
-            [$next_config] = $this->createProject(CacheMode::Memory, $cache_directory);
-            $cache = new FileStorageCacheProvider($next_config, '', CacheMode::Persistent);
+            $cache = new FileStorageCacheProvider($config, '', CacheMode::Persistent);
             self::assertTrue($cache->getLatestFromCache($model, $contents)?->deep_scan);
         } finally {
             unset($cache);

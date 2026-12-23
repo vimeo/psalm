@@ -128,66 +128,8 @@ vendor/bin/psalm --consolidate-cache  # no analysis: merges them into an index a
 
 A run reads the index of a consolidated cache and then only the entries it needs.
 Entries written by later runs are stored as separate files again, so consolidate after the last run before saving the cache.
-
-Runs with other options have other caches, so pass the options of the run:
-
-```bash
-vendor/bin/psalm --taint-analysis
-vendor/bin/psalm --taint-analysis --consolidate-cache
-```
-
 With `ext-zstd` the consolidated cache is compressed with a dictionary made from its entries, which makes it about a third smaller than the separate entries.
 With another compressor it takes more disk space than the separate files, because each entry stays compressed on its own.
-
-### Reading the cache without writing to it
-
-`--read-only-cache` reads the cache of an earlier run and writes nothing to the cache directory.
-On GitHub Actions, the main branch saves the cache and pull requests only read it:
-
-```yaml
-on:
-  push:
-    branches: [main]
-  pull_request:
-
-jobs:
-  psalm:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.4'
-      - run: composer install
-      - uses: actions/cache/restore@v5
-        with:
-          path: ~/.cache/psalm
-          key: psalm-${{ github.run_id }}
-          restore-keys: psalm-
-
-      - if: github.event_name == 'pull_request'
-        run: vendor/bin/psalm --read-only-cache
-
-      - if: github.event_name == 'push'
-        run: vendor/bin/psalm
-      - if: github.event_name == 'push' && !cancelled()
-        uses: actions/cache/save@v5
-        with:
-          path: ~/.cache/psalm
-          key: psalm-${{ github.run_id }}
-```
-
-Psalm reuses the scan results of the cache if you keep these the same: the absolute path of the project, the PHP version and its extensions, the version of Psalm, `composer.json`, `composer.lock`, the plugins, the config and the options that change what Psalm reports.
-When a change to one of them affects the scan, Psalm scans the project again, with the same result, and says what differs:
-
-```console
-$ vendor/bin/psalm --read-only-cache --error-level=3
---read-only-cache: no cache for this run in /home/runner/.cache/psalm/0ffa8751675ab69e. The closest one differs in config.level (1, this run 3)
-```
-
-Each push adds to the saved cache: run `vendor/bin/psalm --clear-cache` before the analysis, or change the prefix of the key, to start with an empty one.
-
-`--read-only-cache` can't be combined with `--no-cache`, `--clear-cache`, `--clear-global-cache` or `--consolidate-cache`.
 
 ## Reviewing issues in your IDE of choice
 

@@ -459,6 +459,155 @@ final class TypeTest extends TestCase
                     }',
                 'assertions' => [],
             ],
+            'negatedChecksKeepTheOtherPartsOfANumeric' => [
+                'code' => '<?php
+                    /** @param numeric $value */
+                    function notInt($value): void {
+                        if (!is_int($value)) {
+                            /** @psalm-check-type-exact $value = float|numeric-string */;
+                        }
+                    }
+
+                    /** @param numeric $value */
+                    function notFloat($value): void {
+                        if (!is_float($value)) {
+                            /** @psalm-check-type-exact $value = int|numeric-string */;
+                        }
+                    }
+
+                    /** @param numeric $value */
+                    function notString($value): void {
+                        if (!is_string($value)) {
+                            /** @psalm-check-type-exact $value = float|int */;
+                        }
+                    }
+
+                    /**
+                     * @param numeric $value
+                     * @param numeric-string $other
+                     */
+                    function notTheSameString($value, string $other): void {
+                        if ($value !== $other) {
+                            /** @psalm-check-type-exact $value = numeric */;
+                        }
+                    }',
+                'assertions' => [],
+            ],
+            'negatedIsArrayOfAnIterableKeepsItsIntersection' => [
+                'code' => '<?php
+                    interface HasName { public function name(): string; }
+
+                    /** @param iterable<int, string>&HasName $value */
+                    function check(iterable $value): string {
+                        if (is_array($value)) {
+                            return "";
+                        }
+
+                        foreach ($value as $item) {
+                            echo $item;
+                        }
+
+                        return $value->name();
+                    }',
+                'assertions' => [],
+            ],
+            'negatedIsObjectOfAnIterableWithoutArrayKeysIsTheEmptyArray' => [
+                'code' => '<?php
+                    /** @param iterable<object, string> $value */
+                    function check(iterable $value): void {
+                        if (!is_object($value)) {
+                            /** @psalm-check-type-exact $value = array<never, never> */;
+                        }
+                    }',
+                'assertions' => [],
+            ],
+            'notInstanceofTraversableOfAnIterableIsAnArray' => [
+                'code' => '<?php
+                    /** @param iterable<object, string> $value */
+                    function withoutArrayKeys(iterable $value): void {
+                        if (!$value instanceof Traversable) {
+                            /** @psalm-check-type-exact $value = array<never, never> */;
+                        }
+                    }
+
+                    /** @param iterable<int, string>|ArrayObject<int, string> $value */
+                    function withATraversable(iterable $value): void {
+                        if (!$value instanceof Traversable) {
+                            /** @psalm-check-type-exact $value = array<int, string> */;
+                        }
+                    }',
+            ],
+            'negatedIsCountableOfAnIterableIsATraversable' => [
+                'code' => '<?php
+                    /** @param iterable<int, string> $value */
+                    function check(iterable $value): void {
+                        if (!is_countable($value)) {
+                            /** @psalm-check-type-exact $value = Traversable<int, string> */;
+                        }
+                    }',
+            ],
+            'iterableIntersectedWithAnIterableMayBeAnArray' => [
+                'code' => '<?php
+                    /** @param iterable<int, object>&iterable<array-key, object> $value */
+                    function check(iterable $value): int {
+                        return !is_object($value) ? count($value) : 0;
+                    }
+
+                    /** @param iterable<int, object>&iterable<array-key, object> $value */
+                    function checkTraversable(iterable $value): int {
+                        return !$value instanceof Traversable ? count($value) : 0;
+                    }',
+                'assertions' => [],
+            ],
+            'negatedEqualityWithAnyBoolOrResourceRemovesTheTypesOfOneValue' => [
+                'code' => '<?php
+                    /** @psalm-assert !=bool $value */
+                    function notBool(mixed $value): void {}
+                    /** @psalm-assert !=resource $value */
+                    function notResource(mixed $value): void {}
+
+                    /**
+                     * @param int|false $number
+                     * @param int|resource $stream
+                     */
+                    function check($number, $stream): int {
+                        notBool($number);
+                        notResource($stream);
+
+                        return $number + $stream;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'negatedIsStringOfACallableKeepsItsSignature' => [
+                'code' => '<?php
+                    /** @param callable(int): string $callable */
+                    function check(callable $callable): void {
+                        if (!is_string($callable) && !is_array($callable)) {
+                            /** @psalm-check-type-exact $callable = callable-object(int): string */;
+                        }
+                    }
+
+                    /** @param pure-callable $callable */
+                    function checkPure(callable $callable): void {
+                        if (!is_scalar($callable) && !is_array($callable)) {
+                            /** @psalm-check-type-exact $callable = callable-object[pure] */;
+                        }
+                    }',
+                'assertions' => [],
+            ],
+            'negatedIsCallableNarrowsATemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of callable|int
+                     * @param T $value
+                     */
+                    function check($value): int {
+                        return is_callable($value) ? 0 : $value;
+                    }',
+                'assertions' => [],
+            ],
             'arrayKeyExistsOfAClassNameKeepsTheShape' => [
                 'code' => '<?php
                     class Foo {}

@@ -18,7 +18,6 @@ use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer;
-use Psalm\Internal\CacheIdentity;
 use Psalm\Internal\Crash\CrashContext;
 use Psalm\Internal\Diff\FileStatementsDiffer;
 use Psalm\Internal\FileChangedDuringRunException;
@@ -436,27 +435,6 @@ final class Analyzer
                 : [],
         );
 
-        // a setting that changed while the caches were open puts what one config gives where another one reads it:
-        // nothing does in a cache that is only read, like that of an overlay pass, which changes settings on purpose
-        // (the storages are keyed on fewer settings than the references)
-        $components = [];
-        $reference_cache = $codebase->file_reference_provider->cache;
-        $storage_cache = $codebase->file_storage_provider->cache;
-        if ($reference_cache?->writesToDisk()) {
-            $components = $reference_cache->getComponents();
-        } elseif ($storage_cache?->writesToDisk()) {
-            $components = $storage_cache->getComponents();
-        }
-        $changed_settings = CacheIdentity::getChangedSettings(
-            $components === [] ? [] : [...$components, ...$project_analyzer->plugin_settings],
-            $this->config,
-        );
-        if ($changed_settings !== []) {
-            $this->progress->debug(
-                'Changed after the caches were opened: ' . implode(', ', $changed_settings) . PHP_EOL,
-            );
-        }
-
         Perf\Collector::step('unused_suppressions');
 
         if ($codebase->track_unused_suppressions) {
@@ -499,6 +477,9 @@ final class Analyzer
 
     private function doAnalysis(ProjectAnalyzer $project_analyzer, int $pool_size, bool $in_copy): void
     {
+        // a language server goes on after an analysis crashed in a loop: the issues of this one would only be recorded
+        IssueBuffer::endRecordings();
+
         $this->progress->expand(count($this->files_to_analyze));
 
         ksort($this->files_to_analyze);

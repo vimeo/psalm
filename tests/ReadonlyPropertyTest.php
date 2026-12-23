@@ -72,6 +72,41 @@ final class ReadonlyPropertyTest extends TestCase
         );
     }
 
+    public function testPromotedPropertyOfAReadonlyClassWithoutANativeTypeIsReportedOnce(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.2', 'tests');
+        $this->testConfig->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final readonly class InAReadonlyClass {
+                    /** @param string $foo */
+                    public function __construct(public $foo) {}
+                }
+
+                final class Documented {
+                    /** @param string $foo */
+                    public function __construct(public readonly $foo) {}
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [
+                'Properties of readonly classes must have a type',
+                'Readonly property Documented::$foo must have a type',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     /**
      * @psalm-pure
      */
@@ -688,6 +723,26 @@ final class ReadonlyPropertyTest extends TestCase
                         public function __construct(public readonly int $foo = 0) {}
                     }
 
+                    function f(C $x): int {
+                        $old = $x->foo;
+                        unset($x->foo);
+
+                        return $old;
+                    }',
+                'error_message' => 'InaccessibleProperty',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'unsetOfAReadonlyPropertyOfATemplateAfterAFetch' => [
+                'code' => '<?php
+                    class C {
+                        public function __construct(public readonly int $foo = 0) {}
+                    }
+
+                    /**
+                     * @template T of C
+                     * @param T $x
+                     */
                     function f(C $x): int {
                         $old = $x->foo;
                         unset($x->foo);

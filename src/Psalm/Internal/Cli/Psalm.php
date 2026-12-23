@@ -160,7 +160,6 @@ final class Psalm
         'no-reflection-cache',
         'no-file-cache',
         'no-reference-cache',
-        'read-only-cache',
         'output-format:',
         'plugin:',
         'report:',
@@ -245,7 +244,6 @@ final class Psalm
         self::startPerformanceCollector($options, $given_option_names);
 
         $min_type_coverage = self::parseMinTypeCoverageOption($options);
-        self::rejectOptionsOfAWritableCache($options);
 
         CliUtils::setMemoryLimit($options);
 
@@ -319,8 +317,6 @@ final class Psalm
         if (isset($options['no-cache'])) {
             $config->cache_directory = null;
         }
-
-        $config->read_only_cache = isset($options['read-only-cache']);
 
         $config->min_type_coverage = $min_type_coverage ?? $config->min_type_coverage;
 
@@ -430,7 +426,7 @@ final class Psalm
         }
 
         if (isset($options['consolidate-cache'])) {
-            self::consolidateCache($options, $config, $current_dir);
+            self::consolidateCache($config, $current_dir);
         }
 
         if (isset($options['clear-global-cache'])) {
@@ -452,7 +448,7 @@ final class Psalm
             $options,
             $config,
             $current_dir,
-            $overlay_mode || $config->read_only_cache ? CacheMode::ReadOnly : CacheMode::Persistent,
+            $overlay_mode ? CacheMode::ReadOnly : CacheMode::Persistent,
         );
 
         if (isset($options['record-references'])
@@ -467,10 +463,6 @@ final class Psalm
         }
 
         $stdout_report_options = self::initStdoutReportOptions($options, $show_info, $output_format, $in_ci);
-
-        if ($config->read_only_cache) {
-            self::reportMissingCache($config, $providers);
-        }
 
         /** @var list<string>|string $report_file_paths type guaranteed by argument to getopt() */
         $report_file_paths = $options['report'] ?? [];
@@ -495,6 +487,7 @@ final class Psalm
             $scanThreads,
             $progress,
             $find_references_to,
+            $run_taint_analysis,
         );
 
         $project_analyzer->record_references = isset($options['record-references']);
@@ -543,6 +536,7 @@ final class Psalm
                     $scanThreads,
                     $progress,
                     null,
+                    $run_taint_analysis,
                 );
             };
 
@@ -709,20 +703,6 @@ final class Psalm
 
         fwrite(STDERR, '--' . $name . ' expects a positive integer or "auto"' . PHP_EOL);
         exit(1);
-    }
-
-    private static function rejectOptionsOfAWritableCache(array $options): void
-    {
-        if (!isset($options['read-only-cache'])) {
-            return;
-        }
-
-        foreach (['no-cache', 'clear-cache', 'clear-global-cache', 'consolidate-cache'] as $option) {
-            if (isset($options[$option])) {
-                fwrite(STDERR, 'Cannot combine --read-only-cache with --' . $option . PHP_EOL);
-                exit(1);
-            }
-        }
     }
 
     /**
@@ -1194,36 +1174,12 @@ final class Psalm
     }
 
 
-    /**
-     * Says why a run with --read-only-cache analyses without a cache, if it does
-     */
-    private static function reportMissingCache(Config $config, Providers $providers): void
+    private static function consolidateCache(Config $config, string $current_dir): never
     {
-        $cache_directory = $config->cache_directory;
-        if ($cache_directory === null) {
-            $message = 'the config turns the cache off (noCache="true")';
-        } else {
-            $cache = $providers->file_storage_provider->cache;
-            if ($cache === null || !$cache->isCold()) {
-                return;
-            }
+        $cache_directory = $config->getCacheDirectory();
 
-            $cache_directory = Path::makeAbsolute($cache_directory, (string) getcwd());
-            $differences = $cache->describeClosest();
-            $message = 'no cache for this run in ' . $cache_directory
-                . ($differences === null ? '' : '. The closest one differs in ' . $differences);
-        }
-
-        fwrite(STDERR, '--read-only-cache: ' . $message . PHP_EOL);
-    }
-
-    private static function consolidateCache(array $options, Config $config, string $current_dir): never
-    {
-        ProjectBootstrap::writeOptionsToConfig($options, $config);
-
-        if ($config->cache_directory !== null) {
+        if ($cache_directory !== null) {
             $lock = Composer::getLockFile($current_dir);
-            // one at a time: with the shared locks of several caches, two processes would wait for each other
             (new ParserCacheProvider($config))->consolidate();
             (new FileStorageCacheProvider($config, $lock))->consolidate();
             (new ClassLikeStorageCacheProvider($config, $lock))->consolidate();
@@ -1755,7 +1711,6 @@ final class Psalm
             --consolidate-cache
                 Consolidates all cache files that Psalm uses for this specific project into a single file,
                 for quicker runs when doing whole project scans.  
-                Pass the options of the runs too, such as --taint-analysis: runs with other options have other caches.
                 Make sure to consolidate the cache again after running Psalm before saving the cache via CI.
 
             --clear-cache
@@ -1766,11 +1721,6 @@ final class Psalm
 
             --no-cache
                 Runs Psalm without using cache
-
-            --read-only-cache
-                Reads the cache of an earlier run and writes nothing to the cache directory, not even the directory.
-                Says so when there is no cache for this PHP version, config and set of options.
-                Cannot be combined with --no-cache, --clear-cache, --clear-global-cache or --consolidate-cache.
 
             --no-reflection-cache
                 Runs Psalm without using cached representations of unchanged classes and files.

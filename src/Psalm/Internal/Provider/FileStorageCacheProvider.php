@@ -6,12 +6,14 @@ namespace Psalm\Internal\Provider;
 
 use Psalm\Config;
 use Psalm\Internal\Cache;
-use Psalm\Internal\CacheIdentity;
 use Psalm\Internal\CacheMode;
 use Psalm\Storage\FileStorage;
 
+use function dirname;
 use function hash;
 use function strtolower;
+
+use const DIRECTORY_SEPARATOR;
 
 /**
  * @internal
@@ -28,26 +30,46 @@ final class FileStorageCacheProvider
         $this->cache = new Cache(
             $config,
             self::FILE_STORAGE_CACHE_DIRECTORY,
-            $mode === CacheMode::Memory ? [] : CacheIdentity::ofStorages($config, $composerLock),
+            self::getStorageCacheDependencies($config, $composerLock),
             $mode,
         );
     }
 
     /**
-     * @return array<string, string> what the cache was opened with (see CacheIdentity), empty for one in memory
-     * @psalm-capabilities read-props
+     * What the cached file and class-like storages depend on, besides the contents of their file
+     *
+     * @return list<int|string>
      */
-    public function getComponents(): array
+    public static function getStorageCacheDependencies(Config $config, string $composerLock): array
     {
-        return $this->cache->components;
-    }
+        $storage_dir = dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'Storage' . DIRECTORY_SEPARATOR;
 
-    /**
-     * @see CacheIdentity::describeClosest()
-     */
-    public function describeClosest(): ?string
-    {
-        return CacheIdentity::describeClosest($this->cache->components, $this->cache->readOtherComponents());
+        $dependent_files = [
+            $storage_dir . 'FileStorage.php',
+            $storage_dir . 'FunctionStorage.php',
+            $storage_dir . 'FunctionLikeStorage.php',
+            $storage_dir . 'ClassLikeStorage.php',
+            $storage_dir . 'MethodStorage.php',
+            $storage_dir . 'PropertyStorage.php',
+            $storage_dir . 'PropertyHookStorage.php',
+            $storage_dir . 'ClassConstantStorage.php',
+            $storage_dir . 'EnumCaseStorage.php',
+            $storage_dir . 'FunctionLikeParameter.php',
+            $storage_dir . 'AttributeStorage.php',
+            $storage_dir . 'AttributeArg.php',
+            $storage_dir . 'Possibilities.php',
+            $storage_dir . 'Assertion.php',
+            $storage_dir . 'CustomMetadataTrait.php',
+            $storage_dir . 'UnserializeMemoryUsageSuppressionTrait.php',
+        ];
+
+        // the scan records the string starts of the taint analysis only when it runs
+        return [
+            $composerLock,
+            ...$config->getPluginCacheDependencies(),
+            (int) $config->run_taint_analysis,
+            ...Cache::hashFiles($dependent_files),
+        ];
     }
 
     public function consolidate(): void
@@ -59,14 +81,6 @@ final class FileStorageCacheProvider
     public function isCold(): bool
     {
         return $this->cache->isCold();
-    }
-
-    /**
-     * @psalm-capabilities read-props
-     */
-    public function writesToDisk(): bool
-    {
-        return $this->cache->writesToDisk();
     }
     
     public function writeToCache(FileStorage $storage, string $file_contents): void

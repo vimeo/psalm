@@ -24,6 +24,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\StaticCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ClassConstAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
+use Psalm\Internal\Codebase\Methods;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\FileManipulation\PropertyDocblockManipulator;
@@ -41,6 +42,7 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
+use Psalm\Internal\TypeVisitor\ContainsConditionalVisitor;
 use Psalm\Internal\TypeVisitor\LiteralValueGeneralizer;
 use Psalm\Internal\TypeVisitor\MissingTypeArgumentsChecker;
 use Psalm\Internal\TypeVisitor\TypeChecker;
@@ -106,11 +108,13 @@ use Psalm\Storage\TemplateVariance;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TGenericObject;
+use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TVoid;
 use Psalm\Type\Union;
@@ -730,8 +734,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             // the type arguments of a trait used by another trait are written in that one
             if ($using_traits === []) {
                 $this->checkTemplateParams(
-                    $codebase,
-                    $storage,
                     $trait_storage,
                     new CodeLocation($this, $trait),
                     $storage->template_type_uses_count[strtolower($trait_storage->name)] ?? 0,
@@ -1719,16 +1721,13 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         if (!$property_storage->inherited_type) {
             // expanding the type below replaces the class constants of an intersection, an offset access or
-            // a shape key; a property of a parent class is checked there, with its own constants. Only the
-            // shape keys of one of a trait are checked: its type is stored once for every class using it
+            // a shape key; a property of a parent class is checked there, with its own constants
             if ($property_class_storage === $storage || $property_class_storage->is_trait) {
                 TypeChecker::checkDeferredIntersections(
                     $property_type,
                     $statements_source,
                     $property_type_location,
                     $suppressed_issues,
-                    null,
-                    $property_class_storage !== $storage,
                 );
 
                 // the type of a promoted property is checked as that of the parameter
@@ -2099,6 +2098,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         return $this->properties_only_read_under_isset = IssetGuardedProperties::find($stmts);
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     public static function hasStubbedUserlandConstructor(ClassLikeStorage $storage, Config $config): bool
     {
         $constructor = $storage->methods['__construct'] ?? null;
@@ -3622,6 +3624,16 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         string $original_fq_classlike_name,
         ?string $method_name,
     ): Union {
+        // the replacer below leaves the branches of a conditional type as they are
+        if ((new ContainsConditionalVisitor())->isIn($return_type)) {
+            $return_type = Methods::localizeType(
+                $codebase,
+                $return_type,
+                $original_fq_classlike_name,
+                $declaring_class_storage->name,
+            );
+        }
+
         $this_object_type = self::getThisObjectType(
             $declaring_class_storage,
             $original_fq_classlike_name,
@@ -3972,8 +3984,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             }
 
             $this->checkTemplateParams(
-                $codebase,
-                $storage,
                 $interface_storage,
                 $code_location,
                 $storage->template_type_implements_count[strtolower($interface_storage->name)] ?? 0,
@@ -4358,8 +4368,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             );
 
             $this->checkTemplateParams(
-                $codebase,
-                $storage,
                 $parent_class_storage,
                 $code_location,
                 $storage->template_type_extends_count[strtolower($parent_class_storage->name)] ?? 0,
@@ -4377,7 +4385,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         $seen_values = [];
         foreach ($storage->enum_cases as $case_name => $case_storage) {
             try {
-                $case_value = $case_storage->resolveValue($this->getCodebase()->classlikes);
+                $case_value = $case_storage->resolveValueType($this->getCodebase()->classlikes);
             } catch (CircularReferenceException) {
                 IssueBuffer::maybeAdd(
                     new CircularReference(
@@ -4391,9 +4399,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             }
 
             $value_type = match (true) {
-                $case_value instanceof TLiteralInt => 'int',
-                $case_value instanceof TLiteralString => 'string',
-                default => $case_storage->non_literal_value_type,
+                $case_value instanceof TInt => 'int',
+                $case_value instanceof TString => 'string',
+                default => null,
             };
 
             $message = null;
@@ -4419,7 +4427,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 );
             }
 
-            if ($case_value !== null) {
+            if ($case_value instanceof TLiteralInt || $case_value instanceof TLiteralString) {
                 if (in_array($case_value->value, $seen_values, true)) {
                     IssueBuffer::maybeAdd(
                         new DuplicateEnumCaseValue(

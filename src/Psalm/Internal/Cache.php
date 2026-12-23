@@ -14,7 +14,6 @@ use RuntimeException;
 use UnexpectedValueException;
 use Webmozart\Assert\Assert;
 
-use function array_column;
 use function array_filter;
 use function array_flip;
 use function array_keys;
@@ -25,14 +24,12 @@ use function basename;
 use function bin2hex;
 use function count;
 use function ctype_xdigit;
-use function dirname;
 use function error_clear_last;
 use function error_get_last;
 use function fclose;
 use function file_exists;
 use function file_get_contents;
 use function file_put_contents;
-use function filemtime;
 use function flock;
 use function fopen;
 use function fread;
@@ -41,14 +38,14 @@ use function fstat;
 use function fwrite;
 use function hash;
 use function hash_file;
+use function hash_final;
+use function hash_init;
+use function hash_update;
+use function ini_get;
 use function intdiv;
-use function is_array;
 use function is_dir;
 use function is_file;
-use function is_string;
 use function iterator_to_array;
-use function json_decode;
-use function json_encode;
 use function min;
 use function mkdir;
 use function pack;
@@ -65,17 +62,11 @@ use function strval;
 use function substr;
 use function unlink;
 use function unpack;
-use function usort;
 
 use const DIRECTORY_SEPARATOR;
-use const JSON_INVALID_UTF8_SUBSTITUTE;
-use const JSON_PRETTY_PRINT;
-use const JSON_THROW_ON_ERROR;
-use const JSON_UNESCAPED_SLASHES;
 use const LOCK_EX;
 use const LOCK_SH;
 use const LOCK_UN;
-use const PSALM_VERSION;
 
 /**
  * A key/value store with one file per entry (or, after consolidate(), one data file for all of them).
@@ -103,8 +94,6 @@ final class Cache
     private const DIGEST_LENGTH = 16;
     private const CONSOLIDATED_INDEX = 'consolidated';
     private const TEMP_SUFFIX = '.tmp';
-    /** The components are in a file next to the directory they name, for readOtherComponents() */
-    private const COMPONENTS_SUFFIX = '.json';
     private const DICTIONARY_SAMPLES = 14;
     private const DICTIONARY_SAMPLE_LENGTH = 8192;
     /** The dictionary is built again when the records are this many times what it was built for */
@@ -152,10 +141,6 @@ final class Cache
 
     private readonly bool $read_only;
 
-    /** @var array<string, string> what names the directory of the entries, empty for a cache in memory */
-    public readonly array $components;
-
-    /** @param array<string, string> $dependencies what the entries depend on, by name (see CacheIdentity) */
     public function __construct(
         Config $config,
         string $subdir,
@@ -171,22 +156,29 @@ final class Cache
         $this->persistent = $mode !== CacheMode::Memory;
         $this->read_only = $mode === CacheMode::ReadOnly;
         if (!$this->persistent) {
-            $this->components = [];
             return;
         }
 
         $dir = $mode->getDirectory($config) . DIRECTORY_SEPARATOR . $subdir;
 
-        $this->components = [
-            'psalm' => PSALM_VERSION,
-            'serializer' => ($config->use_igbinary ? 'igbinary' : 'php') . ', ' . $config->compressor,
-            'layout' => self::LAYOUT_VERSION,
-            // the storages hold taint bits, whose meaning the number of built-in taints sets (see ProjectCacheProvider)
-            'taints' => (string) TaintKind::BUILTIN_TAINT_COUNT,
-            ...$dependencies,
-        ];
+        $hash = hash_init('xxh128');
+        foreach ($dependencies as $dep) {
+            hash_update($hash, (string) $dep);
+            hash_update($hash, "\0");
+        }
+        hash_update($hash, $config->computeHash());
+        hash_update($hash, "\0");
+        hash_update($hash, $this->serializer->serialize($this->serializer));
+        hash_update($hash, "\0");
+        // what function_exists() finds, which the code of the project may depend on
+        hash_update($hash, (string) ini_get('disable_functions'));
+        hash_update($hash, "\0");
+        hash_update($hash, self::LAYOUT_VERSION);
+        hash_update($hash, "\0");
+        // the storages hold taint bits, whose meaning the number of built-in taints sets (see ProjectCacheProvider)
+        hash_update($hash, (string) TaintKind::BUILTIN_TAINT_COUNT);
 
-        $dir .= DIRECTORY_SEPARATOR . CacheIdentity::digest($this->components);
+        $dir .= DIRECTORY_SEPARATOR . hash_final($hash);
 
         $this->dir = $dir.DIRECTORY_SEPARATOR;
         if ($this->read_only) {
@@ -213,10 +205,6 @@ final class Cache
             assert($lock !== false);
             flock($lock, LOCK_SH);
             $this->lock = $lock;
-
-            if (!is_file($dir . self::COMPONENTS_SUFFIX)) {
-                $this->writeComponents($dir . self::COMPONENTS_SUFFIX);
-            }
         }
 
         $this->readConsolidatedIndex();
@@ -600,60 +588,6 @@ final class Cache
     public function isCold(): bool
     {
         return $this->persistent && !is_dir($this->dir);
-    }
-
-    /**
-     * They only serve a message, so a run that can't write them goes on and leaves them to a later one
-     */
-    private function writeComponents(string $path): void
-    {
-        $json = json_encode(
-            $this->components,
-            JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE,
-        );
-
-        try {
-            self::quietly(static fn() => self::writeEntry($path, '', $json));
-        } catch (RuntimeException) {
-        }
-    }
-
-    /**
-     * What the other caches of this layer in the cache directory were opened with, as far as it can be read
-     *
-     * @return list<array<string, string>> the cache written to last comes first
-     */
-    public function readOtherComponents(): array
-    {
-        $layer = dirname($this->dir);
-        if (!is_dir($layer)) {
-            return [];
-        }
-
-        $found = [];
-        try {
-            foreach (new DirectoryIterator($layer) as $f) {
-                $path = $f->getPathname();
-                $directory = substr($path, 0, -strlen(self::COMPONENTS_SUFFIX));
-                if (!str_ends_with($path, self::COMPONENTS_SUFFIX) || !is_dir($directory)) {
-                    continue;
-                }
-
-                /** @var mixed $components */
-                $components = json_decode((string) self::quietly(static fn() => file_get_contents($path)), true);
-                if (is_array($components)) {
-                    /** @var array<string, string> $components */
-                    $components = array_filter($components, is_string(...));
-                    $found[] = [(int) self::quietly(static fn() => filemtime($directory)), $components];
-                }
-            }
-        } catch (UnexpectedValueException) {
-            // the directory can't be listed
-            return [];
-        }
-        usort($found, static fn(array $a, array $b): int => $b[0] <=> $a[0]);
-
-        return array_column($found, 1);
     }
 
     /** Whether contents are stored for the key, even if they are unusable */

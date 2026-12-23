@@ -659,6 +659,245 @@ final class ReturnTypeTest extends TestCase
                         }
                     }',
             ],
+            'staticIntersectedWithAnInterfaceTheClassDoesNotImplementIsReturnedAsStatic' => [
+                'code' => '<?php
+                    interface Marker {}
+                    interface Other {}
+
+                    /** @psalm-consistent-constructor */
+                    abstract class Base {
+                        /** @var (Marker&static)|null */
+                        private ?object $stored = null;
+
+                        final public function __construct() {}
+
+                        /** @param Marker&static $other */
+                        public function store(object $other): void {
+                            $this->stored = $other;
+                        }
+
+                        public function getStored(): static {
+                            return $this->stored ?? $this;
+                        }
+
+                        public static function make(): static {
+                            /** @var Marker&static $made */
+                            $made = new static();
+                            return $made;
+                        }
+
+                        /** @var array<string, Marker&static> */
+                        private static array $all = [];
+
+                        public static function getFromStaticProperty(): static {
+                            return static::$all["a"] ?? new static();
+                        }
+
+                        /** @return Marker&static */
+                        abstract public static function makeMarked(): object;
+
+                        public static function getFromStaticCall(): static {
+                            return static::makeMarked();
+                        }
+
+                        public static function makeStaticFirst(): static {
+                            /** @var static&Marker $made */
+                            $made = new static();
+                            return $made;
+                        }
+
+                        public static function makeWithTwoInterfaces(): static {
+                            /** @var Marker&Other&static $made */
+                            $made = new static();
+                            return $made;
+                        }
+
+                        public function getThis(): static {
+                            /** @var Marker&static $self */
+                            $self = $this;
+                            return $self;
+                        }
+
+                        /** @param Marker&static $other */
+                        public function getParam(object $other): static {
+                            return $other;
+                        }
+
+                        public function getNarrowed(): static {
+                            return $this instanceof Marker ? $this->getMarked() : $this;
+                        }
+
+                        /** @return Marker&static */
+                        abstract public function getMarked(): static;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'docblockReturnTypeIntersectsNativeStaticWithAnInterface' => [
+                'code' => '<?php
+                    interface Marker {
+                        public function mark(): int;
+                    }
+
+                    abstract class Base {
+                        /** @return Marker&static */
+                        public function marked(): static {
+                            if (!$this instanceof Marker) {
+                                throw new Exception();
+                            }
+
+                            return $this;
+                        }
+
+                        /** @return static&Marker */
+                        abstract public function markedStaticFirst(): static;
+
+                        public function own(): int {
+                            return $this->marked()->own() + $this->marked()->mark();
+                        }
+                    }
+
+                    abstract class Child extends Base {
+                        abstract public function childOnly(): int;
+
+                        /** @return Marker&static */
+                        public function marked(): static {
+                            return parent::marked();
+                        }
+                    }
+
+                    function f(Child $child): int {
+                        return $child->marked()->childOnly()
+                            + $child->marked()->mark()
+                            + $child->markedStaticFirst()->childOnly();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticIntersectedWithAnInterfaceInAnOverriddenReturnTypeIsBoundToTheReceiver' => [
+                'code' => '<?php
+                    interface Marker {
+                        public function mark(): int;
+                    }
+                    interface Other {}
+
+                    abstract class Base {
+                        /** @return Marker&static */
+                        abstract public function get(): object;
+                    }
+
+                    abstract class Child extends Base {
+                        #[Override]
+                        abstract public function get(): Other;
+                    }
+
+                    abstract class GrandChild extends Child {
+                        abstract public function grandOnly(): int;
+                    }
+
+                    function f(GrandChild $grand): int {
+                        return $grand->get()->grandOnly() + $grand->get()->mark();
+                    }',
+            ],
+            'staticIntersectedWithAnInterfaceHasTheMembersOfTheClass' => [
+                'code' => '<?php
+                    interface Marker {
+                        public function mark(): int;
+                    }
+
+                    class Base {
+                        public int $count = 0;
+
+                        public function own(): int { return 1; }
+
+                        /** @param Marker&static $other */
+                        public function sum(object $other): int {
+                            $other->count = 2;
+                            return $other->own() + $other->count + $other->mark();
+                        }
+                    }',
+            ],
+            'staticIntersectedWithAGenericInterfaceIsReturnedAsStatic' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Holder {
+                        /** @return T */
+                        public function held();
+                    }
+
+                    /** @implements Holder<int> */
+                    abstract class Implementing implements Holder {
+                        /** @return Holder<int>&static */
+                        public function getThis(): static {
+                            return $this;
+                        }
+
+                        /** @param Holder<int>&static $other */
+                        public function getParam(object $other): static {
+                            return $other;
+                        }
+                    }
+
+                    /** @template T */
+                    abstract class Box {
+                        /** @param Holder<string>&static $other */
+                        public function getParam(object $other): static {
+                            return $other;
+                        }
+
+                        /** @param Holder<string>&static $other */
+                        public function getHeld(object $other): string {
+                            return $other->held();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticIntersectedWithAnInterfaceInATraitAnInterfaceAndAFinalClass' => [
+                'code' => '<?php
+                    interface Marker {}
+
+                    trait Marking {
+                        /** @param Marker&static $other */
+                        public function getParam(object $other): static {
+                            return $other;
+                        }
+                    }
+
+                    class UsesTrait {
+                        use Marking;
+                    }
+
+                    final class FinalUsesTrait {
+                        use Marking;
+                    }
+
+                    interface Markable {
+                        /** @return Marker&static */
+                        public function marked(): static;
+                    }
+
+                    abstract class Implementing implements Markable {
+                        public function unmarked(): static {
+                            return $this->marked();
+                        }
+                    }
+
+                    enum Suit implements Marker {
+                        case Hearts;
+
+                        /** @return Marker&static */
+                        public function get(): static {
+                            return $this;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'docblockStringLiteralWithAUnicodeEscapeWithLeadingZeros' => [
                 'code' => '<?php
                     /** @return "\u{0000000000e9}" */
@@ -752,6 +991,40 @@ final class ReturnTypeTest extends TestCase
 
                         return "b";
                     }',
+            ],
+            'nullableReturnTypeOfATraitMethodAndOfAChildClass' => [
+                'code' => '<?php
+                    trait T {
+                        public function count(bool $b): ?int {
+                            return $b ? 1 : null;
+                        }
+                    }
+
+                    class A {
+                        use T;
+                    }
+
+                    class B extends A {
+                        /** @return iterable<int, int>|null */
+                        public function ids(): ?iterable {
+                            yield 1;
+                        }
+                    }',
+            ],
+            'mismatchingDocblockReturnTypeIsNotCheckedForNullInATemplatedChildClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class A {}
+
+                    /** @extends A<int> */
+                    final class B extends A {
+                        /** @return int */
+                        public function name(bool $b): ?string {
+                            return $b ? "a" : null;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MismatchingDocblockReturnType'],
             ],
             'mixedDocblockReturnTypeOfAGenerator' => [
                 'code' => '<?php
@@ -2213,6 +2486,187 @@ final class ReturnTypeTest extends TestCase
                 'assertions' => [
                     '$res===' => 'iterable<int, decimal-int-string>',
                 ],
+            ],
+            'closureReturnedAsAVoidOneMayReturnAValue' => [
+                'code' => '<?php
+                    final class Logger {
+                        public function log(string $s): bool {
+                            return $s !== "";
+                        }
+
+                        /** @return Closure(string): void */
+                        public function arrow(): Closure {
+                            return fn(string $s) => $this->log($s);
+                        }
+
+                        /** @return callable(string): void */
+                        public function closure(): callable {
+                            return function (string $s) {
+                                return $this->log($s);
+                            };
+                        }
+
+                        /** @return Closure(string): void */
+                        public function mixedReturn(): Closure {
+                            return fn(string $s): mixed => $this->log($s);
+                        }
+
+                        /** @return Closure(string): void */
+                        public function noReturn(): Closure {
+                            return function (string $s) {
+                                if ($s === "") {
+                                    return;
+                                }
+
+                                $this->log($s);
+                            };
+                        }
+
+                        /** @return Closure(string): void */
+                        public function noReturnStatement(): Closure {
+                            return function (string $s) {
+                                if ($s !== "") {
+                                    $f = function (): int {
+                                        return 1;
+                                    };
+                                    $this->log($s . $f());
+                                }
+                            };
+                        }
+
+                        /** @return Closure(): void */
+                        public function generator(): Closure {
+                            return function () {
+                                yield 1;
+                            };
+                        }
+
+                        /** @return callable(string): void */
+                        public function emptyBody(): callable {
+                            return function (string $_s) {
+                            };
+                        }
+
+                        /** @return Closure(string): void */
+                        public function valueOnSomePaths(): Closure {
+                            return function (string $s) {
+                                if ($s !== "") {
+                                    return $this->log($s);
+                                }
+                            };
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'returnedClosureParamKeepsItsNullDefault' => [
+                'code' => '<?php
+                    /** @return Closure(string): bool */
+                    function typed(): Closure {
+                        return function (?string $a = null): bool {
+                            return $a === null || $a === "a";
+                        };
+                    }
+
+                    /** @return Closure(string): bool */
+                    function untyped(): Closure {
+                        return function ($a = null): bool {
+                            return $a === null || $a === "a";
+                        };
+                    }',
+            ],
+            'returnedClosureParamDefaultIsCheckedAgainstItsDeclaredType' => [
+                'code' => '<?php
+                    /** @return Closure(int): bool */
+                    function f(): Closure {
+                        return function (int|string $a = "x"): bool {
+                            return $a === 1;
+                        };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'returnedClosureKeepsItsDocblockParamType' => [
+                'code' => '<?php
+                    /** @return Closure(int): bool */
+                    function f(): Closure {
+                        return
+                            /** @param int|string $a */
+                            function ($a): bool {
+                                return is_string($a);
+                            };
+                    }',
+            ],
+            'returnedVariadicClosureTakesEveryArgument' => [
+                'code' => '<?php
+                    /** @return Closure(int, string): bool */
+                    function f(): Closure {
+                        return function (...$a): bool {
+                            return $a !== [];
+                        };
+                    }
+
+                    /** @return Closure(int...): bool */
+                    function g(): Closure {
+                        return function ($a, $b): bool {
+                            return $a > $b;
+                        };
+                    }',
+            ],
+            'infersClosureTypesFromANullableReturnType' => [
+                'code' => '<?php
+                    /** @return null|Closure(int): list<int> */
+                    function f(bool $b): ?Closure {
+                        if ($b) {
+                            return null;
+                        }
+
+                        return fn($a) => [$a];
+                    }',
+            ],
+            'returnedGenericClosureIsTypedByItsReturnType' => [
+                'code' => '<?php
+                    /** @return Closure<T>(T): list<T> */
+                    function f(): Closure {
+                        return fn($a) => [$a];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureReturnType'],
+            ],
+            'returnedClosureInATraitIsTypedForEachClass' => [
+                'code' => '<?php
+                    trait T {
+                        /** @return Closure(static): int */
+                        public function getter(): Closure {
+                            return fn($x) => $x->get();
+                        }
+
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    final class A {
+                        use T;
+                    }
+
+                    final class B {
+                        use T;
+                    }',
+            ],
+            'varAboveReturnForgetsTheElementsOfThePreviousType' => [
+                'code' => '<?php
+                    /** @param array{k: int|string} $x */
+                    function f(array $x): int {
+                        if (is_string($x["k"])) {
+                            /** @var array{k: int} $x */
+                            return $x["k"];
+                        }
+
+                        return 1;
+                    }',
             ],
             'infersObjectShapeOfCastScalar' => [
                 'code' => '<?php
@@ -3692,6 +4146,14 @@ final class ReturnTypeTest extends TestCase
                 'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32',
                 'error_levels' => ['MismatchingDocblockReturnType', 'InvalidReturnType'],
             ],
+            'misplacedVarAboveReturn' => [
+                'code' => '<?php
+                    function f(int $x): int {
+                        /** @var $x int */
+                        return $x;
+                    }',
+                'error_message' => 'MissingDocblockType',
+            ],
             'mixedDocblockOfAVoidMethodIsMismatching' => [
                 'code' => '<?php
                     final class A {
@@ -3903,7 +4365,7 @@ final class ReturnTypeTest extends TestCase
                             return $this;
                         }
                     }',
-                'error_message' => 'LessSpecificReturnStatement',
+                'error_message' => 'InvalidReturnStatement',
             ],
             'thisOfAFinalClassIsNotAGenericInterfaceWithOtherTypeArguments' => [
                 'code' => '<?php
@@ -3918,6 +4380,52 @@ final class ReturnTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidReturnStatement',
+            ],
+            'classIntersectedWithAnInterfaceIsNotReturnedAsStatic' => [
+                'code' => '<?php
+                    interface Marker {}
+
+                    class Base {
+                        /** @param Marker&Base $other */
+                        public function get(object $other): static {
+                            return $other;
+                        }
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticOfAnotherClassIntersectedWithAnInterfaceIsNotReturnedAsStatic' => [
+                'code' => '<?php
+                    interface Marker {}
+
+                    abstract class Other {
+                        /** @return Marker&static */
+                        abstract public function marked(): static;
+                    }
+
+                    class Base {
+                        public function get(Other $other): static {
+                            return $other->marked();
+                        }
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'thisIsNotAnInterfaceItsClassDoesNotImplementIntersectedWithStatic' => [
+                'code' => '<?php
+                    interface Marker {}
+
+                    class Base {
+                        /** @return Marker&static */
+                        public function get(): static {
+                            return $this;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'doWhileLeftByGoto' => [
                 'code' => '<?php
@@ -4146,6 +4654,60 @@ final class ReturnTypeTest extends TestCase
                         yield 1;
                     }',
                 'error_message' => 'InvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:33 - Not all code paths of foo end in a return statement, the generator return type string expected',
+            ],
+            'pureGeneratorReturnsImplicitlyOnAPath' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-pure
+                     * @return Generator<int, int, mixed, string>
+                     */
+                    function foo(bool $r): Generator {
+                        if ($r) {
+                            return "string";
+                        }
+
+                        yield 1;
+                    }',
+                'error_message' => 'Not all code paths of foo end in a return statement, the generator return type string expected',
+            ],
+            'wrongReturnForTheNullableTypeOfATraitMethod' => [
+                'code' => '<?php
+                    trait T {
+                        public function count(): ?int {
+                            return [];
+                        }
+                    }
+
+                    final class A {
+                        use T;
+                    }',
+                'error_message' => 'InvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:50',
+            ],
+            'wrongYieldForTheNullableTypeOfAMethodOfAChildClass' => [
+                'code' => '<?php
+                    class A {}
+
+                    final class B extends A {
+                        /** @return iterable<int, int>|null */
+                        public function ids(): ?iterable {
+                            yield "a";
+                        }
+                    }',
+                'error_message' => 'InvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:37',
+            ],
+            'wrongYieldForTheNullableTypeOfAnInterfaceMethod' => [
+                'code' => '<?php
+                    interface I {
+                        /** @return iterable<int, int>|null */
+                        public function ids();
+                    }
+
+                    final class A implements I {
+                        public function ids() {
+                            yield "a";
+                        }
+                    }',
+                'error_message' => 'InvalidReturnType',
             ],
             'voidNeverDeclaredWithOnlyAnImplicitReturn' => [
                 'code' => '<?php

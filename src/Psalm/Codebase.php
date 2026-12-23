@@ -1150,13 +1150,14 @@ final class Codebase
         } else {
             $diff_files = [];
 
+            $parser_cache_provider = $this->statements_provider->parser_cache_provider;
+
             foreach ($candidate_files as $candidate_file_path) {
                 // a new file has nothing to compare its contents with
                 if (!$this->file_storage_provider->has($candidate_file_path)
-                    || $this->statements_provider->hasChanged(
+                    || $parser_cache_provider->hasChanged(
                         $candidate_file_path,
                         $this->file_provider->getContents($candidate_file_path),
-                        $this->scanner->isStubFile($candidate_file_path),
                     )
                 ) {
                     $diff_files[] = $candidate_file_path;
@@ -2517,7 +2518,7 @@ final class Codebase
         $const_name = array_pop($const_name_parts);
         $type = NamespaceAnalyzer::getConstantsForNamespace(implode('\\', $const_name_parts))[$const_name]
             ?? $this->file_storage_provider->get($reference->file_path)->constants[$reference->symbol]
-            ?? ConstFetchAnalyzer::getGlobalConstType($this, $reference->symbol, $reference->symbol);
+            ?? ConstFetchAnalyzer::getGlobalConstType($this, $reference->symbol);
 
         if ($type !== null) {
             return new PHPMarkdownContent('const ' . $reference->symbol . ' ' . $type, $reference->symbol);
@@ -4076,15 +4077,13 @@ final class Codebase
 
     /**
      * Whether a native class-like stubbed with a newer `@since` than the analysed PHP version is
-     * provided by a polyfill the project's composer autoloader can load (e.g. `Stringable` from
+     * provided by a polyfill a Composer class loader of the project can load (e.g. `Stringable` from
      * symfony/polyfill-php80). Such polyfills are usually never scanned, since the stub already
      * defines the class, so the autoloader is asked directly. The polyfills Psalm itself requires don't count.
      */
     public function isClassLikePolyfilled(string $fq_classlike_name): bool
     {
-        $file_path = $this->config->getComposerFilePathForClassLike($fq_classlike_name);
-
-        return $file_path !== false && !$this->config->isInUnrequiredPackage($file_path);
+        return $this->config->isClassLikeInProjectAutoloaders($fq_classlike_name);
     }
 
     /**

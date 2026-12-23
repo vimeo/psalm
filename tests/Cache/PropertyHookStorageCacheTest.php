@@ -6,7 +6,6 @@ namespace Psalm\Tests\Cache;
 
 use Psalm\Config;
 use Psalm\Internal\Cache;
-use Psalm\Internal\CacheIdentity;
 use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
 use Psalm\Internal\Provider\FileStorageCacheProvider;
 use Psalm\Storage\ClassLikeStorage;
@@ -16,6 +15,8 @@ use Psalm\Storage\PropertyStorage;
 use Psalm\Tests\TestCase;
 use Psalm\Type;
 
+use function dirname;
+use function filemtime;
 use function hash;
 use function sys_get_temp_dir;
 use function uniqid;
@@ -37,11 +38,13 @@ final class PropertyHookStorageCacheTest extends TestCase
                 XML,
         );
         $config->array_cache = false;
-        // the cache of a Psalm that is the same but for the storage classes
-        $dependencies = [
-            ...CacheIdentity::ofStorages($config, ''),
-            'storage classes' => 'without PropertyHookStorage',
-        ];
+        $storage_dir = dirname(__DIR__, 2) . '/src/Psalm/Storage/';
+        // These lists mirror the providers before PropertyStorage and PropertyHookStorage
+        // became cache dependencies. Keep this legacy snapshot to seed the old cache namespace.
+        $dependencies = [''];
+        foreach (['FileStorage', 'FunctionLikeStorage', 'ClassLikeStorage', 'MethodStorage'] as $class) {
+            $dependencies[] = filemtime($storage_dir . $class . '.php');
+        }
 
         $classes = $files = $old_classes = $old_files = null;
         try {
@@ -56,6 +59,7 @@ final class PropertyHookStorageCacheTest extends TestCase
             // Seed the pre-hook-schema cache, including the file entry that would otherwise skip scanning.
             $old_classes = new Cache($config, 'classlike_cache', $dependencies);
             $old_classes->saveItem($path . "\0contract", $storage, hash('xxh128', $code));
+            $dependencies[] = filemtime($storage_dir . 'FunctionLikeParameter.php');
             $old_files = new Cache($config, 'file_cache', $dependencies);
             $old_files->saveItem($path, $file_storage, hash('xxh128', $code));
             $old_classes = $old_files = null;

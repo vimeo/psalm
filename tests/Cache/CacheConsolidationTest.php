@@ -10,7 +10,6 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use Psalm\Config;
 use Psalm\Internal\Cache;
-use Psalm\Internal\CacheIdentity;
 use Psalm\Internal\Provider\FileStorageCacheProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\RuntimeCaches;
@@ -28,6 +27,9 @@ use function file_put_contents;
 use function flock;
 use function glob;
 use function hash;
+use function hash_final;
+use function hash_init;
+use function hash_update;
 use function implode;
 use function mkdir;
 use function pack;
@@ -139,15 +141,6 @@ final class CacheConsolidationTest extends TestCase
         $this->assertCount(1, $directories);
 
         return $directories[0] . DIRECTORY_SEPARATOR;
-    }
-
-    /** The directory a cache of the config would use if its layout were another one, with a trailing separator */
-    private function directoryOfLayout(Config $config, string $layout): string
-    {
-        $components = [...(new Cache($config, 'test_subdir'))->components, 'layout' => $layout];
-
-        return $config->getCacheDirectory() . DIRECTORY_SEPARATOR . 'test_subdir'
-            . DIRECTORY_SEPARATOR . CacheIdentity::digest($components) . DIRECTORY_SEPARATOR;
     }
 
     private function dataFile(): string
@@ -367,7 +360,13 @@ final class CacheConsolidationTest extends TestCase
         $config = $this->newConfig();
         $serializer = $config->getCacheSerializer();
 
-        $old = $this->directoryOfLayout($config, '2');
+        // the name of the directory before the layout version became a part of it
+        $name = hash_init('xxh128');
+        hash_update($name, $config->computeHash());
+        hash_update($name, "\0");
+        hash_update($name, $serializer->serialize($serializer));
+        $old = $config->getCacheDirectory() . DIRECTORY_SEPARATOR . 'test_subdir'
+            . DIRECTORY_SEPARATOR . hash_final($name) . DIRECTORY_SEPARATOR;
         mkdir($old, 0777, true);
 
         file_put_contents($old . hash('xxh128', 'loose'), $serializer->serialize(['loose']));
@@ -396,7 +395,14 @@ final class CacheConsolidationTest extends TestCase
         $config = $this->newConfig();
         $serializer = $config->getCacheSerializer();
 
-        $old = $this->directoryOfLayout($config, '3');
+        $name = hash_init('xxh128');
+        hash_update($name, $config->computeHash());
+        hash_update($name, "\0");
+        hash_update($name, $serializer->serialize($serializer));
+        hash_update($name, "\0");
+        hash_update($name, '3');
+        $old = $config->getCacheDirectory() . DIRECTORY_SEPARATOR . 'test_subdir'
+            . DIRECTORY_SEPARATOR . hash_final($name) . DIRECTORY_SEPARATOR;
         mkdir($old, 0777, true);
 
         $payload = $serializer->serialize(['item a']);

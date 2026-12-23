@@ -24,13 +24,13 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Assignment\StaticPropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
-use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\TypeExpander;
@@ -672,12 +672,8 @@ final class PartialApplicationAnalyzer
             && ($prop_name = InstancePropertyFetchAnalyzer::getPropertyName($statements_analyzer, $root)) !== null
             && ($object_type = $statements_analyzer->node_data->getType($root->var)) !== null
         ) {
-            foreach ($object_type->getAtomicTypes() as $atomic) {
-                if (!$atomic instanceof TNamedObject) {
-                    continue;
-                }
-
-                $property_id = $atomic->value . '::$' . $prop_name;
+            foreach (InstancePropertyFetchAnalyzer::getObjects($object_type) as $object) {
+                $property_id = $object->value . '::$' . $prop_name;
                 $declaring_class_storage = ArgumentsAnalyzer::getDeclaringClassStorage(
                     $statements_analyzer,
                     $property_id,
@@ -697,6 +693,20 @@ final class PartialApplicationAnalyzer
                     );
                 }
             }
+        }
+
+        if ($root instanceof StaticPropertyFetch
+            && ($root_var_id = ExpressionIdentifier::getExtendedVarId(
+                $root,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            )) !== null
+        ) {
+            StaticPropertyAssignmentAnalyzer::forgetAliasesOfStaticProperty(
+                $statements_analyzer->codebase,
+                $context,
+                $root_var_id,
+            );
         }
 
         if ($location instanceof Variable) {
@@ -725,25 +735,25 @@ final class PartialApplicationAnalyzer
                 return false;
             }
         } elseif ($var_id !== null) {
-            // taking a reference to a property does not assign it
+            // taking a reference to a property does not assign it, but a call of the closure may
+            $context->forgetPropertyDescendents($var_id);
+
+            if ($location instanceof PropertyFetch) {
+                InstancePropertyAssignmentAnalyzer::addAssignedTypeToPossibleAliases(
+                    $statements_analyzer,
+                    $context,
+                    $var_id,
+                    null,
+                    $type,
+                    true,
+                );
+            }
+
             $context->vars_in_scope[$var_id] = $type;
         }
 
         // each call of the closure passes the location by reference: the callee may read it
-        $root_var_id = ExpressionIdentifier::getExtendedVarId(
-            $root,
-            $statements_analyzer->getFQCLN(),
-            $statements_analyzer,
-        );
-
-        if ($root_var_id !== null
-            && isset($context->vars_in_scope[$root_var_id])
-            && ($variable_use_graph = $statements_analyzer->variable_use_graph)
-        ) {
-            foreach ($context->vars_in_scope[$root_var_id]->parent_nodes as $parent_node) {
-                $variable_use_graph->addPath($parent_node, DataFlowNode::getForVariableUse(), 'variable-use');
-            }
-        }
+        AssignmentAnalyzer::markReferencedLocationAsUsed($statements_analyzer, $root, $context);
 
         return null;
     }

@@ -7,7 +7,6 @@ namespace Psalm\Tests\Cache;
 use Composer\Autoload\ClassLoader;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
-use PHPUnit\Framework\Attributes\TestWith;
 use Psalm\Config;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Cli\Psalm;
@@ -156,32 +155,6 @@ final class PluginCacheDependenciesTest extends TestCase
 
         $before = $config->getPluginCacheDependencies();
         $this->change('plugin/Hooks/Visitor.php');
-
-        $this->assertNotSame($before, $config->getPluginCacheDependencies());
-    }
-
-    #[TestWith(['scanner'])]
-    #[TestWith(['checker'])]
-    public function testAChangedCustomFileScannerOrCheckerChangesTheDependencies(string $attribute): void
-    {
-        $this->write('tools/Template.php', "<?php\nfinal class Template {}\n");
-        $config = Config::loadFromXML(
-            $this->project_dir,
-            <<<XML
-                <?xml version="1.0"?>
-                <psalm>
-                    <projectFiles>
-                        <directory name="src" />
-                    </projectFiles>
-                    <fileExtensions>
-                        <extension name=".tpl" $attribute="tools/Template.php" />
-                    </fileExtensions>
-                </psalm>
-                XML,
-        );
-
-        $before = $config->getPluginCacheDependencies();
-        $this->change('tools/Template.php');
 
         $this->assertNotSame($before, $config->getPluginCacheDependencies());
     }

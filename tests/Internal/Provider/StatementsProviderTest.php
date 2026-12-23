@@ -306,8 +306,7 @@ final class StatementsProviderTest extends TestCase
         $this->assertFalse($this->testConfig->isInProjectDirs($file_path));
         $stmts = $codebase->getStatementsForFile($file_path);
 
-        $cache_key = StatementsProvider::getCacheKey($file_path, $is_stub_file);
-        $this->assertSame($is_stub_file, $cache->loadStatementsFromCache($cache_key, $contents) !== null);
+        $this->assertSame($is_stub_file, $cache->loadStatementsFromCache($file_path, $contents) !== null);
         $this->assertEquals($stmts, $codebase->getStatementsForFile($file_path));
     }
 
@@ -334,32 +333,7 @@ final class StatementsProviderTest extends TestCase
         $codebase->register_stub_files = false;
 
         $this->assertTrue($codebase->classlike_storage_provider->has('acme'));
-        $cache_key = StatementsProvider::getCacheKey($file_path, true);
-        $this->assertSame($kept, $cache->loadStatementsFromCache($cache_key, $contents) !== null);
-    }
-
-    #[TestWith([true])]
-    #[TestWith([false])]
-    public function testAStubIsParsedAgainAsOtherCode(bool $do_diff): void
-    {
-        $file_path = self::$src_dir_path . 'a.php';
-        $this->file_provider->registerFile($file_path, '<?php function stub(): int { return 1; }');
-        $cache = new ParserCacheProvider($this->testConfig, CacheMode::Memory);
-        $provider = new StatementsProvider($this->file_provider, $cache);
-        $provider->getStatementsForFile($file_path, 7_04_00, $do_diff, null, true);
-        $this->file_provider->registerFile($file_path, $contents = '<?php function other(): int { return 1; }');
-
-        $this->assertTrue($provider->hasChanged($file_path, $contents, true));
-        $this->assertFalse($provider->hasChanged($file_path, $contents, false));
-        $stmts = $provider->getStatementsForFile($file_path, 7_04_00, $do_diff);
-
-        $this->assertCount(1, $stmts);
-        $this->assertSame([], $provider->getChangedMembers());
-
-        $provider->evictStatements($file_path);
-        foreach ([true, false] as $is_stub_file) {
-            $this->assertNull($cache->getHash(StatementsProvider::getCacheKey($file_path, $is_stub_file)));
-        }
+        $this->assertSame($kept, $cache->loadStatementsFromCache($file_path, $contents) !== null);
     }
 
     public function testWithoutAParserCacheProviderGetsTheCurrentStatements(): void

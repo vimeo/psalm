@@ -12,7 +12,6 @@ use Psalm\Config;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Cache;
-use Psalm\Internal\CacheIdentity;
 use Psalm\Internal\CacheMode;
 use Psalm\Internal\Codebase\Analyzer;
 use Psalm\Internal\Fork\InitAnalyzerTask;
@@ -38,7 +37,6 @@ use ReflectionProperty;
 use RuntimeException;
 use UnexpectedValueException;
 
-use function array_column;
 use function array_diff;
 use function array_filter;
 use function array_keys;
@@ -1489,57 +1487,6 @@ final class CacheTest extends TestCase
         $this->newCache();
 
         self::assertFalse($this->newReadOnlyCache()->isCold());
-    }
-
-    public function testReadOnlyCacheTellsWhatTheOtherCachesWereOpenedWith(): void
-    {
-        $config = $this->newConfig();
-        self::assertSame([], (new Cache($config, 'test', [], CacheMode::ReadOnly))->readOtherComponents());
-
-        $directories = [];
-        foreach (['older', 'newer', 'broken', 'deleted'] as $i => $php) {
-            $cache = new Cache($config, 'test', ['php' => $php]);
-            $directories[$php] = $config->getCacheDirectory() . '/test/' . CacheIdentity::digest($cache->components);
-            touch($directories[$php], 1_000_000_000 + $i);
-        }
-        // gives up its lock
-        unset($cache);
-        file_put_contents($directories['broken'] . '.json', '{"php": "bro');
-        Config::removeCacheDirectory($directories['deleted']);
-
-        $components = (new Cache($config, 'test', ['php' => 'none'], CacheMode::ReadOnly))->readOtherComponents();
-
-        self::assertSame(['newer', 'older'], array_column($components, 'php'));
-        self::assertSame((new Cache($config, 'test', ['php' => 'newer']))->components, $components[0]);
-    }
-
-    public function testAWarmCacheInALayerItCannotWriteToRaisesNothing(): void
-    {
-        if (DIRECTORY_SEPARATOR === '\\' || (function_exists('posix_getuid') && posix_getuid() === 0)) {
-            self::markTestSkipped('needs a directory its owner cannot write to');
-        }
-
-        $this->newCache()->saveItem(self::KEY, 'written', 'hash');
-        $components = $this->entryDirectory() . '.json';
-        self::assertFileExists($components);
-        unlink($components);
-
-        $layer = dirname($this->entryDirectory());
-        $cache = null;
-        chmod($layer, 0o555);
-        try {
-            self::assertSame([], self::errorsRaisedBy(function () use (&$cache): void {
-                $cache = $this->newCache();
-            }));
-        } finally {
-            chmod($layer, 0o755);
-        }
-        self::assertInstanceOf(Cache::class, $cache);
-        self::assertSame('written', $cache->getItem(self::KEY, 'hash'));
-        self::assertFileDoesNotExist($components);
-
-        $this->newCache();
-        self::assertFileExists($components);
     }
 
     public function testReadOnlyCacheWithALockItCannotOpenRaisesNothing(): void

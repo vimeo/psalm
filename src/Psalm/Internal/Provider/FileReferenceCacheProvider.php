@@ -6,7 +6,6 @@ namespace Psalm\Internal\Provider;
 
 use Psalm\Config;
 use Psalm\Internal\Cache;
-use Psalm\Internal\CacheIdentity;
 use Psalm\Internal\CacheMode;
 use Psalm\Internal\Codebase\Analyzer;
 use Psalm\Internal\Codebase\MutationLevelResolver;
@@ -39,21 +38,7 @@ final class FileReferenceCacheProvider
 
     public function __construct(Config $config, string $composerLock, CacheMode $mode = CacheMode::Persistent)
     {
-        $this->cache = new Cache(
-            $config,
-            'file_reference',
-            $mode === CacheMode::Memory ? [] : CacheIdentity::ofReferences($config, $composerLock),
-            $mode,
-        );
-    }
-
-    /**
-     * @return array<string, string> what the cache was opened with (see CacheIdentity), empty for one in memory
-     * @psalm-capabilities read-props
-     */
-    public function getComponents(): array
-    {
-        return $this->cache->components;
+        $this->cache = new Cache($config, 'file_reference', [$composerLock], $mode);
     }
 
     public function consolidate(): void

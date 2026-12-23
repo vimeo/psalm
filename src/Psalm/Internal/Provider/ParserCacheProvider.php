@@ -7,10 +7,12 @@ namespace Psalm\Internal\Provider;
 use PhpParser;
 use Psalm\Config;
 use Psalm\Internal\Cache;
-use Psalm\Internal\CacheIdentity;
 use Psalm\Internal\CacheMode;
 
 use function array_map;
+use function dirname;
+
+use const DIRECTORY_SEPARATOR;
 
 /** @internal */
 class ParserCacheProvider
@@ -44,12 +46,14 @@ class ParserCacheProvider
         private readonly Config $config,
         private readonly CacheMode $mode = CacheMode::Persistent,
     ) {
-        $this->stmtCache = new Cache(
-            $config,
-            self::PARSER_CACHE_DIRECTORY,
-            $mode === CacheMode::Memory ? [] : CacheIdentity::ofStatements($config),
-            $mode,
-        );
+        // the statements of a file depend on its contents, the parser and the PHP version (see Config::computeHash()),
+        // not on the installed packages
+        $deps = [
+            PHP_PARSER_VERSION,
+            ...Cache::hashFiles([__DIR__ . DIRECTORY_SEPARATOR . 'StatementsProvider.php']),
+        ];
+
+        $this->stmtCache = new Cache($config, self::PARSER_CACHE_DIRECTORY, $deps, $mode);
     }
 
     /**
@@ -76,7 +80,8 @@ class ParserCacheProvider
         return $this->libraryStubCache ??= new Cache(
             $this->config,
             self::LIBRARY_STUBS_CACHE_DIRECTORY,
-            $this->mode === CacheMode::Memory ? [] : CacheIdentity::ofLibraryStubs(),
+            // an index another version of Config::getLibraryStubs() made is not read
+            [PHP_PARSER_VERSION, ...Cache::hashFiles([dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'Config.php'])],
             $this->mode,
         );
     }

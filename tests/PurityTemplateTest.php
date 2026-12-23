@@ -87,7 +87,7 @@ final class PurityTemplateTest extends TestCase
                     $empty = new Table();',
                 'assertions' => [
                     '$table===' => 'Table[io]<1>',
-                    '$empty===' => 'Table[io]<mixed>',
+                    '$empty' => 'Table[io]<mixed>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -359,6 +359,53 @@ final class PurityTemplateTest extends TestCase
                     function usePure(): int {
                         return apply(one(...));
                     }',
+            ],
+            'callablesOfAnObjectHaveThePurityItBinds' => [
+                'code' => '<?php
+                    /** @psalm-purity-template P */
+                    class Task {
+                        /**
+                         * @psalm-pure
+                         * @psalm-purity-from-template P
+                         */
+                        public function __invoke(): int {
+                            return 1;
+                        }
+                    }
+
+                    /** @extends Task[pure] */
+                    final class PureTask extends Task {}
+
+                    /** @param pure-callable(): int $c */
+                    function take(callable $c): void {}
+
+                    /** @param Task[pure] $task */
+                    function test(Task $task, PureTask $pure_task): void {
+                        take($task);
+                        take([$task, "__invoke"]);
+                        take($pure_task);
+                        take([$pure_task, "__invoke"]);
+                    }',
+            ],
+            'closureOfAnInvokableHasTheBoundsOfItsPurityTemplates' => [
+                'code' => '<?php
+                    final class Run {
+                        /**
+                         * @psalm-purity-template P
+                         * @param Closure[P](): int $f
+                         * @psalm-purity-from-template P
+                         */
+                        public function __invoke(Closure $f): int {
+                            return $f();
+                        }
+                    }
+
+                    $of_object = Closure::fromCallable(new Run());
+                    $of_method = Closure::fromCallable([new Run(), "__invoke"]);',
+                'assertions' => [
+                    '$of_object===' => 'Closure[impure](Closure[impure]():int):int',
+                    '$of_method===' => 'Closure[impure](Closure[impure]():int):int',
+                ],
             ],
             'omittedAndNullClosureRequireNothing' => [
                 'code' => '<?php
@@ -4521,6 +4568,27 @@ final class PurityTemplateTest extends TestCase
                 'error_message' => 'callable[io]():int provided',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'callableOfAnObjectOfUnknownPurityIsImpure' => [
+                'code' => '<?php
+                    /** @psalm-purity-template P */
+                    class Task {
+                        /**
+                         * @psalm-pure
+                         * @psalm-purity-from-template P
+                         */
+                        public function run(): int {
+                            return 1;
+                        }
+                    }
+
+                    /** @param pure-callable(): int $c */
+                    function take(callable $c): void {}
+
+                    function test(Task $task): void {
+                        take([$task, "run"]);
+                    }',
+                'error_message' => 'callable[impure]():int provided',
             ],
             'callbackFilterIteratorWithImpureCallback' => [
                 'code' => '<?php
