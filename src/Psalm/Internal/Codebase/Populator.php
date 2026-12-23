@@ -2786,8 +2786,10 @@ final class Populator
 
                     if (($declaring_method_storage === null
                             || $declaring_visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE
-                            // not even a constructor that is private can be overridden when it is final
-                            || ($declaring_method_storage->final && !$declaring_method_storage->final_from_docblock))
+                            // a final constructor cannot be overridden even when it is private, unlike other methods
+                            || ($method_name_lc === '__construct'
+                                && $declaring_method_storage->final
+                                && !$declaring_method_storage->final_from_docblock))
                         && !(isset($storage->methods[$method_name_lc])
                             && self::isNativeMethodOfLaterVersion($declaring_class_storage, $declaring_method_id))
                     ) {
