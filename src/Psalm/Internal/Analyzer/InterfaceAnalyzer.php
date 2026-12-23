@@ -224,6 +224,10 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
 
                 // PHP 8.4+ allows interface properties with hooks
                 if ($codebase->analysis_php_version_id >= 8_04_00 && $stmt->hooks !== []) {
+                    foreach ($stmt->props as $prop) {
+                        $this->renameProperty($codebase, $prop);
+                    }
+
                     continue;
                 }
 
