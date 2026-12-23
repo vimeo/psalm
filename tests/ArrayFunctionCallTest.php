@@ -11654,7 +11654,7 @@ final class ArrayFunctionCallTest extends TestCase
                     function f(array $l): void {
                         array_reduce($l, [A::class, "add"], "a");
                     }',
-                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:52',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:42',
             ],
             'arrayReduceInitialValueOnlyPartlyAccepted' => [
                 'code' => '<?php

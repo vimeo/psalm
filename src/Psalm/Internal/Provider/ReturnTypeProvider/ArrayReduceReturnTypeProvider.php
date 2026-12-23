@@ -306,8 +306,9 @@ final class ArrayReduceReturnTypeProvider implements FunctionReturnTypeProviderI
                 'The first param of the closure passed to array_reduce must take '
                     . (string) Type::combineUnionTypes($return_type, $initial_type)
                     . ' but only accepts ' . (string) $param_type,
-                // a function may be declared in another file
-                $carry_param->type_location?->file_path === $statements_analyzer->getFilePath()
+                // a named function is reported at each call, as is a closure of another file
+                $callable instanceof TClosure
+                    && $carry_param->type_location?->file_path === $statements_analyzer->getFilePath()
                     ? $carry_param->type_location
                     : new CodeLocation($statements_analyzer, $callback_arg),
             ),
