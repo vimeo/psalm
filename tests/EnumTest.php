@@ -2201,6 +2201,29 @@ final class EnumTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'traitWithTheMethodsOfAnEnum' => [
+                'code' => '<?php
+                    trait T {
+                        /** @return list<never> */
+                        public static function cases(): array { return []; }
+                        public static function from(int|string $value): self { throw new Exception((string) $value); }
+                        public static function tryFrom(int|string $value): ?self { return null; }
+                    }
+
+                    enum E: string {
+                        use T { cases as traitCases; }
+
+                        case A = "a";
+                    }
+                    $cases = E::cases();
+                    $from = E::from("a");',
+                'assertions' => [
+                    '$cases===' => 'list{enum(E::A)}',
+                    '$from===' => 'enum(E::A)',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
         ];
     }
 
