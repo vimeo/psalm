@@ -7887,15 +7887,13 @@ final class CallableTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['DeprecatedSyntax'],
             ],
-            'callbackRelativeToTheClassOfTheClosure' => [
+            'callbackRelativeToTheClassUsingTheTraitInAClosure' => [
                 'code' => '<?php
                     class A {
                         public static function inherited(): void {}
                     }
 
-                    class B extends A {
-                        public static function own(): void {}
-
+                    trait T {
                         /** @return Closure(callable): void */
                         public static function f(): Closure {
                             return static function (callable $c): void {
@@ -7903,6 +7901,29 @@ final class CallableTest extends TestCase
                                 self::f()("parent::inherited");
                                 self::f()(self::class . "::own");
                             };
+                        }
+                    }
+
+                    class B extends A {
+                        use T;
+
+                        public static function own(): void {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
+            ],
+            'callbackRelativeToTheClassOfTheCodeWhereThisIsOfAnotherClass' => [
+                'code' => '<?php
+                    class Bound {}
+
+                    class Host {
+                        public static function own(): void {}
+
+                        public static function take(callable $c): void {}
+
+                        public function f(): void {
+                            /** @var Bound $this */
+                            Host::take("self::own");
                         }
                     }',
                 'assertions' => [],
