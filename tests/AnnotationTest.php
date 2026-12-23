@@ -405,7 +405,10 @@ final class AnnotationTest extends TestCase
             $good = (new A())->good();
             /** @psalm-trace $good */
             echo $good;',
-            ['Trace: $good: int', 'InvalidDocblock: Invalid string bad(int|array<int $x) in docblock for A'],
+            [
+                'Trace: $good: int',
+                'InvalidDocblock: bad(int|array<int $x) is not a valid method: Unterminated bracket in docblock for A',
+            ],
         ];
         yield 'malformedTagInADocblockWithAnImport' => [
             '/** @psalm-type Row = array{id: int} */

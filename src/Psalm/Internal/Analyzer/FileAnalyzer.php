@@ -167,6 +167,7 @@ class FileAnalyzer extends SourceAnalyzer
 
         // an included file runs in the scope of the code including it, a function-like or the global scope
         if (!$this->parent_file_paths) {
+            NamespaceAnalyzer::startFile();
             $this->context->is_global = true;
             $this->context->defineGlobals();
             $this->context->collect_exceptions = $codebase->config->check_for_throws_in_global_scope;
