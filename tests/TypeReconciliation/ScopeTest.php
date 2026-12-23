@@ -529,6 +529,41 @@ final class ScopeTest extends TestCase
                         return $g();
                     }',
             ],
+            'globalInAClosureKeepsTheLiteralsTheFunctionAroundItDeclares' => [
+                'code' => '<?php
+                    /** @global false $flag */
+                    function f(): void {
+                        global $flag;
+                        /** @var "asc"|"desc" $order */
+                        global $order;
+                        $g = function (): void {
+                            global $flag, $order;
+                            /** @psalm-check-type-exact $flag = false */;
+                            /** @psalm-check-type-exact $order = "asc"|"desc" */;
+                        };
+                        $g();
+                    }',
+            ],
+            'globalKeepsTheLiteralsAVarTagOfTheFileDeclares' => [
+                'code' => '<?php
+                    /** @var "asc"|"desc" $order */
+                    $order = getenv("ORDER");
+                    /** @var array{dir: "asc"|"desc"} $config */
+                    $config = json_decode("{}", true);
+
+                    function printOrder(): void {
+                        global $order;
+                        echo $order;
+                    }
+
+                    function f(): void {
+                        global $order, $config;
+                        /** @psalm-check-type-exact $order = "asc"|"desc" */;
+                        /** @psalm-check-type-exact $config = array{dir: "asc"|"desc"} */;
+                        printOrder();
+                        /** @psalm-check-type-exact $order = "asc"|"desc" */;
+                    }',
+            ],
             'globalInAClosureCapturingItByReference' => [
                 'code' => '<?php
                     function f(): void {
