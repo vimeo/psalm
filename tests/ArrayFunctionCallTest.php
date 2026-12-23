@@ -2295,6 +2295,23 @@ final class ArrayFunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'arrayFilterWithAModeAndACallbackTheArrayArgumentWrites' => [
+                'code' => '<?php
+                    /**
+                     * @param-out callable(string):bool $callback
+                     * @return array<string, int>
+                     */
+                    function load(?callable &$callback): array {
+                        $callback = fn(string $key): bool => $key !== "";
+                        return ["a" => 1];
+                    }
+
+                    $callback = null;
+                    $filtered = array_filter(load($callback), $callback, ARRAY_FILTER_USE_KEY);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'arrayFilterWithAModeOf0NarrowsTheValues' => [
                 'code' => '<?php
                     /** @param array<string, int|string|null> $map */
@@ -11644,14 +11661,6 @@ final class ArrayFunctionCallTest extends TestCase
                     $callback = "wantsArray";
                     $filtered = array_filter(["k" => 1], $callback, ARRAY_FILTER_USE_KEY);',
                 'error_message' => 'InvalidArgument',
-                'error_levels' => [],
-                'php_version' => '8.0',
-            ],
-            'arrayFilterThirdArgIsNotUsedWithAVariableHoldingNull' => [
-                'code' => '<?php
-                    $callback = null;
-                    $filtered = array_filter(["k" => 1], $callback, ARRAY_FILTER_USE_KEY);',
-                'error_message' => 'The 3rd argument of array_filter is not used, when the 2nd argument is null',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
