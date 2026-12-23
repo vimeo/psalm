@@ -36,6 +36,11 @@ use function substr;
  */
 final class TypeTokenizer
 {
+    /**
+     * Stands for a local type alias with templates until its arguments are known (see expandGenericTypeAliases())
+     */
+    private const GENERIC_TYPE_ALIAS_MARKER = "\0psalm-generic-type-alias\0";
+
     private const SINGLE_BYTE_DELIMITERS = ' <>|?,{}[]()&=';
     private const NAME_DELIMITERS = self::SINGLE_BYTE_DELIMITERS . ":.\"'";
 
@@ -479,6 +484,7 @@ final class TypeTokenizer
 
         // for each open `<`, whether it starts the arguments of an `int-mask` or `int-mask-of`
         $opens_int_mask = [];
+        $generic_type_aliases = [];
         // `parent` is not a class name. Leave it unqualified when the parent
         // is unknown so TypeExpander can resolve it; qualifying it yields `App\parent`.
         $parent_token = $parent_fqcln ?: 'parent';
@@ -599,7 +605,11 @@ final class TypeTokenizer
             if (isset($type_aliases[$token])) {
                 $type_alias = $type_aliases[$token];
 
-                if ($type_alias instanceof InlineTypeAlias) {
+                if ($type_alias instanceof InlineTypeAlias && $type_alias->template_params !== []) {
+                    // its arguments are qualified first, then put in its type (see expandGenericTypeAliases())
+                    $type_tokens[$i][0] = self::GENERIC_TYPE_ALIAS_MARKER . $token;
+                    $generic_type_aliases[$token] = $type_alias;
+                } elseif ($type_alias instanceof InlineTypeAlias) {
                     $offset = $type_tokens[$i][1];
                     // the brackets give the name of the alias, whose type is written where the alias is defined
                     $replacement_tokens = [['(', $offset, $token], ...$type_alias->replacement_tokens, [')', $offset]];
@@ -619,7 +629,111 @@ final class TypeTokenizer
             }
         }
 
+        if ($generic_type_aliases !== []) {
+            $type_tokens = self::expandGenericTypeAliases($type_tokens, $generic_type_aliases);
+        }
+
         /** @var list<array{0: string, 1: int, 2?: string, 3?: string}> */
+        return $type_tokens;
+    }
+
+    /**
+     * Puts the type of each local `@psalm-type Name<T> = ...` in place of `Name<arg>`, with the arguments in place of
+     * its templates, and the bounds of those it isn't given. The last one first, as its arguments may use another.
+     *
+     * @param array<int, array{0: string, 1: int, 2?: string, 3?: string}> $type_tokens
+     * @param array<string, InlineTypeAlias> $generic_type_aliases
+     * @return array<int, array{0: string, 1: int, 2?: string, 3?: string}>
+     * @throws TypeParseTreeException
+     * @psalm-pure
+     */
+    private static function expandGenericTypeAliases(array $type_tokens, array $generic_type_aliases): array
+    {
+        $marker_length = strlen(self::GENERIC_TYPE_ALIAS_MARKER);
+
+        for ($i = count($type_tokens) - 1; $i >= 0; $i--) {
+            if (!str_starts_with($type_tokens[$i][0], self::GENERIC_TYPE_ALIAS_MARKER)) {
+                continue;
+            }
+
+            $name = substr($type_tokens[$i][0], $marker_length);
+            $type_alias = $generic_type_aliases[$name];
+            $offset = $type_tokens[$i][1];
+            $arguments = [];
+            $end = $i;
+
+            if (($type_tokens[$i + 1][0] ?? null) === '<') {
+                $depth = 0;
+                $argument = [];
+                $l = count($type_tokens);
+
+                for ($end = $i + 1; $end < $l; $end++) {
+                    $token = $type_tokens[$end][0];
+
+                    if ($token === '<' || $token === '{' || $token === '(' || $token === '[') {
+                        $depth++;
+                    } elseif ($token === '>' || $token === '}' || $token === ')' || $token === ']') {
+                        $depth--;
+                    }
+
+                    if ($depth === 0 || ($depth === 1 && $token === ',')) {
+                        $arguments[] = $argument;
+                        $argument = [];
+                    } elseif ($end > $i + 1) {
+                        $argument[] = $type_tokens[$end];
+                    }
+
+                    if ($depth === 0) {
+                        break;
+                    }
+                }
+
+                if ($depth !== 0) {
+                    throw new TypeParseTreeException(
+                        'The template arguments of type alias ' . $name . ' are not closed',
+                    );
+                }
+            }
+
+            if (count($arguments) > count($type_alias->template_params) || in_array([], $arguments, true)) {
+                throw new TypeParseTreeException(
+                    'Type alias ' . $name . ' takes ' . count($type_alias->template_params) . ' template argument'
+                    . (count($type_alias->template_params) === 1 ? '' : 's'),
+                );
+            }
+
+            $template_types = [];
+            $k = 0;
+
+            foreach ($type_alias->template_params as $template_param => $bound_tokens) {
+                $template_types[$template_param] = $arguments[$k++]
+                    ?? ($bound_tokens !== [] ? $bound_tokens : [['mixed', $offset]]);
+            }
+
+            // the brackets give the name of the alias, whose type is written where the alias is defined
+            $replacement_tokens = [['(', $offset, $name]];
+
+            foreach ($type_alias->replacement_tokens as $k => $replacement_token) {
+                if (isset($template_types[$replacement_token[0]])
+                    && ($type_alias->replacement_tokens[$k - 1][0] ?? null) !== '::'
+                    && !self::isShapeKey($type_alias->replacement_tokens, $k)
+                ) {
+                    $replacement_tokens = [
+                        ...$replacement_tokens,
+                        ['(', $offset],
+                        ...$template_types[$replacement_token[0]],
+                        [')', $offset],
+                    ];
+                } else {
+                    $replacement_tokens[] = $replacement_token;
+                }
+            }
+
+            $replacement_tokens[] = [')', $offset];
+
+            array_splice($type_tokens, $i, $end - $i + 1, $replacement_tokens);
+        }
+
         return $type_tokens;
     }
 

@@ -717,6 +717,82 @@ final class TypeAnnotationTest extends TestCase
                         }
                     }',
             ],
+            'classTypeAliasWithTemplates' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @psalm-type Pair<T> = array{T, T}
+                     * @psalm-type Named<T> = array{name: T, T: int}
+                     * @psalm-type Map<K of array-key, V> = array<K, V>
+                     * @psalm-type PairOfPairs = Pair<Pair<int>>
+                     */
+                    final class Types {
+                        /** @return Pair<int> */
+                        public static function pair(): array {
+                            return [1, 2];
+                        }
+
+                        /** @return Named<string> */
+                        public static function named(): array {
+                            return ["name" => "a", "T" => 1];
+                        }
+
+                        /** @return Map */
+                        public static function map(): array {
+                            return [];
+                        }
+
+                        /** @return Map<string, Pair<bool>|null> */
+                        public static function mapOfPairs(): array {
+                            return [];
+                        }
+
+                        /** @return PairOfPairs */
+                        public static function pairOfPairs(): array {
+                            return [[1, 2], [3, 4]];
+                        }
+                    }
+
+                    /**
+                     * @psalm-import-type Pair from Types
+                     * @psalm-import-type Map from Types as Dictionary
+                     */
+                    final class Importer {
+                        /** @return Pair<string> */
+                        public static function pair(): array {
+                            return ["a", "b"];
+                        }
+
+                        /** @return Dictionary<int, Pair<float>> */
+                        public static function dictionary(): array {
+                            return [];
+                        }
+
+                        /** @return Dictionary */
+                        public static function anyDictionary(): array {
+                            return [];
+                        }
+                    }
+
+                    $pair = Types::pair();
+                    $named = Types::named();
+                    $map = Types::map();
+                    $map_of_pairs = Types::mapOfPairs();
+                    $pair_of_pairs = Types::pairOfPairs();
+                    $imported_pair = Importer::pair();
+                    $dictionary = Importer::dictionary();
+                    $any_dictionary = Importer::anyDictionary();',
+                'assertions' => [
+                    '$pair===' => 'list{int, int}',
+                    '$named===' => 'array{T: int, name: string}',
+                    '$map===' => 'array<array-key, mixed>',
+                    '$map_of_pairs===' => 'array<string, list{bool, bool}|null>',
+                    '$pair_of_pairs===' => 'list{list{int, int}, list{int, int}}',
+                    '$imported_pair===' => 'list{string, string}',
+                    '$dictionary===' => 'array<int, list{float, float}>',
+                    '$any_dictionary===' => 'array<array-key, mixed>',
+                ],
+            ],
             'classTypeAliasImportWithAlias' => [
                 'code' => '<?php
                     namespace Bar;
@@ -2916,6 +2992,51 @@ final class TypeAnnotationTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:25 - A type alias takes one offset in brackets, as Row[K] in docblock for Repo::name',
+            ],
+            'importedClassTypeAliasWithTemplatesChecksItsArguments' => [
+                'code' => '<?php
+                    /** @psalm-type Pair<T> = array{T, T} */
+                    final class Types {}
+
+                    /** @psalm-import-type Pair from Types */
+                    final class Importer {
+                        /** @param Pair<int> $pair */
+                        public static function sum(array $pair): int {
+                            return $pair[0] + $pair[1];
+                        }
+                    }
+
+                    Importer::sum(["a", "b"]);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:35 - Argument 1 of Importer::sum expects list{int, int}, but list{\'a\', \'b\'} provided',
+            ],
+            'classTypeAliasWithTemplatesGivenTooManyArguments' => [
+                'code' => '<?php
+                    /** @psalm-type Pair<T> = array{T, T} */
+                    final class Types {
+                        /** @return Pair<int, string> */
+                        public static function pair(): array {
+                            return [1, 2];
+                        }
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:25 - Type alias Pair takes 1 template argument',
+            ],
+            'classTypeAliasWithTemplatesReferringToItself' => [
+                'code' => '<?php
+                    /** @psalm-type Tree<T> = array{value: T, children: list<Tree<T>>} */
+                    final class Types {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:21 - Type alias Tree has templates, so it cannot refer to itself',
+            ],
+            'classTypeAliasWithAnInvalidTemplate' => [
+                'code' => '<?php
+                    /** @psalm-type Pair<T, 1U> = array{T, T} */
+                    final class Types {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:21 - Type alias Pair has an invalid template 1U',
+            ],
+            'classTypeAliasWithTemplatesThatAreNotClosed' => [
+                'code' => '<?php
+                    /** @psalm-type Pair<T = array{T, T} */
+                    final class Types {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:21 - The templates of type alias Pair are not closed',
             ],
             'classTypeInvalidAliasImport' => [
                 'code' => '<?php
