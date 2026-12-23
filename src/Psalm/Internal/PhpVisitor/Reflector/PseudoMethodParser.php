@@ -75,11 +75,11 @@ final class PseudoMethodParser
         array $param_template_map,
         array $type_alias_names,
     ): ClassMethod {
-        // without its comments, a tag is the same on one line
+        // the tag on one line, without its comments and the `*` margin of its lines
         $method_entry = trim((string) preg_replace(
             [
                 '/' . CommentAnalyzer::QUOTED_LITERAL . '|\/\/[^\n]*/s',
-                '/' . CommentAnalyzer::QUOTED_LITERAL . '|[ \t]+/s',
+                '/' . CommentAnalyzer::QUOTED_LITERAL . '|\s*\n[ \t]*\*?\s*|[ \t]+/s',
             ],
             ['', ' '],
             $method_entry,
@@ -87,7 +87,7 @@ final class PseudoMethodParser
 
         $is_static = false;
 
-        if (preg_match('/^static (?!' . self::METHOD_NAME . '\()(?=\S+\s+\S)/', $method_entry)) {
+        if (preg_match('/^static (?![|&]|' . self::METHOD_NAME . '\()(?=\S+ \S)/', $method_entry)) {
             $is_static = true;
             $method_entry = substr($method_entry, strlen('static '));
         }
@@ -97,7 +97,7 @@ final class PseudoMethodParser
 
         if (!preg_match('/^' . self::METHOD_NAME . ' *\(/', $method_entry)) {
             $first_type = CommentAnalyzer::splitDocLine($method_entry)[0];
-            $after_type = ltrim(substr($method_entry, strlen($first_type)), " \n*");
+            $after_type = ltrim(substr($method_entry, strlen($first_type)));
 
             if ($after_type !== '') {
                 $written_return_type = $first_type;
@@ -275,7 +275,7 @@ final class PseudoMethodParser
                     }
                 } elseif ($char === ')' || ($char === ',' && $brackets === 0)) {
                     if ($default_start !== null) {
-                        $default = self::joinLines(substr($entry, $default_start, $i - $default_start));
+                        $default = trim(substr($entry, $default_start, $i - $default_start));
                         $signature .= substr($entry, $copied, $default_start - $copied);
 
                         if ($default !== '') {
@@ -301,6 +301,8 @@ final class PseudoMethodParser
         if ($parentheses > 0) {
             throw new DocblockParseException(
                 self::removeSpaces($entry) . ' is not a valid method: Unterminated method',
+                0,
+                new TypeParseTreeException('Unterminated method'),
             );
         }
 
@@ -317,22 +319,8 @@ final class PseudoMethodParser
         return (string) preg_replace(
             '/' . CommentAnalyzer::QUOTED_LITERAL . '|(?<=[,(]) | (?!\$|\.\.\.|&)/s',
             '',
-            self::joinLines($entry),
+            $entry,
         );
-    }
-
-    /**
-     * The text without its line breaks and the `*` margin after them
-     *
-     * @psalm-pure
-     */
-    private static function joinLines(string $text): string
-    {
-        return trim((string) preg_replace(
-            '/' . CommentAnalyzer::QUOTED_LITERAL . '|\s*\n[ \t]*\*?\s*/s',
-            ' ',
-            $text,
-        ));
     }
 
     /**
