@@ -23700,6 +23700,30 @@ final class TaintTest extends TestCase
                     echo $loaded["a"];',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintTheArrayWhoseItemTheRightOfAnOrWritesByReference' => [
+                'code' => '<?php
+                    function load(string &$out): bool {
+                        $out = (string) $_GET["x"];
+                        return true;
+                    }
+
+                    $loaded = ["a" => ""];
+                    $_ok = rand(0, 1) === 1 || load($loaded["a"]);
+                    echo implode("", $loaded);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheArrayWhoseItemTheRightOfAnAndWritesByReference' => [
+                'code' => '<?php
+                    function load(string &$out): bool {
+                        $out = (string) $_GET["x"];
+                        return true;
+                    }
+
+                    $loaded = ["a" => ""];
+                    $_ok = rand(0, 1) === 1 && load($loaded["a"]);
+                    echo implode("", $loaded);',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintTheVariableOneOfTheMethodsOfCallUserFuncArrayWritesByReference' => [
                 'code' => '<?php
                     final class Ops {

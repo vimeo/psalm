@@ -1922,9 +1922,21 @@ final class BinaryOperationTest extends TestCase
                         }
                         $foo = $a->getFoo();
                         /** @psalm-check-type-exact $foo = int */;
+                    }
+
+                    function g(A $a, bool $c): void {
+                        if ($a->getFoo() === null) {
+                            return;
+                        }
                         $ok = $c || $a->abort();
                         $foo = $a->getFoo();
                         /** @psalm-check-type-exact $foo = int */;
+                    }
+
+                    function h(A $a, bool $c): void {
+                        if ($a->getFoo() === null) {
+                            return;
+                        }
                         if ($c || $a->abort()) {
                             echo "a";
                         }
