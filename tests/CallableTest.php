@@ -2860,6 +2860,52 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'callableOfAMagicStaticMethodOfAClassWithoutMagicCall' => [
+                'code' => '<?php
+                    /** @method static int make(string $x) */
+                    class Foo {
+                        public static function __callStatic(string $name, array $arguments): mixed {
+                            return 1;
+                        }
+
+                        public static function inside(): void {
+                            call([self::class, "make"]);
+                            call([static::class, "make"]);
+                        }
+                    }
+
+                    final class Bar extends Foo {
+                        public static function fromChild(): void {
+                            call([parent::class, "make"]);
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param callable(string): T $callable
+                     * @return T
+                     */
+                    function call(callable $callable) {
+                        return $callable("a");
+                    }
+
+                    $array = call([Foo::class, "make"]);
+                    $string = call("Foo::make");
+                    $concat = call(Foo::class . "::make");
+                    $otherCase = call([Foo::class, "MAKE"]);
+                    $child = call([Bar::class, "make"]);
+                    $mapped = array_map([Foo::class, "make"], ["a"]);',
+                'assertions' => [
+                    '$array===' => 'int',
+                    '$string===' => 'int',
+                    '$concat===' => 'int',
+                    '$otherCase===' => 'int',
+                    '$child===' => 'int',
+                    '$mapped===' => 'list{int}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'invokeInheritedGenericFirstClassCallable' => [
                 'code' => '<?php
                     class Helpers {
@@ -10638,6 +10684,32 @@ final class CallableTest extends TestCase
                         call([$foo, "missing"]);
                     }',
                 'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'callableOfAStaticMethodAnnotationWithoutMagicCallStatic' => [
+                'code' => '<?php
+                    /** @method static int make(string $x) */
+                    class Foo {}
+
+                    function call(callable $_callable): void {}
+
+                    call([Foo::class, "make"]);',
+                'error_message' => 'UndefinedMethod',
+            ],
+            'callableOfAMagicStaticMethodOnAnObjectWithoutMagicCall' => [
+                'code' => '<?php
+                    /** @method static int make(string $x) */
+                    class Foo {
+                        public static function __callStatic(string $name, array $arguments): mixed {
+                            return 1;
+                        }
+                    }
+
+                    function call(callable $_callable): void {}
+
+                    call([new Foo(), "make"]);',
+                'error_message' => 'UndefinedMethod',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
