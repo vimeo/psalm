@@ -423,32 +423,15 @@ final class ForeachAnalyzer
 
         self::addOffsetsOfEveryItem($statements_analyzer, $stmt, $inner_loop_context, $loop_scope);
 
-        $foreach_context->loop_scope = null;
-
-        $context->vars_possibly_in_scope = [
-            ...$foreach_context->vars_possibly_in_scope,
-            ...$context->vars_possibly_in_scope,
-        ];
-
-        LoopAnalyzer::addVarsPossiblyDefinedInLoop(
+        LoopAnalyzer::leaveLoop(
+            $statements_analyzer,
             $context,
             $inner_loop_context,
             $loop_scope,
+            $stmt,
+            $entry_vars_in_scope,
             $vars_possibly_in_scope_before_loop,
         );
-
-        LoopAnalyzer::addVarsDefinedByTheLoop($context, $entry_vars_in_scope, $stmt);
-
-        $context->mergeVariableChecks($inner_loop_context);
-
-        if ($loop_scope->jumps_skip_variable_checks) {
-            $context->check_variables = false;
-        }
-
-        if ($context->collect_exceptions) {
-            $context->mergeExceptions($foreach_context);
-            $context->mergeExceptions($inner_loop_context);
-        }
 
         return null;
     }
@@ -767,8 +750,7 @@ final class ForeachAnalyzer
                 if ($value instanceof TLiteralInt) {
                     $offsets[] = $value->value;
                 } elseif ($value instanceof TLiteralString) {
-                    $int_key = ArrayAnalyzer::getLiteralArrayKeyInt($value->value);
-                    $offsets[] = $int_key === false ? ExpressionIdentifier::quoteOffset($value->value) : $int_key;
+                    $offsets[] = ExpressionIdentifier::getLiteralOffsetId($value->value);
                 } else {
                     $offsets = null;
                     break;

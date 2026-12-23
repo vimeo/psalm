@@ -744,6 +744,8 @@ Whether or not to ignore side effects of includes.
 
 Ignoring include side effects can significantly speed up scans on legacy codebases, but changes to variables or variables defined inside of included files will not be visible to Psalm (functions, constants and classes will still be visible anyway, especially if the hoistConstants, allConstantsGlobal, allFunctionsGlobal configuration parameters are set to true).  
 
+The variables that are set before the include count as used, and an empty array may have been filled by the included file.
+
 Defaults to `false`.
 
 #### respectIncludeOnce
@@ -977,6 +979,7 @@ The `name` of a `<directory>` or `<file>` can contain `*`, which matches any par
     <directory name="src/*/Generated" />  <!-- src/Foo/Generated, src/Bar/Generated -->
     <directory name="src/**/cache" />     <!-- src/cache, src/Foo/cache, src/Foo/Bar/cache -->
     <file name="src/**/*.tpl.php" />      <!-- src/a.tpl.php, src/Foo/b.tpl.php -->
+    <directory name="src/[[]id]/*" />     <!-- src/[id]/Foo: beside a wildcard, write [ as [[] -->
   </ignoreFiles>
 </projectFiles>
 ```

@@ -70,7 +70,9 @@ use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use Psalm\Tests\TestConfig;
 use Psalm\Type;
 use Psalm\Type\Atomic\TGenericObject;
+use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TString;
 use Psalm\Type\Union;
 
 use function array_fill_keys;
@@ -627,15 +629,22 @@ final class PluginTest extends DeferredAnalyzerTestCase
                 /** @psalm-cli-only */
                 function prepare(): void {
                     require_once __DIR__ . "/once.php";
+                    require_once __DIR__ . "/once_with_include.php";
                 }
 
                 require_once __DIR__ . "/once.php";
+                require_once __DIR__ . "/once_with_include.php";
                 require __DIR__ . "/console_ns.php";
                 require __DIR__ . "/command_child.php";',
             'boot.php' => '<?php
                 import();',
             'once.php' => '<?php
                 import();',
+            'once_with_include.php' => '<?php
+                require __DIR__ . "/leaf.php";
+                import();',
+            'leaf.php' => '<?php
+                echo 1;',
             'console_ns.php' => '<?php
                 namespace App;
 
@@ -687,6 +696,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                 'console.php:14 CliOnlyCall',
                 'console.php:15 TaintedHtml',
                 'once.php:2 CliOnlyCall',
+                'once_with_include.php:3 CliOnlyCall',
                 'web.php:3 CliOnlyCall',
                 'web.php:4 TaintedHtml',
             ],
@@ -1083,7 +1093,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
             #[Override]
             public static function getClassLikeNames(): array
             {
-                return ['Foo'];
+                return ['Foo', 'Bar'];
             }
 
             /**
@@ -1101,7 +1111,11 @@ final class PluginTest extends DeferredAnalyzerTestCase
             #[Override]
             public static function getPropertyType(PropertyTypeProviderEvent $event): ?Union
             {
-                return $event->getPropertyName() === 'untyped' ? null : Type::getInt();
+                return match ($event->getPropertyName()) {
+                    'untyped' => null,
+                    'widened' => new Union([new TInt(), new TString()]),
+                    default => Type::getInt(),
+                };
             }
 
             /**
@@ -1123,13 +1137,21 @@ final class PluginTest extends DeferredAnalyzerTestCase
             $file_path,
             '<?php
                 class Foo {
+                    /** @var int */
+                    public static $widened = 0;
                     public static int|string $declared = 0;
                     public static string $untyped = "";
                 }
 
                 $magic = Foo::$magic;
                 $declared = Foo::$declared;
-                $untyped = Foo::$untyped;',
+                $untyped = Foo::$untyped;
+
+                final class Bar extends Foo {}
+
+                Foo::$widened = 1;
+                Bar::$widened = "x";
+                $widened = Foo::$widened;',
         );
 
         $context = new Context();
@@ -1138,6 +1160,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
         self::assertSame('int', $context->vars_in_scope['$magic']->getId());
         self::assertSame('int', $context->vars_in_scope['$declared']->getId());
         self::assertSame('string', $context->vars_in_scope['$untyped']->getId());
+        self::assertSame("'x'", $context->vars_in_scope['$widened']->getId());
     }
 
     public function testMethodProvidersCanReadTheTypesOfTheCall(): void

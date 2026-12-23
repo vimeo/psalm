@@ -357,6 +357,33 @@ final class ErrorAfterUpdateTest extends TestCase
                 ],
                 'error_message' => 'InvalidReturnStatement',
             ],
+            'constantOnlyTheAnalysisFindsIsGoneAfterItsFileChange' => [
+                'file_stages' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            namespace Settings;
+
+                            $name = "Settings\\\\LIMIT";
+                            define($name, 10);',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            namespace App;
+
+                            echo \Settings\LIMIT;',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            namespace Settings;
+
+                            $name = "Settings\\\\MAXIMUM";
+                            define($name, 10);',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            namespace App;
+
+                            echo \Settings\LIMIT . "";',
+                    ],
+                ],
+                'error_message' => 'UndefinedConstant',
+            ],
             'invalidateMethodCallingAFunctionAfterItsSignatureChange' => [
                 'file_stages' => [
                     [
