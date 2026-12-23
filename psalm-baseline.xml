@@ -2161,9 +2161,6 @@
     </ImplicitToStringCast>
   </file>
   <file src="src/Psalm/Type/Atomic/TKeyedArray.php">
-    <ImmutableDependency>
-      <code><![CDATA[#[Override]]]></code>
-    </ImmutableDependency>
     <ImpureMethodCall>
       <code><![CDATA[TemplateInferredTypeReplacer::replace(
                 $property,
