@@ -16,7 +16,6 @@ use Psalm\Internal\Type\TemplateKeyOrValueOf;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Storage\Assertion\Falsy;
-use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
@@ -79,6 +78,7 @@ use function count;
 use function get_object_vars;
 use function implode;
 use function sort;
+use function str_contains;
 
 use const PHP_INT_MAX;
 
