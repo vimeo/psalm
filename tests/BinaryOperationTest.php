@@ -5257,12 +5257,22 @@ final class BinaryOperationTest extends TestCase
 
                     $array = ["content-type" => number()];
                     echo $array["content-type"];
-                    $item = $array["content-type"] ?? "default";',
+                    $item = $array["content-type"] ?? "default";
+
+                    final class Keys {
+                        public static string $current = "a";
+                    }
+
+                    /** @var array<string, int> $numbers */
+                    $numbers = [];
+                    echo $numbers[Keys::$current];
+                    $itemUnderAProperty = $numbers[Keys::$current] ?? "default";',
                 'assertions' => [
                     '$call===' => 'int',
                     '$assignment===' => 'int',
                     '$void===' => "'default'",
                     '$item===' => 'int',
+                    '$itemUnderAProperty===' => "'default'|int",
                 ],
                 'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainNull', 'TypeDoesNotContainType'],
             ],

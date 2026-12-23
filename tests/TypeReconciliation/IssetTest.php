@@ -7737,6 +7737,115 @@ final class IssetTest extends TestCase
                     }',
                 'error_message' => 'MixedArrayAccess',
             ],
+            'issetOfANullsafeChainThatReassignsItsReceiver' => [
+                'code' => '<?php
+                    final class Node {
+                        public ?int $size = null;
+
+                        /** @var array<int, int> */
+                        public array $items = [];
+
+                        public function next(mixed $_): Node {
+                            return $this;
+                        }
+                    }
+
+                    function maybe(): ?Node {
+                        return rand(0, 1) ? new Node() : null;
+                    }
+
+                    function f(?Node $node): ?int {
+                        if (!isset($node?->next($node = maybe())->size)) {
+                            return 0;
+                        }
+
+                        return $node->size;
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'issetOfANullsafeChainThatReassignsTheKeyOfItsReceiver' => [
+                'code' => '<?php
+                    final class Node {
+                        public ?int $size = null;
+
+                        /** @var array<int, int> */
+                        public array $items = [];
+
+                        public function next(mixed $_): Node {
+                            return $this;
+                        }
+                    }
+
+                    function maybe(): ?Node {
+                        return rand(0, 1) ? new Node() : null;
+                    }
+
+                    /** @param array<int, ?Node> $nodes */
+                    function f(array $nodes, int $i): ?int {
+                        if (!isset($nodes[$i]?->next($i++)->size)) {
+                            return 0;
+                        }
+
+                        return $nodes[$i]->size;
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'coalesceOfANullsafeChainThatReassignsItsReceiver' => [
+                'code' => '<?php
+                    final class Node {
+                        public ?int $size = null;
+
+                        /** @var array<int, int> */
+                        public array $items = [];
+
+                        public function next(mixed $_): Node {
+                            return $this;
+                        }
+                    }
+
+                    function maybe(): ?Node {
+                        return rand(0, 1) ? new Node() : null;
+                    }
+
+                    function f(?Node $node): ?int {
+                        $node?->next($node = maybe())->size ?? throw new Exception();
+
+                        return $node->size;
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'coalesceOfANullsafeChainWithAnOffsetThatReassignsItsReceiver' => [
+                'code' => '<?php
+                    final class Node {
+                        public ?int $size = null;
+
+                        /** @var array<int, int> */
+                        public array $items = [];
+
+                        public function next(mixed $_): Node {
+                            return $this;
+                        }
+                    }
+
+                    function maybe(): ?Node {
+                        return rand(0, 1) ? new Node() : null;
+                    }
+
+                    function f(?Node $node): ?int {
+                        $node?->items[strlen(($node = maybe()) ? "a" : "")] ?? throw new Exception();
+
+                        return $node->size;
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'coalescedOffsetOfAMixedVariableIsAMixedAccess' => [
                 'code' => '<?php
                     function f(mixed $m): mixed {
