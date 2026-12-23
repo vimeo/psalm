@@ -32,7 +32,6 @@ use Throwable;
 
 use function abs;
 use function array_fill_keys;
-use function array_intersect_key;
 use function array_map;
 use function array_merge;
 use function array_values;
@@ -317,9 +316,11 @@ final class StatementsProvider
 
             $changed_members = array_fill_keys($changed_members, true);
 
-            $this->unchanged_signature_members[$file_path] = isset($this->unchanged_signature_members[$file_path])
-                ? array_intersect_key($this->unchanged_signature_members[$file_path], $unchanged_signature_members)
-                : $unchanged_signature_members;
+            // the file can be parsed again before the analysis, which has to analyse what each diff found
+            $this->unchanged_signature_members[$file_path] = array_merge(
+                $this->unchanged_signature_members[$file_path] ?? [],
+                $unchanged_signature_members,
+            );
 
             $this->changed_members[$file_path] = array_merge(
                 $this->changed_members[$file_path] ?? [],

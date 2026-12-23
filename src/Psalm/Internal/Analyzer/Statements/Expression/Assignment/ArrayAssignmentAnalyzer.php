@@ -11,7 +11,6 @@ use PhpParser\Node\Expr\Variable;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
-use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ReturnsThisAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
@@ -129,13 +128,13 @@ final class ArrayAssignmentAnalyzer
         Union $assignment_value_type,
         bool $by_reference = false,
     ): void {
-        $nesting = 0;
-        $var_id = ExpressionIdentifier::getVarId(
-            $stmt->var,
-            $statements_analyzer->getFQCLN(),
-            $statements_analyzer,
-            $nesting,
-        );
+        $root = $stmt->var;
+
+        while ($root instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+            $root = $root->var;
+        }
+
+        $var_id = ExpressionIdentifier::getVarId($root, $statements_analyzer->getFQCLN(), $statements_analyzer);
 
         self::updateArrayType(
             $statements_analyzer,
@@ -373,6 +372,19 @@ final class ArrayAssignmentAnalyzer
                 $root_type,
                 $child_stmts,
             );
+        }
+
+        // the clauses of an item that is assigned are dropped by AssignmentAnalyzer
+        if ($by_reference) {
+            $item_var_id = ExpressionIdentifier::getExtendedVarId(
+                $stmt,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+
+            if ($item_var_id !== null) {
+                $context->removeVarFromConflictingClauses($item_var_id, $assignment_type, $statements_analyzer);
+            }
         }
 
         if ($root_array_expr instanceof PhpParser\Node\Expr\MethodCall
@@ -1134,6 +1146,18 @@ final class ArrayAssignmentAnalyzer
     }
 
     /**
+     * The class an offset `A::class` names, or null for any other offset, `static::class` included
+     *
+     * @psalm-pure
+     */
+    private static function getClassNameOfOffset(string $offset): ?string
+    {
+        return preg_match('/^(?!(?:self|static|parent)::)([\w\\\\\x80-\xff]+)::class$/Di', $offset, $matches) === 1
+            ? $matches[1]
+            : null;
+    }
+
+    /**
      * The type of the array with $type added to the items under the keys (null: any key), or null when it holds no
      * such item
      *
@@ -1265,6 +1289,12 @@ final class ArrayAssignmentAnalyzer
 
         if (preg_match('/^-?[0-9]+$/', $offset) === 1) {
             return [new TLiteralInt((int) $offset)];
+        }
+
+        $class_name = self::getClassNameOfOffset($offset);
+
+        if ($class_name !== null) {
+            return [new TLiteralClassString($class_name)];
         }
 
         if (!str_starts_with($offset, '$') || !isset($context->vars_in_scope[$offset])) {
@@ -2481,7 +2511,7 @@ final class ArrayAssignmentAnalyzer
      * @param list<TLiteralInt|TLiteralString> $key_values
      * @psalm-pure
      */
-    private static function getCopyPathType(Union $array_type, array $key_values): string
+    public static function getCopyPathType(Union $array_type, array $key_values): string
     {
         return count($key_values) === 1 && !$array_type->by_ref
             ? self::getOverwritePathType($array_type, $key_values[0])
@@ -2493,7 +2523,7 @@ final class ArrayAssignmentAnalyzer
      * the write replaces what the array held under the key of $item, what $item keeps only flows through it. The
      * variable use graph follows the array through that write whatever the key.
      */
-    private static function fetchItemOfAnOverwrittenKey(
+    public static function fetchItemOfAnOverwrittenKey(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr $item,
         ?string $item_var_id,
@@ -3270,6 +3300,8 @@ final class ArrayAssignmentAnalyzer
                     );
                 }
             }
+
+            $context->removeVarFromConflictingClauses($alias_id . $item);
         }
     }
 
@@ -3569,17 +3601,20 @@ final class ArrayAssignmentAnalyzer
         );
 
         $written_key_type = $current_dim ? $statements_analyzer->node_data->getType($current_dim) : null;
+
+        if ($written_key_type) {
+            $written_key_type = $written_key_type->hasMixed()
+                ? Type::getArrayKey()
+                : ArrayFetchAnalyzer::castOffsetTypeOfAWrite(
+                    ArrayFetchAnalyzer::replaceOffsetTypeWithInts($written_key_type),
+                );
+        }
+
         $child_shape = $current_dim && !$written_key_type
             ? null
             : self::writeUnknownKeyOfTheRootShape(
                 $array_type,
-                $written_key_type
-                    ? ($written_key_type->hasMixed()
-                        ? Type::getArrayKey()
-                        : ArrayFetchAnalyzer::castOffsetTypeOfAWrite(
-                            ArrayFetchAnalyzer::replaceOffsetTypeWithInts($written_key_type),
-                        ))
-                    : null,
+                $written_key_type,
                 $current_type,
                 $is_existing_offset_of_list,
                 $holds_nested_write,
@@ -3592,7 +3627,7 @@ final class ArrayAssignmentAnalyzer
             ? Type::getNonEmptyList($item_type)
             : new Union([
                 new TNonEmptyArray([
-                    $written_key_type && !$written_key_type->hasMixed() ? $written_key_type : Type::getArrayKey(),
+                    $written_key_type ?? Type::getArrayKey(),
                     $item_type,
                 ]),
             ]);
@@ -3764,7 +3799,14 @@ final class ArrayAssignmentAnalyzer
         $written_literal_keys = [];
         $literal_keys = [];
 
-        foreach ($vars_in_scope + $context->list_key_bound_lists as $var_id => $_) {
+        $known_ids = $vars_in_scope + $context->list_key_bound_lists;
+
+        // a clause may be all that is known of an offset
+        foreach ($context->clauses as $clause) {
+            $known_ids += $clause->possibilities;
+        }
+
+        foreach ($known_ids as $var_id => $_) {
             if (!str_starts_with($var_id, $offset_prefix)) {
                 $offset_position = strpos($var_id, $nested_offset_prefix);
 
@@ -3838,7 +3880,9 @@ final class ArrayAssignmentAnalyzer
 
                     if ($written_literal_key !== false) {
                         $literal_key = $literal_keys[$key]
-                            ??= self::getLiteralKeyOfOffset(substr($key, 1, -1)) ?? false;
+                            ??= self::getLiteralKeyOfOffset(substr($key, 1, -1))
+                                ?? self::getClassNameOfOffset(substr($key, 1, -1))
+                                ?? false;
 
                         // two different literal keys never alias, which spares comparing their types
                         if ($literal_key !== false && $literal_key !== $written_literal_key) {
@@ -3950,7 +3994,7 @@ final class ArrayAssignmentAnalyzer
      *
      * @psalm-pure
      */
-    private static function getOnlyLiteralKey(Union $written_key_type): int|string|null
+    public static function getOnlyLiteralKey(Union $written_key_type): int|string|null
     {
         // not isSingle(): that takes several literals of one kind for a single type
         $written_atomics = $written_key_type->getAtomicTypes();
@@ -3977,12 +4021,18 @@ final class ArrayAssignmentAnalyzer
     /**
      * The type of the offset of a var id (`'k'`, `0`, `$k`), array-key when it isn't known
      */
-    private static function getTypeOfOffset(Context $context, string $offset): Union
+    public static function getTypeOfOffset(Context $context, string $offset): Union
     {
         $key = self::getLiteralKeyOfOffset($offset);
 
         if ($key !== null) {
             return is_int($key) ? Type::getInt(false, $key) : Type::getString($key);
+        }
+
+        $class_name = self::getClassNameOfOffset($offset);
+
+        if ($class_name !== null) {
+            return new Union([new TLiteralClassString($class_name)]);
         }
 
         return $context->vars_in_scope[$offset] ?? Type::getArrayKey();
@@ -4227,6 +4277,9 @@ final class ArrayAssignmentAnalyzer
     }
 
     /**
+     * The key written, if it is a literal the code names, the offset inside the id of the item, and whether that offset
+     * names this item: a type (`[int]`) stands for the key otherwise
+     *
      * @return array{TLiteralInt|TLiteralString|null, string, bool}
      */
     public static function getArrayAssignmentOffsetType(
@@ -4234,121 +4287,37 @@ final class ArrayAssignmentAnalyzer
         PhpParser\Node\Expr\ArrayDimFetch $child_stmt,
         Union $child_stmt_dim_type,
     ): array {
-        if ($child_stmt->dim instanceof PhpParser\Node\Scalar\String_
-            || (($child_stmt->dim instanceof PhpParser\Node\Expr\ConstFetch
-                    || $child_stmt->dim instanceof PhpParser\Node\Expr\ClassConstFetch)
-                && $child_stmt_dim_type->isSingleStringLiteral())
+        $dim = $child_stmt->dim;
+        $offset_type = null;
+
+        if ($dim instanceof PhpParser\Node\Scalar\String_) {
+            $offset_type = Type::getAtomicStringFromLiteral($dim->value);
+
+            if (!$offset_type instanceof TLiteralString) {
+                return [null, '[string]', false];
+            }
+        } elseif ($dim instanceof PhpParser\Node\Scalar\Int_) {
+            $offset_type = new TLiteralInt($dim->value);
+        } elseif (!$dim instanceof PhpParser\Node\Expr\Variable
+            && !$dim instanceof PhpParser\Node\Expr\PropertyFetch
+            && !$dim instanceof PhpParser\Node\Expr\StaticPropertyFetch
         ) {
-            if ($child_stmt->dim instanceof PhpParser\Node\Scalar\String_) {
-                $offset_type = Type::getAtomicStringFromLiteral($child_stmt->dim->value);
-                if (!$offset_type instanceof TLiteralString) {
-                    return [null, '[string]', false];
-                }
-            } else {
+            if ($child_stmt_dim_type->isSingleStringLiteral()) {
                 $offset_type = $child_stmt_dim_type->getSingleStringLiteral();
-            }
-
-            $string_to_int = ArrayAnalyzer::getLiteralArrayKeyInt($offset_type->value);
-            if ($string_to_int !== false) {
-                $var_id_addition = '[' . $string_to_int . ']';
-            } else {
-                $var_id_addition = '[' . ExpressionIdentifier::quoteOffset($offset_type->value) . ']';
-            }
-
-            return [$offset_type, $var_id_addition, true];
-        }
-
-        if ($child_stmt->dim instanceof PhpParser\Node\Scalar\Int_
-            || (($child_stmt->dim instanceof PhpParser\Node\Expr\ConstFetch
-                    || $child_stmt->dim instanceof PhpParser\Node\Expr\ClassConstFetch)
-                && $child_stmt_dim_type->isSingleIntLiteral())
-        ) {
-            if ($child_stmt->dim instanceof PhpParser\Node\Scalar\Int_) {
-                $offset_type = new TLiteralInt($child_stmt->dim->value);
-            } else {
+            } elseif ($child_stmt_dim_type->isSingleIntLiteral()) {
                 $offset_type = $child_stmt_dim_type->getSingleIntLiteral();
             }
-
-            $var_id_addition = '[' . $offset_type->value . ']';
-
-            return [$offset_type, $var_id_addition, true];
         }
 
-        if (($child_stmt->dim instanceof PhpParser\Node\Expr\BinaryOp
-                || $child_stmt->dim instanceof PhpParser\Node\Expr\UnaryMinus
-                || $child_stmt->dim instanceof PhpParser\Node\Expr\UnaryPlus
-                || $child_stmt->dim instanceof PhpParser\Node\Expr\Cast)
-            && ($arithmetic_key = ExpressionIdentifier::getArithmeticOffsetKey(
-                $child_stmt->dim,
-                $statements_analyzer,
-            )) !== null
-        ) {
-            if ($child_stmt_dim_type->isSingleIntLiteral()) {
-                $offset_type = $child_stmt_dim_type->getSingleIntLiteral();
-
-                return [$offset_type, '[' . $offset_type->value . ']', true];
-            }
-
-            return [null, '[' . $arithmetic_key . ']', true];
-        }
-
-        if ($child_stmt->dim instanceof PhpParser\Node\Expr\Variable
-            && is_string($child_stmt->dim->name)
-        ) {
-            $var_id_addition = '[$' . $child_stmt->dim->name . ']';
-
-            return [null, $var_id_addition, true];
-        }
-
-        if ($child_stmt->dim instanceof PhpParser\Node\Expr\PropertyFetch
-            && $child_stmt->dim->name instanceof PhpParser\Node\Identifier
-        ) {
-            $object_id = ExpressionIdentifier::getExtendedVarId(
-                $child_stmt->dim->var,
+        $offset_id = $dim !== null
+            ? ExpressionIdentifier::getOffsetId(
+                $dim,
+                $child_stmt->var,
                 $statements_analyzer->getFQCLN(),
                 $statements_analyzer,
-            );
+            )
+            : null;
 
-            if ($object_id) {
-                $var_id_addition = '[' . $object_id . '->' . $child_stmt->dim->name->name . ']';
-            } else {
-                $var_id_addition = '[' . $child_stmt_dim_type->getId(false) . ']';
-            }
-
-            return [null, $var_id_addition, true];
-        }
-
-        if ($child_stmt->dim instanceof PhpParser\Node\Expr\ClassConstFetch
-            && $child_stmt->dim->name instanceof PhpParser\Node\Identifier
-            && $child_stmt->dim->class instanceof PhpParser\Node\Name
-        ) {
-            $object_name = ClassLikeAnalyzer::getFQCLNFromNameObject(
-                $child_stmt->dim->class,
-                $statements_analyzer->getAliases(),
-            );
-            $var_id_addition = '[' . $object_name . '::' . $child_stmt->dim->name->name . ']';
-
-            return [null, $var_id_addition, true];
-        }
-
-        if ($child_stmt->dim instanceof PhpParser\Node\Expr\ArrayDimFetch
-            && !$child_stmt_dim_type->isSingleStringLiteral()
-            && !$child_stmt_dim_type->isSingleIntLiteral()
-        ) {
-            $item_id = ExpressionIdentifier::getIdOfItemOffset(
-                $child_stmt,
-                $child_stmt->dim,
-                $statements_analyzer->getFQCLN(),
-                $statements_analyzer,
-            );
-
-            if ($item_id !== null) {
-                return [null, '[' . $item_id . ']', true];
-            }
-        }
-
-        $var_id_addition = '[' . $child_stmt_dim_type->getId(false) . ']';
-
-        return [null, $var_id_addition, false];
+        return [$offset_type, '[' . ($offset_id ?? $child_stmt_dim_type->getId(false)) . ']', $offset_id !== null];
     }
 }

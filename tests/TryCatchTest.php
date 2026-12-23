@@ -3323,6 +3323,21 @@ final class TryCatchTest extends TestCase
                         return $foo;
                     }',
             ],
+            'variableAFinallyAssignsInABranchMayBeSetAfterTheBranch' => [
+                'code' => '<?php
+                    function f(): void {
+                        if (rand(0, 1)) {
+                            try {
+                                echo ".";
+                            } finally {
+                                $z = 4;
+                            }
+                        }
+                        if (isset($z)) {
+                            echo $z;
+                        }
+                    }',
+            ],
             'allowReturningPossiblyUndefinedFromTry' => [
                 'code' => '<?php
                     function fooFunction (): string {

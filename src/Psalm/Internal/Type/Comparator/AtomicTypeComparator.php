@@ -6,6 +6,7 @@ namespace Psalm\Internal\Type\Comparator;
 
 use Psalm\Codebase;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\StringRefinement;
@@ -607,18 +608,6 @@ final class AtomicTypeComparator
                 || $container_type_part instanceof TIterable
             ) {
                 return $type_params_contained;
-            }
-
-            if ($container_type_part instanceof TNamedObject
-                && $input_type_part instanceof TNamedObject
-                && $container_type_part->is_static
-                && !$input_type_part->is_static
-            ) {
-                if ($atomic_comparison_result) {
-                    $atomic_comparison_result->type_coerced = true;
-                }
-
-                return false;
             }
 
             if ($atomic_comparison_result) {
@@ -1634,6 +1623,13 @@ final class AtomicTypeComparator
         Atomic $type2_part,
         bool $allow_interface_equality,
     ): bool {
+        $object1 = self::withoutPossibleMethods($codebase, $type1_part, $type2_part);
+        $object2 = self::withoutPossibleMethods($codebase, $type2_part, $type1_part);
+
+        if ($object1 !== $type1_part || $object2 !== $type2_part) {
+            return self::canBeIdentical($codebase, $object1, $object2, $allow_interface_equality);
+        }
+
         // e.g. callable and string can both be a callable-string
         $type1_parts = AtomicParts::split($type1_part, $type2_part, $codebase);
         $type2_parts = $type1_parts === null ? AtomicParts::split($type2_part, $type1_part, $codebase) : null;
@@ -1777,6 +1773,19 @@ final class AtomicTypeComparator
             && $object instanceof TNamedObject
             && $codebase->classlike_storage_provider->has($object->value)
             && !$codebase->classlike_storage_provider->get($object->value)->final;
+    }
+
+    /**
+     * The object without the methods `method_exists()` found (`A&object{foo()}`) if $other, or a child of it, may
+     * have them
+     */
+    private static function withoutPossibleMethods(Codebase $codebase, Atomic $object, Atomic $other): Atomic
+    {
+        return $object instanceof TNamedObject
+            && ($methods = AssertionReconciler::getCheckedMethods($object)) !== null
+            && AssertionReconciler::getShapedObject($codebase, $methods, $other) !== null
+                ? AssertionReconciler::withoutCheckedMethods($object)
+                : $object;
     }
 
     /**
