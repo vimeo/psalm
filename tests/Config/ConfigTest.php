@@ -3365,6 +3365,59 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         ];
     }
 
+    /**
+     * What an override passes to the method it overrides is not followed in a file the taint analysis ignores: what the
+     * method sets still taints the property of the subclasses
+     */
+    public function testTaintsOfAPropertyPastAnOverrideInAnIgnoredFile(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <taintAnalysis>
+                        <ignoreFiles>
+                            <directory name="src/Psalm/Report" />
+                        </ignoreFiles>
+                    </taintAnalysis>
+                </psalm>',
+            ),
+        );
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->addFile((string) getcwd() . '/src/Psalm/Report/FileStorage.php', '<?php
+            class FileStorage extends ArrayStorage {
+                public function setId(string $id): void {
+                    parent::setId($id);
+                }
+            }');
+        $file_path = (string) getcwd() . '/src/somefile.php';
+        $this->addFile($file_path, '<?php
+            class ArrayStorage {
+                protected string $id = "";
+                public function setId(string $id): void {
+                    $this->id = $id;
+                }
+            }
+            class LockedStorage extends FileStorage {
+                public function show(): void {
+                    echo $this->id;
+                }
+            }
+            function start(ArrayStorage $storage): void {
+                $storage->setId((string) $_GET["id"]);
+            }');
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('TaintedHtml - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:26');
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
     #[DataProvider('providerCustomTaintsOfTheConfig')]
     public function testCustomTaintsOfTheConfig(string $code, ?string $error): void
     {
