@@ -13154,6 +13154,86 @@ final class TaintTest extends TestCase
                         }
                     }',
             ],
+            'otherColumnOfAStatementPreparedWithMysqliStmtPrepareHasNoTaint' => [
+                'code' => '<?php
+                    function store(mysqli $db): void {
+                        $db->query("INSERT INTO posts (title, body) VALUES (\'x\', \'" . $db->real_escape_string($_POST["body"]) . "\')");
+                    }
+
+                    function show(mysqli $db): void {
+                        $statement = $db->stmt_init();
+                        $statement->prepare("SELECT title, body FROM posts");
+                        $statement->execute();
+                        $result = $statement->get_result();
+                        if ($result) {
+                            echo (string) ($result->fetch_assoc() ?? [])["title"];
+                        }
+                    }',
+            ],
+            'statementPreparedAgainForgetsItsPreviousQuery' => [
+                'code' => '<?php
+                    function store(mysqli $db): void {
+                        $db->query("INSERT INTO posts (title, body) VALUES (\'x\', \'" . $db->real_escape_string($_POST["body"]) . "\')");
+                    }
+
+                    function show(mysqli $db): void {
+                        $statement = $db->prepare("SELECT body AS text FROM posts");
+                        $statement->prepare("SELECT title AS text FROM posts");
+                        $statement->execute();
+                        $result = $statement->get_result();
+                        if ($result) {
+                            echo (string) ($result->fetch_assoc() ?? [])["text"];
+                        }
+                    }',
+            ],
+            'escapedColumnOfAStatementPreparedWithMysqliStmtPrepareHasNoTaint' => [
+                'code' => '<?php
+                    function store(mysqli $db): void {
+                        $db->query("INSERT INTO posts (title, body) VALUES (\'x\', \'" . $db->real_escape_string($_POST["body"]) . "\')");
+                    }
+
+                    function show(mysqli $db): void {
+                        $statement = $db->stmt_init();
+                        $statement->prepare("SELECT title, body FROM posts");
+                        $statement->execute();
+                        $statement->bind_result($title, $body);
+                        $statement->fetch();
+                        echo htmlspecialchars((string) $body, ENT_QUOTES);
+                    }',
+            ],
+            'statementConstructedWithoutAQueryHasNoTaint' => [
+                'code' => '<?php
+                    function store(mysqli $db): void {
+                        $db->query("INSERT INTO posts (title, body) VALUES (\'x\', \'" . $db->real_escape_string($_POST["body"]) . "\')");
+                    }
+
+                    function show(mysqli $db): void {
+                        $statement = new mysqli_stmt($db, null);
+                        $statement->prepare("SELECT title, body FROM posts");
+                        $statement->execute();
+                        $result = $statement->get_result();
+                        if ($result) {
+                            echo (string) ($result->fetch_assoc() ?? [])["title"];
+                        }
+                    }',
+            ],
+            'valueBoundToAStatementPreparedWithMysqliStmtPrepareTaintsItsColumnOnly' => [
+                'code' => '<?php
+                    function store(mysqli $db): void {
+                        $statement = $db->stmt_init();
+                        $statement->prepare("INSERT INTO posts (title, body) VALUES (?, ?)");
+                        $title = "x";
+                        $statement->bind_param("ss", $title, $_POST["body"]);
+                        $statement->execute();
+                    }
+
+                    function show(mysqli $db): void {
+                        $result = $db->query("SELECT title, body FROM posts");
+                        if ($result instanceof mysqli_result) {
+                            echo (string) ($result->fetch_assoc() ?? [])["title"];
+                        }
+                    }',
+            ],
             'rowsUnpackedIntoAVariadicParameterKeepTheirColumns' => [
                 'code' => '<?php
                     final class Db {
@@ -31104,6 +31184,32 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'rowsReadByAnAnnotatedConstructorAreReadBack' => [
+                'code' => '<?php
+                    final class Posts {
+                        /**
+                         * @psalm-database-query $sql
+                         */
+                        public function __construct(string $sql) {}
+
+                        /**
+                         * @return array<string, string>
+                         * @psalm-database-fetch
+                         */
+                        public function fetch(): array {
+                            return [];
+                        }
+                    }
+
+                    function store(mysqli $db): void {
+                        $db->query("INSERT INTO posts (title, body) VALUES (\'x\', \'" . $db->real_escape_string($_POST["body"]) . "\')");
+                    }
+
+                    function show(): void {
+                        echo (new Posts("SELECT title, body FROM posts"))->fetch()["body"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'columnBoundWithMysqliIsReadBack' => [
                 'code' => '<?php
                     function store(mysqli $db): void {
@@ -31167,6 +31273,137 @@ final class TaintTest extends TestCase
                         $statement->bind_result($title, ...$row);
                         while ($statement->fetch()) {
                             echo (string) $row[0];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'rowsOfAStatementPreparedWithMysqliStmtPrepareAreReadBack' => [
+                'code' => '<?php
+                    function store(mysqli $db): void {
+                        $db->query("INSERT INTO posts (title, body) VALUES (\'x\', \'" . $db->real_escape_string($_POST["body"]) . "\')");
+                    }
+
+                    function show(mysqli $db): void {
+                        $statement = $db->stmt_init();
+                        $statement->prepare("SELECT title, body FROM posts");
+                        $statement->execute();
+                        $result = $statement->get_result();
+                        if ($result) {
+                            echo (string) ($result->fetch_assoc() ?? [])["body"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'rowsOfAStatementPreparedInAConditionAreReadBack' => [
+                'code' => '<?php
+                    function store(mysqli $db): void {
+                        $db->query("INSERT INTO posts (title, body) VALUES (\'x\', \'" . $db->real_escape_string($_POST["body"]) . "\')");
+                    }
+
+                    function show(mysqli $db): void {
+                        $statement = $db->stmt_init();
+                        if (!$statement->prepare("SELECT title, body FROM posts")) {
+                            return;
+                        }
+                        $statement->execute();
+                        $result = $statement->get_result();
+                        if ($result) {
+                            echo (string) ($result->fetch_assoc() ?? [])["body"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'rowsOfAStatementPreparedInOneBranchAreReadBack' => [
+                'code' => '<?php
+                    function store(mysqli $db): void {
+                        $db->query("INSERT INTO posts (title, body) VALUES (\'x\', \'" . $db->real_escape_string($_POST["body"]) . "\')");
+                    }
+
+                    function show(mysqli $db): void {
+                        $statement = $db->stmt_init();
+                        if (rand(0, 1)) {
+                            $statement->prepare("SELECT title, body FROM posts");
+                        } else {
+                            $statement->prepare("SELECT title FROM posts");
+                        }
+                        $statement->execute();
+                        $result = $statement->get_result();
+                        if ($result) {
+                            echo (string) ($result->fetch_assoc() ?? [])["body"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'columnBoundToAStatementPreparedWithMysqliStmtPrepareIsReadBack' => [
+                'code' => '<?php
+                    function store(mysqli $db): void {
+                        $db->query("INSERT INTO posts (title, body) VALUES (\'x\', \'" . $db->real_escape_string($_POST["body"]) . "\')");
+                    }
+
+                    function show(mysqli $db): void {
+                        $statement = mysqli_stmt_init($db);
+                        mysqli_stmt_prepare($statement, "SELECT title, body FROM posts");
+                        mysqli_stmt_execute($statement);
+                        mysqli_stmt_bind_result($statement, $title, $body);
+                        mysqli_stmt_fetch($statement);
+                        echo (string) $body;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'rowsOfAStatementPreparedByItsConstructorAreReadBack' => [
+                'code' => '<?php
+                    function store(mysqli $db): void {
+                        $db->query("INSERT INTO posts (title, body) VALUES (\'x\', \'" . $db->real_escape_string($_POST["body"]) . "\')");
+                    }
+
+                    function show(mysqli $db): void {
+                        $statement = new mysqli_stmt($db, "SELECT title, body FROM posts");
+                        $statement->execute();
+                        $result = $statement->get_result();
+                        if ($result) {
+                            echo (string) ($result->fetch_assoc() ?? [])["body"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'rowsOfAStatementHeldInAPropertyAreReadBack' => [
+                'code' => '<?php
+                    function store(mysqli $db): void {
+                        $db->query("INSERT INTO posts (title, body) VALUES (\'x\', \'" . $db->real_escape_string($_POST["body"]) . "\')");
+                    }
+
+                    final class Posts {
+                        private mysqli_stmt $statement;
+
+                        public function __construct(mysqli $db) {
+                            $this->statement = $db->stmt_init();
+                            $this->statement->prepare("SELECT title, body FROM posts");
+                        }
+
+                        public function show(): void {
+                            $this->statement->execute();
+                            $result = $this->statement->get_result();
+                            if ($result) {
+                                echo (string) ($result->fetch_assoc() ?? [])["body"];
+                            }
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'valueBoundToAStatementPreparedWithMysqliStmtPrepareIsReadBack' => [
+                'code' => '<?php
+                    function store(mysqli $db): void {
+                        $statement = $db->stmt_init();
+                        $statement->prepare("INSERT INTO posts (title, body) VALUES (?, ?)");
+                        $title = "x";
+                        $statement->bind_param("ss", $title, $_POST["body"]);
+                        $statement->execute();
+                    }
+
+                    function show(mysqli $db): void {
+                        $result = $db->query("SELECT title, body FROM posts");
+                        if ($result instanceof mysqli_result) {
+                            echo (string) ($result->fetch_assoc() ?? [])["body"];
                         }
                     }',
                 'error_message' => 'TaintedHtml',
