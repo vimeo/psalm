@@ -147,7 +147,7 @@ final class ArrayFunctionCallTest extends TestCase
                 /** @param list<int> $a */
                 function f(array $a): void {
                     array_multisort($a, 8);
-                    array_multisort($a, SORT_STRING, SORT_DESC);
+                    array_multisort($a, SORT_DESC, SORT_ASC);
                     array_multisort($a, SORT_STRING, SORT_NUMERIC);
                 }',
         );
@@ -8734,6 +8734,68 @@ final class ArrayFunctionCallTest extends TestCase
                     '$a===' => 'list<int>',
                 ],
             ],
+            'arrayMultisortOrderOfUnknownValueMovesTheValuesOfAllItsArrays' => [
+                'code' => '<?php
+                    function f(int $order): void {
+                        $a = ["b", "a"];
+                        $b = ["x", "y"];
+                        array_multisort($a, $order, $b);
+                        /** @psalm-check-type-exact $a = non-empty-list<"a"|"b"> */
+                        /** @psalm-check-type-exact $b = non-empty-list<"x"|"y"> */
+                    }
+
+                    function g(bool $desc): void {
+                        $a = ["b", "a"];
+                        $b = ["x", "y"];
+                        array_multisort($a, $desc ? SORT_DESC : SORT_ASC, SORT_STRING, $b);
+                        /** @psalm-check-type-exact $a = non-empty-list<"a"|"b"> */
+                        /** @psalm-check-type-exact $b = non-empty-list<"x"|"y"> */
+                    }',
+            ],
+            'arrayMultisortOrderReturnedByACall' => [
+                'code' => '<?php
+                    function getOrder(): int { return rand(0, 1) ? SORT_DESC : SORT_ASC; }
+
+                    final class Sorter {
+                        public static function flags(): int { return SORT_STRING; }
+                        public function order(): int { return SORT_DESC; }
+                    }
+
+                    function f(Sorter $sorter): void {
+                        $a = ["b", "a"];
+                        $b = ["x", "y"];
+                        array_multisort($a, getOrder(), Sorter::flags(), $b, $sorter->order());
+                        /** @psalm-check-type-exact $a = non-empty-list<"a"|"b"> */
+                        /** @psalm-check-type-exact $b = non-empty-list<"x"|"y"> */
+                    }',
+            ],
+            'arrayMultisortFlagsBeforeOrder' => [
+                'code' => '<?php
+                    /** @var list<int> $a */
+                    /** @var list<int> $b */
+                    array_multisort($a, SORT_NUMERIC, SORT_DESC, $b, SORT_ASC, SORT_STRING);',
+            ],
+            'arrayMultisortRenumbersTheIntKeysOfGenericArrays' => [
+                'code' => '<?php
+                    /** @var array<positive-int, string> $a */
+                    /** @var array<"k"|5, string> $b */
+                    /** @var array<string, string> $c */
+                    array_multisort($a, $b, $c);',
+                'assertions' => [
+                    '$a===' => 'list<string>',
+                    '$b===' => "array<'k'|int<0, max>, string>",
+                    '$c===' => 'array<string, string>',
+                ],
+            ],
+            'arrayMultisortUnpackedArgumentsAfterAShape' => [
+                'code' => '<?php
+                    /** @var list<string> $rest */
+                    $a = ["b", "a"];
+                    array_multisort($a, ...[$rest]);',
+                'assertions' => [
+                    '$a===' => "non-empty-list<'a'|'b'>",
+                ],
+            ],
             'arrayMultisortUnpackedArguments' => [
                 'code' => '<?php
                     /** @var list<int> $a */
@@ -11992,11 +12054,12 @@ final class ArrayFunctionCallTest extends TestCase
                     /** @var array<string, array<string>> $test */
                     array_multisort(
                         array_column($test, "s"),
-                        SORT_NATURAL,
                         SORT_DESC,
+                        SORT_NATURAL,
+                        SORT_ASC,
                         $test
                     );',
-                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:21 - Argument 3 of array_multisort contains sort order flags and can only be used after an array parameter',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:21 - Argument 4 of array_multisort contains sort order flags and can only be used after an array parameter',
             ],
             'arrayMultisortInvalidFlagsAfterFlags' => [
                 'code' => '<?php
