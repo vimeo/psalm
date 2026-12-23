@@ -18,7 +18,10 @@ use function array_filter;
 use function array_map;
 use function array_values;
 use function sort;
+use function sprintf;
 use function str_starts_with;
+use function strpos;
+use function substr;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -510,6 +513,104 @@ final class RedundantConditionTest extends TestCase
                 IssueBuffer::getIssuesDataForFile($file_path),
             ),
         );
+    }
+
+    /**
+     * A check that holds of the bound of a template is redundant, like the check of a variable of that type
+     */
+    #[DataProvider('providerCheckOfATemplate')]
+    public function testCheckOfATemplateIsRedundantWhenItHoldsOfTheBound(
+        string $redundant_bound,
+        string $other_bound,
+        string $check,
+    ): void {
+        $this->testConfig->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            final class A { public function m(): void {} }
+            /**
+             * @template T of ' . $redundant_bound . '
+             * @template U of T
+             * @template V of ' . $other_bound . '
+             * @param T $t
+             * @param U $u
+             * @param V $v
+             * @param T|V $w
+             */
+            function f($t, $u, $v, $w): void {
+                if (' . sprintf($check, '$t') . ') {}
+                if (' . sprintf($check, '$u') . ') {}
+                if (' . sprintf($check, '$v') . ') {}
+                if (' . sprintf($check, '$w') . ') {}
+            }');
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $this->assertSame(
+            ['RedundantConditionGivenDocblockType on line 13', 'RedundantConditionGivenDocblockType on line 14'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ' on line ' . $issue->line_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{string, string, string}>
+     */
+    public static function providerCheckOfATemplate(): iterable
+    {
+        yield 'is_string' => ['string', 'string|int', 'is_string(%s)'];
+        yield 'is_int' => ['int', 'string|int', 'is_int(%s)'];
+        yield 'is_float' => ['float', 'float|int', 'is_float(%s)'];
+        yield 'is_bool' => ['bool', 'bool|int', 'is_bool(%s)'];
+        yield 'true' => ['true', 'bool', '%s === true'];
+        yield 'is_scalar' => ['scalar', 'scalar|null', 'is_scalar(%s)'];
+        yield 'is_numeric' => ['int|float', 'int|string', 'is_numeric(%s)'];
+        yield 'is_object' => ['object', 'object|int', 'is_object(%s)'];
+        yield 'is_resource' => ['resource', 'resource|int', 'is_resource(%s)'];
+        yield 'is_countable' => ['array', 'array|int', 'is_countable(%s)'];
+        yield 'is_iterable' => ['iterable', 'iterable|int', 'is_iterable(%s)'];
+        yield 'Traversable' => ['Traversable', 'Traversable|int', '%s instanceof Traversable'];
+        yield 'is_array' => ['array', 'array|int', 'is_array(%s)'];
+        yield 'array_is_list' => ['list<int>', 'array<int>', 'array_is_list(%s)'];
+        yield 'is_callable' => ['callable', 'callable|int', 'is_callable(%s)'];
+        yield 'method_exists' => ['A', 'A|Exception', 'method_exists(%s, "m")'];
+    }
+
+    /**
+     * What holds of each shape is reported of their union only, and not once more of one of them
+     */
+    #[DataProvider('providerCheckOfDisjointShapes')]
+    public function testRedundantCheckOfDisjointShapesIsReportedOnce(string $check): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            $x = rand(0, 1) ? ["a" => 1] : ["b" => "x"];
+            if (' . $check . '($x)) {}');
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $this->assertSame(
+            ["RedundantCondition: Type array{a?: 1, b?: 'x'} for \$x is always "],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ': '
+                    . substr($issue->message, 0, (int) strpos($issue->message, 'always ') + 7),
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function providerCheckOfDisjointShapes(): iterable
+    {
+        yield 'is_array' => ['is_array'];
+        yield 'is_countable' => ['is_countable'];
+        yield 'is_iterable' => ['is_iterable'];
     }
 
     /**
