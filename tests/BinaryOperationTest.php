@@ -4125,6 +4125,48 @@ final class BinaryOperationTest extends TestCase
                         /** @psalm-check-type-exact $g = float|int */;
                     }',
             ],
+            'divisionOfSmallIntRangesHasTheRangeOfItsIntQuotients' => [
+                'code' => '<?php
+                    /**
+                     * @param int<1, 2> $two
+                     * @param int<1, 3> $three
+                     * @param int<-1, 1> $sign
+                     * @param int<-2, 2> $small
+                     * @param int<0, 1000> $large
+                     */
+                    function f(int $two, int $three, int $sign, int $small, int $large): void {
+                        $a = 16 / $two;
+                        $b = 16 / $three;
+                        $c = $three / 7;
+                        $d = $small / $sign;
+                        $e = $large / $two;
+                        /** @psalm-check-type-exact $a = int<8, 16> */;
+                        /** @psalm-check-type-exact $b = float|int<8, 16> */;
+                        /** @psalm-check-type-exact $c = float */;
+                        /** @psalm-check-type-exact $d = int<-2, 2> */;
+                        /** @psalm-check-type-exact $e = float|int */;
+                    }
+
+                    $data = rand(0, 1) ? ["some text", 5] : ["asd"];
+                    $x = 16 / count($data);',
+                'assertions' => [
+                    '$x===' => 'int<8, 16>',
+                ],
+            ],
+            'divisionOfAnIntRangeByOrOfTheLargestIntIsComputed' => [
+                'code' => '<?php
+                    final class Limits {
+                        private const MAX = 0x7FFFFFFFFFFFFFFF;
+
+                        /** @param int<1, 2> $n */
+                        public function f(int $n): void {
+                            $a = self::MAX / $n;
+                            $b = $n / 9223372036854775807;
+                            /** @psalm-check-type-exact $a = 9223372036854775807|float */;
+                            /** @psalm-check-type-exact $b = float */;
+                        }
+                    }',
+            ],
             'bitwiseNot' => [
                 'code' => '<?php
                     $a = ~4;
