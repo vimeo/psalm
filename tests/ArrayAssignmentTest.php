@@ -3363,6 +3363,43 @@ final class ArrayAssignmentTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'stringKeyOfAnArrayGivenToATemplatedIterableMayBeAnInt' => [
+                'code' => '<?php
+                    /**
+                     * @template K
+                     * @param iterable<K, mixed> $values
+                     * @return list<K>
+                     */
+                    function keysOf(iterable $values): array {
+                        $keys = [];
+                        foreach ($values as $k => $_) {
+                            $keys[] = $k;
+                        }
+                        return $keys;
+                    }
+
+                    /**
+                     * @param array<string, int> $array
+                     * @param array{a: int, ...<string, int>} $shape
+                     * @param iterable<string, int> $iterable
+                     */
+                    function f(array $array, array $shape, iterable $iterable): void {
+                        foreach (keysOf($array) as $k) {
+                            echo (string) $k;
+                            echo is_int($k) ? 1 : 2;
+                        }
+
+                        foreach (keysOf($shape) as $k) {
+                            echo (string) $k;
+                            echo is_int($k) ? 1 : 2;
+                        }
+
+                        foreach (keysOf($iterable) as $k) {
+                            echo (string) $k;
+                            echo is_int($k) ? 1 : 2;
+                        }
+                    }',
+            ],
             'stringKeysListedByArrayKeysMayBeInts' => [
                 'code' => '<?php
                     /** @param array<string, int> $a */
@@ -11783,6 +11820,29 @@ final class ArrayAssignmentTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidScalarArgument',
+            ],
+            'stringKeyOfAGeneratorGivenToATemplatedIterableIsNoInt' => [
+                'code' => '<?php
+                    /**
+                     * @template K
+                     * @param iterable<K, mixed> $values
+                     * @return list<K>
+                     */
+                    function keysOf(iterable $values): array {
+                        $keys = [];
+                        foreach ($values as $k => $_) {
+                            $keys[] = $k;
+                        }
+                        return $keys;
+                    }
+
+                    /** @param Generator<string, int> $generator */
+                    function f(Generator $generator): void {
+                        foreach (keysOf($generator) as $k) {
+                            echo is_int($k) ? 1 : 2;
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'stringKeyCheckedForItsTypeMayBeAnIntAfterTheCheck' => [
                 'code' => '<?php

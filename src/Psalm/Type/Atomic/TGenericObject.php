@@ -254,7 +254,7 @@ final class TGenericObject extends TNamedObject
             : self::getTypeParamKey(...);
 
         return $this->value
-            . self::formatTypeParams($type_params, $purity_args, $to_string, $this)
+            . $this->formatTypeParams($type_params, $purity_args, $to_string)
             . ($include_extra ? $this->getIntersectionTypesId(true) : '');
     }
 
