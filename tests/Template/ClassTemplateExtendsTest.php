@@ -2624,6 +2624,106 @@ final class ClassTemplateExtendsTest extends TestCase
                         /** @psalm-check-type-exact $from_generic = array{id: int}|array{name: string} */
                     }',
             ],
+            'arrayGivenToATemplateExtendingAUnionWithAnotherArrayKeepsBoth' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Base {
+                        /** @return T */
+                        abstract public function get();
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Base<T|array{error: string}>
+                     */
+                    abstract class Result extends Base {}
+
+                    /** @extends Result<array{id: int}> */
+                    abstract class UserResult extends Result {}
+
+                    abstract class AdminResult extends UserResult {}
+
+                    /**
+                     * @template U
+                     * @extends Result<U|array{page: int}>
+                     */
+                    abstract class PageResult extends Result {}
+
+                    /**
+                     * @template T
+                     * @extends Base<T|list<int>>
+                     */
+                    abstract class IntsOr extends Base {}
+
+                    /** @extends IntsOr<list<string>> */
+                    abstract class IntsOrStrings extends IntsOr {}
+
+                    /** @param PageResult<array{id: int}> $page */
+                    function test(UserResult $user, AdminResult $admin, PageResult $page, IntsOrStrings $list): void {
+                        $from_user = $user->get();
+                        /** @psalm-check-type-exact $from_user = array{error: string}|array{id: int} */
+                        $from_admin = $admin->get();
+                        /** @psalm-check-type-exact $from_admin = array{error: string}|array{id: int} */
+                        $from_page = $page->get();
+                        /** @psalm-check-type-exact $from_page = array{error: string}|array{id: int}|array{page: int} */
+                        $from_list = $list->get();
+                        /** @psalm-check-type-exact $from_list = list<int|string> */
+                    }',
+            ],
+            'arrayGivenToATemplateExtendingAUnionWithAnotherArrayIsAcceptedByTheParams' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Store {
+                        /** @param T $value */
+                        public function set($value): void;
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Store<T|array{error: string}>
+                     */
+                    interface ResultStore extends Store {}
+
+                    /** @extends ResultStore<array{id: int}> */
+                    interface UserStore extends ResultStore {}
+
+                    function test(UserStore $store): void {
+                        $store->set(["error" => "x"]);
+                        $store->set(["id" => 1]);
+                    }',
+            ],
+            'arrayOfATemplateDefaultExtendingAUnionWithAnotherArrayKeepsBoth' => [
+                'code' => '<?php
+                    /** @template T of array */
+                    abstract class Base {
+                        /** @var T|null */
+                        public $value = null;
+
+                        /** @param key-of<T> $key */
+                        abstract public function setKey($key): void;
+                    }
+
+                    /**
+                     * @template T of array{id: int} = array{id: int}
+                     * @extends Base<T|array{error: string}>
+                     */
+                    abstract class Result extends Base {}
+
+                    abstract class DefaultResult extends Result {
+                        public $value = ["error" => "x"];
+
+                        public function setKey($key): void {
+                            if ($key === "error") {
+                                echo "error";
+                            }
+                        }
+                    }
+
+                    function test(DefaultResult $result): void {
+                        $result->setKey("error");
+                        $result->setKey("id");
+                    }',
+            ],
             'assertionOfAnOverriddenMethodWithoutReturnTypeHasTheTypeArgumentsOfTheReceiver' => [
                 'code' => '<?php
                     /** @template T */
