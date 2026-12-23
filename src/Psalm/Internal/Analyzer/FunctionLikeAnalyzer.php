@@ -2296,14 +2296,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             : $param_type;
 
         if (!$default_type->hasMixed()
-            && !($default_type->isNull() && self::hasTemplateWithoutBound($default_param_type))
-            && !UnionTypeComparator::isContainedBy(
+            && !self::acceptsDefault(
                 $statements_analyzer->codebase,
                 $default_type,
                 $default_param_type,
-                false,
-                false,
-                null,
                 !$default instanceof New_,
             )
         ) {
@@ -2366,6 +2362,27 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         }
 
         return $callable !== '' && $codebase->functions->functionExists($statements_analyzer, strtolower($callable));
+    }
+
+    /**
+     * Whether a parameter of this type may have a default value of that one, which the bound of a template accepts
+     */
+    public static function acceptsDefault(
+        Codebase $codebase,
+        Union $default_type,
+        Union $param_type,
+        bool $allow_interface_equality = true,
+    ): bool {
+        return ($default_type->isNull() && self::hasTemplateWithoutBound($param_type))
+            || UnionTypeComparator::isContainedBy(
+                $codebase,
+                $default_type,
+                $param_type,
+                false,
+                false,
+                null,
+                $allow_interface_equality,
+            );
     }
 
     /**
