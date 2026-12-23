@@ -91,7 +91,7 @@ class TArray extends Atomic
             return $this->value;
         }
 
-        return $this->value . $this->formatTypeParams(
+        return $this->value . self::formatTypeParams(
             $key_type->isArrayKey() ? [$value_type] : $this->type_params,
             [],
             static fn(Union $type_param): string =>

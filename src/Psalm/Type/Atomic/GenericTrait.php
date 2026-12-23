@@ -60,8 +60,12 @@ trait GenericTrait
      * @param list<Union> $purity_args
      * @param Closure[read-props](Union): string $to_string
      */
-    private function formatTypeParams(array $type_params, array $purity_args, Closure $to_string): string
-    {
+    private static function formatTypeParams(
+        array $type_params,
+        array $purity_args,
+        Closure $to_string,
+        ?TGenericObject $generic_object = null,
+    ): string {
         $s = '';
 
         if ($purity_args) {
@@ -78,7 +82,7 @@ trait GenericTrait
             $params = [];
 
             foreach ($type_params as $i => $type_param) {
-                $params[] = match ($this instanceof TGenericObject ? $this->getProjection($i) : null) {
+                $params[] = match ($generic_object?->getProjection($i)) {
                     TypeArgumentProjection::Star => StarProjection::NAME,
                     TypeArgumentProjection::Covariant => 'covariant ' . $to_string($type_param),
                     TypeArgumentProjection::Contravariant => 'contravariant ' . $to_string($type_param),
@@ -102,10 +106,11 @@ trait GenericTrait
     {
         [$type_params, $purity_args] = $this->getTypeParamsAndPurityArgs();
 
-        return $this->formatTypeParams(
+        return self::formatTypeParams(
             $type_params,
             $purity_args,
             static fn(Union $type_param): string => $type_param->getId($exact),
+            $this instanceof TGenericObject ? $this : null,
         );
     }
 
@@ -119,26 +124,24 @@ trait GenericTrait
         ?string $this_class,
         bool $use_phpdoc_format,
     ): string {
-        $name = $this instanceof TNamedObject
-            ? $this->getNamespacedClassName($namespace, $aliased_classes, $this_class)
-            : $this->value;
+        return $this->value
+            . ($use_phpdoc_format ? '' : $this->getNamespacedTypeParams($namespace, $aliased_classes, $this_class))
+            . $this->getNamespacedIntersectionTypes($namespace, $aliased_classes, $this_class, $use_phpdoc_format);
+    }
 
-        if (!$use_phpdoc_format) {
-            [$type_params, $purity_args] = $this->getTypeParamsAndPurityArgs();
+    /**
+     * @param  array<lowercase-string, string> $aliased_classes
+     */
+    private function getNamespacedTypeParams(?string $namespace, array $aliased_classes, ?string $this_class): string
+    {
+        [$type_params, $purity_args] = $this->getTypeParamsAndPurityArgs();
 
-            $name .= $this->formatTypeParams(
-                $type_params,
-                $purity_args,
-                static fn(Union $type_param): string =>
-                    $type_param->toNamespacedString($namespace, $aliased_classes, $this_class, false),
-            );
-        }
-
-        return $name . $this->getNamespacedIntersectionTypes(
-            $namespace,
-            $aliased_classes,
-            $this_class,
-            $use_phpdoc_format,
+        return self::formatTypeParams(
+            $type_params,
+            $purity_args,
+            static fn(Union $type_param): string =>
+                $type_param->toNamespacedString($namespace, $aliased_classes, $this_class, false),
+            $this instanceof TGenericObject ? $this : null,
         );
     }
 
@@ -196,11 +199,7 @@ trait GenericTrait
             }
 
             // an iterable may be an array
-            if ($input_type_param
-                && $offset === 0
-                && !$this instanceof TGenericObject
-                && !$input_type instanceof TGenericObject
-            ) {
+            if ($input_type_param && $offset === 0 && !$input_type instanceof TGenericObject) {
                 $input_type_param = ArrayAnalyzer::getReadKeyType($input_type_param);
             }
 
@@ -215,8 +214,9 @@ trait GenericTrait
             // a `*` of the container takes no binding. A `*` of the input is no type of its own to bind a template to,
             // only one within the bound it holds, which a covariant argument reads. A `covariant X` input is read as
             // `X`, and a `contravariant X` one bounds a contravariant argument
-            $takes_input = !($this instanceof TGenericObject
-                    && $this->getProjection($offset) === TypeArgumentProjection::Star)
+            $is_star = $this instanceof TGenericObject
+                && $this->getProjection($offset) === TypeArgumentProjection::Star;
+            $takes_input = !$is_star
                 && match ($input_projection) {
                     null => true,
                     TypeArgumentProjection::Covariant => $variance !== TemplateVariance::Contravariant,
