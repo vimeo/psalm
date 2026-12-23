@@ -202,7 +202,6 @@ final class ArrayValueAssertionReconciler
     ): TKeyedArray|TArray|null {
         $properties = [];
         $fallback_params = $shape->fallback_params;
-        $class_strings = $shape->class_strings;
 
         foreach ($shape->properties as $key => $property) {
             $value_type = $property->setPossiblyUndefined(false, false);
@@ -221,8 +220,6 @@ final class ArrayValueAssertionReconciler
             if (!$property->possibly_undefined) {
                 return null;
             }
-
-            unset($class_strings[$key]);
 
             if ($shape->is_list) {
                 // a list without this key ends before it
@@ -260,17 +257,7 @@ final class ArrayValueAssertionReconciler
                 : new TArray($fallback_params, $shape->from_docblock);
         }
 
-        $new_shape = TKeyedArray::make(
-            $properties,
-            $class_strings === [] ? null : $class_strings,
-            $fallback_params,
-            $shape->is_list,
-            $shape->from_docblock,
-        );
-
-        return $new_shape instanceof TKeyedArray
-            ? $new_shape->keepFlagsOf($shape)->setNextKey($shape->next_key)
-            : $new_shape;
+        return $shape->withItems($properties, $fallback_params);
     }
 
     /**

@@ -694,14 +694,10 @@ final class LoopTypeWidener
                     }
                 }
 
-                if ($properties !== $atomic->properties || $fallback_params !== $atomic->fallback_params) {
-                    $atomic = TKeyedArray::make(
-                        $properties,
-                        $atomic->class_strings,
-                        $fallback_params,
-                        $atomic->is_list,
-                        $atomic->from_docblock,
-                    );
+                $widened_atomic = $atomic->withItems($properties, $fallback_params);
+
+                if ($widened_atomic !== $atomic) {
+                    $atomic = $widened_atomic;
                     $changed = true;
                 }
             } elseif ($atomic instanceof TArray) {

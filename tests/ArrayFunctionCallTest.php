@@ -5135,6 +5135,14 @@ final class ArrayFunctionCallTest extends TestCase
                         return $r;
                     }',
             ],
+            'arrayMapOfANonEmptyShapeIsNonEmpty' => [
+                'code' => '<?php
+                    /** @param non-empty-array{a?: int, b?: int} $a */
+                    function f(array $a): void {
+                        $r = array_map(static fn(int $i): bool => $i > 0, $a);
+                        /** @psalm-check-type-exact $r = non-empty-array{a?: bool, b?: bool} */;
+                    }',
+            ],
             'arrayMapTKeyedArrayListAndCallable' => [
                 'code' => '<?php
                     /** @param list<int> $list */

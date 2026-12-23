@@ -1020,16 +1020,19 @@ final class ForeachAnalyzer
                         ->setPossiblyUndefined($property->possibly_undefined);
                 }
 
-                $atomic_type = TKeyedArray::make(
+                $is_non_empty = $atomic_type->isNonEmpty();
+                $atomic_type = $atomic_type->setIsCallable(false)->withItems(
                     $properties,
-                    $atomic_type->class_strings,
                     $atomic_type->fallback_params === null ? null : [
                         $atomic_type->fallback_params[0],
                         $item_after_loop($atomic_type->fallback_params[1]),
                     ],
-                    $atomic_type->is_list,
-                    $atomic_type->from_docblock,
-                )->setNextKey($atomic_type->next_key);
+                );
+
+                // the merged keys of disjoint shapes don't say that each of them has an item
+                if ($is_non_empty && $atomic_type instanceof TKeyedArray) {
+                    $atomic_type = $atomic_type->setNonEmpty();
+                }
             } elseif ($atomic_type instanceof TArray && !$atomic_type->isEmptyArray()) {
                 $atomic_type = $atomic_type->setTypeParams([
                     $atomic_type->type_params[0],
