@@ -1175,11 +1175,7 @@ final class FunctionCallReturnTypeFetcher
 
         $callee_type = $statements_analyzer->node_data->getType($stmt->name);
 
-        if ($callee_type === null || ($calls_known && !array_any(
-            $callee_type->getAtomicTypes(),
-            static fn(Atomic $atomic): bool => ($atomic instanceof TClosure || $atomic instanceof TCallable)
-                && $atomic->callable_id === null,
-        ))) {
+        if ($callee_type === null || ($calls_known && !self::mayBeUnknownCallable($callee_type))) {
             return;
         }
 
@@ -1221,6 +1217,20 @@ final class FunctionCallReturnTypeFetcher
                 $callee_nodes,
             );
         }
+    }
+
+    /**
+     * Whether the callee may be a closure or a callable the analysis doesn't know the target of
+     *
+     * @psalm-mutation-free
+     */
+    public static function mayBeUnknownCallable(Union $callee_type): bool
+    {
+        return array_any(
+            $callee_type->getAtomicTypes(),
+            static fn(Atomic $atomic): bool => ($atomic instanceof TClosure || $atomic instanceof TCallable)
+                && $atomic->callable_id === null,
+        );
     }
 
     /**
