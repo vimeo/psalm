@@ -4867,6 +4867,51 @@ final class SwitchTypeTest extends TestCase
                     }',
                 'error_message' => 'PossiblyNullArgument',
             ],
+            'switchForgetsWhatRelatedAVariableItsConditionWritesThroughAReference' => [
+                'code' => '<?php
+                    function setNull(?string &$x): bool { $x = null; return false; }
+
+                    function f(?string $a, ?string $b): int {
+                        if ($a === null && $b === null) {
+                            return 0;
+                        }
+
+                        $r = &$a;
+
+                        switch (true) {
+                            case setNull($r):
+                                return 1;
+                            case $a !== null:
+                                return 2;
+                        }
+
+                        return strlen($b);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'switchForgetsWhatRelatedAGlobalItsConditionResets' => [
+                'code' => '<?php
+                    function resetGlobal(): bool { global $g; $g = null; return false; }
+
+                    function f(?string $b): int {
+                        global $g;
+                        if (!is_string($g) && $g !== null) {
+                            return 5;
+                        }
+
+                        switch (true) {
+                            case $g === null && $b === null:
+                                return 0;
+                            case resetGlobal():
+                                return 1;
+                            case $g !== null:
+                                return 2;
+                        }
+
+                        return strlen($b);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
             'switchTrueWithACaseThatPassesItsVariableByReferenceIsNotExhaustive' => [
                 'code' => '<?php
                     function byRef(string $s): string {
