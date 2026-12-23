@@ -12,6 +12,7 @@ use Psalm\Context;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
+use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\PurityWildcardInference;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
@@ -224,7 +225,7 @@ final class ForeachAnalyzer
 
         if ($doc_comment) {
             // reported where the assignment of the value reports it, so that it is reported once
-            $var_comments = AssignmentAnalyzer::getVarComments($statements_analyzer, $doc_comment, $stmt->valueVar);
+            $var_comments = CommentAnalyzer::getVarComments($doc_comment, $statements_analyzer, $stmt->valueVar);
         }
 
         $safe_var_ids = self::getAssignedVarIds($statements_analyzer, $stmt);
@@ -422,32 +423,15 @@ final class ForeachAnalyzer
 
         self::addOffsetsOfEveryItem($statements_analyzer, $stmt, $inner_loop_context, $loop_scope);
 
-        $foreach_context->loop_scope = null;
-
-        $context->vars_possibly_in_scope = [
-            ...$foreach_context->vars_possibly_in_scope,
-            ...$context->vars_possibly_in_scope,
-        ];
-
-        LoopAnalyzer::addVarsPossiblyDefinedInLoop(
+        LoopAnalyzer::leaveLoop(
+            $statements_analyzer,
             $context,
             $inner_loop_context,
             $loop_scope,
+            $stmt,
+            $entry_vars_in_scope,
             $vars_possibly_in_scope_before_loop,
         );
-
-        LoopAnalyzer::addVarsDefinedByTheLoop($context, $entry_vars_in_scope, $stmt);
-
-        $context->mergeVariableChecks($inner_loop_context);
-
-        if ($loop_scope->jumps_skip_variable_checks) {
-            $context->check_variables = false;
-        }
-
-        if ($context->collect_exceptions) {
-            $context->mergeExceptions($foreach_context);
-            $context->mergeExceptions($inner_loop_context);
-        }
 
         return null;
     }
@@ -680,12 +664,10 @@ final class ForeachAnalyzer
             return;
         }
 
-        $assignment_mapper = new AssignmentMapVisitor($statements_analyzer->getFQCLN());
-        $traverser = new PhpParser\NodeTraverser();
-        $traverser->addVisitor($assignment_mapper);
-        $traverser->traverse([$stmt->valueVar, ...$stmt->stmts]);
-
-        $assigned_var_ids = $assignment_mapper->getAssignedVarIds()
+        $assigned_var_ids = AssignmentMapVisitor::collect(
+            [$stmt->valueVar, ...$stmt->stmts],
+            $statements_analyzer->getFQCLN(),
+        )->getAssignedVarIds()
             + AssignmentAnalyzer::getDestructuredVarIds($stmt->valueVar)
             + ($stmt->keyVar ? AssignmentAnalyzer::getTargetVarIds($statements_analyzer, $stmt->keyVar) : []);
 
@@ -768,8 +750,7 @@ final class ForeachAnalyzer
                 if ($value instanceof TLiteralInt) {
                     $offsets[] = $value->value;
                 } elseif ($value instanceof TLiteralString) {
-                    $int_key = ArrayAnalyzer::getLiteralArrayKeyInt($value->value);
-                    $offsets[] = $int_key === false ? ExpressionIdentifier::quoteOffset($value->value) : $int_key;
+                    $offsets[] = ExpressionIdentifier::getLiteralOffsetId($value->value);
                 } else {
                     $offsets = null;
                     break;
@@ -2038,25 +2019,17 @@ final class ForeachAnalyzer
                     );
 
                     if ($iterator_value_type && !$iterator_value_type->isMixed()) {
-                        // remove null coming from current() to signify invalid iterations
-                        // we're in a foreach context, so we know we're not going iterate past the end
-                        if (isset($type_params[1]) && !$type_params[1]->isNullable()) {
-                            $iterator_value_type = $iterator_value_type->getBuilder();
-                            $iterator_value_type->removeType('null');
-                            $iterator_value_type = $iterator_value_type->freeze();
-                        }
-                        $value_type = Type::combineUnionTypes($value_type, $iterator_value_type);
+                        $value_type = Type::combineUnionTypes(
+                            $value_type,
+                            self::removeNullOfTheEnd($iterator_value_type, $type_params[1] ?? null),
+                        );
                     }
 
                     if ($iterator_key_type && !$iterator_key_type->isMixed()) {
-                        // remove null coming from key() to signify invalid iterations
-                        // we're in a foreach context, so we know we're not going iterate past the end
-                        if (isset($type_params[0]) && !$type_params[0]->isNullable()) {
-                            $iterator_key_type = $iterator_key_type->getBuilder();
-                            $iterator_key_type->removeType('null');
-                            $iterator_key_type = $iterator_key_type->freeze();
-                        }
-                        $key_type = Type::combineUnionTypes($key_type, $iterator_key_type);
+                        $key_type = Type::combineUnionTypes(
+                            $key_type,
+                            self::removeNullOfTheEnd($iterator_key_type, $type_params[0] ?? null),
+                        );
                     }
                 } elseif (self::classLikeIs($codebase, $context, $iterator_atomic_type->value, 'Iterator')) {
                     $has_valid_iterator = true;
@@ -2080,31 +2053,17 @@ final class ForeachAnalyzer
                     );
 
                     if ($iterator_value_type && !$iterator_value_type->isMixed()) {
-                        // null from current() signifies an invalid iteration, and foreach never reaches one
-                        if ($template_value_type
-                            && !$template_value_type->isMixed()
-                            && !$template_value_type->isNullable()
-                        ) {
-                            $iterator_value_type = $iterator_value_type->getBuilder();
-                            $iterator_value_type->removeType('null');
-                            $iterator_value_type = $iterator_value_type->freeze();
-                        }
-
-                        $value_type = Type::combineUnionTypes($value_type, $iterator_value_type);
+                        $value_type = Type::combineUnionTypes(
+                            $value_type,
+                            self::removeNullOfTheEnd($iterator_value_type, $template_value_type),
+                        );
                     }
 
                     if ($iterator_key_type && !$iterator_key_type->isMixed()) {
-                        // null from key() signifies an invalid iteration, and foreach never reaches one
-                        if ($template_key_type
-                            && !$template_key_type->isMixed()
-                            && !$template_key_type->isNullable()
-                        ) {
-                            $iterator_key_type = $iterator_key_type->getBuilder();
-                            $iterator_key_type->removeType('null');
-                            $iterator_key_type = $iterator_key_type->freeze();
-                        }
-
-                        $key_type = Type::combineUnionTypes($key_type, $iterator_key_type);
+                        $key_type = Type::combineUnionTypes(
+                            $key_type,
+                            self::removeNullOfTheEnd($iterator_key_type, $template_key_type),
+                        );
                     }
                 } else {
                     $has_valid_iterator = true;
@@ -2124,6 +2083,32 @@ final class ForeachAnalyzer
                 return;
             }
         }
+    }
+
+    /**
+     * current() and key() return null past the end of the iterator, which a foreach never reaches
+     *
+     * @param ?Union $template_type the type the iterator is declared with, null if there is none
+     * @psalm-pure
+     */
+    private static function removeNullOfTheEnd(Union $type, ?Union $template_type): Union
+    {
+        if ($template_type === null
+            || $template_type->isMixed()
+            || $template_type->isNullable()
+            || $template_type->isVoid()
+        ) {
+            return $type;
+        }
+
+        if ($type->isNull()) {
+            return Type::getNever();
+        }
+
+        $builder = $type->getBuilder();
+        $builder->removeType('null');
+
+        return $builder->freeze();
     }
 
     /**
@@ -2418,6 +2403,10 @@ final class ForeachAnalyzer
             return [$iterator_atomic_type->type_params[0], $iterator_atomic_type->type_params[1]];
         }
 
+        if ($iterator_atomic_type instanceof TNamedObject && $iterator_atomic_type->extra_types) {
+            return self::getKeyValueParamsForIntersection($iterator_atomic_type, $codebase);
+        }
+
         if ($iterator_atomic_type instanceof TNamedObject
             && (
                 $codebase->classImplements(
@@ -2482,6 +2471,62 @@ final class ForeachAnalyzer
         }
 
         return [null, null];
+    }
+
+    /**
+     * What one of the intersected types doesn't tell, another may. An object that is a template bound to a union is
+     * one of the types of the union.
+     *
+     * @return array{?Union, ?Union}
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function getKeyValueParamsForIntersection(TNamedObject $type, Codebase $codebase): array
+    {
+        $key_types = [];
+        $value_types = [];
+
+        foreach (self::expandIntersectedTemplates($type) as $alternative) {
+            $key_type = null;
+            $value_type = null;
+
+            foreach (self::getIntersectedObjects($alternative) as $object) {
+                [$object_key_type, $object_value_type]
+                    = self::getKeyValueParamsForTraversableObject($object, $codebase);
+
+                if ($key_type === null || $key_type->isMixed()) {
+                    $key_type = $object_key_type ?? $key_type;
+                }
+
+                if ($value_type === null || $value_type->isMixed()) {
+                    $value_type = $object_value_type ?? $value_type;
+                }
+            }
+
+            $key_types[] = $key_type;
+            $value_types[] = $value_type;
+        }
+
+        return [self::combineKnownTypes($key_types), self::combineKnownTypes($value_types)];
+    }
+
+    /**
+     * @param list<?Union> $types
+     * @return ?Union null if one of them is not known
+     * @psalm-external-mutation-free
+     */
+    private static function combineKnownTypes(array $types): ?Union
+    {
+        $combined_type = null;
+
+        foreach ($types as $type) {
+            if ($type === null) {
+                return null;
+            }
+
+            $combined_type = Type::combineUnionTypes($combined_type, $type);
+        }
+
+        return $combined_type;
     }
 
     /**

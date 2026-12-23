@@ -48,6 +48,14 @@ final class TemplateResult
     public array $upper_bounds = [];
 
     /**
+     * The templates whose lower bounds CallAnalyzer::checkTemplateResult() found incompatible (template name =>
+     * defining class => true)
+     *
+     * @var array<string, array<string, true>>
+     */
+    public array $conflicting_templates = [];
+
+    /**
      * If set to true then we shouldn't update the template bounds
      */
     public bool $readonly = false;
@@ -393,6 +401,20 @@ final class TemplateResult
         $instance->star_input = $input;
 
         return $instance;
+    }
+
+    /**
+     * Adds the bounds of the templates that have none yet: templates of the same name, of a class and a method, are
+     * different ones
+     *
+     * @param array<string, array<string, non-empty-list<TemplateBound>>> $lower_bounds
+     * @psalm-capabilities read-props|write-this-props
+     */
+    public function addMissingLowerBounds(array $lower_bounds): void
+    {
+        foreach ($lower_bounds as $template_name => $bounds_by_class) {
+            $this->lower_bounds[$template_name] = ($this->lower_bounds[$template_name] ?? []) + $bounds_by_class;
+        }
     }
 
     /**

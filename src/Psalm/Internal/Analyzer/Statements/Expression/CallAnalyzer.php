@@ -190,7 +190,12 @@ abstract class CallAnalyzer
                         continue;
                     }
 
-                    $method_id = new MethodIdentifier($class_type->value, $method_name_lc);
+                    $method_id = $codebase->methods->getCalledMethodId(
+                        $class_type->value,
+                        $method_name_lc,
+                        $in_trait_of_self ? $context->self : $fq_class_name,
+                        false,
+                    );
                     $declaring_method_id_in_class = $codebase->methods->getDeclaringMethodId($method_id);
 
                     if ($declaring_method_id_in_class) {
@@ -719,6 +724,7 @@ abstract class CallAnalyzer
      * @param  list<PhpParser\Node\Arg>   $args
      * @param  list<MethodIdentifier> $intersection_method_ids the method as the other members of an intersection
      *                                                         receiver declare it
+     * @param  ?ClassLikeStorage $called_class_storage the class the method is called on, null if `$method_id` has it
      */
     public static function checkMethodArgs(
         ?MethodIdentifier $method_id,
@@ -730,6 +736,7 @@ abstract class CallAnalyzer
         bool $static_is_called_class = false,
         ?FunctionLikeStorage $overload = null,
         array $intersection_method_ids = [],
+        ?ClassLikeStorage $called_class_storage = null,
     ): bool {
         $codebase = $statements_analyzer->codebase;
 
@@ -867,6 +874,7 @@ abstract class CallAnalyzer
             $code_location,
             $context,
             $static_is_called_class,
+            $called_class_storage,
         );
 
         if ($template_result->template_types) {
@@ -2988,7 +2996,7 @@ abstract class CallAnalyzer
 
         // Attempt to identify invalid lower bounds
         foreach ($template_result->lower_bounds as $template_name => $lower_bounds_by_class) {
-            foreach ($lower_bounds_by_class as $lower_bounds) {
+            foreach ($lower_bounds_by_class as $defining_id => $lower_bounds) {
                 if (count($lower_bounds) > 1) {
                     $bounds_with_equality = array_filter(
                         $lower_bounds,
@@ -3022,6 +3030,8 @@ abstract class CallAnalyzer
                     );
 
                     if (!$are_compatible) {
+                        $template_result->conflicting_templates[$template_name][$defining_id] = true;
+
                         IssueBuffer::maybeAdd(
                             new InvalidArgument(
                                 'Incompatible types found for ' . $template_name . ' (must have only one of ' .
@@ -3046,6 +3056,8 @@ abstract class CallAnalyzer
                                     $bound_with_equality->type,
                                     union_comparison_result: $comparison_result,
                                 )) {
+                                    $template_result->conflicting_templates[$template_name][$defining_id] = true;
+
                                     IssueBuffer::maybeAdd(
                                         new InvalidArgument(
                                             'Incompatible types found for ' . $template_name . ' (' .

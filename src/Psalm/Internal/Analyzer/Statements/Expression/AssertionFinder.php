@@ -157,6 +157,7 @@ use function max;
 use function min;
 use function preg_match;
 use function sprintf;
+use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
 use function strlen;
@@ -230,6 +231,78 @@ final class AssertionFinder
     }
 
     /**
+     * What an assignment being truthy says of the variable assigned, and of the variables a destructuring assigns
+     *
+     * @return list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>
+     */
+    private static function getAssignmentAssertions(
+        PhpParser\Node\Expr\Assign|PhpParser\Node\Expr\AssignRef $conditional,
+        ?string $this_class_name,
+        FileSource $source,
+        ?Codebase $codebase,
+        bool $inside_negation,
+        bool $cache,
+        bool $inside_conditional,
+    ): array {
+        $if_types = [];
+
+        $var_name = ExpressionIdentifier::getExtendedVarId(
+            $conditional->var,
+            $this_class_name,
+            $source,
+        );
+
+        $call_assertions = $inside_conditional
+            && ($conditional->expr instanceof PhpParser\Node\Expr\FuncCall
+                || $conditional->expr instanceof PhpParser\Node\Expr\MethodCall
+                || $conditional->expr instanceof PhpParser\Node\Expr\StaticCall)
+            && !$conditional->expr->isFirstClassCallable()
+                ? self::getConditionalCallAssertions($conditional->expr, $this_class_name, $source)
+                : null;
+
+        // only the first assertions are nested, and those that negate `@psalm-assert-if-false` ones only hold
+        // where it is the only tag
+        if ($call_assertions !== null
+            && ($call_assertions[0] !== [] || !$call_assertions[3] || count($call_assertions[1]) !== 1)
+        ) {
+            $candidate_if_types = $call_assertions[0];
+        } else {
+            $candidate_if_types = $inside_conditional
+                ? self::scrapeAssertions(
+                    $conditional->expr,
+                    $this_class_name,
+                    $source,
+                    $codebase,
+                    $inside_negation,
+                    $cache,
+                    $inside_conditional,
+                )
+                : [];
+        }
+
+        if ($var_name) {
+            if ($candidate_if_types) {
+                $if_types[$var_name] = [[new NestedAssertions($candidate_if_types[0])]];
+            } else {
+                $if_types[$var_name] = [[new Truthy()]];
+            }
+        } elseif (($conditional->var instanceof PhpParser\Node\Expr\List_
+                || $conditional->var instanceof PhpParser\Node\Expr\Array_)
+            && $source instanceof StatementsAnalyzer
+            && ($value_type = $source->node_data->getType($conditional->expr))
+        ) {
+            $if_types = self::getDestructuringAssertions(
+                $conditional->var,
+                $value_type,
+                $this_class_name,
+                $source,
+            );
+        }
+
+        return $if_types ? [$if_types] : [];
+    }
+
+    /**
      * Gets all the type assertions in a conditional
      *
      * @return list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>
@@ -258,60 +331,15 @@ final class AssertionFinder
         if ($conditional instanceof PhpParser\Node\Expr\Assign
             || $conditional instanceof PhpParser\Node\Expr\AssignRef
         ) {
-            $var_name = ExpressionIdentifier::getExtendedVarId(
-                $conditional->var,
+            return self::getAssignmentAssertions(
+                $conditional,
                 $this_class_name,
                 $source,
+                $codebase,
+                $inside_negation,
+                $cache,
+                $inside_conditional,
             );
-
-            $call_assertions = $inside_conditional
-                && ($conditional->expr instanceof PhpParser\Node\Expr\FuncCall
-                    || $conditional->expr instanceof PhpParser\Node\Expr\MethodCall
-                    || $conditional->expr instanceof PhpParser\Node\Expr\StaticCall)
-                && !$conditional->expr->isFirstClassCallable()
-                    ? self::getConditionalCallAssertions($conditional->expr, $this_class_name, $source)
-                    : null;
-
-            // only the first assertions are nested, and those that negate `@psalm-assert-if-false` ones only hold
-            // where it is the only tag
-            if ($call_assertions !== null
-                && ($call_assertions[0] !== [] || !$call_assertions[3] || count($call_assertions[1]) !== 1)
-            ) {
-                $candidate_if_types = $call_assertions[0];
-            } else {
-                $candidate_if_types = $inside_conditional
-                    ? self::scrapeAssertions(
-                        $conditional->expr,
-                        $this_class_name,
-                        $source,
-                        $codebase,
-                        $inside_negation,
-                        $cache,
-                        $inside_conditional,
-                    )
-                    : [];
-            }
-
-            if ($var_name) {
-                if ($candidate_if_types) {
-                    $if_types[$var_name] = [[new NestedAssertions($candidate_if_types[0])]];
-                } else {
-                    $if_types[$var_name] = [[new Truthy()]];
-                }
-            } elseif (($conditional->var instanceof PhpParser\Node\Expr\List_
-                    || $conditional->var instanceof PhpParser\Node\Expr\Array_)
-                && $source instanceof StatementsAnalyzer
-                && ($value_type = $source->node_data->getType($conditional->expr))
-            ) {
-                $if_types = self::getDestructuringAssertions(
-                    $conditional->var,
-                    $value_type,
-                    $this_class_name,
-                    $source,
-                );
-            }
-
-            return $if_types ? [$if_types] : [];
         }
 
         // `$a--` and `$a++` are the value `$a` had before, truthy where it wasn't 0: where `$a` isn't -1 or 1 now
@@ -358,18 +386,15 @@ final class AssertionFinder
             return [];
         }
 
-        // `($a['k'] ?? false)` is truthy when `$a['k']` is set and truthy, as for `!empty($a['k'])`; the other falsy
-        // defaults (`?? 0`, `?? ''`, `?? []`) mean the same
         if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
-            && FormulaGenerator::isFalsyLiteral($conditional->right)
-            && ($coalesced_var_name = ExpressionIdentifier::getExtendedVarId(
-                $conditional->left,
+            && ($coalesce_assertions = self::getCoalesceAssertions(
+                $conditional,
                 $this_class_name,
                 $source,
+                $codebase,
             )) !== null
         ) {
-            // as `!empty($a['k'])`, which also holds for an item that may be missing
-            return [[$coalesced_var_name => [[new NonEmpty()]]]];
+            return $coalesce_assertions;
         }
 
         $string_length_assertions = self::getStringLengthAssertions($conditional, $this_class_name, $source);
@@ -821,6 +846,48 @@ final class AssertionFinder
     }
 
     /**
+     * What `$a ?? D` being truthy says of `$a`
+     *
+     * @return list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>|null
+     */
+    private static function getCoalesceAssertions(
+        PhpParser\Node\Expr\BinaryOp\Coalesce $conditional,
+        ?string $this_class_name,
+        FileSource $source,
+        ?Codebase $codebase,
+    ): ?array {
+        // `($a['k'] ?? false)` is truthy when `$a['k']` is set and truthy, as for `!empty($a['k'])`; the other falsy
+        // defaults (`?? 0`, `?? ''`, `?? []`) mean the same
+        if (FormulaGenerator::isFalsyLiteral($conditional->right)) {
+            $coalesced_var_name = ExpressionIdentifier::getExtendedVarId(
+                $conditional->left,
+                $this_class_name,
+                $source,
+            );
+
+            // as `!empty($a['k'])`, which also holds for an item that may be missing
+            return $coalesced_var_name !== null ? [[$coalesced_var_name => [[new NonEmpty()]]]] : null;
+        }
+
+        // a bool `$a['k'] ?? true` is truthy where it is true, so it says what `($a['k'] ?? true) === true` does
+        if ($source instanceof StatementsAnalyzer
+            && ($coalesce_type = $source->node_data->getType($conditional)) !== null
+            && array_all($coalesce_type->getAtomicTypes(), static fn(Atomic $type): bool => $type instanceof TBool)
+            && ($coalesced_with_default = self::getCoalescedWithDefaultAssertions(
+                $conditional,
+                [new IsType(new TTrue())],
+                $this_class_name,
+                $source,
+                $codebase,
+            )) !== null
+        ) {
+            return [[$coalesced_with_default[0] => $coalesced_with_default[1]]];
+        }
+
+        return null;
+    }
+
+    /**
      * `($a ?? D) === V` with literals `D` and `V`: where `V` is not `D` it holds only if `$a` is set and `V`, and
      * `($a ?? D) === D` holds if `$a` is not set or is `D`. A comparison that fails says the opposite.
      *
@@ -1235,6 +1302,8 @@ final class AssertionFinder
             $first_arg !== null
                 ? self::getNullCoalescedVarId($first_arg->value, $this_class_name, $source)
                 : null,
+            $first_arg?->value,
+            $this_class_name,
         )) {
             $if_types = $tmp_if_types;
         } elseif (($function_id === 'is_a' || $function_id === 'is_subclass_of')
@@ -3073,6 +3142,8 @@ final class AssertionFinder
         PhpParser\Node\Expr\FuncCall $expr,
         bool $negate,
         ?string $coalesced_var_name,
+        ?PhpParser\Node\Expr $first_arg_expr,
+        ?string $this_class_name,
     ): array {
         $if_types = [];
         if ($function_id !== null
@@ -3092,6 +3163,16 @@ final class AssertionFinder
                 $if_types[$coalesced_var_name] = $function_id === 'is_null'
                     ? [[new IsNotIsset()]]
                     : $coalesced_assertions;
+            } elseif ($first_arg_expr !== null
+                && ($coalesced_with_default = self::getCoalescedWithDefaultAssertions(
+                    $first_arg_expr,
+                    [$assertion_type],
+                    $this_class_name,
+                    $source,
+                    $codebase,
+                )) !== null
+            ) {
+                $if_types[$coalesced_with_default[0]] = $coalesced_with_default[1];
             } elseif ($first_var_type
                 && $codebase
                 && $assertion_type instanceof IsType
@@ -3149,6 +3230,99 @@ final class AssertionFinder
             return [[new IsIsset()], $assertions];
         }
 
+        $checked_type = self::getCheckedType($assertions);
+
+        if ($checked_type === null) {
+            return [[new IsIsset()], $assertions];
+        }
+
+        $set_type = $coalesce_type->getBuilder();
+        $set_type->removeType('null');
+
+        return self::alwaysPassesCheck($codebase, $set_type->freeze(), $checked_type)
+            ? [[new IsIsset()]]
+            : [[new IsIsset()], $assertions];
+    }
+
+    /**
+     * What a check of `$a ?? $default` with a default other than null (`is_string($a ?? '')`) says of `$a`: where the
+     * default always passes the check, `!isset($a)` or the check, and where it never does, `isset($a)` and the check.
+     *
+     * @param non-empty-list<Assertion> $assertions
+     * @return array{string, non-empty-list<non-empty-list<Assertion>>}|null
+     */
+    private static function getCoalescedWithDefaultAssertions(
+        PhpParser\Node\Expr $expr,
+        array $assertions,
+        ?string $this_class_name,
+        FileSource $source,
+        ?Codebase $codebase,
+    ): ?array {
+        if (!$expr instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
+            || !$source instanceof StatementsAnalyzer
+            || $codebase === null
+            || ($checked_type = self::getCheckedType($assertions)) === null
+            || ($default_type = $source->node_data->getType($expr->right)) === null
+            || $default_type->hasMixed()
+            || ($var_id = ExpressionIdentifier::getExtendedVarId($expr->left, $this_class_name, $source)) === null
+            // the check is then of what the default left in $a, not of the value $a had
+            || FormulaGenerator::isChangedByAnyAssigned(
+                $var_id,
+                FormulaGenerator::getAssignedVarIds($expr->right, $this_class_name, $source->node_data),
+            )
+        ) {
+            return null;
+        }
+
+        // a call in the default may write the property, as `$this->p ?? $this->init()` does
+        if ((str_contains($var_id, '->') || str_contains($var_id, '::'))
+            && (new PhpParser\NodeFinder())->findFirst(
+                $expr->right,
+                static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\CallLike
+                    || $node instanceof PhpParser\Node\Expr\Include_
+                    || $node instanceof PhpParser\Node\Expr\Eval_,
+            ) !== null
+        ) {
+            return null;
+        }
+
+        // the type of the left side where it is set, as the ternary `isset($a) ? $a : $default` narrowed it
+        $set_type = $source->node_data->getType($expr->left);
+        $set_type_passes = $set_type !== null
+            && !$set_type->hasMixed()
+            && self::alwaysPassesCheck($codebase, $set_type, $checked_type);
+
+        if (self::alwaysPassesCheck($codebase, $default_type, $checked_type)) {
+            if ($set_type_passes) {
+                return null;
+            }
+
+            // no value that is set passes, so the check is true only where the default is taken
+            if ($set_type !== null
+                && !$set_type->hasMixed()
+                && !UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $set_type, $checked_type)
+            ) {
+                return [$var_id, [[new IsNotIsset()]]];
+            }
+
+            return [$var_id, [[new IsNotIsset(), ...$assertions]]];
+        }
+
+        if (!UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $default_type, $checked_type)) {
+            return [$var_id, $set_type_passes ? [[new IsIsset()]] : [[new IsIsset()], $assertions]];
+        }
+
+        return null;
+    }
+
+    /**
+     * The type a list of alternative type checks accepts, or null when one of them is not a type check
+     *
+     * @param non-empty-list<Assertion> $assertions
+     * @psalm-pure
+     */
+    private static function getCheckedType(array $assertions): ?Union
+    {
         $checked_types = [];
 
         foreach ($assertions as $assertion) {
@@ -3158,16 +3332,31 @@ final class AssertionFinder
                 $checked_types[] = new Atomic\TArray([Type::getArrayKey(), Type::getMixed()]);
                 $checked_types[] = new TNamedObject('Countable');
             } else {
-                return [[new IsIsset()], $assertions];
+                return null;
             }
         }
 
-        $set_type = $coalesce_type->getBuilder();
-        $set_type->removeType('null');
+        return new Union($checked_types);
+    }
 
-        return UnionTypeComparator::isContainedBy($codebase, $set_type->freeze(), new Union($checked_types))
-            ? [[new IsIsset()]]
-            : [[new IsIsset()], $assertions];
+    /**
+     * Whether every value of the type passes the check: an int is not a float for is_float(), nor a Stringable object
+     * a string for is_string()
+     */
+    private static function alwaysPassesCheck(Codebase $codebase, Union $type, Union $checked_type): bool
+    {
+        $comparison_result = new TypeComparisonResult();
+
+        return UnionTypeComparator::isContainedBy(
+            $codebase,
+            $type,
+            $checked_type,
+            false,
+            false,
+            $comparison_result,
+            false,
+            false,
+        ) && $comparison_result->to_string_cast !== true;
     }
 
     /**
@@ -3257,7 +3446,8 @@ final class AssertionFinder
     /**
      * What the receivers of the nullsafe links of a chain are where the chain is set: not null, or set when the
      * receiver is a variable that may be undefined or an item that the array may not have (as for `isset($a)`). A
-     * receiver that cannot be null has none.
+     * receiver that cannot be null has none, nor has one that the chain reassigns once it read it
+     * (`isset($a?->b($a = c())->d)`).
      *
      * @return array<string, Assertion>
      */
@@ -3277,7 +3467,15 @@ final class AssertionFinder
 
             $receiver_id = self::getNullsafeChainVarId($receiver, $this_class_name, $source);
 
-            if ($receiver_id !== null) {
+            if ($receiver_id !== null
+                && !FormulaGenerator::mayReassign(
+                    self::getOperandsEvaluatedAfter($receiver, $chain),
+                    $receiver_id,
+                    $this_class_name,
+                    $source,
+                    $source instanceof StatementsAnalyzer ? $source->node_data : null,
+                )
+            ) {
                 $assertions[$receiver_id] = $state === NullsafeReceiverState::Undefined
                     ? new IsIsset
                     : new IsNotType(new TNull());
@@ -3285,6 +3483,37 @@ final class AssertionFinder
         }
 
         return $assertions;
+    }
+
+    /**
+     * The arguments, offsets and computed names that the chain evaluates once it read the receiver of one of its links
+     *
+     * @psalm-capabilities read-props
+     * @return list<PhpParser\Node>
+     */
+    private static function getOperandsEvaluatedAfter(PhpParser\Node\Expr $receiver, PhpParser\Node\Expr $chain): array
+    {
+        $operands = [];
+
+        while ($chain !== $receiver) {
+            if ($chain instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+                $operands[] = $chain->dim;
+            } elseif ($chain instanceof PhpParser\Node\Expr\MethodCall
+                || $chain instanceof PhpParser\Node\Expr\NullsafeMethodCall
+            ) {
+                $operands = [...$operands, $chain->name, ...$chain->args];
+            } elseif ($chain instanceof PhpParser\Node\Expr\PropertyFetch
+                || $chain instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+            ) {
+                $operands[] = $chain->name;
+            } else {
+                break;
+            }
+
+            $chain = $chain->var;
+        }
+
+        return array_values(array_filter($operands));
     }
 
     /**
@@ -3597,6 +3826,18 @@ final class AssertionFinder
             }
 
             $if_types = [[$var_name => [[self::withPolarity($assertion, $negated)]]]];
+        } elseif ($strict
+            && $base_conditional instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
+            && ($coalesced_with_default = self::getCoalescedWithDefaultAssertions(
+                $base_conditional,
+                [new IsType($value ? new TTrue() : new TFalse())],
+                $this_class_name,
+                $source,
+                $codebase,
+            )) !== null
+        ) {
+            $coalesced_types = [$coalesced_with_default[0] => $coalesced_with_default[1]];
+            $if_types = $negated ? self::getNegatedAssertions([$coalesced_types]) : [$coalesced_types];
         } elseif (!$value && $strict && self::canBeFalsyButNotFalse($base_conditional, $source)) {
             // `preg_match() !== false` is also true when it found no match, and `=== false` false, so only the
             // assertions a function declares for when it doesn't return false (`strpos() !== false`) hold
@@ -5122,6 +5363,11 @@ final class AssertionFinder
             return [];
         }
 
+        // the type of the values has one `bool` for the two
+        if (isset($always_held_values['true'], $always_held_values['false'])) {
+            $always_held_values['bool'] = true;
+        }
+
         $held_types = [];
         $assertions = [];
         $needle_can_be_any_value = true;
@@ -5132,9 +5378,7 @@ final class AssertionFinder
             }
 
             $held_types[] = $atomic_value_type;
-            $assertions[] = $atomic_value_type instanceof TFalse
-                || $atomic_value_type instanceof TTrue
-                || $atomic_value_type instanceof TNull
+            $assertions[] = $atomic_value_type instanceof TBool || $atomic_value_type instanceof TNull
                 ? new IsType($atomic_value_type)
                 : new IsIdentical($atomic_value_type);
             $needle_can_be_any_value = $needle_can_be_any_value
@@ -5457,45 +5701,17 @@ final class AssertionFinder
                 : null;
 
             if ($array_root && isset($args[0])) {
-                if ($first_var_name === null) {
-                    $first_arg = $args[0];
-
-                    if ($first_arg->value instanceof PhpParser\Node\Scalar\String_) {
-                        $string_to_int = ArrayAnalyzer::getLiteralArrayKeyInt($first_arg->value->value);
-                        $first_var_name = $string_to_int === false
-                            ? ExpressionIdentifier::quoteOffset($first_arg->value->value)
-                            : (string) $string_to_int;
-                    } elseif ($first_arg->value instanceof PhpParser\Node\Scalar\LNumber) {
-                        $first_var_name = (string)$first_arg->value->value;
-                    }
-                }
-
-                if ($args[0]->value instanceof PhpParser\Node\Expr\ClassConstFetch
-                    && $args[0]->value->name instanceof PhpParser\Node\Identifier
-                    && $args[0]->value->name->toLowerString() !== 'class'
+                if ($args[0]->value instanceof PhpParser\Node\Scalar\String_
+                    || $args[0]->value instanceof PhpParser\Node\Scalar\Int_
+                    || $args[0]->value instanceof PhpParser\Node\Expr\ConstFetch
+                    || $args[0]->value instanceof PhpParser\Node\Expr\ClassConstFetch
                 ) {
-                    $const_type = null;
-
-                    if ($source instanceof StatementsAnalyzer) {
-                        $const_type = $source->node_data->getType($args[0]->value);
-                    }
-
-                    if ($const_type) {
-                        if ($const_type->isSingleStringLiteral()) {
-                            $string_to_int = ArrayAnalyzer::getLiteralArrayKeyInt(
-                                $const_type->getSingleStringLiteral()->value,
-                            );
-                            $first_var_name = $string_to_int === false
-                                ? ExpressionIdentifier::quoteOffset($const_type->getSingleStringLiteral()->value)
-                                : (string) $string_to_int;
-                        } elseif ($const_type->isSingleIntLiteral()) {
-                            $first_var_name = (string)$const_type->getSingleIntLiteral()->value;
-                        } else {
-                            $first_var_name = null;
-                        }
-                    } else {
-                        $first_var_name = null;
-                    }
+                    $first_var_name = ExpressionIdentifier::getOffsetId(
+                        $args[0]->value,
+                        $args[1]->value,
+                        $this_class_name,
+                        $source,
+                    );
                 } elseif (($args[0]->value instanceof PhpParser\Node\Expr\Variable
                         || $args[0]->value instanceof PhpParser\Node\Expr\PropertyFetch
                         || $args[0]->value instanceof PhpParser\Node\Expr\StaticPropertyFetch
@@ -5505,11 +5721,9 @@ final class AssertionFinder
                 ) {
                     // only one key is known to exist: it is not any of the keys of a union
                     if ($first_var_type->isSingleStringLiteral()) {
-                        $array_literal_type = $first_var_type->getSingleStringLiteral();
-                        $string_to_int = ArrayAnalyzer::getLiteralArrayKeyInt($array_literal_type->value);
-                        $literal_key = $string_to_int === false
-                            ? ExpressionIdentifier::quoteOffset($array_literal_type->value)
-                            : $string_to_int;
+                        $literal_key = ExpressionIdentifier::getLiteralOffsetId(
+                            $first_var_type->getSingleStringLiteral()->value,
+                        );
                         $if_types[$array_root . "[" . $literal_key . "]"] = [[new ArrayKeyExists()]];
                     } elseif ($first_var_type->isSingleIntLiteral()) {
                         $array_literal_type = $first_var_type->getSingleIntLiteral();
@@ -5932,6 +6146,16 @@ final class AssertionFinder
                 )) !== null
             ) {
                 $if_types[$coalesced_var_name] = $coalesced_assertions;
+            } elseif (count($instanceof_assertions) === 1
+                && ($coalesced_with_default = self::getCoalescedWithDefaultAssertions(
+                    $conditional->expr,
+                    $instanceof_assertions,
+                    $this_class_name,
+                    $source,
+                    $codebase,
+                )) !== null
+            ) {
+                $if_types[$coalesced_with_default[0]] = $coalesced_with_default[1];
             } elseif ($codebase
                 && $source instanceof StatementsAnalyzer
                 && $conditional->class instanceof PhpParser\Node\Name

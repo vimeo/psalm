@@ -39,10 +39,12 @@ use Psalm\Internal\Composer;
 use Psalm\Internal\ErrorHandler;
 use Psalm\Internal\EventDispatcher;
 use Psalm\Internal\Fork\IgbinarySerializer;
+use Psalm\Internal\Fork\ThreadCount;
 use Psalm\Internal\GzipSerializer;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Lz4Serializer;
 use Psalm\Internal\Perf;
+use Psalm\Internal\PluginFileReadSet;
 use Psalm\Internal\Provider\AddRemoveTaints\HtmlFunctionTainter;
 use Psalm\Internal\Provider\AddRemoveTaints\JsonFunctionTainter;
 use Psalm\Internal\Provider\FileStorageProvider;
@@ -63,6 +65,8 @@ use Psalm\Issue\PropertyNotSetInConstructor;
 use Psalm\Issue\VariableIssue;
 use Psalm\Plugin\PluginEntryPointInterface;
 use Psalm\Plugin\PluginFileExtensionsInterface;
+use Psalm\Plugin\PluginFileReads;
+use Psalm\Plugin\PluginFileReadsInterface;
 use Psalm\Plugin\PluginFixableIssuesInterface;
 use Psalm\Plugin\PluginInterface;
 use Psalm\Plugin\Shepherd;
@@ -84,6 +88,8 @@ use stdClass;
 use function array_any;
 use function array_fill_keys;
 use function array_filter;
+use function array_flip;
+use function array_intersect_key;
 use function array_is_list;
 use function array_key_exists;
 use function array_keys;
@@ -126,6 +132,7 @@ use function is_a;
 use function is_array;
 use function is_dir;
 use function is_file;
+use function is_int;
 use function is_readable;
 use function is_resource;
 use function is_scalar;
@@ -138,7 +145,6 @@ use function libxml_clear_errors;
 use function libxml_get_errors;
 use function libxml_use_internal_errors;
 use function ltrim;
-use function max;
 use function mkdir;
 use function phpversion;
 use function preg_match;
@@ -151,6 +157,7 @@ use function rtrim;
 use function scandir;
 use function simplexml_import_dom;
 use function sort;
+use function spl_autoload_functions;
 use function str_contains;
 use function str_ends_with;
 use function str_replace;
@@ -358,6 +365,13 @@ final class Config
     public bool $array_cache = true;
 
     private bool $cache_directory_initialized = false;
+
+    /**
+     * Whether the run only reads the cache: getCacheDirectory() then gives plugins no directory to write to
+     *
+     * @internal
+     */
+    public bool $read_only_cache = false;
 
     /**
      * The directory to store all Psalm project caches
@@ -698,6 +712,13 @@ final class Config
     /** @var list<ClassLoader> $autoloaders */
     private array $autoloaders = [];
 
+    /**
+     * The class loaders registered by the file of the `autoloader` config attribute
+     *
+     * @var list<ClassLoader>
+     */
+    private array $config_autoloader_class_loaders = [];
+
     public string $hash = '';
 
     /** Whether loading a config adds the paths passed on the command line to its project files */
@@ -763,6 +784,20 @@ final class Config
     public ?int $threads = null;
     /** @var ?int<1, max> */
     public ?int $scan_threads = null;
+
+    /**
+     * A `-N` or `N%` setting of threads, resolved against the CPUs when Psalm starts
+     *
+     * @internal
+     * @var ?non-empty-string
+     */
+    public ?string $relative_threads = null;
+
+    /**
+     * @internal
+     * @var ?non-empty-string
+     */
+    public ?string $relative_scan_threads = null;
 
     /**
      * The extensions the project declares, by their Composer name without `ext-` (`mbstring`, `zend-opcache`): those
@@ -955,6 +990,8 @@ final class Config
      * @var array<class-string, PluginInterface>
      */
     private array $plugins = [];
+
+    private ?PluginFileReadSet $plugin_file_reads = null;
 
     /** @var list<string> */
     public array $config_warnings = [];
@@ -1854,12 +1891,15 @@ final class Config
         }
 
         if (isset($config_xml['threads'])) {
-            $config->threads = max(1, (int)$config_xml['threads']);
+            [$config->threads, $config->relative_threads]
+                = self::parseThreads((string) $config_xml['threads'], 'threads');
             $config->scan_threads = $config->threads;
+            $config->relative_scan_threads = $config->relative_threads;
         }
 
         if (isset($config_xml['scanThreads'])) {
-            $config->scan_threads = max(1, (int)$config_xml['scanThreads']);
+            [$config->scan_threads, $config->relative_scan_threads]
+                = self::parseThreads((string) $config_xml['scanThreads'], 'scanThreads');
         }
     }
 
@@ -2197,6 +2237,25 @@ final class Config
     }
 
     /**
+     * @return array{?int<1, max>, ?non-empty-string} a number of threads, or a `-N` or `N%` setting; neither for `auto`
+     * @psalm-pure
+     */
+    private static function parseThreads(string $value, string $attribute): array
+    {
+        $threads = ThreadCount::parse($value);
+
+        if ($threads === null) {
+            throw new ConfigException($attribute . ' must be ' . ThreadCount::VALUES . ', got "' . $value . '"');
+        }
+
+        if (is_int($threads)) {
+            return [$threads, null];
+        }
+
+        return [null, $threads === 'auto' ? null : $threads];
+    }
+
+    /**
      * The first-party plugin of a library composer.json requires (see loadLibraryPlugins): that of any Symfony
      * package but the polyfills, which libraries require without using Symfony
      *
@@ -2404,8 +2463,8 @@ final class Config
 
     /**
      * What keys the storage caches on the plugins, known before they are loaded:
-     * - each plugin file, and the files under its directory when that directory is inside the project, where the
-     *   code it requires usually is;
+     * - each plugin file, custom file scanner and checker, and the files under its directory when that directory is
+     *   inside the project, where the code it requires usually is;
      * - for each plugin class, the files under the directory of its file, where its hooks usually are, and the
      *   installed.json of the Composer vendor directory that provides it, which changes when Composer installs or
      *   updates a package there.
@@ -2424,9 +2483,16 @@ final class Config
             $base_dir = $this->base_dir;
         }
 
+        // every run changes the cache, which may be below the directory of a plugin
+        $cache_directory = $this->global_cache_directory === null
+            ? false
+            : realpath(Path::makeAbsolute($this->global_cache_directory, $base_dir));
+
         $plugin_entries = [];
-        foreach ($this->plugin_paths as $path) {
-            $plugin_entries[] = [$path, false];
+        foreach ([$this->plugin_paths, $this->filetype_scanner_paths, $this->filetype_analyzer_paths] as $paths) {
+            foreach ($paths as $path) {
+                $plugin_entries[] = [$path, false];
+            }
         }
 
         foreach ($this->plugin_classes as $plugin_entry) {
@@ -2477,8 +2543,12 @@ final class Config
                 $iterator->rewind();
 
                 while ($iterator->valid()) {
-                    if ($iterator->isFile()) {
-                        $plugin_files[] = $iterator->getPathname();
+                    $path = $iterator->getPathname();
+                    if ($iterator->isFile()
+                        && ($cache_directory === false
+                            || !str_starts_with($path, $cache_directory . DIRECTORY_SEPARATOR))
+                    ) {
+                        $plugin_files[] = $path;
                     }
 
                     $iterator->next();
@@ -2507,6 +2577,61 @@ final class Config
     }
 
     /**
+     * The files the plugins say they read, asked once
+     *
+     * @internal
+     * @throws ConfigException if a plugin cannot be loaded or fails to answer
+     */
+    public function getPluginFileReads(): PluginFileReadSet
+    {
+        return $this->plugin_file_reads ??= new PluginFileReadSet($this->base_dir, $this->askPluginFileReads());
+    }
+
+    /**
+     * Whether a process that starts now would get another answer, or other contents, than this one had when it first
+     * asked for the contents
+     *
+     * @internal
+     * @throws ConfigException if a plugin fails to answer
+     */
+    public function arePluginFileReadsOutdated(): bool
+    {
+        return $this->getPluginFileReads()->isOutdated($this->askPluginFileReads());
+    }
+
+    /**
+     * @return list<array{string, ?PluginFileReads}>
+     * @throws ConfigException if a plugin cannot be loaded or fails to answer
+     */
+    private function askPluginFileReads(): array
+    {
+        $names = $this->getPluginNamesByKey();
+        $declarations = [];
+        foreach ($this->plugin_classes as ['class' => $class, 'config' => $plugin_config]) {
+            $plugin = $this->loadPlugin(null, $class);
+            $reads = null;
+            if ($plugin instanceof PluginFileReadsInterface) {
+                try {
+                    $reads = ErrorHandler::runProjectCode(
+                        'getting the file reads of the plugin ' . $class,
+                        static fn(): PluginFileReads => $plugin->getFileReads($plugin_config),
+                    );
+                } catch (Throwable $t) {
+                    throw new ConfigException('Failed to get the file reads of plugin ' . $class, 1_635_800_584, $t);
+                }
+            }
+
+            $declarations[] = [$names['class:' . strtolower(ltrim($class, '\\'))], $reads];
+        }
+
+        foreach ($this->plugin_paths as $path) {
+            $declarations[] = [$names['file:' . self::resolvePath($path)], null];
+        }
+
+        return $declarations;
+    }
+
+    /**
      * The names the startup output shows for the enabled plugins:
      * - `psalm/phpunit` for a class a Composer package declares (see stripPluginAffixes());
      * - `MyPlugin` for any other class, `Acme\Foo\Plugin` when its short name is `Plugin`;
@@ -2516,6 +2641,14 @@ final class Config
      * @return list<string>
      */
     public function getPluginNames(): array
+    {
+        return array_values($this->getPluginNamesByKey());
+    }
+
+    /**
+     * @return array<string, string> `class:` and the lowercase class, or `file:` and the resolved path => the name
+     */
+    private function getPluginNamesByKey(): array
     {
         $package_by_class = [];
         if ($this->plugin_classes !== []) {
@@ -2555,7 +2688,7 @@ final class Config
                 : $path;
         }
 
-        return array_values($names);
+        return $names;
     }
 
     /**
@@ -2575,12 +2708,16 @@ final class Config
 
     public function processPluginFileExtensions(ProjectAnalyzer $projectAnalyzer): void
     {
+        // a run without caches has not asked yet
+        $this->getPluginFileReads();
+
         $projectAnalyzer->progress->debug('Process plugin adjustments...' . PHP_EOL);
         $socket = new PluginFileExtensionsSocket($this);
         foreach ($this->plugin_classes as $pluginClassEntry) {
             $pluginClassName = $pluginClassEntry['class'];
             $pluginConfig = $pluginClassEntry['config'];
             $plugin = $this->loadPlugin($projectAnalyzer, $pluginClassName);
+            $projectAnalyzer->progress->debug('Loaded plugin ' . $pluginClassName . PHP_EOL);
             if (!$plugin instanceof PluginFileExtensionsInterface) {
                 continue;
             }
@@ -2753,7 +2890,7 @@ final class Config
         }
     }
 
-    private function loadPlugin(ProjectAnalyzer $projectAnalyzer, string $pluginClassName): PluginInterface
+    private function loadPlugin(?ProjectAnalyzer $projectAnalyzer, string $pluginClassName): PluginInterface
     {
         if (isset($this->plugins[$pluginClassName])) {
             return $this->plugins[$pluginClassName];
@@ -2765,7 +2902,7 @@ final class Config
             // will fall back to project autoloader. It may seem that the last step
             // will always fail, but it's only true if project uses Composer autoloader
             if (false !== $pluginclas_class_path = $this->getComposerFilePathForClassLike($pluginClassName)) {
-                $projectAnalyzer->progress->debug(
+                $projectAnalyzer?->progress->debug(
                     'Loading plugin ' . $pluginClassName . ' via require' . PHP_EOL,
                 );
 
@@ -2782,7 +2919,6 @@ final class Config
                 throw new UnexpectedValueException($pluginClassName . ' is not a PluginInterface implementation');
             }
             $this->plugins[$pluginClassName] = new $pluginClassName;
-            $projectAnalyzer->progress->debug('Loaded plugin ' . $pluginClassName . PHP_EOL);
             return $this->plugins[$pluginClassName];
         } catch (Throwable $e) {
             throw new ConfigException('Failed to load plugin ' . $pluginClassName, 0, $e);
@@ -3917,7 +4053,7 @@ final class Config
 
     public function getCacheDirectory(): ?string
     {
-        if ($this->cache_directory === null) {
+        if ($this->cache_directory === null || $this->read_only_cache) {
             return null;
         }
 
@@ -4013,8 +4149,10 @@ final class Config
      */
     public function forgetPredefinedFunctions(array $function_names): void
     {
-        foreach ($function_names as $function_name) {
-            if (function_exists($function_name) && (new ReflectionFunction($function_name))->isUserDefined()) {
+        $functions = array_intersect_key($this->predefined_functions, array_flip($function_names));
+
+        foreach (array_keys($functions) as $function_name) {
+            if ((new ReflectionFunction($function_name))->isUserDefined()) {
                 unset($this->predefined_functions[$function_name]);
             }
         }
@@ -4041,33 +4179,6 @@ final class Config
         }
         foreach ($defined_functions['internal'] as $function_name) {
             $this->predefined_functions[$function_name] = true;
-        }
-    }
-
-    /**
-     * Functions and constants this process defines, which the analysed code no longer declares: they are not taken
-     * from the process
-     *
-     * @param list<string> $functions lowercase ids
-     * @param list<string> $constants
-     * @internal
-     * @psalm-capabilities read-props|write-this-props|write-refs
-     */
-    public function forgetPredefined(array $functions, array $constants): void
-    {
-        foreach ($functions as $function) {
-            unset($this->predefined_functions[$function]);
-        }
-
-        foreach ($constants as $constant) {
-            // the namespace of a constant is case-insensitive
-            $separator = strrpos($constant, '\\');
-            unset(
-                $this->predefined_constants[$constant],
-                $this->predefined_constants[$separator === false
-                    ? $constant
-                    : strtolower(substr($constant, 0, $separator)) . substr($constant, $separator)],
-            );
         }
     }
 
@@ -4427,12 +4538,19 @@ final class Config
             $codebase->classlikes->forgetMissingClassLikes();
 
             $autoloader = $this->autoloader;
+            $class_loaders_before = self::getRegisteredClassLoaders();
             $this->include_collector->runAndCollect(
                 fn() => ErrorHandler::runProjectCode(
                     'loading the autoloader ' . $autoloader,
                     $this->requireAutoloader(...),
                 ),
             );
+
+            foreach (self::getRegisteredClassLoaders() as $class_loader) {
+                if (!in_array($class_loader, $class_loaders_before, true)) {
+                    $this->config_autoloader_class_loaders[] = $class_loader;
+                }
+            }
         }
 
         $this->collectPredefinedConstants();
@@ -4467,6 +4585,46 @@ final class Config
                 return $f;
             }
         }
+        return false;
+    }
+
+    /**
+     * ClassLoader::getRegisteredLoaders() leaves out the loaders created without a vendor directory
+     *
+     * @return list<ClassLoader>
+     */
+    private static function getRegisteredClassLoaders(): array
+    {
+        $class_loaders = [];
+        foreach (spl_autoload_functions() as $autoload_function) {
+            if (is_array($autoload_function) && $autoload_function[0] instanceof ClassLoader) {
+                $class_loaders[] = $autoload_function[0];
+            }
+        }
+
+        return $class_loaders;
+    }
+
+    /**
+     * Whether a Composer class loader of the project has a file for the class-like, outside the packages the project
+     * doesn't depend on
+     *
+     * @internal
+     */
+    public function isClassLikeInProjectAutoloaders(string $fq_classlike_name): bool
+    {
+        $file_path = $this->getComposerFilePathForClassLike($fq_classlike_name);
+        if ($file_path !== false && !$this->isInUnrequiredPackage($file_path)) {
+            return true;
+        }
+
+        foreach ($this->config_autoloader_class_loaders as $class_loader) {
+            $file_path = $class_loader->findFile($fq_classlike_name);
+            if ($file_path !== false && !$this->isInUnrequiredPackage($file_path)) {
+                return true;
+            }
+        }
+
         return false;
     }
 
@@ -4515,16 +4673,7 @@ final class Config
                 }
             }
 
-            if ($file_path === null) {
-                foreach ($this->eventDispatcher->file_path_provider_interface as $provider) {
-                    /** @psalm-suppress ArgumentTypeCoercion */
-                    $candidate = $provider::getClassFilePath($fq_classlike_name);
-                    if ($candidate !== null && file_exists($candidate)) {
-                        $file_path = $candidate;
-                        break;
-                    }
-                }
-            }
+            $file_path ??= $this->eventDispatcher->dispatchClassFilePath($fq_classlike_name);
 
             if ($file_path !== null) {
                 $found[] = $file_path;

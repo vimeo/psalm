@@ -430,7 +430,6 @@ final class Methods
                     $function_callables,
                     $args,
                     $source->getNodeTypeProvider(),
-                    (string) $callmap_id,
                 );
 
                 assert($matching_callable->params !== null);
@@ -850,8 +849,11 @@ final class Methods
 
                         // `static` in it is left for the call to bind, to its receiver
                         return $attempted_intersection->setTypes(array_map(
-                            static fn(Atomic $atomic): Atomic => $atomic instanceof TNamedObject && $atomic->is_static
-                                ? $atomic->setIsStatic(true, false)
+                            static fn(Atomic $atomic): Atomic => $atomic instanceof TNamedObject
+                                ? self::unbindStatic($atomic->setIntersectionTypes(array_map(
+                                    self::unbindStatic(...),
+                                    $atomic->extra_types,
+                                )))
                                 : $atomic,
                             $attempted_intersection->getAtomicTypes(),
                         ));
@@ -1309,6 +1311,70 @@ final class Methods
     }
 
     /**
+     * Whether `$method_name` is private to the class the code is in and `$class_name` is a subclass of it: PHP runs
+     * that method on an object of the subclass, even if the subclass has a method of the same name
+     *
+     * @psalm-mutation-free
+     */
+    public function isPrivateMethodOfScope(string $class_name, string $method_name, ?string $scope_class): bool
+    {
+        if ($scope_class === null
+            || $class_name === $scope_class
+            || !$this->classlike_storage_provider->has($class_name)
+            || !isset($this->classlike_storage_provider->get($class_name)->parent_classes[strtolower($scope_class)])
+        ) {
+            return false;
+        }
+
+        $method_name_lc = strtolower($method_name);
+        $scope_storage = $this->classlike_storage_provider->get($scope_class);
+        $appearing_method_id = $scope_storage->appearing_method_ids[$method_name_lc] ?? null;
+        $declaring_method_id = $scope_storage->declaring_method_ids[$method_name_lc] ?? null;
+
+        if ($appearing_method_id === null
+            || $declaring_method_id === null
+            || strtolower($appearing_method_id->fq_class_name) !== strtolower($scope_class)
+        ) {
+            return false;
+        }
+
+        $visibility = $scope_storage->trait_visibility_map[$method_name_lc]
+            ?? $this->classlike_storage_provider->get($declaring_method_id->fq_class_name)
+                ->methods[$declaring_method_id->method_name]->visibility
+            ?? null;
+
+        return $visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE;
+    }
+
+    /**
+     * The method a call from `$scope_class` runs: one private to that class wins over the method of a subclass, but
+     * for a static call only if the subclass does not declare the method
+     *
+     * @param lowercase-string $method_name_lc
+     * @psalm-mutation-free
+     */
+    public function getCalledMethodId(
+        string $class_name,
+        string $method_name_lc,
+        ?string $scope_class,
+        bool $is_static_call,
+    ): MethodIdentifier {
+        $method_id = new MethodIdentifier($class_name, $method_name_lc);
+
+        if ($scope_class === null || !$this->isPrivateMethodOfScope($class_name, $method_name_lc, $scope_class)) {
+            return $method_id;
+        }
+
+        if ($is_static_call
+            && strtolower($this->getAppearingMethodId($method_id)->fq_class_name ?? '') !== strtolower($scope_class)
+        ) {
+            return $method_id;
+        }
+
+        return new MethodIdentifier($scope_class, $method_name_lc);
+    }
+
+    /**
      * Get the class this method appears in (vs is declared in, which could give a trait
      *
      * @psalm-mutation-free
@@ -1517,6 +1583,19 @@ final class Methods
 
         return $this->classlike_storage_provider->get($appearing_method_id->fq_class_name)
             ->inheriting_trait_methods[$appearing_method_id->method_name] ?? null;
+    }
+
+    /**
+     * @template T of Atomic
+     * @param T $type
+     * @return T
+     * @psalm-pure
+     */
+    private static function unbindStatic(Atomic $type): Atomic
+    {
+        return $type instanceof TNamedObject && $type->is_static
+            ? $type->setIsStatic(true, false)
+            : $type;
     }
 
     /**

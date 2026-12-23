@@ -711,6 +711,35 @@ final class SymbolLookupTest extends TestCase
         $this->assertSame('B\A::foo()', $reference->symbol);
     }
 
+    public function testGetSymbolPositionInConditionalType(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                class Foo {}
+
+                /**
+                 * @template T
+                 * @param T $x
+                 * @return (T is Foo ? int : string)
+                 */
+                function f($x) {
+                    return $x instanceof Foo ? 1 : "";
+                }',
+        );
+
+        $this->codebase->file_provider->openFile('somefile.php');
+        $this->codebase->scanFiles();
+        $this->analyzeFile('somefile.php', new Context());
+
+        // the first and the last character of `Foo`
+        foreach ([33, 35] as $column) {
+            $reference = $this->codebase->getReferenceAtPositionAsReference('somefile.php', new Position(6, $column));
+            $this->assertNotNull($reference);
+            $this->assertSame('Foo', $reference->symbol);
+        }
+    }
+
     public function testGetSymbolPositionGlobalVariable(): void
     {
         $this->codebase->reportUnusedVariables();
@@ -738,6 +767,48 @@ final class SymbolLookupTest extends TestCase
         $reference = $this->codebase->getReferenceAtPositionAsReference('somefile.php', new Position(3, 28));
         $this->assertNotNull($reference);
         $this->assertSame('73-82:string', $reference->symbol);
+    }
+
+    public function testGetSymbolPositionOfEveryReadOfASuperglobal(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                echo count($_GET);
+                echo count($_GET);',
+        );
+
+        $this->codebase->file_provider->openFile('somefile.php');
+        $this->codebase->scanFiles();
+        $this->analyzeFile('somefile.php', new Context());
+
+        foreach ([1, 2] as $line) {
+            $reference = $this->codebase->getReferenceAtPositionAsReference('somefile.php', new Position($line, 29));
+            $this->assertNotNull($reference);
+            $this->assertSame('$_GET', $reference->symbol);
+        }
+    }
+
+    public function testGetSymbolPositionOfAVariableAfterExtract(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param array<string, mixed> $vars */
+                function f(array $vars): int {
+                    extract($vars);
+                    $a = 1;
+                    return $a;
+                }',
+        );
+
+        $this->codebase->file_provider->openFile('somefile.php');
+        $this->codebase->scanFiles();
+        $this->analyzeFile('somefile.php', new Context());
+
+        $this->assertNotNull(
+            $this->codebase->getReferenceAtPositionAsReference('somefile.php', new Position(5, 28)),
+        );
     }
 
     public function testGetSymbolPositionNullableArg(): void
@@ -899,6 +970,38 @@ final class SymbolLookupTest extends TestCase
         $this->assertNotNull($reference);
 
         $this->assertSame('StreamWrapper', $reference->symbol);
+        $this->assertSame(20, $reference->range->start->character);
+        $this->assertSame(33, $reference->range->end->character);
+    }
+
+    public function testGetSymbolPositionGroupUseStatement(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            <<<'PHP'
+                <?php
+                namespace A {
+                    final class Foo {}
+                    final class Bar {}
+                }
+                namespace B {
+                    use A\{Foo, Bar as Baz};
+                }
+                PHP,
+        );
+
+        $this->codebase->file_provider->openFile('somefile.php');
+        $this->codebase->scanFiles();
+        $this->analyzeFile('somefile.php', new Context());
+
+        foreach ([[12, 'A\Foo', 11, 14], [17, 'A\Bar', 16, 26], [23, 'A\Bar', 16, 26]] as [$character, $symbol, $start, $end]) {
+            $reference = $this->codebase->getReferenceAtPositionAsReference('somefile.php', new Position(6, $character));
+
+            $this->assertNotNull($reference);
+            $this->assertSame($symbol, $reference->symbol);
+            $this->assertSame($start, $reference->range->start->character);
+            $this->assertSame($end, $reference->range->end->character);
+        }
     }
 
     public function testGetSymbolPositionRange(): void

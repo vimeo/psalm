@@ -48,7 +48,6 @@ use function array_any;
 use function array_diff_assoc;
 use function array_diff_key;
 use function array_filter;
-use function array_flip;
 use function array_intersect;
 use function array_intersect_key;
 use function array_keys;
@@ -365,6 +364,12 @@ final class Context
      * on to the operator it is part of
      */
     public bool $inside_logical_operand = false;
+
+    /**
+     * Whether this is the context of an operand of `&&` that is a `&&` itself: what it checks holds for the operands
+     * after it, unlike what a `&&` further down in an operand checks (`!($a && $b)`, `f($a && $b)`)
+     */
+    public bool $is_and_operand_of_and = false;
 
     /**
      * Classes checked in a negated condition (`!class_exists($c)`): where that condition holds the class is missing,
@@ -738,11 +743,11 @@ final class Context
         array &$updated_vars,
         ?Codebase $codebase = null,
     ): void {
-        $vars_to_update = array_flip($vars_to_update);
+        foreach ($vars_to_update as $var_id) {
+            $old_type = $start_context->vars_in_scope[$var_id] ?? null;
 
-        foreach ($start_context->vars_in_scope as $var_id => $old_type) {
             // this is only true if there was some sort of type negation
-            if (isset($vars_to_update[$var_id])) {
+            if ($old_type) {
                 // a block that stays in the scope and forgot the variable (a call that may change what a
                 // memoized call or a property holds, not an unset()): nothing is known of it after the block
                 // but what it was before
@@ -1199,9 +1204,12 @@ final class Context
     }
 
     /**
+     * Forgets what is known of the items and properties of the variable, except the ones bound by reference
+     *
+     * @internal
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    private function forgetDescendantsOf(string $var_id): void
+    public function forgetDescendantsOf(string $var_id): void
     {
         foreach ($this->vars_in_scope as $descendant_id => $_type) {
             if (BranchWrites::isItemOf($descendant_id, $var_id)
@@ -1419,23 +1427,42 @@ final class Context
      * `$foo->bar` is gone after an unset, an assignment or a call that makes the context forget properties,
      * and so is the narrowed property of the shape.
      *
+     * @param bool $only_if_narrowed stop at the first shape that does not record the property as narrowed: it may be
+     *     narrowed in a way the shape does not record, which matters only when something was known of the property
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    public function forgetNarrowedShapeProperty(string $property_var_id): void
+    public function forgetNarrowedShapeProperty(string $property_var_id, bool $only_if_narrowed = false): void
     {
-        $divider = strrpos($property_var_id, '->');
+        $new_type = null;
 
-        if ($divider === false) {
-            return;
+        while (($divider = strrpos($property_var_id, '->')) !== false) {
+            $var_id = substr($property_var_id, 0, $divider);
+            $property_name = substr($property_var_id, $divider + 2);
+
+            if (!isset($this->vars_in_scope[$var_id])) {
+                return;
+            }
+
+            if ($this->widenNarrowedShapeProperty($var_id, $property_name, $new_type)) {
+                // the shapes that hold the object still hold it: they get its new type, not the one they declare
+                $new_type = $this->vars_in_scope[$var_id];
+            } elseif ($only_if_narrowed) {
+                return;
+            } else {
+                $new_type = null;
+            }
+
+            $property_var_id = $var_id;
         }
+    }
 
-        $var_id = substr($property_var_id, 0, $divider);
-        $property_name = substr($property_var_id, $divider + 2);
-
-        if (!isset($this->vars_in_scope[$var_id])) {
-            return;
-        }
-
+    /**
+     * @param ?Union $new_type null for the type the shape declares
+     * @return bool whether a shape of the variable had the property narrowed
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private function widenNarrowedShapeProperty(string $var_id, string $property_name, ?Union $new_type = null): bool
+    {
         $type = $this->vars_in_scope[$var_id];
         $atomic_types = [];
         $changed = false;
@@ -1445,9 +1472,13 @@ final class Context
                 && isset($atomic_type->narrowed_from[$property_name])
             ) {
                 $properties = $atomic_type->properties;
-                $properties[$property_name] = $atomic_type->narrowed_from[$property_name];
+                $properties[$property_name] = $new_type ?? $atomic_type->narrowed_from[$property_name];
                 $narrowed_from = $atomic_type->narrowed_from;
-                unset($narrowed_from[$property_name]);
+
+                if ($new_type === null) {
+                    unset($narrowed_from[$property_name]);
+                }
+
                 $atomic_type = $atomic_type->setProperties($properties)->setNarrowedFrom($narrowed_from);
                 $changed = true;
             }
@@ -1459,8 +1490,7 @@ final class Context
             $this->vars_in_scope[$var_id] = $type->setTypes($atomic_types);
         }
 
-        // the shapes of the objects the object is a property of have it narrowed as well
-        $this->forgetNarrowedShapeProperty($var_id);
+        return $changed;
     }
 
     /**
@@ -2107,10 +2137,11 @@ final class Context
     /**
      * The ids of the variables in scope and of those the clauses assert on
      *
+     * @internal
      * @return list<string>
      * @psalm-mutation-free
      */
-    private function getKnownVarIds(): array
+    public function getKnownVarIds(): array
     {
         $var_ids = array_keys($this->vars_in_scope);
 
@@ -2530,7 +2561,11 @@ final class Context
             }
 
             foreach ($this->vars_in_scope as $var_id => $type) {
-                if ($var_id !== $changed_var_id && !BranchWrites::isItemOf($var_id, $changed_var_id)) {
+                // a write to an item changes the array or object that holds it too
+                if ($var_id !== $changed_var_id
+                    && !BranchWrites::isItemOf($var_id, $changed_var_id)
+                    && !BranchWrites::isItemOf($changed_var_id, $var_id)
+                ) {
                     continue;
                 }
 
@@ -2560,7 +2595,7 @@ final class Context
         foreach ($branch->assigned_var_ids as $assigned_var_id => $_) {
             if (!isset($this->vars_in_scope[$assigned_var_id])
                 && isset($branch->vars_in_scope[$assigned_var_id])
-                && preg_match('/^\$\w+$/', $assigned_var_id) === 1
+                && ExpressionIdentifier::isPlainVarId($assigned_var_id)
             ) {
                 $this->vars_in_scope[$assigned_var_id] = $branch->vars_in_scope[$assigned_var_id]
                     ->setPossiblyUndefined(true);
@@ -2876,6 +2911,19 @@ final class Context
             ) {
                 $vars_to_remove[] = $var_id;
             }
+
+            // a shape can still have a property narrowed when nothing else is known of that property
+            $shape = $methods_only ? null : $type->getAtomicTypes()['object'] ?? null;
+
+            if ($shape instanceof TObjectWithProperties) {
+                foreach ($shape->narrowed_from as $property_name => $_) {
+                    $property_id = $var_id . '->' . $property_name;
+
+                    if (!isset($this->vars_in_scope[$property_id]) && $may_change($property_id)) {
+                        $this->forgetNarrowedShapeProperty($property_id, true);
+                    }
+                }
+            }
         }
 
         if (!$vars_to_remove) {
@@ -3044,6 +3092,8 @@ final class Context
 
         if (isset($this->vars_in_scope[$property_id])) {
             $this->forgetWrittenVar($property_id);
+        } else {
+            $this->forgetNarrowedShapeProperty($property_id, true);
         }
     }
 
@@ -3273,6 +3323,20 @@ final class Context
         foreach ($globals as $global_id => $type) {
             $this->vars_in_scope[$global_id] = $type;
             $this->vars_possibly_in_scope[$global_id] = true;
+        }
+    }
+
+    /**
+     * The constants the other context found defined (a `defined()` of its condition) and this one doesn't know
+     *
+     * @internal
+     * @psalm-external-mutation-free
+     */
+    public function addConstantsOf(Context $other_context): void
+    {
+        foreach (array_diff_key($other_context->constants, $this->constants) as $const_name => $const_type) {
+            $this->constants[$const_name] = $const_type;
+            $this->vars_in_scope[$const_name] = $const_type;
         }
     }
 

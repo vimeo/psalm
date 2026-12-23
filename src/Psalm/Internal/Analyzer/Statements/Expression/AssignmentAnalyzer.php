@@ -14,8 +14,6 @@ use Psalm\CodeLocation\DocblockTypeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Exception\ComplicatedExpressionException;
-use Psalm\Exception\DocblockParseException;
-use Psalm\Exception\IncorrectDocblockException;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
@@ -71,7 +69,6 @@ use Psalm\Issue\InvalidArrayOffset;
 use Psalm\Issue\InvalidDocblock;
 use Psalm\Issue\InvalidScope;
 use Psalm\Issue\LoopInvalidation;
-use Psalm\Issue\MissingDocblockType;
 use Psalm\Issue\MixedArrayAccess;
 use Psalm\Issue\MixedAssignment;
 use Psalm\Issue\NoValue;
@@ -143,12 +140,11 @@ use function end;
 use function implode;
 use function is_int;
 use function is_string;
+use function preg_match;
 use function reset;
 use function spl_object_id;
 use function str_contains;
-use function str_ends_with;
 use function str_starts_with;
-use function strlen;
 use function strncasecmp;
 use function strpos;
 use function strtolower;
@@ -295,15 +291,18 @@ final class AssignmentAnalyzer
         $context->vars_in_scope[$rhs_var_id] ??= $referenced_type;
 
         // what is written through the item can't be tracked
-        self::markArrayHoldingItemAsUsed($statements_analyzer, $item, $context);
+        self::markReferencedLocationAsUsed($statements_analyzer, $item, $context);
     }
 
-    private static function markArrayHoldingItemAsUsed(
+    /**
+     * What is written through a reference to the location, or to the array holding it, can't be tracked
+     */
+    public static function markReferencedLocationAsUsed(
         StatementsAnalyzer $statements_analyzer,
-        ArrayDimFetch $item,
+        Expr $location,
         Context $context,
     ): void {
-        $root_var = $item->var;
+        $root_var = $location;
         while ($root_var instanceof ArrayDimFetch) {
             $root_var = $root_var->var;
         }
@@ -1106,15 +1105,6 @@ final class AssignmentAnalyzer
             }
         }
 
-        if ($extended_var_id !== null && $assign_var instanceof PhpParser\Node\Expr\PropertyFetch) {
-            self::removeClausesOfPossibleAliases(
-                $context,
-                $extended_var_id,
-                $assign_value_type,
-                $statements_analyzer,
-            );
-        }
-
         if ($assign_value_type->hasMixed()) {
             $statements_analyzer->countMixed($context, true);
 
@@ -1296,50 +1286,6 @@ final class AssignmentAnalyzer
     }
 
     /**
-     * Another object may be the one whose property is assigned (`$other` may be `$this`): a clause about its property
-     * holds afterwards only if it holds for the assigned value too, which filterClauses() keeps. Their types get the
-     * assigned one in InstancePropertyAssignmentAnalyzer.
-     */
-    private static function removeClausesOfPossibleAliases(
-        Context $context,
-        string $assigned_var_id,
-        Union $assigned_type,
-        StatementsAnalyzer $statements_analyzer,
-    ): void {
-        [$assigned_object_id, $suffix] = InstancePropertyAssignmentAnalyzer::splitPropertyVarId($assigned_var_id);
-
-        if ($suffix === null) {
-            return;
-        }
-
-        $alias_ids = [];
-
-        foreach ($context->clauses as $clause) {
-            foreach ($clause->possibilities as $var_id => $_) {
-                if ($var_id === $assigned_var_id || !str_ends_with($var_id, $suffix)) {
-                    continue;
-                }
-
-                // an object that can't be the assigned one has its own property
-                if (!InstancePropertyAssignmentAnalyzer::mayBeTheSameObject(
-                    $statements_analyzer,
-                    $context,
-                    substr($var_id, 0, -strlen($suffix)),
-                    $assigned_object_id,
-                )) {
-                    continue;
-                }
-
-                $alias_ids[$var_id] = true;
-            }
-        }
-
-        foreach ($alias_ids as $alias_id => $_) {
-            $context->removeVarFromConflictingClauses($alias_id, $assigned_type, $statements_analyzer);
-        }
-    }
-
-    /**
      * @param list<VarDocblockComment> $var_comments
      * @return null|false
      */
@@ -1487,7 +1433,7 @@ final class AssignmentAnalyzer
         $removed_taints = 0;
 
         $var_comments = $destructuring_var_comments
-            ?? ($doc_comment ? self::getVarComments($statements_analyzer, $doc_comment, $assign_var) : []);
+            ?? ($doc_comment ? CommentAnalyzer::getVarComments($doc_comment, $statements_analyzer, $assign_var) : []);
 
         foreach ($var_comments as $var_comment) {
             if ($var_comment->removed_taints) {
@@ -1515,45 +1461,6 @@ final class AssignmentAnalyzer
         }
 
         return [$var_comments, $comment_type, $comment_type_location, $removed_taints];
-    }
-
-    /**
-     * @param PhpParser\Node $issue_node where a docblock that cannot be parsed is reported
-     * @return list<VarDocblockComment>
-     */
-    public static function getVarComments(
-        StatementsAnalyzer $statements_analyzer,
-        Doc $doc_comment,
-        PhpParser\Node $issue_node,
-    ): array {
-        $codebase = $statements_analyzer->codebase;
-
-        if ($codebase->config->disable_var_parsing) {
-            return [];
-        }
-
-        try {
-            return CommentAnalyzer::getTypeFromComment(
-                $codebase,
-                $doc_comment,
-                $statements_analyzer->getSource(),
-                $statements_analyzer->getAliases(),
-                $statements_analyzer->getTemplateTypeMap(),
-                // the type aliases of the file the docblock is in, which an inherited method is not analysed as part of
-                $codebase->file_storage_provider->get($statements_analyzer->getFilePath())->type_aliases,
-            );
-        } catch (DocblockParseException $e) {
-            $location = new CodeLocation($statements_analyzer, $issue_node);
-
-            IssueBuffer::maybeAdd(
-                $e instanceof IncorrectDocblockException
-                    ? new MissingDocblockType($e->getMessage(), $location)
-                    : new InvalidDocblock($e->getMessage(), $location),
-                $statements_analyzer->getSuppressedIssues(),
-            );
-
-            return [];
-        }
     }
 
     /**
@@ -1622,6 +1529,56 @@ final class AssignmentAnalyzer
                 true,
             );
         }
+    }
+
+    /**
+     * Gives the variables the types the `@var` tags above a `return` or a `yield` declare
+     *
+     * @return ?Union the type of the `@var` that names no variable: that of the returned or yielded value
+     */
+    public static function applyVarComments(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Stmt\Return_|PhpParser\Node\Expr\Yield_ $stmt,
+        Context $context,
+        bool $can_be_unnecessary,
+    ): ?Union {
+        $doc_comment = $stmt->getDocComment();
+
+        if ($doc_comment === null) {
+            return null;
+        }
+
+        $value_type = null;
+
+        foreach (CommentAnalyzer::getVarComments($doc_comment, $statements_analyzer, $stmt) as $var_comment) {
+            if (!$var_comment->type) {
+                continue;
+            }
+
+            [$comment_type, $type_location] = self::getVarDocblockType(
+                $statements_analyzer,
+                $var_comment,
+                $var_comment->type,
+                $context,
+            );
+
+            if ($var_comment->var_id === null) {
+                $value_type = $comment_type;
+                continue;
+            }
+
+            self::setVarTypeFromDocblock(
+                $statements_analyzer,
+                $var_comment,
+                $var_comment->var_id,
+                $comment_type,
+                $type_location,
+                $context,
+                $can_be_unnecessary,
+            );
+        }
+
+        return $value_type;
     }
 
     /**
@@ -1791,6 +1748,58 @@ final class AssignmentAnalyzer
                 $statements_analyzer->getSuppressedIssues(),
             );
         }
+    }
+
+    /**
+     * Applies the @var of a statement that declares variables, and returns the types they give these variables. One
+     * without a name is the type of each of them.
+     *
+     * @return array<string, Union>
+     */
+    public static function getDeclaredVarTypes(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Stmt\Global_|PhpParser\Node\Stmt\Static_ $stmt,
+        Context $context,
+    ): array {
+        $doc_comment = $stmt->getDocComment();
+
+        if ($doc_comment === null) {
+            return [];
+        }
+
+        $var_ids = [];
+
+        foreach ($stmt->vars as $var) {
+            $var = $var instanceof PhpParser\Node\StaticVar ? $var->var : $var;
+
+            if ($var instanceof PhpParser\Node\Expr\Variable && is_string($var->name)) {
+                $var_ids['$' . $var->name] = true;
+            }
+        }
+
+        $types = [];
+
+        foreach (CommentAnalyzer::getVarComments($doc_comment, $statements_analyzer, $stmt) as $var_comment) {
+            $var_id = $var_comment->var_id;
+            $type = null;
+
+            self::assignTypeFromVarDocblock(
+                $statements_analyzer,
+                $stmt,
+                $var_comment,
+                $context,
+                $var_id !== null && isset($var_ids[$var_id]) ? $var_id : null,
+                $type,
+            );
+
+            if ($type !== null) {
+                foreach ($var_id === null ? $var_ids : [$var_id => true] as $declared_var_id => $_) {
+                    $types[$declared_var_id] = $type;
+                }
+            }
+        }
+
+        return $types;
     }
 
     private static function taintAssignment(
@@ -2018,6 +2027,7 @@ final class AssignmentAnalyzer
         ?PhpParser\Node\Expr $assign_value,
         Union $assign_value_type,
         Context $context,
+        bool $is_rebound = false,
     ): bool {
         // what a previous pass of a loop left is no longer the type of the value of the assignment
         $assign_var->setAttribute(InstancePropertyAssignmentAnalyzer::STORED_VALUE_TYPE, null);
@@ -2037,7 +2047,8 @@ final class AssignmentAnalyzer
             $assign_value,
             $assign_value_type,
             $context,
-        ) !== false;
+            $is_rebound,
+        );
     }
 
     /**
@@ -2063,6 +2074,7 @@ final class AssignmentAnalyzer
             null,
             Type::getMixed(),
             $context,
+            true,
         );
     }
 
@@ -2077,17 +2089,47 @@ final class AssignmentAnalyzer
         Union $new_type,
     ): void {
         DestructorAnalyzer::chargeOverwrite($statements_analyzer, $context, $var, $var_id, $new_type);
+        self::releaseVariable($statements_analyzer, $context, $var_id, $new_type);
+        // it may now be a reference to any of them
+        $context->forgetReleasedReferencesOf($var_id);
+    }
+
+    /**
+     * The variable $var_id becomes another one, which holds $new_type: what it was bound to keeps its value, and what
+     * is known of its items and properties is gone. See releaseBinding() when what it becomes a reference to is unknown
+     *
+     * @param ?Union $new_type null when it may still be the same variable, whose items and properties are kept
+     */
+    public static function releaseVariable(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        string $var_id,
+        ?Union $new_type,
+    ): void {
         FunctionLikeAnalyzer::unbindByRefParam($statements_analyzer->codebase, $context, $var_id);
 
         $old_type = $context->vars_in_scope[$var_id] ?? null;
         $context->removePossibleReference($var_id);
-        // it may now be a reference to any of them
-        $context->forgetReleasedReferencesOf($var_id);
         unset($context->references_possibly_from_confusing_scope[$var_id]);
 
-        if ($old_type !== null) {
+        if ($old_type !== null && $new_type !== null) {
             $context->removeDescendents($var_id, $old_type, $new_type, $statements_analyzer);
         }
+    }
+
+    /**
+     * What $var_id, of type $type if it is set, holds once bound by reference or by `global`, which creates it as null
+     * when it is not set. A superglobal is read as set.
+     *
+     * @psalm-pure
+     */
+    public static function createAsNull(Union $type, string $var_id): Union
+    {
+        $type = $type->setPossiblyUndefined(false, false);
+
+        return $type->isNullable() || $type->hasMixed() || VariableFetchAnalyzer::isReadAsSetSuperGlobal($var_id)
+            ? $type
+            : $type->getBuilder()->addType(new TNull())->freeze();
     }
 
     public static function analyzeAssignmentRef(
@@ -2126,7 +2168,7 @@ final class AssignmentAnalyzer
 
         $was_inside_by_ref_offset = $context->inside_by_ref_offset;
         $context->inside_by_ref_offset = $stmt->expr instanceof ArrayDimFetch;
-        ExpressionAnalyzer::analyze($statements_analyzer, $stmt->expr, $context, false, null, null, null, true);
+        ExpressionAnalyzer::analyze($statements_analyzer, $stmt->expr, $context, false, null, null, true);
         $context->inside_by_ref_offset = $was_inside_by_ref_offset;
         $context->inside_general_use = $was_inside_general_use;
 
@@ -2174,7 +2216,7 @@ final class AssignmentAnalyzer
 
         $doc_comment = $stmt->getDocComment() ?? $from_stmt?->getDocComment();
         if ($doc_comment) {
-            $var_comments = self::getVarComments($statements_analyzer, $doc_comment, $stmt);
+            $var_comments = CommentAnalyzer::getVarComments($doc_comment, $statements_analyzer, $stmt);
 
             if ($var_comments !== [] && $var_comments[0]->type !== null && $var_comments[0]->var_id === null) {
                 IssueBuffer::maybeAdd(
@@ -2254,13 +2296,7 @@ final class AssignmentAnalyzer
         // binding a reference to a variable or an offset that is not set creates it as null (a superglobal read
         // is taken as defined)
         if ($rhs_possibly_undefined) {
-            $rhs_type = $rhs_type->setPossiblyUndefined(false, false);
-
-            $context->vars_in_scope[$rhs_var_id] = $rhs_type->isNullable()
-                || $rhs_type->hasMixed()
-                || VariableFetchAnalyzer::isReadAsSetSuperGlobal($rhs_var_id)
-                ? $rhs_type
-                : $rhs_type->getBuilder()->addType(new TNull())->freeze();
+            $context->vars_in_scope[$rhs_var_id] = self::createAsNull($rhs_type, $rhs_var_id);
         } elseif ($stmt->expr instanceof ArrayDimFetch
             && !$rhs_was_set
             && !$rhs_type->isNullable()
@@ -2286,6 +2322,16 @@ final class AssignmentAnalyzer
                 $lhs_var_id,
                 $statements_analyzer->codebase->analysis_php_version_id,
             );
+        }
+
+        // at file scope, the variable is a global of its own
+        if (!$context->is_global
+            && $stmt->var instanceof PhpParser\Node\Expr\Variable
+            && preg_match('/^\$GLOBALS\[\'([a-zA-Z0-9_\x80-\xff]+)\'\]$/D', $rhs_var_id, $matches) === 1
+            && ($taint_flow_graph = $statements_analyzer->getTaintFlowGraphWithSuppressed())
+        ) {
+            $context->by_ref_param_out_nodes[$lhs_var_id]
+                = GlobalAnalyzer::getGlobalNode($taint_flow_graph, $matches[1]);
         }
 
         $context->detachReferencesTo($lhs_var_id);
@@ -2867,7 +2913,7 @@ final class AssignmentAnalyzer
         }
 
         // and the call may read the item
-        self::markArrayHoldingItemAsUsed($statements_analyzer, $stmt, $context);
+        self::markReferencedLocationAsUsed($statements_analyzer, $stmt, $context);
     }
 
     public static function assignByRefParam(
@@ -2937,6 +2983,7 @@ final class AssignmentAnalyzer
                 null,
                 $by_ref_out_type,
                 $context,
+                is_indirect: true,
             );
         }
 
@@ -3008,6 +3055,13 @@ final class AssignmentAnalyzer
                     );
                 }
             }
+
+            StaticPropertyAssignmentAnalyzer::addAssignedTypeToAliases(
+                $statements_analyzer,
+                $stmt,
+                $context,
+                $by_ref_out_type,
+            );
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\ArrayDimFetch) {
@@ -3031,10 +3085,6 @@ final class AssignmentAnalyzer
                     $by_ref_type,
                     declared_type: $declared_type,
                 );
-            }
-
-            if ($stmt instanceof PhpParser\Node\Expr\StaticPropertyFetch) {
-                StaticPropertyAssignmentAnalyzer::forgetAliasesOfStaticProperty($codebase, $context, $var_id);
             }
 
             if (!$context->hasVariable($var_id)) {

@@ -46,6 +46,7 @@ use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TCallableObject;
+use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TClosedResource;
 use Psalm\Type\Atomic\TConditional;
@@ -63,6 +64,7 @@ use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNonEmptyArray;
+use Psalm\Type\Atomic\TNonEmptyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNonspecificLiteralInt;
 use Psalm\Type\Atomic\TNonspecificLiteralString;
@@ -74,6 +76,7 @@ use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TResource;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTraitString;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Atomic\TVoid;
@@ -450,7 +453,7 @@ final class CastAnalyzer
      * @return list<Atomic>|null
      * @psalm-pure
      */
-    private static function splitByIntersectedTemplate(Atomic $atomic_type): ?array
+    public static function splitByIntersectedTemplate(Atomic $atomic_type): ?array
     {
         if (!$atomic_type instanceof TNamedObject
             && !$atomic_type instanceof TObjectWithProperties
@@ -1053,6 +1056,35 @@ final class CastAnalyzer
         }
 
         return null;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    public static function isNeverCastToEmptyString(Union $type): bool
+    {
+        if ($type->isUnionEmpty()) {
+            return false;
+        }
+
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            $is_non_empty = $atomic_type instanceof TLiteralString
+                ? $atomic_type->value !== ''
+                : $atomic_type instanceof TNonEmptyString
+                    || $atomic_type instanceof TNonEmptyNonspecificLiteralString
+                    || $atomic_type instanceof TClassString
+                    || $atomic_type instanceof TTraitString
+                    || $atomic_type instanceof TInt
+                    || $atomic_type instanceof TFloat
+                    || $atomic_type instanceof TNumeric
+                    || $atomic_type instanceof TTrue;
+
+            if (!$is_non_empty) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

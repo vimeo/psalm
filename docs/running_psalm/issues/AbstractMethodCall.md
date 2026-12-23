@@ -1,15 +1,23 @@
 # AbstractMethodCall
 
-Emitted when an attempt is made to call an abstract static method directly
+Emitted when an abstract method is called directly
 
 ```php
 <?php
 
 abstract class Base {
-    abstract static function bar() : void;
+    abstract public static function bar(): void;
+
+    public static function viaSelf(): void {
+        self::bar(); // AbstractMethodCall
+    }
+
+    public static function viaStatic(): void {
+        static::bar(); // no issue: runs the method of the subclass
+    }
 }
 
-Base::bar();
+Base::bar(); // AbstractMethodCall
 ```
 
 ## Why this is bad

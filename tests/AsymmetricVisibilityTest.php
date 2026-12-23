@@ -276,6 +276,53 @@ final class AsymmetricVisibilityTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.5',
             ],
+            'staticPrivateSetObjectUnsetOffsetFromOutsideOnPhp85' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var ArrayObject<int, int> */
+                        public private(set) static ArrayObject $list;
+
+                        public static function init(): void {
+                            self::$list = new ArrayObject([1]);
+                        }
+                    }
+
+                    A::init();
+                    unset(A::$list[0]);
+                    echo count(A::$list);
+                    unset(A::$list[1]);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.5',
+            ],
+            'staticPrivateSetNamingWhatIsUnsetOnPhp85' => [
+                'code' => '<?php
+                    final class Items {
+                        /** @var array<int, int> */
+                        public static array $list = [1];
+                        /** @var array<int, int> */
+                        public array $own = [1];
+                    }
+
+                    final class Registry {
+                        /** @var class-string<Items> */
+                        public private(set) static string $class = Items::class;
+                        public private(set) static string $name = "list";
+                        /** @var "own" */
+                        public private(set) static string $own = "own";
+                    }
+
+                    unset(Registry::$class::$list[0]);
+                    unset(Registry::$class::$list[1]);
+                    unset(Items::${Registry::$name}[0]);
+                    unset(Items::${Registry::$name}[1]);
+                    $items = new Items();
+                    unset($items->{Registry::$own}[0]);
+                    unset($items->{Registry::$own}[1]);',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess', 'MixedArrayOffset'],
+                'php_version' => '8.5',
+            ],
             'privateStaticInTraitPassedByReference' => [
                 'code' => '<?php
                     trait Registry {
@@ -762,6 +809,19 @@ final class AsymmetricVisibilityTest extends TestCase
                         public private(set) static array $list = [];
                     }
 
+                    unset(A::$list[0]);',
+                'error_message' => 'InaccessibleProperty',
+                'error_levels' => [],
+                'php_version' => '8.5',
+            ],
+            'staticPrivateSetUnsetElementFromOutsideAfterAReadOnPhp85' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var array<int, int> */
+                        public private(set) static array $list = [];
+                    }
+
+                    echo count(A::$list);
                     unset(A::$list[0]);',
                 'error_message' => 'InaccessibleProperty',
                 'error_levels' => [],

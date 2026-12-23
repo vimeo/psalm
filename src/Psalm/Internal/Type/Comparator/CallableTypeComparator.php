@@ -566,13 +566,14 @@ final class CallableTypeComparator
     }
 
     /**
-     * The signature of a method, `@method` ones included, called on `$receiver` or on its class
+     * The signature of a method, `@method` ones included, called on `$receiver` or on its class. The templates of the
+     * method are left in it when no container is given to infer them
      *
      * @param bool $exact_static whether `static` is the class itself, as for `[C::class, 'm']`, not a subclass of it
      * @param bool $keep_conditional_types whether the conditional types, and the templates generated for the
      *     parameters they depend on, are left for the call of the callable to resolve
      */
-    private static function getCallableFromMethodId(
+    public static function getCallableFromMethodId(
         Codebase $codebase,
         MethodIdentifier $method_id,
         ?TCallable $container_type_part,
@@ -854,7 +855,6 @@ final class CallableTypeComparator
                         $function_id,
                         $container_type_part,
                         $statements_analyzer,
-                        $context,
                     );
                 }
 
@@ -863,7 +863,6 @@ final class CallableTypeComparator
                 $purity = InternalCallMapHandler::inCallMap($function_id)
                     ? $codebase->functions->getCallMapFunctionCapabilities(
                         $statements_analyzer,
-                        $context,
                         $codebase,
                         $function_id,
                         null,
@@ -904,7 +903,6 @@ final class CallableTypeComparator
                         $function_id,
                         $container_type_part,
                         $statements_analyzer,
-                        $context,
                     );
                 }
             }
@@ -1400,7 +1398,6 @@ final class CallableTypeComparator
         string $function_id,
         ?TCallable $container_type_part,
         ?StatementsAnalyzer $statements_analyzer,
-        ?Context $context,
     ): TCallable {
         $args = [];
 
@@ -1430,7 +1427,6 @@ final class CallableTypeComparator
             $matching_callable->return_type,
             $codebase->functions->getCallMapFunctionCapabilities(
                 $statements_analyzer,
-                $context,
                 $codebase,
                 $function_id,
                 null,

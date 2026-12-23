@@ -605,6 +605,199 @@ final class ReturnTypeTest extends TestCase
                         }
                     }',
             ],
+            'forThatIsAlwaysEnteredAlwaysReturning' => [
+                'code' => '<?php
+                    function f(): int {
+                        for ($i = 0; $i < 3; $i++) {
+                            return $i;
+                        }
+                    }',
+            ],
+            'whileThatIsAlwaysEnteredAlwaysReturning' => [
+                'code' => '<?php
+                    function f(): int {
+                        $i = 0;
+                        while ($i < 3) {
+                            return $i;
+                        }
+                    }',
+            ],
+            'doWhileBodyAlwaysReturningAfterALoopThatContinues' => [
+                'code' => '<?php
+                    /** @param list<int> $l */
+                    function f(array $l): int {
+                        do {
+                            foreach ($l as $x) {
+                                if ($x > 1) {
+                                    continue;
+                                }
+                                echo $x;
+                            }
+                            return 1;
+                        } while ($l);
+                    }',
+            ],
+            'blockAlwaysReturning' => [
+                'code' => '<?php
+                    function f(?string $a): int {
+                        if ($a === null) {
+                            echo "none";
+                            {
+                                return 0;
+                            }
+                        }
+                        {
+                            return strlen($a);
+                        }
+                    }',
+            ],
+            'infiniteLoopReturningOrContinuing' => [
+                'code' => '<?php
+                    function f(bool $a): int {
+                        while (true) {
+                            if ($a) {
+                                return 1;
+                            } else {
+                                continue;
+                            }
+                            break;
+                        }
+                    }',
+            ],
+            'finallyThatReturnsReplacesABreakOfTheTry' => [
+                'code' => '<?php
+                    function f(): int {
+                        while (true) {
+                            try {
+                                echo "a";
+                                break;
+                            } finally {
+                                return 1;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
+            ],
+            'infiniteLoopWhoseInnerLoopsAreLeftBeforeAReturn' => [
+                'code' => '<?php
+                    function f(bool $a, bool $b): int {
+                        while (true) {
+                            while ($a) {
+                                while ($b) {
+                                    break 2;
+                                }
+                            }
+                            return 1;
+                        }
+                    }',
+            ],
+            'infiniteLoopWithAGotoToALabelInIt' => [
+                'code' => '<?php
+                    function f(): int {
+                        while (true) {
+                            again:
+                            if (random_int(0, 1)) {
+                                goto again;
+                            }
+                            return 1;
+                        }
+                    }',
+            ],
+            'infiniteLoopWithAGotoToALabelBeforeIt' => [
+                'code' => '<?php
+                    function f(): int {
+                        retry:
+                        while (true) {
+                            if (random_int(0, 1)) {
+                                goto retry;
+                            }
+                            return 1;
+                        }
+                    }',
+            ],
+            'gotoIntoAnotherBranch' => [
+                'code' => '<?php
+                    function f(int $i): int {
+                        if ($i > 3) {
+                            again:
+                            $i = random_int(0, 9);
+                        } elseif ($i > 1) {
+                            goto again;
+                        }
+                        return $i;
+                    }',
+            ],
+            'gotoIntoAnotherBranchThatReturns' => [
+                'code' => '<?php
+                    function f(int $i): int {
+                        if ($i > 3) {
+                            again:
+                            return random_int(0, 9);
+                        } elseif ($i > 1) {
+                            goto again;
+                        } else {
+                            return 1;
+                        }
+                    }',
+            ],
+            'gotoBackToALabelNothingElseReaches' => [
+                'code' => '<?php
+                    function f(): int {
+                        goto b;
+                        a:
+                        return 1;
+                        b:
+                        goto a;
+                    }',
+            ],
+            'infiniteLoopInATryWhoseFinallyReturns' => [
+                'code' => '<?php
+                    function f(): int {
+                        try {
+                            while (true) {
+                                if (random_int(0, 1)) {
+                                    throw new Exception();
+                                }
+                            }
+                        } finally {
+                            return 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
+            ],
+            'infiniteLoopWithAGotoInAClosure' => [
+                'code' => '<?php
+                    function f(): int {
+                        while (true) {
+                            $f = function (int $a): int {
+                                again:
+                                $a++;
+                                if ($a < 3) {
+                                    goto again;
+                                }
+                                return $a;
+                            };
+                            if ($f(1) > 2) {
+                                return 1;
+                            }
+                        }
+                    }',
+            ],
+            'exitDoesNotRunTheFinally' => [
+                'code' => '<?php
+                    /** @return never */
+                    function stop(): void {
+                        try {
+                            exit;
+                        } finally {
+                            return;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
+            ],
             'switchBreakWithFallthroughDefaultStillReturns' => [
                 'code' => '<?php
                     function afterSwitch(int $value): int {
@@ -658,6 +851,245 @@ final class ReturnTypeTest extends TestCase
                             return $this;
                         }
                     }',
+            ],
+            'staticIntersectedWithAnInterfaceTheClassDoesNotImplementIsReturnedAsStatic' => [
+                'code' => '<?php
+                    interface Marker {}
+                    interface Other {}
+
+                    /** @psalm-consistent-constructor */
+                    abstract class Base {
+                        /** @var (Marker&static)|null */
+                        private ?object $stored = null;
+
+                        final public function __construct() {}
+
+                        /** @param Marker&static $other */
+                        public function store(object $other): void {
+                            $this->stored = $other;
+                        }
+
+                        public function getStored(): static {
+                            return $this->stored ?? $this;
+                        }
+
+                        public static function make(): static {
+                            /** @var Marker&static $made */
+                            $made = new static();
+                            return $made;
+                        }
+
+                        /** @var array<string, Marker&static> */
+                        private static array $all = [];
+
+                        public static function getFromStaticProperty(): static {
+                            return static::$all["a"] ?? new static();
+                        }
+
+                        /** @return Marker&static */
+                        abstract public static function makeMarked(): object;
+
+                        public static function getFromStaticCall(): static {
+                            return static::makeMarked();
+                        }
+
+                        public static function makeStaticFirst(): static {
+                            /** @var static&Marker $made */
+                            $made = new static();
+                            return $made;
+                        }
+
+                        public static function makeWithTwoInterfaces(): static {
+                            /** @var Marker&Other&static $made */
+                            $made = new static();
+                            return $made;
+                        }
+
+                        public function getThis(): static {
+                            /** @var Marker&static $self */
+                            $self = $this;
+                            return $self;
+                        }
+
+                        /** @param Marker&static $other */
+                        public function getParam(object $other): static {
+                            return $other;
+                        }
+
+                        public function getNarrowed(): static {
+                            return $this instanceof Marker ? $this->getMarked() : $this;
+                        }
+
+                        /** @return Marker&static */
+                        abstract public function getMarked(): static;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'docblockReturnTypeIntersectsNativeStaticWithAnInterface' => [
+                'code' => '<?php
+                    interface Marker {
+                        public function mark(): int;
+                    }
+
+                    abstract class Base {
+                        /** @return Marker&static */
+                        public function marked(): static {
+                            if (!$this instanceof Marker) {
+                                throw new Exception();
+                            }
+
+                            return $this;
+                        }
+
+                        /** @return static&Marker */
+                        abstract public function markedStaticFirst(): static;
+
+                        public function own(): int {
+                            return $this->marked()->own() + $this->marked()->mark();
+                        }
+                    }
+
+                    abstract class Child extends Base {
+                        abstract public function childOnly(): int;
+
+                        /** @return Marker&static */
+                        public function marked(): static {
+                            return parent::marked();
+                        }
+                    }
+
+                    function f(Child $child): int {
+                        return $child->marked()->childOnly()
+                            + $child->marked()->mark()
+                            + $child->markedStaticFirst()->childOnly();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticIntersectedWithAnInterfaceInAnOverriddenReturnTypeIsBoundToTheReceiver' => [
+                'code' => '<?php
+                    interface Marker {
+                        public function mark(): int;
+                    }
+                    interface Other {}
+
+                    abstract class Base {
+                        /** @return Marker&static */
+                        abstract public function get(): object;
+                    }
+
+                    abstract class Child extends Base {
+                        #[Override]
+                        abstract public function get(): Other;
+                    }
+
+                    abstract class GrandChild extends Child {
+                        abstract public function grandOnly(): int;
+                    }
+
+                    function f(GrandChild $grand): int {
+                        return $grand->get()->grandOnly() + $grand->get()->mark();
+                    }',
+            ],
+            'staticIntersectedWithAnInterfaceHasTheMembersOfTheClass' => [
+                'code' => '<?php
+                    interface Marker {
+                        public function mark(): int;
+                    }
+
+                    class Base {
+                        public int $count = 0;
+
+                        public function own(): int { return 1; }
+
+                        /** @param Marker&static $other */
+                        public function sum(object $other): int {
+                            $other->count = 2;
+                            return $other->own() + $other->count + $other->mark();
+                        }
+                    }',
+            ],
+            'staticIntersectedWithAGenericInterfaceIsReturnedAsStatic' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Holder {
+                        /** @return T */
+                        public function held();
+                    }
+
+                    /** @implements Holder<int> */
+                    abstract class Implementing implements Holder {
+                        /** @return Holder<int>&static */
+                        public function getThis(): static {
+                            return $this;
+                        }
+
+                        /** @param Holder<int>&static $other */
+                        public function getParam(object $other): static {
+                            return $other;
+                        }
+                    }
+
+                    /** @template T */
+                    abstract class Box {
+                        /** @param Holder<string>&static $other */
+                        public function getParam(object $other): static {
+                            return $other;
+                        }
+
+                        /** @param Holder<string>&static $other */
+                        public function getHeld(object $other): string {
+                            return $other->held();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticIntersectedWithAnInterfaceInATraitAnInterfaceAndAFinalClass' => [
+                'code' => '<?php
+                    interface Marker {}
+
+                    trait Marking {
+                        /** @param Marker&static $other */
+                        public function getParam(object $other): static {
+                            return $other;
+                        }
+                    }
+
+                    class UsesTrait {
+                        use Marking;
+                    }
+
+                    final class FinalUsesTrait {
+                        use Marking;
+                    }
+
+                    interface Markable {
+                        /** @return Marker&static */
+                        public function marked(): static;
+                    }
+
+                    abstract class Implementing implements Markable {
+                        public function unmarked(): static {
+                            return $this->marked();
+                        }
+                    }
+
+                    enum Suit implements Marker {
+                        case Hearts;
+
+                        /** @return Marker&static */
+                        public function get(): static {
+                            return $this;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'docblockStringLiteralWithAUnicodeEscapeWithLeadingZeros' => [
                 'code' => '<?php
@@ -4126,7 +4558,7 @@ final class ReturnTypeTest extends TestCase
                             return $this;
                         }
                     }',
-                'error_message' => 'LessSpecificReturnStatement',
+                'error_message' => 'InvalidReturnStatement',
             ],
             'thisOfAFinalClassIsNotAGenericInterfaceWithOtherTypeArguments' => [
                 'code' => '<?php
@@ -4141,6 +4573,52 @@ final class ReturnTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidReturnStatement',
+            ],
+            'classIntersectedWithAnInterfaceIsNotReturnedAsStatic' => [
+                'code' => '<?php
+                    interface Marker {}
+
+                    class Base {
+                        /** @param Marker&Base $other */
+                        public function get(object $other): static {
+                            return $other;
+                        }
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticOfAnotherClassIntersectedWithAnInterfaceIsNotReturnedAsStatic' => [
+                'code' => '<?php
+                    interface Marker {}
+
+                    abstract class Other {
+                        /** @return Marker&static */
+                        abstract public function marked(): static;
+                    }
+
+                    class Base {
+                        public function get(Other $other): static {
+                            return $other->marked();
+                        }
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'thisIsNotAnInterfaceItsClassDoesNotImplementIntersectedWithStatic' => [
+                'code' => '<?php
+                    interface Marker {}
+
+                    class Base {
+                        /** @return Marker&static */
+                        public function get(): static {
+                            return $this;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'doWhileLeftByGoto' => [
                 'code' => '<?php
@@ -4165,6 +4643,172 @@ final class ReturnTypeTest extends TestCase
                             }
                             return $x;
                         }
+                    }',
+                'error_message' => 'Not all code paths of f end in a return statement',
+            ],
+            'infiniteLoopLeftByABreakOfAnInnerLoop' => [
+                'code' => '<?php
+                    /** @param list<int> $l */
+                    function f(array $l): int {
+                        while (true) {
+                            foreach ($l as $x) {
+                                if ($x > 3) {
+                                    break 2;
+                                }
+                            }
+                        }
+                    }',
+                'error_message' => 'Not all code paths of f end in a return statement',
+            ],
+            'infiniteLoopLeftByGoto' => [
+                'code' => '<?php
+                    function f(bool $b): int {
+                        while (true) {
+                            if ($b) {
+                                goto end;
+                            }
+                        }
+                        end:
+                    }',
+                'error_message' => 'Not all code paths of f end in a return statement',
+            ],
+            'infiniteForLeftByGoto' => [
+                'code' => '<?php
+                    function f(bool $b): int {
+                        for (;;) {
+                            if ($b) {
+                                goto end;
+                            }
+                        }
+                        end:
+                    }',
+                'error_message' => 'Not all code paths of f end in a return statement',
+            ],
+            'infiniteLoopLeftByTheFirstOfTwoCatches' => [
+                'code' => '<?php
+                    function g(): int {
+                        return random_int(0, 1);
+                    }
+
+                    function f(): int {
+                        while (true) {
+                            try {
+                                return g();
+                            } catch (LogicException $_e) {
+                                break;
+                            } catch (RuntimeException $_e) {
+                                echo "again";
+                            }
+                        }
+                    }',
+                'error_message' => 'Not all code paths of f end in a return statement',
+            ],
+            'infiniteLoopLeftByAFinally' => [
+                'code' => '<?php
+                    function f(): int {
+                        while (true) {
+                            try {
+                                return random_int(0, 1);
+                            } finally {
+                                break;
+                            }
+                        }
+                    }',
+                'error_message' => 'Not all code paths of f end in a return statement',
+            ],
+            'infiniteLoopAFinallyMayLeave' => [
+                'code' => '<?php
+                    function f(bool $b): int {
+                        while (true) {
+                            try {
+                                echo random_int(0, 1);
+                            } finally {
+                                if ($b) {
+                                    break;
+                                }
+                            }
+                        }
+                    }',
+                'error_message' => 'Not all code paths of f end in a return statement',
+            ],
+            'forThatMayNotBeEnteredAlwaysReturning' => [
+                'code' => '<?php
+                    function f(int $n): int {
+                        for ($i = 0; $i < $n; $i++) {
+                            return $i;
+                        }
+                    }',
+                'error_message' => 'Not all code paths of f end in a return statement',
+            ],
+            'forThatIsAlwaysEnteredMayBreak' => [
+                'code' => '<?php
+                    function f(bool $b): int {
+                        for ($i = 0; $i < 3; $i++) {
+                            if ($b) {
+                                break;
+                            }
+                            return $i;
+                        }
+                    }',
+                'error_message' => 'Not all code paths of f end in a return statement',
+            ],
+            'forThatIsAlwaysEnteredMayContinue' => [
+                'code' => '<?php
+                    function f(bool $b): int {
+                        for ($i = 0; $i < 3; $i++) {
+                            if ($b) {
+                                continue;
+                            }
+                            return $i;
+                        }
+                    }',
+                'error_message' => 'Not all code paths of f end in a return statement',
+            ],
+            'blockThatMayNotReturn' => [
+                'code' => '<?php
+                    function f(bool $b): int {
+                        {
+                            if ($b) {
+                                return 1;
+                            }
+                        }
+                    }',
+                'error_message' => 'Not all code paths of f end in a return statement',
+            ],
+            'switchOfATraitMethodMatchesEveryValueOfOnlyOneClass' => [
+                'code' => '<?php
+                    trait T {
+                        public function f(): int {
+                            switch ($this->x) {
+                                case "a":
+                                    return 1;
+                            }
+                        }
+                    }
+
+                    final class A {
+                        use T;
+
+                        /** @var "a" */
+                        private string $x = "a";
+                    }
+
+                    final class B {
+                        use T;
+
+                        /** @var "a"|"b" */
+                        private string $x = "a";
+                    }',
+                'error_message' => 'Not all code paths of T::f end in a return statement',
+            ],
+            'gotoAfterAReturn' => [
+                'code' => '<?php
+                    function f(bool $b): int {
+                        if ($b) {
+                            goto end;
+                        }
+                        return 1;
+                        end:
                     }',
                 'error_message' => 'Not all code paths of f end in a return statement',
             ],
@@ -4468,6 +5112,14 @@ final class ReturnTypeTest extends TestCase
                         yield 1;
                     }',
                 'error_message' => 'Method gen does not have a return type, expecting Generator<int, 1, mixed, null',
+            ],
+            'missingReturnTypeOfAGeneratorWhoseYieldIsUnreachable' => [
+                'code' => '<?php
+                    function gen() {
+                        return;
+                        yield 1;
+                    }',
+                'error_message' => 'Method gen does not have a return type, expecting Generator<never, never, mixed, null',
             ],
             'missingVoidReturnTypeAfterACallThatMayNotReturn' => [
                 'code' => '<?php

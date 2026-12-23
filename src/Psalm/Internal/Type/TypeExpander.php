@@ -695,15 +695,18 @@ final class TypeExpander
 
     /**
      * The type expanded with $static_class_type when it has `static`, as is otherwise
+     *
+     * @param ?string $self_class the class declaring the type, whose templates the arguments of `static<...>` are
      */
     public static function expandStatic(
         Codebase $codebase,
         Union $type,
         string|TNamedObject $static_class_type,
         bool $final,
+        ?string $self_class = null,
     ): Union {
         return (new ContainsStaticVisitor(with_class_constants: $final))->isIn($type)
-            ? self::expandUnion($codebase, $type, null, $static_class_type, null, true, false, $final)
+            ? self::expandUnion($codebase, $type, $self_class, $static_class_type, null, true, false, $final)
             : $type;
     }
 
@@ -1488,8 +1491,11 @@ final class TypeExpander
                 $is_static_resolved = true;
             }
             if (is_string($this->static_class_type)) {
-                $return_type = $return_type->setValueIsStatic(
+                $return_type = self::setStaticClass(
+                    $this->codebase,
+                    $return_type,
                     $this->static_class_type,
+                    $this->self_class,
                     $is_static,
                     $is_static_resolved,
                 );
@@ -1498,11 +1504,16 @@ final class TypeExpander
                     ? self::getGenericBound($this->static_class_type)
                     : $this->static_class_type;
 
-                // a template receiver is its bound with the other type arguments: `C` only stands for itself
+                // a template receiver is its bound with the other type arguments: `C` only stands for itself.
+                // `static<U>` keeps its type arguments on a receiver written without any, if its class has templates
                 if ($return_type instanceof TGenericObject
-                    && $generic_receiver instanceof TGenericObject
-                    && ($generic_receiver === $this->static_class_type
-                        || !self::haveSameTypeParams($return_type, $generic_receiver))
+                    && $generic_receiver instanceof TNamedObject
+                    && ($generic_receiver instanceof TGenericObject
+                        ? $generic_receiver === $this->static_class_type
+                            || !self::haveSameTypeParams($return_type, $generic_receiver)
+                        : $this->codebase->classlike_storage_provider->has($generic_receiver->value)
+                            && ($this->codebase->classlike_storage_provider->get($generic_receiver->value)
+                                ->template_types ?? []) !== [])
                 ) {
                     $receiver_storage = $this->codebase->classlike_storage_provider->has($generic_receiver->value)
                         ? $this->codebase->classlike_storage_provider->get($generic_receiver->value)
@@ -1514,13 +1525,16 @@ final class TypeExpander
                         $is_static_resolved = null;
                     }
 
-                    $return_type = $return_type->setValueIsStatic(
+                    $return_type = self::setStaticClass(
+                        $this->codebase,
+                        $return_type,
                         $generic_receiver->value,
+                        $this->self_class,
                         $is_static,
                         $is_static_resolved,
                     );
 
-                    if ($receiver_storage !== null) {
+                    if ($receiver_storage !== null && $return_type instanceof TGenericObject) {
                         $type_params = PurityArguments::trim(
                             $return_type->type_params,
                             $receiver_storage,
@@ -1573,11 +1587,16 @@ final class TypeExpander
                 || $this->static_class_type instanceof TTemplateParam)
         ) {
             $return_type_types = $return_type->getIntersectionTypes();
+            $receiver = $this->static_class_type->setIntersectionTypes([]);
+            $is_static = !$this->final;
 
-            foreach ([
-                $this->static_class_type->setIntersectionTypes([]),
-                ...$this->static_class_type->extra_types,
-            ] as $added) {
+            // `Marker&static` is the called class and a `Marker`: the called class is the late static one
+            if ($receiver instanceof TNamedObject && $receiver->getKey(false) !== $return_type->getKey(false)) {
+                $receiver = $receiver->setIsStatic($is_static || $receiver->is_static);
+                $is_static = false;
+            }
+
+            foreach ([$receiver, ...$this->static_class_type->extra_types] as $added) {
                 if ($added->getKey(false) === $return_type->getKey(false)) {
                     continue;
                 }
@@ -1590,7 +1609,7 @@ final class TypeExpander
                 $return_type_types[$added->getKey()] = $added;
             }
             $return_type = $return_type->setIntersectionTypes($return_type_types)
-                ->setIsStatic(!$this->final, true);
+                ->setIsStatic($is_static, true);
         } elseif ($return_type->is_static
             && !$return_type->is_static_resolved
             && $return_type::class === TNamedObject::class
@@ -1621,17 +1640,20 @@ final class TypeExpander
                 false,
             );
         } elseif ($return_type->is_static
-            && (!$return_type->is_static_resolved
-                || strtolower($return_type->value) === strtolower((string) $this->static_class_type))
+            && !$return_type->is_static_resolved
             && is_string($this->static_class_type)
-            && $this->final
-            && $this->self_class !== null
-            && $this->codebase->classImplements($this->self_class, $return_type->value)
+            && strtolower($return_type->value) !== strtolower($this->static_class_type)
+            && $this->codebase->classOrInterfaceOrEnumExists($this->static_class_type)
         ) {
-            // the interface stays next to the class, it holds the type arguments of `I<int>&static`
+            // `Marker&static` is the class and a `Marker`, which the class may not implement or which may hold type
+            // arguments, as `I<int>&static` does
             $return_type = $return_type
                 ->setIsStatic(false)
-                ->addIntersectionType(new TNamedObject($this->static_class_type));
+                ->addIntersectionType(new TNamedObject(
+                    $this->static_class_type,
+                    !$this->final,
+                    from_docblock: $return_type->from_docblock,
+                ));
         } elseif ($this->self_class !== null && $return_type_lc === 'self') {
             $return_type = $return_type->setValue($this->self_class);
         } elseif ($this->parent_class !== null && $return_type_lc === 'parent') {
@@ -1773,6 +1795,41 @@ final class TypeExpander
         }
 
         return true;
+    }
+
+    /**
+     * `static` resolved to the called class. The type arguments of `static<...>` are those of the class declaring it
+     * ($self_class): a subclass takes those its `@extends` passes straight to it, and is left without type arguments
+     * when one of its templates isn't passed that way
+     */
+    private static function setStaticClass(
+        Codebase $codebase,
+        TNamedObject $static,
+        string $called_class,
+        ?string $self_class,
+        bool $is_static,
+        ?bool $is_static_resolved,
+    ): TNamedObject {
+        $static = $static->setValueIsStatic($called_class, $is_static, $is_static_resolved);
+
+        if (!$static instanceof TGenericObject
+            || $self_class === null
+            || strtolower($self_class) === strtolower($called_class)
+            || !$codebase->classlike_storage_provider->has($self_class)
+            || !$codebase->classlike_storage_provider->has($called_class)
+        ) {
+            return $static;
+        }
+
+        return AssertionReconciler::inferTemplateParamsFromParent(
+            $codebase,
+            new TNamedObject($static->value, $static->is_static, false, $static->extra_types),
+            (new TGenericObject(
+                $codebase->classlike_storage_provider->get($self_class)->name,
+                $static->type_params,
+            ))->setProjections($static->getProjections()),
+            check_bounds: false,
+        )->setIsStatic($is_static, $is_static_resolved);
     }
 
     /**
@@ -2543,18 +2600,9 @@ final class TypeExpander
      */
     private static function expandGlobalConstant(Codebase $codebase, TGlobalConstant $constant): array
     {
-        $const_types = ConstFetchAnalyzer::getGlobalConstTypesByWildcard($codebase, $constant->const_name);
-
-        if ($const_types === [] && $constant->fallback_const_name !== null) {
-            $const_types = ConstFetchAnalyzer::getGlobalConstTypesByWildcard(
-                $codebase,
-                $constant->fallback_const_name,
-            );
-        }
-
         $const_atomic_types = [];
 
-        foreach ($const_types as $const_type) {
+        foreach (ConstFetchAnalyzer::getTypesOfGlobalConstant($codebase, $constant) as $const_type) {
             foreach ($const_type->getAtomicTypes() as $const_atomic_type) {
                 $const_atomic_types[] = $const_atomic_type;
             }
