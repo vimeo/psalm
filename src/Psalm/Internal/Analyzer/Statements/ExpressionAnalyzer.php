@@ -453,9 +453,8 @@ final class ExpressionAnalyzer
             return AssignmentAnalyzer::analyzeAssignmentOperation($statements_analyzer, $stmt, $context);
         }
 
-        if (($stmt instanceof PhpParser\Node\Expr\MethodCall || $stmt instanceof PhpParser\Node\Expr\NullsafeMethodCall)
-            && $statements_analyzer->codebase->analysis_php_version_id >= 8_00_00
-            && ($short_circuited = NullsafeAnalyzer::analyzeShortCircuitedCall($statements_analyzer, $stmt, $context))
+        if ($statements_analyzer->codebase->analysis_php_version_id >= 8_00_00
+            && ($short_circuited = NullsafeAnalyzer::analyzeShortCircuitedLink($statements_analyzer, $stmt, $context))
                 !== null
         ) {
             return $short_circuited;
