@@ -2135,6 +2135,8 @@ final class MethodComparator
 
     /**
      * Whether a native method is only in later PHP versions than the analysed one, for which it sets no contract
+     *
+     * @param lowercase-string $method_name_lc
      */
     private static function isIntroducedLater(
         Codebase $codebase,
