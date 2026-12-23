@@ -1240,11 +1240,74 @@ final class ArithmeticOpAnalyzer
             }
         }
 
+        if ($has_range
+            && $parent instanceof PhpParser\Node\Expr\BinaryOp\Div
+            && ($quotients = self::getQuotientsOfIntRanges(
+                TIntRange::convertToIntRange($left_type_part),
+                TIntRange::convertToIntRange($right_type_part),
+            )) !== null
+        ) {
+            return $quotients;
+        }
+
         return self::getResultOfIntRanges(
             $parent,
             TIntRange::convertToIntRange($left_type_part),
             TIntRange::convertToIntRange($right_type_part),
         );
+    }
+
+    /**
+     * The quotients of the values of two bounded ranges with few enough of them: the range of those that are ints, and
+     * a float if any is not
+     *
+     * @psalm-pure
+     */
+    private static function getQuotientsOfIntRanges(TIntRange $dividend, TIntRange $divisor): ?Union
+    {
+        if ($dividend->min_bound === null
+            || $dividend->max_bound === null
+            || $divisor->min_bound === null
+            || $divisor->max_bound === null
+            || ((float) $dividend->max_bound - (float) $dividend->min_bound + 1.0)
+                * ((float) $divisor->max_bound - (float) $divisor->min_bound + 1.0) > TypeCombiner::LITERAL_LIMIT
+        ) {
+            return null;
+        }
+
+        $min_int = null;
+        $max_int = null;
+        $has_float = false;
+
+        for ($left = $dividend->min_bound; $left <= $dividend->max_bound; $left++) {
+            for ($right = $divisor->min_bound; $right <= $divisor->max_bound; $right++) {
+                // a division by zero throws
+                if ($right === 0) {
+                    continue;
+                }
+
+                $quotient = $left / $right;
+
+                if (is_int($quotient)) {
+                    $min_int = $min_int === null ? $quotient : min($min_int, $quotient);
+                    $max_int = $max_int === null ? $quotient : max($max_int, $quotient);
+                } else {
+                    $has_float = true;
+                }
+            }
+        }
+
+        $types = [];
+
+        if ($min_int !== null && $max_int !== null) {
+            $types[] = $min_int === $max_int ? new TLiteralInt($min_int) : new TIntRange($min_int, $max_int);
+        }
+
+        if ($has_float) {
+            $types[] = new TFloat();
+        }
+
+        return $types === [] ? null : new Union($types);
     }
 
     /**
