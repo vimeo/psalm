@@ -176,7 +176,7 @@ final class ClassStatementsDiffer extends AstDiffer
         $end = (int) $stmt->getAttribute('endFilePos');
 
         if ($stmt instanceof PhpParser\Node\Stmt\ClassMethod || $stmt instanceof PhpParser\Node\Stmt\Function_) {
-            if ($stmt->stmts) {
+            if (isset($stmt->stmts[0])) {
                 $end = self::getStart($stmt->stmts[0]);
             }
         } elseif ($stmt instanceof PhpParser\Node\Stmt\Property
