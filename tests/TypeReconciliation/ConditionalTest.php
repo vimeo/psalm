@@ -3331,6 +3331,62 @@ final class ConditionalTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.2',
             ],
+            'nullsafeChainCoalescedWithNullAssertsTheReceiver' => [
+                'code' => '<?php
+                    final class B {
+                        public ?int $p = 1;
+                        public ?B $n = null;
+                        public function m(?B $_b = null): ?int { return rand(0, 1) ? 1 : null; }
+                        public function run(): void {}
+                    }
+                    function make(): ?B { return rand(0, 1) ? new B : null; }
+                    function notNull(?B $b): void {
+                        if (($b?->m() ?? null) !== null) {
+                            $b->run();
+                        }
+                    }
+                    function leavingIfNull(?B $b): void {
+                        if (($b?->m() ?? null) === null) {
+                            return;
+                        }
+                        $b->run();
+                    }
+                    function identical(?B $b): void {
+                        if (($b?->m() ?? null) === 1) {
+                            $b->run();
+                        }
+                    }
+                    function typeCheck(?B $b): void {
+                        if (is_int($b?->m() ?? null)) {
+                            $b->run();
+                        }
+                    }
+                    function everyReceiver(?B $b): void {
+                        if (($b?->n?->m() ?? null) !== null) {
+                            $b->n->run();
+                        }
+                    }
+                    function assigned(?B $b): void {
+                        if (($x = $b?->m() ?? null) !== null) {
+                            $b->run();
+                            echo $x + 1;
+                        }
+                    }
+                    function assignedReceiver(): void {
+                        if ((($b = make())?->m() ?? null) !== null) {
+                            $b->run();
+                        }
+                    }
+                    function matched(?B $b): void {
+                        match ($b?->m() ?? null) {
+                            1 => $b->run(),
+                            default => null,
+                        };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'typeCheckOfANullsafeFetchSaysNothingOfTheReceiverWhereItIsFalse' => [
                 'code' => <<<'PHP'
                     <?php
@@ -8089,6 +8145,196 @@ final class ConditionalTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'boolOfATernaryNarrowsWhatTheTernaryTested' => [
+                'code' => '<?php
+                    final class A { public bool $ok = true; public function run(): void {} }
+
+                    function comparedWithNull(?A $a): void {
+                        $ok = $a !== null ? $a->ok : false;
+                        if ($ok) {
+                            $a->run();
+                        }
+                    }
+
+                    function negated(?A $a): void {
+                        $missing = $a === null ? true : !$a->ok;
+                        if ($missing) {
+                            return;
+                        }
+                        $a->run();
+                    }
+
+                    function negatedTernary(?A $a): void {
+                        $ok = !($a === null ? true : $a->ok);
+                        if ($ok) {
+                            $a->run();
+                        }
+                    }
+
+                    function otherCondition(?A $a, bool $check): void {
+                        $ok = $check ? $a !== null : false;
+                        if ($ok) {
+                            $a->run();
+                        }
+                    }
+
+                    function matchTrue(?A $a): void {
+                        $ok = match (true) {
+                            $a === null => false,
+                            default => $a->ok,
+                        };
+                        if ($ok) {
+                            $a->run();
+                        }
+                    }
+
+                    function string(string|int $s): int {
+                        $long = is_string($s) ? $s !== "" : false;
+                        return $long ? strlen($s) : 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'ternaryBetweenTrueAndFalseNarrowsAsItsCondition' => [
+                'code' => '<?php
+                    final class A {
+                        public ?A $next = null;
+
+                        public function reset(): bool { $this->next = null; return true; }
+                        public function run(): void {}
+                    }
+
+                    function trueFalse(?A $a): void {
+                        if ($a !== null ? true : false) {
+                            $a->run();
+                        }
+                    }
+
+                    function falseTrue(?A $a): void {
+                        $ok = $a === null ? false : true;
+                        if ($ok) {
+                            $a->run();
+                        }
+                    }
+
+                    function matchArms(?A $a, ?A $b): void {
+                        $ok = match (true) {
+                            $a === null => false,
+                            $b === null => false,
+                            default => true,
+                        };
+                        if ($ok) {
+                            $a->run();
+                            $b->run();
+                        }
+                    }
+
+                    function lastArmClearsAnotherProperty(?A $a, A $b): void {
+                        if (match (true) {
+                            $a === null => false,
+                            $b->next === null => false,
+                            default => $b->reset(),
+                        }) {
+                            $a->run();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'matchArmConditionThatClearsAPropertyKeepsWhatIsTestedAfterIt' => [
+                'code' => '<?php
+                    final class A { public function run(): void {} }
+
+                    final class Job {
+                        public ?string $error = null;
+
+                        private function retry(): bool {
+                            $this->error = random_int(0, 1) ? "failed" : null;
+
+                            return $this->error !== null;
+                        }
+
+                        public function testedAgainInTheBody(): void {
+                            if (match (true) {
+                                $this->error === null => false,
+                                $this->retry() => $this->error !== null,
+                                default => false,
+                            }) {
+                                echo strlen($this->error);
+                            }
+                        }
+
+                        public function testedAgainInTheCondition(bool $log): void {
+                            if (match (true) {
+                                $this->error === null => false,
+                                $this->retry() && $this->error !== null => $log,
+                                default => false,
+                            }) {
+                                echo strlen($this->error);
+                            }
+                        }
+
+                        public function testedAgainByALaterArm(): void {
+                            $failed = match (true) {
+                                $this->error === null => false,
+                                $this->retry() => false,
+                                $this->error === null => false,
+                                default => true,
+                            };
+                            if ($failed) {
+                                echo strlen($this->error);
+                            }
+                        }
+
+                        public function anotherVariable(?A $a): void {
+                            if (match (true) {
+                                $this->error === null => false,
+                                $this->retry() => $a !== null,
+                                default => false,
+                            }) {
+                                $a->run();
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'propertyACallInATernaryBranchDoesNotWriteIsStillNarrowed' => [
+                'code' => '<?php
+                    final class A { public bool $ok = true; public function run(): void {} }
+
+                    final class Job {
+                        private ?A $a = null;
+
+                        public function set(): void { $this->a = new A(); }
+
+                        /** @psalm-mutation-free */
+                        private function ready(): bool { return $this->a !== null && $this->a->ok; }
+
+                        public function inTheBody(): void {
+                            if ($this->a !== null ? $this->ready() : false) {
+                                $this->a->run();
+                            }
+                        }
+
+                        public function stored(): void {
+                            $ok = $this->a !== null ? $this->ready() : false;
+                            if ($ok) {
+                                $this->a->run();
+                            }
+                        }
+
+                        public function storedOr(): void {
+                            $done = $this->a === null || $this->ready();
+                            if (!$done) {
+                                $this->a->run();
+                            }
+                        }
+                    }',
             ],
             'nullsafeMethodChainWithAFalsyDefault' => [
                 'code' => '<?php
@@ -13695,6 +13941,82 @@ final class ConditionalTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.2',
             ],
+            'nullsafeChainCoalescedWithNullKeepsTheReceiverNullableWhereItIsNull' => [
+                'code' => '<?php
+                    final class B {
+                        public function m(): ?int { return rand(0, 1) ? 1 : null; }
+                        public function run(): void {}
+                    }
+                    function f(?B $b): void {
+                        if (($b?->m() ?? null) === null) {
+                            $b->run();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeChainCoalescedWithNullKeepsTheReceiverNullableWhereItDiffersFromAValue' => [
+                'code' => '<?php
+                    final class B {
+                        public function m(): ?int { return rand(0, 1) ? 1 : null; }
+                        public function run(): void {}
+                    }
+                    function f(?B $b): void {
+                        if (($b?->m() ?? null) !== 1) {
+                            $b->run();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeChainCoalescedWithANullableKeepsTheReceiverNullable' => [
+                'code' => '<?php
+                    final class B {
+                        public function m(): ?int { return rand(0, 1) ? 1 : null; }
+                        public function run(): void {}
+                    }
+                    function f(?B $b, ?int $o): void {
+                        if (($b?->m() ?? $o) !== null) {
+                            $b->run();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'typeCheckOfANullsafeChainCoalescedWithANullableKeepsTheReceiverNullable' => [
+                'code' => '<?php
+                    final class B {
+                        public function m(): ?int { return rand(0, 1) ? 1 : null; }
+                        public function run(): void {}
+                    }
+                    function f(?B $b, ?int $o): void {
+                        if (is_int($b?->m() ?? $o)) {
+                            $b->run();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeChainCoalescedWithNullThatReassignsItsReceiverDoesNotAssertIt' => [
+                'code' => '<?php
+                    final class B {
+                        public function m(?B $_b = null): ?int { return rand(0, 1) ? 1 : null; }
+                        public function run(): void {}
+                    }
+                    function make(): ?B { return rand(0, 1) ? new B : null; }
+                    function f(?B $b): void {
+                        if (($b?->m($b = make()) ?? null) !== null) {
+                            $b->run();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'typeCheckOfANullsafeCallReassigningItsReceiverDoesNotAssertIt' => [
                 'code' => '<?php
                     final class A {
@@ -14010,6 +14332,286 @@ final class ConditionalTest extends TestCase
                         return (check($a) ?: ($a = rand(0, 1) ? new A() : null) === null) && $a->ok();
                     }',
                 'error_message' => 'PossiblyNullReference',
+            ],
+            'falsyBoolOfATernaryKeepsTheVarNullable' => [
+                'code' => '<?php
+                    final class A { public bool $ok = true; public function run(): void {} }
+
+                    function f(?A $a): void {
+                        $ok = $a !== null ? $a->ok : false;
+                        if (!$ok) {
+                            $a->run();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+            ],
+            'boolOfATernaryWhoseElseMayBeTrueKeepsTheVarNullable' => [
+                'code' => '<?php
+                    final class A { public bool $ok = true; public function run(): void {} }
+
+                    function f(?A $a, bool $force): void {
+                        $ok = $a !== null ? $a->ok : $force;
+                        if ($ok) {
+                            $a->run();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+            ],
+            'boolOfATernarySaysNothingOfAVarReassignedAfterwards' => [
+                'code' => '<?php
+                    final class A { public bool $ok = true; public function run(): void {} }
+
+                    function f(?A $a, ?A $b): void {
+                        $ok = $a !== null ? $a->ok : false;
+                        $a = $b;
+                        if ($ok) {
+                            $a->run();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+            ],
+            'boolOfATernarySaysNothingOfAVarItsBranchReassigns' => [
+                'code' => '<?php
+                    final class A { public bool $ok = true; public function run(): void {} }
+
+                    function f(?A $a, ?A $b): void {
+                        $ok = $a !== null ? ($a = $b) !== null || random_int(0, 1) === 1 : false;
+                        if ($ok) {
+                            $a->run();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+            ],
+            'boolOfATernarySaysNothingOfAVarChangedThroughAReference' => [
+                'code' => '<?php
+                    final class A { public bool $ok = true; public function run(): void {} }
+
+                    function f(?A $a, ?A $b): void {
+                        $ref = &$a;
+                        $ok = $a !== null ? $a->ok : false;
+                        $ref = $b;
+                        if ($ok) {
+                            $a->run();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+            ],
+            'boolOfATernarySaysNothingOfAVarTheLoopReassigns' => [
+                'code' => '<?php
+                    final class A { public bool $ok = true; public function run(): void {} }
+
+                    function f(?A $a, ?A $b): void {
+                        $ok = $a !== null ? $a->ok : false;
+                        foreach ([1, 2] as $_) {
+                            if ($ok) {
+                                $a->run();
+                            }
+                            $a = $b;
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+            ],
+            'boolOfATernarySaysNothingOfAPropertyACallClearsAfterwards' => [
+                'code' => '<?php
+                    final class Job {
+                        public ?string $error = null;
+
+                        private function retry(): bool {
+                            $this->error = random_int(0, 1) ? "failed" : null;
+
+                            return true;
+                        }
+
+                        public function log(): void {
+                            $failed = $this->error !== null ? $this->error !== "" : false;
+                            $this->retry();
+                            if ($failed) {
+                                echo strlen($this->error);
+                            }
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'boolOfATernarySaysNothingOfAPropertyItsBranchClears' => [
+                'code' => '<?php
+                    final class Job {
+                        public ?string $error = null;
+
+                        private function retry(): bool {
+                            $this->error = random_int(0, 1) ? "failed" : null;
+
+                            return true;
+                        }
+
+                        public function log(): void {
+                            $failed = $this->error !== null ? $this->retry() : false;
+                            if ($failed) {
+                                echo strlen($this->error);
+                            }
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'propertyClearedByACallInATernaryBranchMayBeNullInTheBody' => [
+                'code' => '<?php
+                    final class Job {
+                        public ?string $error = null;
+
+                        private function retry(): bool {
+                            $this->error = random_int(0, 1) ? "failed" : null;
+
+                            return true;
+                        }
+
+                        public function log(): void {
+                            if ($this->error !== null ? $this->retry() : false) {
+                                echo strlen($this->error);
+                            }
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'propertyClearedByACallInTheElseOfATernaryMayBeNullInTheBody' => [
+                'code' => '<?php
+                    final class Job {
+                        public ?string $error = null;
+
+                        private function retry(): bool {
+                            $this->error = random_int(0, 1) ? "failed" : null;
+
+                            return true;
+                        }
+
+                        public function log(): void {
+                            if ($this->error === null ? false : $this->retry()) {
+                                echo strlen($this->error);
+                            }
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'propertyClearedByACallOnTheRightOfAnOrMayBeNullWhereTheStoredResultIsFalsy' => [
+                'code' => '<?php
+                    final class Job {
+                        public ?string $error = null;
+
+                        private function retry(): bool {
+                            $this->error = random_int(0, 1) ? "failed" : null;
+
+                            return true;
+                        }
+
+                        public function log(): void {
+                            $ok = $this->error === null || !$this->retry();
+                            if (!$ok) {
+                                echo strlen($this->error);
+                            }
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'boolOfAMatchSaysNothingOfAPropertyTheConditionOfALaterArmClears' => [
+                'code' => '<?php
+                    final class Job {
+                        public ?string $error = null;
+
+                        private function retry(): bool {
+                            $this->error = random_int(0, 1) ? "failed" : null;
+
+                            return true;
+                        }
+
+                        public function log(): void {
+                            $failed = match (true) {
+                                $this->error === null => false,
+                                $this->retry() => true,
+                                default => false,
+                            };
+                            if ($failed) {
+                                echo strlen($this->error);
+                            }
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'falsyBoolOfAMatchSaysNothingOfAPropertyTheConditionOfALaterArmClears' => [
+                'code' => '<?php
+                    final class Job {
+                        public ?string $error = null;
+
+                        private function retry(): bool {
+                            $this->error = random_int(0, 1) ? "failed" : null;
+
+                            return true;
+                        }
+
+                        public function length(): int {
+                            $done = match (true) {
+                                $this->error === null => true,
+                                $this->retry() => false,
+                                default => true,
+                            };
+                            if ($done) {
+                                return 0;
+                            }
+
+                            return strlen($this->error);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'propertyClearedByTheConditionOfALaterMatchArmMayBeNullInTheBody' => [
+                'code' => '<?php
+                    final class Job {
+                        public ?string $error = null;
+
+                        private function retry(): bool {
+                            $this->error = random_int(0, 1) ? "failed" : null;
+
+                            return true;
+                        }
+
+                        public function log(): void {
+                            if (match (true) {
+                                $this->error === null => false,
+                                $this->retry() => true,
+                                default => false,
+                            }) {
+                                echo strlen($this->error);
+                            }
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'propertyClearedByTheSecondConditionOfAMatchArmMayBeNullInTheBody' => [
+                'code' => '<?php
+                    final class Job {
+                        public ?string $error = null;
+
+                        private function retry(): bool {
+                            $this->error = random_int(0, 1) ? "failed" : null;
+
+                            return true;
+                        }
+
+                        public function log(bool $log): void {
+                            if (match (true) {
+                                $this->error === null, $this->retry() => false,
+                                default => $log,
+                            }) {
+                                echo strlen($this->error);
+                            }
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'lateStaticNarrowedToAChildWithOtherTypeArgumentsIsAContradiction' => [
                 'code' => '<?php

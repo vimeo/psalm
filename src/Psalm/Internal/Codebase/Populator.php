@@ -23,6 +23,7 @@ use Psalm\Internal\Type\TemplateDefaults;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeAlias\ClassTypeAlias;
+use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\ContainsClassLikeVisitor;
 use Psalm\Internal\TypeVisitor\ContainsTemplateExpressionVisitor;
@@ -1757,7 +1758,7 @@ final class Populator
 
     /**
      * @param array<string, array<string, Union>> $parent_extended_params
-     * @psalm-mutation-free
+     * @psalm-external-mutation-free
      */
     private static function extendType(
         Union $type,
@@ -1830,7 +1831,8 @@ final class Populator
             }
         }
 
-        return new Union($extended_types);
+        // two array shapes have the same key (`@extends Base<T|array{k: 1}>`)
+        return TypeCombiner::combine($extended_types);
     }
 
     private function populateDataFromParentClass(
@@ -2794,6 +2796,13 @@ final class Populator
             foreach ($aliased_method_names as $aliased_method_name) {
                 if (isset($storage->declaring_method_ids[$aliased_method_name])) {
                     $implementing_method_id = $storage->declaring_method_ids[$aliased_method_name];
+
+                    // PHP gives an enum these methods, whatever its traits declare
+                    if ($storage->is_enum
+                        && in_array($implementing_method_id->fq_class_name, ['UnitEnum', 'BackedEnum'], true)
+                    ) {
+                        continue;
+                    }
 
                     $implementing_class_storage = $this->classlike_storage_provider->get(
                         $implementing_method_id->fq_class_name,

@@ -244,6 +244,53 @@ final class TypeAlgebraTest extends TestCase
         );
     }
 
+    public function testStoredConditionWithTooManyClausesAssertsNothing(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $params = '';
+        $ternary = 'false';
+
+        // each ternary doubles the clauses
+        for ($i = 0; $i < 11; $i++) {
+            $params .= ", ?int \$a{$i}, bool \$b{$i}";
+            $ternary = "(\$a{$i} === null ? \$b{$i} : $ternary)";
+        }
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function f(?string $x' . $params . '): string {
+                    $ok = $x !== null && ' . $ternary . ';
+                    if ($ok) {
+                        return $x;
+                    }
+
+                    return "";
+                }',
+        );
+
+        Collector::start(null, []);
+
+        try {
+            $this->analyzeFile($file_path, new Context(), false);
+
+            $result = Collector::finish(0, 0);
+        } finally {
+            Collector::reset();
+        }
+
+        self::assertSame(
+            ['NullableReturnStatement', 'InvalidNullableReturnType'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+        self::assertNotNull($result);
+        self::assertSame(1, array_column($result['caps'], 'count', 'name')['assignment.too_many_clauses'] ?? 0);
+    }
+
     /**
      * @psalm-pure
      */

@@ -1254,6 +1254,309 @@ final class FunctionTemplateTest extends TestCase
                         );
                     }',
             ],
+            'closureGivenToAConstructorBeforeTheArgumentBindingItsClassTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Each {
+                        /**
+                         * @param callable(T): void $callback
+                         * @param list<T> $items
+                         */
+                        public function __construct(callable $callback, array $items) {
+                            foreach ($items as $item) {
+                                $callback($item);
+                            }
+                        }
+                    }
+
+                    new Each(function ($x): void { echo strlen($x); }, ["a"]);
+                    new Each(callback: function ($x): void { echo strlen($x); }, items: ["a"]);
+                    new Each(items: ["a"], callback: function ($x): void { echo strlen($x); });
+                    new Each(fn($x) => print(strlen($x)), ["a"]);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureGivenToAnInheritedConstructorBeforeTheArgumentBindingItsClassTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Each {
+                        /**
+                         * @param callable(T): void $callback
+                         * @param list<T> $items
+                         */
+                        public function __construct(callable $callback, array $items) {
+                            foreach ($items as $item) {
+                                $callback($item);
+                            }
+                        }
+                    }
+
+                    /**
+                     * @template U
+                     * @extends Each<U>
+                     */
+                    final class Child extends Each {}
+
+                    /** @extends Each<int> */
+                    final class OfInts extends Each {
+                        /** @param list<int> $ints */
+                        public function __construct(array $ints) {
+                            parent::__construct(function ($x): void { echo $x + 1; }, $ints);
+                        }
+                    }
+
+                    /**
+                     * @template V
+                     * @psalm-consistent-constructor
+                     * @psalm-consistent-templates
+                     */
+                    class Root {
+                        /**
+                         * @param callable(V): void $callback
+                         * @param V $item
+                         */
+                        public function __construct(callable $callback, $item) {
+                            $callback($item);
+                        }
+
+                        public static function make(): static {
+                            return new static(function ($x): void { echo strlen($x); }, "a");
+                        }
+                    }
+
+                    new Child(function ($x): void { echo strlen($x); }, ["a"]);
+                    new /** @extends Each<string> */ class(function ($x): void { echo strlen($x); }, ["a"])
+                        extends Each {};',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureGivenToAConstructorBeforeAnArgumentOfATypeTheClassFixes' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Each {
+                        /**
+                         * @param callable(T): void $callback
+                         * @param list<T> $items
+                         */
+                        public function __construct(callable $callback, array $items) {
+                            foreach ($items as $item) {
+                                $callback($item);
+                            }
+                        }
+                    }
+
+                    /** @extends Each<int|string> */
+                    final class OfKeys extends Each {}
+
+                    new OfKeys(
+                        function ($x): void {
+                            /** @psalm-check-type-exact $x = int|string */
+                            echo $x;
+                        },
+                        ["a"],
+                    );',
+            ],
+            'closureGivenToAConstructorBeforeAnArgumentThatBindsNothing' => [
+                'code' => '<?php
+                    /** @template T of int|string */
+                    final class Each {
+                        /**
+                         * @param callable(T): void $callback
+                         * @param list<T> $items
+                         */
+                        public function __construct(callable $callback, array $items) {
+                            foreach ($items as $item) {
+                                $callback($item);
+                            }
+                        }
+                    }
+
+                    new Each(
+                        function ($x): void {
+                            /** @psalm-check-type-exact $x = int|string */
+                            echo $x;
+                        },
+                        [],
+                    );',
+            ],
+            'closureGivenToAConstructorBeforeAnAssigningArgumentIsAnalysedFirst' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Lazy {
+                        /**
+                         * @param callable(T): void $callback
+                         * @param T $item
+                         */
+                        public function __construct(callable $callback, $item) {
+                            $callback($item);
+                        }
+                    }
+
+                    $x = "a";
+                    new Lazy(
+                        function (int $i) use ($x): void {
+                            /** @psalm-check-type-exact $x = "a" */
+                            echo $x . $i;
+                        },
+                        $x = 1,
+                    );',
+            ],
+            'closureGivenToAConstructorTakesTheOtherValuesTheObjectGivesIt' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Handler {
+                        /**
+                         * @param Closure(T, T): void $callback
+                         * @param T $last
+                         */
+                        public function __construct(private Closure $callback, private mixed $last) {}
+
+                        /** @param T $item */
+                        public function handle(mixed $item): void {
+                            ($this->callback)($item, $this->last);
+                            $this->last = $item;
+                        }
+                    }
+
+                    $typed = new Handler(function (int $i, int $_): void { echo $i; }, 1);
+                    $typed->handle(2);
+
+                    $variadic = new Handler(function (int ...$i): void { echo count($i); }, 1);
+                    $variadic->handle(2);
+
+                    $half_typed = new Handler(function (int $i, $_): void { echo $i; }, 1);
+                    $half_typed->handle(2);
+
+                    $untyped = new Handler(
+                        function ($i, $_): void {
+                            /** @psalm-check-type-exact $i = mixed */
+                            echo 1;
+                        },
+                        1,
+                    );
+                    $untyped->handle(2);',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureParamType'],
+                'php_version' => '8.1',
+            ],
+            'closureGivenToAConstructorWithATemplateTheObjectWidensAndAnotherItKeeps' => [
+                'code' => '<?php
+                    /**
+                     * @template TOpen
+                     * @template TSettled
+                     */
+                    class Handler {
+                        /**
+                         * @param Closure(TOpen, TSettled): void $callback
+                         * @param TOpen $open
+                         * @param TSettled $settled
+                         */
+                        public function __construct(
+                            private Closure $callback,
+                            private mixed $open,
+                            private mixed $settled,
+                        ) {}
+
+                        /** @param TOpen $open */
+                        public function set(mixed $open): void {
+                            ($this->callback)($open, $this->settled);
+                            $this->open = $open;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Handler<T, string>
+                     */
+                    final class StringHandler extends Handler {}
+
+                    $handler = new Handler(function ($_open, $_settled): void { echo 1; }, 1, "a");
+                    $handler->set(2);
+
+                    $string_handler = new StringHandler(function ($_open, $_settled): void { echo 1; }, 1, "a");
+                    $string_handler->set(2);',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureParamType'],
+                'php_version' => '8.1',
+            ],
+            'closureGivenToAStaticMethodOfAGenericClassBeforeTheArgumentBindingItsParamTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /**
+                         * @template U
+                         * @param callable(U): void $callback
+                         * @param U $value
+                         */
+                        public static function with(callable $callback, $value): void {
+                            $callback($value);
+                        }
+                    }
+
+                    Collection::with(function ($x): void { echo strlen($x); }, "a");',
+            ],
+            'closureBeforeSeveralArgumentsBindingItsParamTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param callable(T): void $callback
+                     * @param T $first
+                     * @param T $second
+                     */
+                    function both(callable $callback, $first, $second): void {
+                        $callback($first);
+                        $callback($second);
+                    }
+
+                    both(function ($x): void { echo $x; }, 1, "a");',
+            ],
+            'closureReturningTheTemplateOfItsParamGivenToAConstructorIsNotTypedByTheLaterArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template TCarry
+                     * @template TItem
+                     */
+                    final class Fold {
+                        /**
+                         * @param callable(TCarry, TItem): TCarry $f
+                         * @param TCarry $init
+                         * @param list<TItem> $items
+                         */
+                        public function __construct(callable $f, $init, array $items) {
+                            foreach ($items as $item) {
+                                $init = $f($init, $item);
+                            }
+                        }
+                    }
+
+                    new Fold(fn($carry, int $i) => $carry === null ? $i : $i + 1, null, [1, 2]);',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureParamType'],
+                'php_version' => '8.0',
+            ],
+            'closureGivenToAConstructorOfATrait' => [
+                'code' => '<?php
+                    /** @template T */
+                    trait Init {
+                        /**
+                         * @param callable(T): void $callback
+                         * @param T $item
+                         */
+                        public function __construct(callable $callback, $item) {
+                            $callback($item);
+                        }
+                    }
+
+                    /** @template U */
+                    final class Task {
+                        /** @use Init<U> */
+                        use Init;
+                    }
+
+                    new Task(function ($x): void { echo strlen($x); }, "a");',
+            ],
             'closureReturningTheTemplateOfItsParamKeepsItWidenedByTheLaterArgument' => [
                 'code' => '<?php
                     /**
@@ -8045,6 +8348,78 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'templateOrStringTakesTheObjectsThatHaveAToString' => [
+                'code' => '<?php
+                    /**
+                     * @template T of Throwable
+                     * @param T|string|Closure(): T $e
+                     * @return T
+                     */
+                    function resolve($e): Throwable {
+                        throw $e instanceof Throwable ? $e : new Exception();
+                    }
+
+                    /**
+                     * @template T of Throwable
+                     * @param T|string|iterable<T> $e
+                     * @return T
+                     */
+                    function first($e): Throwable {
+                        throw $e instanceof Throwable ? $e : new Exception();
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param T|string $o
+                     * @return T
+                     */
+                    function objectOf($o): object {
+                        return is_object($o) ? $o : throw new Exception();
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param class-string<T>|T|string $o
+                     * @return T
+                     */
+                    function make($o): object {
+                        return is_object($o) ? $o : throw new Exception();
+                    }
+
+                    /**
+                     * @template T
+                     * @param T|scalar $v
+                     * @return T
+                     */
+                    function notScalar($v) {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @param RuntimeException|Closure(): RuntimeException $same
+                     * @param RuntimeException|Closure(): LogicException $closure
+                     * @param RuntimeException|list<LogicException> $list
+                     * @param RuntimeException|ArrayObject<int, int> $object
+                     * @param RuntimeException|class-string<LogicException> $class
+                     */
+                    function run($same, $closure, $list, $object, $class): void {
+                        $a = resolve($same);
+                        /** @psalm-check-type-exact $a = RuntimeException */;
+                        $b = resolve($closure);
+                        /** @psalm-check-type-exact $b = LogicException|RuntimeException */;
+                        $c = first($list);
+                        /** @psalm-check-type-exact $c = LogicException|RuntimeException */;
+                        $d = objectOf($object);
+                        /** @psalm-check-type-exact $d = ArrayObject<int, int>|RuntimeException */;
+                        $e = make($class);
+                        /** @psalm-check-type-exact $e = LogicException|RuntimeException */;
+                        $f = notScalar($object);
+                        /** @psalm-check-type-exact $f = ArrayObject<int, int>|RuntimeException */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'templateOrCallableOfItKeepsAStringThatIsNotKnownToBeCallable' => [
                 'code' => '<?php
                     /**
@@ -11692,6 +12067,58 @@ final class FunctionTemplateTest extends TestCase
                     map(fn($i) => $i->foo(), $ints);',
                 'error_message' => 'InvalidMethodCall',
             ],
+            'closureBeforeSeveralArgumentsBindingItsParamTemplateIsChecked' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param callable(T): void $callback
+                     * @param T $first
+                     * @param T $second
+                     */
+                    function both(callable $callback, $first, $second): void {
+                        $callback($first);
+                        $callback($second);
+                    }
+
+                    both(function ($x): void { echo strlen($x); }, "a", [1]);',
+                'error_message' => 'PossiblyInvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:60',
+            ],
+            'closureGivenToAConstructorBeforeSeveralArgumentsBindingItsClassTemplateIsChecked' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Both {
+                        /**
+                         * @param callable(T): void $callback
+                         * @param T $first
+                         * @param T $second
+                         */
+                        public function __construct(callable $callback, $first, $second) {
+                            $callback($first);
+                            $callback($second);
+                        }
+                    }
+
+                    new Both(function ($x): void { echo strlen($x); }, "a", [1]);',
+                'error_message' => 'PossiblyInvalidArgument',
+            ],
+            'closureGivenToAConstructorBeforeTheArgumentBindingItsClassTemplateIsChecked' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Each {
+                        /**
+                         * @param callable(T): void $callback
+                         * @param list<T> $items
+                         */
+                        public function __construct(callable $callback, array $items) {
+                            foreach ($items as $item) {
+                                $callback($item);
+                            }
+                        }
+                    }
+
+                    new Each(function ($x): void { $x->foo(); }, [1]);',
+                'error_message' => 'InvalidMethodCall',
+            ],
             'offsetOfATemplateWithoutOffsetsIsStillPossiblyInvalidOutsideOfIsset' => [
                 'code' => '<?php
                     /**
@@ -14687,6 +15114,28 @@ final class FunctionTemplateTest extends TestCase
                     ids(1, 1.5);',
                 'error_message' => 'InvalidScalarArgument',
                 'error_levels' => [],
+            ],
+            'objectOutsideTheBoundOfATemplateBesideAStringIsStillCastToAString' => [
+                'code' => '<?php
+                    final class Name {
+                        public function __toString(): string {
+                            return "a";
+                        }
+                    }
+
+                    /**
+                     * @template T of int
+                     * @param T|string $v
+                     */
+                    function intOrString($v): void {}
+
+                    /** @param int|Name $v */
+                    function run($v): void {
+                        intOrString($v);
+                    }',
+                'error_message' => 'ImplicitToStringCast',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'templateBoundedByTemplateBoundedByNativeParamType' => [
                 'code' => '<?php

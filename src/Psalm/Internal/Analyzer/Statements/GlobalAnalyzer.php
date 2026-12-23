@@ -26,6 +26,9 @@ use Psalm\IssueBuffer;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type;
+use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Union;
 use WeakMap;
 
@@ -265,7 +268,7 @@ final class GlobalAnalyzer
     /**
      * What a function may find in a global without a declared type, when it starts or after a call: a value of the
      * type the file scope holds, $held_type. null, false and an empty array only are what the global is initialized
-     * to.
+     * to, as are null and an empty array for an item.
      */
     private static function getTypeWritableByCalls(
         Codebase $codebase,
@@ -274,7 +277,54 @@ final class GlobalAnalyzer
     ): Union {
         return $held_type->isNull() || $held_type->isFalse() || $held_type->isEmptyArray()
             ? VariableFetchAnalyzer::getGlobalType($var_id, $codebase->analysis_php_version_id)
-            : ClosureAnalyzer::widenLiterals($held_type);
+            : self::forgetInitialItems(ClosureAnalyzer::widenLiterals($held_type));
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function forgetInitialItems(Union $type): Union
+    {
+        if ($type->getRecursiveParts() !== null) {
+            return $type;
+        }
+
+        $atomics = $type->getAtomicTypes();
+
+        foreach ($atomics as $key => $atomic) {
+            if ($atomic instanceof TKeyedArray) {
+                $properties = [];
+
+                foreach ($atomic->properties as $property_key => $property) {
+                    $properties[$property_key] = self::forgetInitialItem($property);
+                }
+
+                $fallback_params = $atomic->fallback_params;
+
+                if ($fallback_params !== null) {
+                    $fallback_params[1] = self::forgetInitialItem($fallback_params[1]);
+                }
+
+                $atomics[$key] = $atomic->withItems($properties, $fallback_params);
+            } elseif ($atomic instanceof TArray) {
+                $atomics[$key] = $atomic->setTypeParams([
+                    $atomic->type_params[0],
+                    self::forgetInitialItem($atomic->type_params[1]),
+                ]);
+            }
+        }
+
+        return $type->setTypes($atomics);
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function forgetInitialItem(Union $item): Union
+    {
+        return $item->isNull() || $item->isEmptyArray()
+            ? $item->setTypes(['mixed' => new TMixed()])
+            : self::forgetInitialItems($item);
     }
 
     /**

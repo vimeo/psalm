@@ -181,6 +181,21 @@ use const PHP_INT_MIN;
  */
 final class AssertionFinder
 {
+    /**
+     * The pattern of the strings that pass each check. In a locale with letters of its own, they are bytes above 127,
+     * that no taint needs.
+     */
+    private const CTYPE_PATTERNS = [
+        'ctype_alnum' => '/^[a-zA-Z0-9]+$/D',
+        'ctype_alpha' => '/^[a-zA-Z]+$/D',
+        'ctype_digit' => '/^[0-9]+$/D',
+        'ctype_graph' => '/^[!-~]+$/D',
+        'ctype_lower' => '/^[a-z]+$/D',
+        'ctype_print' => '/^[ -~]+$/D',
+        'ctype_upper' => '/^[A-Z]+$/D',
+        'ctype_xdigit' => '/^[0-9a-fA-F]+$/D',
+    ];
+
     public const ASSIGNMENT_TO_RIGHT = 1;
     public const ASSIGNMENT_TO_LEFT = -1;
 
@@ -3068,8 +3083,13 @@ final class AssertionFinder
             'ctype_digit' => new PassesCtype(
                 new Atomic\TNumericString,
                 [new Atomic\TIntRange(48, 57), new Atomic\TIntRange(256, null)],
+                PatternCharacters::getTaintsRemoved(self::CTYPE_PATTERNS['ctype_digit']),
             ),
-            'ctype_lower' => new PassesCtype(new Atomic\TNonEmptyLowercaseString, [new Atomic\TIntRange(97, 122)]),
+            'ctype_lower' => new PassesCtype(
+                new Atomic\TNonEmptyLowercaseString,
+                [new Atomic\TIntRange(97, 122)],
+                PatternCharacters::getTaintsRemoved(self::CTYPE_PATTERNS['ctype_lower']),
+            ),
             default => null,
         };
     }
@@ -3092,13 +3112,8 @@ final class AssertionFinder
         }
 
         $argument = $conditional->getArgs()[0]->value;
-        $chain = $argument;
 
-        while ($chain instanceof PhpParser\Node\Expr\Assign) {
-            $chain = $chain->expr;
-        }
-
-        if (self::getReceiversOfNullsafeLinks($chain) === []) {
+        if (self::getReceiversOfNullsafeLinks(FormulaGenerator::getChainWithItsValue($argument)) === []) {
             return null;
         }
 
@@ -3187,6 +3202,20 @@ final class AssertionFinder
                     $negate,
                 );
             }
+        }
+
+        if ($if_types === []
+            && $first_arg_expr !== null
+            && $source instanceof StatementsAnalyzer
+            && $function_id !== null
+            && isset(self::CTYPE_PATTERNS[$function_id])
+        ) {
+            return self::getCtypeAssertions(
+                $first_arg_expr,
+                self::CTYPE_PATTERNS[$function_id],
+                $source,
+                $this_class_name,
+            );
         }
 
         return $if_types;
@@ -4925,6 +4954,24 @@ final class AssertionFinder
         $assertions = [...$assertions, ...$matches_assertions];
 
         return $assertions === [] ? [] : [$assertions];
+    }
+
+    /**
+     * @return array<string, non-empty-list<non-empty-list<Assertion>>>
+     */
+    private static function getCtypeAssertions(
+        PhpParser\Node\Expr $argument,
+        string $pattern,
+        StatementsAnalyzer $source,
+        ?string $this_class_name,
+    ): array {
+        $var_id = self::getStringFormVarId($argument, $this_class_name, $source);
+
+        if ($var_id === null) {
+            return [];
+        }
+
+        return [$var_id => [[new MatchesPattern(PatternCharacters::getTaintsRemoved($pattern))]]];
     }
 
     /**
