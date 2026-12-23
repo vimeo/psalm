@@ -1700,6 +1700,18 @@ final class GeneratorTest extends TestCase
                 ],
                 'ignored_issues' => ['MissingClosureReturnType'],
             ],
+            'foreachOverAGeneratorOfVoid' => [
+                'code' => '<?php
+                    /** @param Generator<int, void> $g */
+                    function last(Generator $g): ?string {
+                        $last = "x";
+                        foreach ($g as $v) {
+                            $last = $v;
+                        }
+                        /** @psalm-check-type-exact $last = "x"|null */;
+                        return $last;
+                    }',
+            ],
             'yieldFromTwiceWithVoidSend' => [
                 'code' => '<?php
                     /**
