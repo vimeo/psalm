@@ -473,69 +473,6 @@ final class OrAnalyzer
     }
 
     /**
-     * Reports the assertions of the right operand that are redundant or never hold where the left one is false
-     *
-     * @param list<Clause> $clauses_for_right_analysis
-     * @param list<Clause> $right_clauses
-     */
-    private static function reportRightAssertions(
-        StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Expr\BinaryOp $stmt,
-        Context $context,
-        Context $right_context,
-        array $clauses_for_right_analysis,
-        array $right_clauses,
-    ): void {
-        $right_referenced_var_ids = $right_context->cond_referenced_var_ids;
-
-        $clauses_for_right_analysis = Context::removeReconciledClauses(
-            $clauses_for_right_analysis,
-            $right_context->assigned_var_ids,
-        )[0];
-
-        $combined_right_clauses = Algebra::simplifyCNF(
-            [...$clauses_for_right_analysis, ...$right_clauses],
-        );
-
-        $active_right_type_assertions = [];
-
-        $right_type_assertions = Algebra::getTruthsFromFormula(
-            $combined_right_clauses,
-            spl_object_id($stmt->right),
-            $right_referenced_var_ids,
-            $active_right_type_assertions,
-        );
-
-        // the reconciliation only reports the assertions of the right side: its types are not used
-        if (array_intersect_key($active_right_type_assertions, $right_referenced_var_ids)
-            || self::hasNestedAssertions($right_type_assertions)
-        ) {
-            [$right_type_assertions, $active_right_type_assertions] = self::withoutExcludedLiterals(
-                $statements_analyzer->node_data->getNegatedLeftReconciliation($stmt),
-                $right_type_assertions,
-                $active_right_type_assertions,
-                $right_context->vars_in_scope,
-            );
-
-            $right_changed_var_ids = [];
-
-            Reconciler::reconcileKeyedTypes(
-                $right_type_assertions,
-                $active_right_type_assertions,
-                $right_context->vars_in_scope,
-                $right_context->references_in_scope,
-                $right_changed_var_ids,
-                $right_referenced_var_ids,
-                $statements_analyzer,
-                [],
-                $context->inside_loop,
-                new CodeLocation($statements_analyzer->getSource(), $stmt->right),
-                $context->inside_negation,
-            );
-        }
-    }
-
-    /**
      * Gives the context of the body of an if what the operands of its condition changed: the body runs where the left
      * side held, or where the right one ran and held
      *
