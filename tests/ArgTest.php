@@ -405,6 +405,60 @@ final class ArgTest extends TestCase
                         return getId($counts) + (isset($checked["id"]) ? getId($checked) : 0);
                     }',
             ],
+            'genericArrayWhoseKeysAreNotTheOptionalKeysOfAnUnsealedShape' => [
+                'code' => '<?php
+                    /** @param array{id?: int, 5?: string, ...} $row */
+                    function takes(array $row): void {}
+
+                    /**
+                     * @param array<int<10, max>, bool> $ints
+                     * @param array<string, never> $none
+                     */
+                    function f(array $ints, array $none): void {
+                        takes($ints);
+                        takes($none);
+                        takes([]);
+                    }',
+            ],
+            'unsealedShapeWithOptionalKeysWrittenToUnderAnUnknownKey' => [
+                'code' => '<?php
+                    /**
+                     * @param array{id?: int, ...} $row
+                     * @return array{id?: int, ...}
+                     */
+                    function write(array $row, int $key): array {
+                        $row[$key] = "v";
+                        return $row;
+                    }
+
+                    /**
+                     * @param array{id?: int, ...} $row
+                     * @return array{id?: int, ...}
+                     */
+                    function append(array $row): array {
+                        $row[] = "v";
+                        return $row;
+                    }
+
+                    /**
+                     * @param array{id?: int, ...<string, string|int>} $row
+                     * @return array{id?: int, ...}
+                     */
+                    function writeInt(array $row, string $key): array {
+                        $row[$key] = 1;
+                        return $row;
+                    }',
+            ],
+            'arrayOfMixedForAnUnsealedShapeWithAnOptionalKey' => [
+                'code' => '<?php
+                    /** @param array{id?: int, ...} $row */
+                    function takes(array $row): void {}
+
+                    /** @param array<string, mixed> $row */
+                    function f(array $row): void {
+                        takes($row);
+                    }',
+            ],
             'offsetOfAGenericArrayCheckedForTruthinessMayBeMissingAfterTheCheck' => [
                 'code' => '<?php
                     /** @param array<string, int> $a */
@@ -2474,6 +2528,19 @@ final class ArgTest extends TestCase
                         return takes($in);
                     }',
                 'error_message' => 'InvalidArgument',
+            ],
+            'genericArrayForAnUnsealedShapeWithAnOptionalKeyOfAnotherType' => [
+                'code' => '<?php
+                    /** @param array{id?: int, ...} $row */
+                    function getId(array $row): int {
+                        return $row["id"] ?? 0;
+                    }
+
+                    /** @param array<string, string> $row */
+                    function f(array $row): int {
+                        return getId($row);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:38 - Argument 1 of getId expects array{id?: int, ...<array-key, mixed>}, but array<string, string> provided' . "\n  offset 'id' expects int, string provided",
             ],
             'unsealedShapeWithAnotherRequiredKeyForAnUnsealedShapeWithARequiredKeyIsPossiblyUndefined' => [
                 'code' => '<?php

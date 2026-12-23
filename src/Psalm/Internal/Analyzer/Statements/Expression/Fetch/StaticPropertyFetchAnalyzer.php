@@ -42,6 +42,7 @@ use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TString;
+use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
 use function array_values;
@@ -521,7 +522,7 @@ final class StaticPropertyFetchAnalyzer
     /**
      * Queues the class and property move rewrites for a static property reference (Psalter migrations).
      */
-    public static function handleMigration(
+    private static function handleMigration(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\StaticPropertyFetch $stmt,
         PhpParser\Node\Name $class_name,
@@ -639,7 +640,7 @@ final class StaticPropertyFetchAnalyzer
             );
         }
 
-        foreach ($stmt_class_type->getAtomicTypes() as $class_atomic_type) {
+        foreach (self::getReceiverTypes($stmt_class_type) as $class_atomic_type) {
             // a fetch on null is an error, reported above
             if ($class_atomic_type instanceof TNull) {
                 continue;
@@ -668,13 +669,11 @@ final class StaticPropertyFetchAnalyzer
 
             // `$object::$prop` is a static fetch on the object's class, so instance-only rules
             // (dynamic properties, __get, @property) don't apply
-            $fq_class_names = $class_atomic_type instanceof TNamedObject
-                ? [self::getClassNameFromObjectType(
-                    $codebase,
-                    $class_atomic_type,
-                    InstancePropertyFetchAnalyzer::getPropertyName($statements_analyzer, $stmt),
-                )]
-                : self::getClassNamesFromClassStringType($class_atomic_type);
+            $fq_class_names = self::getClassNames(
+                $codebase,
+                $class_atomic_type,
+                InstancePropertyFetchAnalyzer::getPropertyName($statements_analyzer, $stmt),
+            );
 
             if ($fq_class_names !== null) {
                 $fake_stmt_type = null;
@@ -807,10 +806,59 @@ final class StaticPropertyFetchAnalyzer
     }
 
     /**
+     * The types of the class of `$class::$property`, with the bound of a template that is always an object of a known
+     * class in place of the template
+     *
+     * @return list<Atomic>
+     * @psalm-pure
+     */
+    public static function getReceiverTypes(Union $class_type): array
+    {
+        $receiver_types = [];
+
+        foreach ($class_type->getAtomicTypes() as $atomic_type) {
+            $object_types = [];
+
+            if ($atomic_type instanceof TTemplateParam) {
+                foreach (self::getReceiverTypes($atomic_type->as) as $bound_type) {
+                    if (!$bound_type instanceof TNamedObject) {
+                        $object_types = [];
+
+                        break;
+                    }
+
+                    foreach ($atomic_type->extra_types as $extra_type) {
+                        $bound_type = $bound_type->addIntersectionType($extra_type);
+                    }
+
+                    $object_types[] = $bound_type;
+                }
+            }
+
+            $receiver_types = [...$receiver_types, ...($object_types === [] ? [$atomic_type] : $object_types)];
+        }
+
+        return $receiver_types;
+    }
+
+    /**
+     * Returns the classes to look up `$property` on in `$class::$property`, or null when the type does not name
+     * specific classes.
+     *
+     * @return non-empty-list<string>|null
+     */
+    public static function getClassNames(Codebase $codebase, Atomic $class_type, ?string $prop_name): ?array
+    {
+        return $class_type instanceof TNamedObject
+            ? [self::getClassNameFromObjectType($codebase, $class_type, $prop_name)]
+            : self::getClassNamesFromClassStringType($class_type);
+    }
+
+    /**
      * Returns the class to look up `$property` on in `$object::$property`: for an intersection,
      * the first of its classes that has the property.
      */
-    public static function getClassNameFromObjectType(
+    private static function getClassNameFromObjectType(
         Codebase $codebase,
         TNamedObject $object_type,
         ?string $prop_name,
@@ -839,7 +887,7 @@ final class StaticPropertyFetchAnalyzer
      * @return non-empty-list<string>|null
      * @psalm-pure
      */
-    public static function getClassNamesFromClassStringType(Atomic $class_type): ?array
+    private static function getClassNamesFromClassStringType(Atomic $class_type): ?array
     {
         if ($class_type instanceof TClassString) {
             return $class_type->as_type !== null ? [$class_type->as_type->value] : null;

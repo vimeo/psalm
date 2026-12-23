@@ -76,6 +76,38 @@ final class OverlayOracleTest extends TestCase
             namespace Shop;
             final class Consumer { public function get(): Named { return Maker::make(); } }',
 
+        // what other files have since they were scanned
+        'src/Flags.php' => '<?php
+            namespace Shop;
+            final class Flags { /** @return 0|1|2|3 */ public function get(): int { return 0; } }',
+        'src/Report.php' => '<?php
+            namespace Shop;
+            final class Report { public function f(Flags $flags): bool { return $flags->get() === 1; } }',
+        // scanned before the file that uses it
+        'src/Base.php' => '<?php namespace Shop; const BASE = 1;',
+        'src/Rates.php' => '<?php
+            namespace Shop;
+            final class Rates {
+                public const FULL = \Shop\BASE;
+                /** @return 1 */
+                public function full(): int { return self::FULL; }
+            }',
+        'src/Shape.php' => '<?php
+            namespace Shop;
+            abstract class Shape { public function sides(): int { return 0; } }',
+        'src/aliases.php' => '<?php class_alias(\Shop\Shape::class, "Shop\Figure");',
+        'src/Area.php' => '<?php
+            namespace Shop;
+            final class Area { public function f(Figure $figure): int { return $figure->sides(); } }',
+        'src/Factory.php' => '<?php
+            namespace Shop;
+            final class Factory {
+                public function name(): string { return "one"; }
+                public function make(): Shape {
+                    return new class extends Shape { #[\Override] public function sides(): int { return 3; } };
+                }
+            }',
+
         // files with issues
         'src/Text.php' => '<?php
             namespace Shop;
@@ -216,6 +248,21 @@ final class OverlayOracleTest extends TestCase
         yield 'function of a file Composer loads' => [
             'src/functions.php', 'string { return "no. " . (string) $id; }', 'int { return $id; }', Strategy::FRESH,
             ['InvalidReturnStatement src/Cart.php:9', 'InvalidReturnType src/Cart.php:9'],
+        ];
+
+        yield 'int-mask of the same ints' => [
+            'src/Flags.php', '0|1|2|3', 'int-mask<1, 2>', Strategy::SIGNATURE, ['IntMaskComparison src/Report.php:3'],
+        ];
+        yield 'constant of a namespace' => [
+            'src/Base.php', 'BASE = 1', 'BASE = 2', Strategy::FRESH,
+            ['InvalidReturnStatement src/Rates.php:6', 'InvalidReturnType src/Rates.php:5'],
+        ];
+        yield 'removed class_alias' => [
+            'src/aliases.php', 'class_alias(\Shop\Shape::class, "Shop\Figure");', '', Strategy::FRESH,
+            ['UnanalyzedCode src/Area.php:3', 'UndefinedClass src/Area.php:3'],
+        ];
+        yield 'body before an anonymous class that overrides a method' => [
+            'src/Factory.php', '"one"', '"three"', Strategy::BODY, [],
         ];
 
         // the issue is there before

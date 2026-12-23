@@ -13,7 +13,6 @@ use Psalm\Internal\Analyzer\ClassAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
-use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\ConstructorExits;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
@@ -126,8 +125,6 @@ final class ReturnAnalyzer
 
         // what a closure wrote to a variable it captures by reference stays written when it returns
         ClosureAnalyzer::addCapturedByRefTypesAtExit($statements_analyzer, $context);
-
-        ConstructorExits::record($statements_analyzer, $context);
     }
 
     private static function analyzeReturn(
@@ -135,7 +132,7 @@ final class ReturnAnalyzer
         PhpParser\Node\Stmt\Return_ $stmt,
         Context $context,
     ): void {
-        $var_comment_type = self::applyVarComments($statements_analyzer, $stmt, $context);
+        $var_comment_type = AssignmentAnalyzer::applyVarComments($statements_analyzer, $stmt, $context, false);
 
         if ($stmt->expr) {
             // a `return` of a file included in the returned expression must not end that expression's use
@@ -161,7 +158,7 @@ final class ReturnAnalyzer
 
         $context->finally_scope?->addVarsAtExit($context->vars_in_scope, $statements_analyzer->codebase);
 
-        $context->has_returned = true;
+        self::recordReturn($statements_analyzer, $context);
 
         $source = $statements_analyzer->getSource();
 
@@ -182,52 +179,23 @@ final class ReturnAnalyzer
     }
 
     /**
-     * Gives the variables the types the `@var` tags above the statement declare
-     *
-     * @return ?Union the type of the `@var` that names no variable: that of the returned value
+     * Records the state at a `return`, unless it isn't reached, e.g. after the call of a method that always throws
      */
-    private static function applyVarComments(
-        StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Stmt\Return_ $stmt,
-        Context $context,
-    ): ?Union {
-        $doc_comment = $stmt->getDocComment();
-
-        if ($doc_comment === null) {
-            return null;
+    private static function recordReturn(StatementsAnalyzer $statements_analyzer, Context $context): void
+    {
+        if ($context->has_returned) {
+            return;
         }
 
-        $returned_type = null;
+        $context->has_returned = true;
 
-        foreach (CommentAnalyzer::getVarComments($doc_comment, $statements_analyzer, $stmt) as $var_comment) {
-            if (!$var_comment->type) {
-                continue;
-            }
+        ConstructorExits::record($statements_analyzer, $context);
 
-            [$comment_type, $type_location] = AssignmentAnalyzer::getVarDocblockType(
-                $statements_analyzer,
-                $var_comment,
-                $var_comment->type,
-                $context,
-            );
+        $source = $statements_analyzer->getSource();
 
-            if (!$var_comment->var_id) {
-                $returned_type = $comment_type;
-                continue;
-            }
-
-            AssignmentAnalyzer::setVarTypeFromDocblock(
-                $statements_analyzer,
-                $var_comment,
-                $var_comment->var_id,
-                $comment_type,
-                $type_location,
-                $context,
-                false,
-            );
+        if ($source instanceof FunctionLikeAnalyzer) {
+            $source->addReturnTypes($context);
         }
-
-        return $returned_type;
     }
 
     private static function getReturnedType(
@@ -278,8 +246,6 @@ final class ReturnAnalyzer
         Context $context,
     ): void {
         $codebase = $statements_analyzer->codebase;
-
-        $source->addReturnTypes($context);
 
         $source->examineParamTypes($statements_analyzer, $context, $codebase, $stmt);
 
@@ -1405,7 +1371,7 @@ final class ReturnAnalyzer
 
         if (ExpressionAnalyzer::analyze($statements_analyzer, $expr, $context) === false) {
             $statements_analyzer->addUnanalyzedExit($expr, $context);
-            $context->has_returned = true;
+            self::recordReturn($statements_analyzer, $context);
 
             return false;
         }

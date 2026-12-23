@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
+use PhpParser\Node\Arg;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
+use Psalm\Internal\Type\LoopTypeWidener;
+use Psalm\NodeTypeProvider;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
-use Psalm\Type\Atomic\TIntRange;
-use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Union;
 
 use function count;
@@ -41,32 +43,32 @@ final class RandReturnTypeProvider implements FunctionReturnTypeProviderInterfac
             return null;
         }
 
-        $statements_source = $event->getStatementsSource();
-        $nodeTypeProvider = $statements_source->getNodeTypeProvider();
+        $node_type_provider = $event->getStatementsSource()->getNodeTypeProvider();
 
-        $first_arg = $nodeTypeProvider->getType($call_args[0]->value);
-        $second_arg = $nodeTypeProvider->getType($call_args[1]->value);
+        [$min_value, $highest_min] = self::getBounds(
+            ArgumentsAnalyzer::getArgByPositionOrName($call_args, 0, 'min'),
+            $node_type_provider,
+        );
+        [$lowest_max, $max_value] = self::getBounds(
+            ArgumentsAnalyzer::getArgByPositionOrName($call_args, 1, 'max'),
+            $node_type_provider,
+        );
 
-        $min_value = null;
-        if ($first_arg !== null && $first_arg->isSingleAtomic()) {
-            $first_atomic_type = $first_arg->getSingleAtomic();
-            if ($first_atomic_type instanceof TLiteralInt) {
-                $min_value = $first_atomic_type->value;
-            } elseif ($first_atomic_type instanceof TIntRange) {
-                $min_value = $first_atomic_type->min_bound;
-            }
-        }
-
-        $max_value = null;
-        if ($second_arg !== null && $second_arg->isSingleAtomic()) {
-            $second_atomic_type = $second_arg->getSingleAtomic();
-            if ($second_atomic_type instanceof TLiteralInt) {
-                $max_value = $second_atomic_type->value;
-            } elseif ($second_atomic_type instanceof TIntRange) {
-                $max_value = $second_atomic_type->max_bound;
-            }
+        // rand() accepts its bounds in either order
+        if ($min_value !== null && $max_value !== null && $min_value >= $max_value) {
+            return Type::getIntRange($lowest_max, $highest_min);
         }
 
         return Type::getIntRange($min_value, $max_value);
+    }
+
+    /**
+     * @return array{?int, ?int}
+     */
+    private static function getBounds(?Arg $arg, NodeTypeProvider $node_type_provider): array
+    {
+        $type = $arg !== null ? $node_type_provider->getType($arg->value) : null;
+
+        return ($type !== null && $type->isInt() ? LoopTypeWidener::getIntBounds($type) : null) ?? [null, null];
     }
 }

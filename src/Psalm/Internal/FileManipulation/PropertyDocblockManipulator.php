@@ -154,7 +154,7 @@ final class PropertyDocblockManipulator extends DocblockManipulator
             return (string)$docblock . "\n" . $this->indentation;
         }
 
-        return $parsed_docblock->render($this->indentation);
+        return $this->renderDocblock($parsed_docblock);
     }
 
     /**

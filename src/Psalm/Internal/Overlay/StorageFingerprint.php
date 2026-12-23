@@ -143,6 +143,7 @@ final class StorageFingerprint
                 $value->from_docblock,
                 $value->possibly_undefined,
                 $value->by_ref,
+                $value->int_mask_bits,
                 $value->ignore_nullable_issues,
                 $value->ignore_falsable_issues,
             ];
