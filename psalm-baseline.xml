@@ -659,11 +659,6 @@
       <code><![CDATA[$context->self]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
-  <file src="src/Psalm/Internal/Analyzer/Statements/Expression/EncapsulatedStringAnalyzer.php">
-    <PossiblyInvalidOperand>
-      <code><![CDATA[$casted_part_type->getSingleLiteral()->value]]></code>
-    </PossiblyInvalidOperand>
-  </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/Expression/ExpressionIdentifier.php">
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$lhs_var_name]]></code>
