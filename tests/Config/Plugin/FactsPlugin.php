@@ -19,7 +19,7 @@ use function str_contains;
 
 /**
  * Deprecates the classes that the files `facts/*.txt` of the project name, while Psalm scans them. The files it says it
- * reads are the `<input>` elements of its config. Its key is the contents of the file in the `<key>` element.
+ * reads are the `<input>` elements of its config.
  */
 final class FactsPlugin implements PluginEntryPointInterface, PluginInputsInterface, AfterClassLikeVisitInterface
 {
@@ -39,9 +39,7 @@ final class FactsPlugin implements PluginEntryPointInterface, PluginInputsInterf
             $files[] = (string) $input;
         }
 
-        $key = (string) ($config->key ?? '');
-
-        return PluginInputs::only($files, $key === '' ? '' : (string) file_get_contents($key));
+        return PluginInputs::only($files);
     }
 
     #[Override]

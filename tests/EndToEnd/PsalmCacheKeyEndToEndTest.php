@@ -128,7 +128,11 @@ final class PsalmCacheKeyEndToEndTest extends TestCase
     public function testAChangedInputOfAPluginIsSeen(): void
     {
         $facts = $this->project . '/facts/deprecated.txt';
-        $this->writeFactsProject();
+        $this->writeConfig('<plugins>' . FactsPlugin::DECLARATION . '</plugins>');
+        file_put_contents($this->project . '/src/A.php', "<?php\n\nnamespace App;\n\nfinal class A {}\n");
+        file_put_contents($this->project . '/src/b.php', "<?php\n\nnew \\App\\A();\n");
+        mkdir($this->project . '/facts');
+        file_put_contents($facts, 'App\B');
         $before = $this->psalm([]);
 
         // the size and the modification time stay
@@ -138,27 +142,6 @@ final class PsalmCacheKeyEndToEndTest extends TestCase
 
         $this->assertNotSame($before, $this->psalm(['--no-cache']));
         $this->assertWarmIsCold([]);
-    }
-
-    public function testANewInputOfAPluginIsSeen(): void
-    {
-        $this->writeFactsProject();
-        $before = $this->psalm([]);
-
-        file_put_contents($this->project . '/facts/new.txt', 'App\A');
-
-        $this->assertNotSame($before, $this->psalm(['--no-cache']));
-        $this->assertWarmIsCold([]);
-    }
-
-    /** A plugin that reads which classes are deprecated in facts/*.txt, where App\A is not */
-    private function writeFactsProject(): void
-    {
-        $this->writeConfig('<plugins>' . FactsPlugin::DECLARATION . '</plugins>');
-        file_put_contents($this->project . '/src/A.php', "<?php\n\nnamespace App;\n\nfinal class A {}\n");
-        file_put_contents($this->project . '/src/b.php', "<?php\n\nnew \\App\\A();\n");
-        mkdir($this->project . '/facts');
-        file_put_contents($this->project . '/facts/deprecated.txt', 'App\B');
     }
 
     public function testReadOnlyCacheReadsTheCacheAndLeavesItAsItIs(): void

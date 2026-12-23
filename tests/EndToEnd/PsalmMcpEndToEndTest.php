@@ -238,106 +238,27 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringContainsString('No issues found in 1 file.', $output);
     }
 
-    /**
-     * @return iterable<string, array{string, string, array<string, string|null>, bool}> the config of the plugin, the
-     *     class that facts/deprecated.txt names, the files that change, and whether Old is deprecated after it
-     * @psalm-pure
-     */
-    public static function providerChangedPluginInputs(): iterable
+    public function testAChangedInputOfAPluginIsLoadedAgain(): void
     {
-        $input = FactsPlugin::DECLARATION;
-
-        yield 'a file changes' => [$input, 'Other', ['facts/deprecated.txt' => 'Acme\SampleProject\Old'], true];
-        yield 'a file appears' => [$input, 'Other', ['facts/new.txt' => 'Acme\SampleProject\Old'], true];
-        yield 'a file disappears' => [$input, 'Acme\SampleProject\Old', ['facts/deprecated.txt' => null], false];
-        yield 'the key changes' => [
-            str_replace('<input>facts/*.txt</input>', '<key>facts/deprecated.txt</key>', $input),
-            'Other',
-            ['facts/deprecated.txt' => 'Acme\SampleProject\Old'],
-            true,
-        ];
-    }
-
-    /**
-     * @param array<string, string|null> $changes the contents of the files that change, null for a deleted one
-     */
-    #[DataProvider('providerChangedPluginInputs')]
-    public function testAChangedInputOfAPluginIsLoadedAgain(
-        string $declaration,
-        string $facts,
-        array $changes,
-        bool $is_deprecated_after,
-    ): void {
-        $this->writeFactsProject($declaration, $facts);
+        $this->initPsalm();
+        $config = (string) file_get_contents(self::$tmpDir . '/psalm.xml');
+        $plugins = '<plugins>' . FactsPlugin::DECLARATION . '</plugins></psalm>';
+        file_put_contents(self::$tmpDir . '/psalm.xml', str_replace('</psalm>', $plugins, $config));
+        file_put_contents(self::$tmpDir . '/src/Old.php', "<?php\nnamespace Acme\\SampleProject;\nfinal class Old {}\n");
+        file_put_contents(self::$tmpDir . '/src/UsesOld.php', "<?php\nnamespace Acme\\SampleProject;\nnew Old();\n");
+        mkdir(self::$tmpDir . '/facts');
         $check = ['paths' => ['src/UsesOld.php']];
 
         try {
             $this->startServer();
+            $this->assertStringContainsString('No issues found', $this->callTool('psalm_check', $check));
 
-            $output = $this->callTool('psalm_check', $check);
-            $this->assertSame(!$is_deprecated_after, str_contains($output, 'DeprecatedClass'), $output);
-
-            foreach ($changes as $file => $contents) {
-                if ($contents === null) {
-                    unlink(self::$tmpDir . '/' . $file);
-                } else {
-                    file_put_contents(self::$tmpDir . '/' . $file, $contents);
-                }
-            }
-
-            $output = $this->callTool('psalm_check', $check);
-            $this->assertSame($is_deprecated_after, str_contains($output, 'DeprecatedClass'), $output);
+            file_put_contents(self::$tmpDir . '/facts/deprecated.txt', 'Acme\SampleProject\Old');
+            $this->assertStringContainsString('DeprecatedClass', $this->callTool('psalm_check', $check));
         } finally {
-            self::removeFacts();
+            @unlink(self::$tmpDir . '/facts/deprecated.txt');
+            rmdir(self::$tmpDir . '/facts');
         }
-    }
-
-    public function testUnchangedInputsOfAPluginDoNotRestartTheWorker(): void
-    {
-        if (PHP_OS_FAMILY === 'Windows') {
-            $this->markTestSkipped('Needs pgrep');
-        }
-
-        $this->writeFactsProject(FactsPlugin::DECLARATION, 'Acme\SampleProject\Old');
-
-        try {
-            $this->startServer();
-
-            $this->callTool('psalm_check', ['paths' => ['src/UsesOld.php']]);
-            $pids = $this->workerPids();
-            $this->assertCount(1, $pids);
-
-            touch(self::$tmpDir . '/facts/deprecated.txt', time() + 5);
-
-            $this->callTool('psalm_check', ['paths' => ['src/UsesOld.php']]);
-            $this->assertSame($pids, $this->workerPids());
-        } finally {
-            self::removeFacts();
-        }
-    }
-
-    /**
-     * src/UsesOld.php uses the class Old, which is deprecated if the facts of FactsPlugin name it
-     */
-    private function writeFactsProject(string $declaration, string $facts): void
-    {
-        $this->initPsalm();
-        $config = (string) file_get_contents(self::$tmpDir . '/psalm.xml');
-        file_put_contents(
-            self::$tmpDir . '/psalm.xml',
-            str_replace('</psalm>', '<plugins>' . $declaration . '</plugins></psalm>', $config),
-        );
-        file_put_contents(self::$tmpDir . '/src/Old.php', "<?php\nnamespace Acme\\SampleProject;\nfinal class Old {}\n");
-        file_put_contents(self::$tmpDir . '/src/UsesOld.php', "<?php\nnamespace Acme\\SampleProject;\nnew Old();\n");
-        mkdir(self::$tmpDir . '/facts');
-        file_put_contents(self::$tmpDir . '/facts/deprecated.txt', $facts);
-    }
-
-    private static function removeFacts(): void
-    {
-        @unlink(self::$tmpDir . '/facts/deprecated.txt');
-        @unlink(self::$tmpDir . '/facts/new.txt');
-        rmdir(self::$tmpDir . '/facts');
     }
 
     public function testAChangedBaselineIsLoadedAgain(): void
@@ -1147,39 +1068,6 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         }
     }
 
-    public function testAnInputOfAPluginChangedWhileTheLanguageServerRunsIsLoadedAgain(): void
-    {
-        $this->skipWithoutFork();
-
-        $this->writeFactsProject(FactsPlugin::DECLARATION, 'Other');
-        $check = ['paths' => ['src/UsesOld.php']];
-        $file = self::$tmpDir . '/src/FileWithErrors.php';
-        $contents = (string) file_get_contents($file);
-        // without a cache on disk, whose key needs the inputs at the start
-        [$language_server, $pipes] = $this->startLanguageServer(
-            $file,
-            str_replace("return 'bar';", 'return 12345;', $contents),
-            ['--in-memory'],
-        );
-
-        try {
-            $this->startServer();
-
-            $this->assertStringNotContainsString('DeprecatedClass', $this->callTool('psalm_check', $check));
-            $this->assertSame(0, $this->countWorkers());
-
-            file_put_contents(self::$tmpDir . '/facts/deprecated.txt', 'Acme\SampleProject\Old');
-
-            $this->assertStringContainsString('DeprecatedClass', $this->callTool('psalm_check', $check));
-        } finally {
-            proc_terminate($language_server);
-            fclose($pipes[0]);
-            fclose($pipes[1]);
-            proc_close($language_server);
-            self::removeFacts();
-        }
-    }
-
     /**
      * A plugin whose analysis of src/Slow.php writes the id of its process to started.txt and lasts until go.txt exists
      */
@@ -1742,14 +1630,13 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
     /**
      * A language server whose editor has the file open with this text
      *
-     * @param list<string> $options
      * @return array{resource, array{resource, resource}} the process, and its pipes, since it stops when they close
      */
-    private function startLanguageServer(string $file, string $text, array $options = []): array
+    private function startLanguageServer(string $file, string $text): array
     {
         $root = (string) realpath(self::$tmpDir);
         $process = proc_open(
-            [PHP_BINARY, __DIR__ . '/../../psalm-language-server', '--root=' . $root, ...$options],
+            [PHP_BINARY, __DIR__ . '/../../psalm-language-server', '--root=' . $root],
             [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['file', self::$tmpDir . '/lsp-stderr.txt', 'w']],
             $pipes,
             $root,

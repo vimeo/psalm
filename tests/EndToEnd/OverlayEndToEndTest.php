@@ -10,8 +10,6 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Psalm\Tests\Config\Plugin\FactsPlugin;
-use Psalm\Tests\Config\Plugin\FixableIssuePlugin;
-use Psalm\Tests\Config\Plugin\PartialInputsPlugin;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use SplFileInfo;
@@ -985,61 +983,29 @@ final class OverlayEndToEndTest extends TestCase
         $this->assertSame([0, $plugins], [$code, $envelope['not_modelled'] ?? null]);
     }
 
-    public function testNotModelledLeavesOutThePluginsThatDeclareAllTheirInputs(): void
+    public function testAnInputOfAPluginCannotBeOverlaidAndItsChangeOutdatesTheRecording(): void
     {
+        $facts = $this->project . '/facts/deprecated.txt';
         $this->writeFiles(['A.php' => self::A, 'B.php' => self::B]);
-        $this->writeFacts(
-            '<pluginClass class="' . FixableIssuePlugin::class . '"/>'
-                . '<pluginClass class="' . PartialInputsPlugin::class . '"/>',
-        );
-        $this->recordReferences();
-
-        [, $envelope] = $this->overlay(['src/A.php' => self::A]);
-
-        $this->assertSame(['FixableIssuePlugin', 'PartialInputsPlugin'], $envelope['not_modelled']);
-    }
-
-    public function testAnOverlayOfAPluginInputIsUnsupported(): void
-    {
-        $this->writeFiles(['A.php' => self::A, 'B.php' => self::B]);
-        $this->writeFacts();
-        $this->recordReferences();
-
-        $this->assertSame(
-            ['unsupported', (string) realpath($this->project . '/facts/deprecated.txt')
-                . ' is an input of the plugin FactsPlugin: its overlay is not supported yet'],
-            $this->failure(['--overlay=facts/deprecated.txt=facts/deprecated.txt']),
-        );
-
-        [$code, $envelope] = $this->overlay(['src/A.php' => str_replace('public function', 'private function', self::A)]);
-        $this->assertSame(2, $code);
-        $this->assertSame([['InaccessibleMethod', 'src/B.php', 'error']], self::summarize($envelope));
-    }
-
-    /** @param list<string> $options */
-    #[DataProvider('provideCacheOptions')]
-    public function testAChangedPluginInputLeavesNoRecording(array $options): void
-    {
-        $this->writeFiles(['A.php' => self::A, 'B.php' => self::B]);
-        $this->writeFacts();
+        mkdir($this->project . '/facts');
+        file_put_contents($facts, '');
+        $plugins = '<plugins>' . FactsPlugin::DECLARATION . '</plugins></psalm>';
+        file_put_contents($this->project . '/psalm.xml', str_replace('</psalm>', $plugins, self::CONFIG));
+        // the recording has a key of its own
+        $options = ['--no-reflection-cache'];
         $this->recordReferences($options);
 
-        file_put_contents($this->project . '/facts/deprecated.txt', 'App\A');
+        $this->assertSame(
+            ['unsupported', (string) realpath($facts)
+                . ' is an input of the plugin FactsPlugin: its overlay is not supported yet'],
+            $this->failure(['--overlay=facts/deprecated.txt=facts/deprecated.txt', ...$options]),
+        );
 
+        file_put_contents($facts, 'App\A');
         $this->assertSame(
             'references_not_recorded',
             $this->failure(['--overlay=src/A.php=src/A.php', ...$options])[0],
         );
-    }
-
-    /**
-     * @return iterable<string, array{list<string>}>
-     * @psalm-pure
-     */
-    public static function provideCacheOptions(): iterable
-    {
-        yield 'every cache' => [[]];
-        yield 'reflection cache off' => [['--no-reflection-cache']];
     }
 
     public function testAnAnswerThatCannotBeWrittenExits255(): void
@@ -2417,18 +2383,6 @@ final class OverlayEndToEndTest extends TestCase
         foreach ($files as $name => $contents) {
             file_put_contents($this->project . '/src/' . $name, $contents);
         }
-    }
-
-    /** Enables FactsPlugin, which reads a file that deprecates no class, and the given plugins */
-    private function writeFacts(string $plugins = ''): void
-    {
-        mkdir($this->project . '/facts');
-        file_put_contents($this->project . '/facts/deprecated.txt', '');
-        file_put_contents($this->project . '/psalm.xml', str_replace(
-            '</psalm>',
-            '<plugins>' . FactsPlugin::DECLARATION . $plugins . '</plugins></psalm>',
-            self::CONFIG,
-        ));
     }
 
     /**

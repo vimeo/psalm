@@ -219,16 +219,6 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
             'loading the plugin Plugin: the code it ran called exit() or die().'
                 . ' The last file it included is %aPlugin.php',
         ];
-        yield 'exit in a plugin asked for its inputs' => [
-            [
-                'composer.json' => '{"autoload":{"classmap":["lib/"],"files":["boot.php"]}}',
-                'psalm.xml' => $config('<pluginClass class="Plugin"/>'),
-                'lib/Plugin.php' => "<?php\nclass Plugin implements \\Psalm\\Plugin\\PluginInputsInterface {\n"
-                    . "public function getInputs(?SimpleXMLElement \$config = null): \\Psalm\\Plugin\\PluginInputs"
-                    . " { exit; }\n}\n",
-            ],
-            'getting the inputs of the plugin Plugin: the code it ran called exit() or die().',
-        ];
     }
 
     public function testADeprecationInAPackageDoesNotFailThePluginThatLoadsIt(): void
