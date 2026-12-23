@@ -498,7 +498,7 @@ final class MatchAnalyzer
 
         $context->vars_in_scope[$var_id] = $statements_analyzer->node_data->getType($expr) ?? Type::getMixed();
 
-        if (AssertionFinder::getReceiversOfNullsafeLinks($expr) !== []) {
+        if (AssertionFinder::getReceiversOfNullsafeLinks(FormulaGenerator::getChainWithItsValue($expr)) !== []) {
             self::addClausesOfNullsafeChain($statements_analyzer, $context, $var_id, $expr);
         }
 
