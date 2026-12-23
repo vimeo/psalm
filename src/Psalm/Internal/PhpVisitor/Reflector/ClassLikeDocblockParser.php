@@ -4,28 +4,22 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\PhpVisitor\Reflector;
 
+use Closure;
 use PhpParser\Comment\Doc;
-use PhpParser\Node;
-use Psalm\Aliases;
+use Psalm\Config;
 use Psalm\DocComment;
 use Psalm\Exception\DocblockParseException;
 use Psalm\Exception\IncorrectDocblockException;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
-use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Scanner\ClassLikeDocblockComment;
 use Psalm\Internal\Scanner\DocblockParser;
+use Psalm\Internal\Scanner\ParsedDocblock;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\CapabilitiesParseException;
 use Psalm\Storage\TemplateVariance;
-use Psalm\Type\Atomic\TCapabilities;
-use Psalm\Type\Union;
 
-use function array_column;
-use function array_fill_keys;
-use function array_key_first;
 use function count;
 use function preg_match;
-use function reset;
 use function strlen;
 use function trim;
 
@@ -35,23 +29,35 @@ use function trim;
 final class ClassLikeDocblockParser
 {
     /**
-     * @throws DocblockParseException if there was a problem parsing the docblock
+     * A malformed tag is added to the errors and the rest of the docblock is read, except for a template: the types
+     * of the other tags may use it. The scanner reports the unknown `@psalm-` tags, with those of the other docblocks
+     * before the class.
+     *
+     * @throws DocblockParseException if a template is malformed
      */
-    public static function parse(
-        Node $node,
-        Doc $comment,
-        Aliases $aliases,
-    ): ClassLikeDocblockComment {
-        $parsed_docblock = DocComment::parsePreservingLength($comment);
-        $codebase = ProjectAnalyzer::getInstance()->getCodebase();
+    public static function parse(Doc $comment): ClassLikeDocblockComment
+    {
+        $parsed_docblock = DocComment::parsePreservingLength($comment, true);
+        $tags = $parsed_docblock->tags;
 
         $info = new ClassLikeDocblockComment();
 
+        /** @psalm-capabilities read-props|write-this-props|write-refs */
+        $report = static function (DocblockParseException $e) use ($info): void {
+            $info->errors[] = $e;
+        };
+        /**
+         * @param array<int, string> $tags
+         * @return list<string>
+         * @psalm-capabilities read-props|write-this-props|write-refs
+         */
+        $read_types = static fn(array $tags): array => DocblockParser::readTags($tags, self::getTagType(...), $report);
+
         $templates = [];
 
-        if (isset($parsed_docblock->tags['psalm-purity-template'])) {
+        if (isset($tags['psalm-purity-template'])) {
             // a purity template is a covariant template whose values are capability sets
-            foreach ($parsed_docblock->tags['psalm-purity-template'] as $offset => $purity_template_line) {
+            foreach ($tags['psalm-purity-template'] as $offset => $purity_template_line) {
                 foreach (PurityTemplateParser::parse($purity_template_line) as $purity_template) {
                     $templates[$purity_template['name']]['psalm'] = [
                         $purity_template['name'],
@@ -84,101 +90,61 @@ final class ClassLikeDocblockParser
             $templates,
         );
 
-        if (isset($parsed_docblock->combined_tags['extends'])) {
-            foreach ($parsed_docblock->combined_tags['extends'] as $template_line) {
-                $info->template_extends[] = self::getTagType($template_line);
-            }
+        $info->template_extends = $read_types($parsed_docblock->combined_tags['extends'] ?? []);
+        $info->template_implements = $read_types($parsed_docblock->combined_tags['implements'] ?? []);
+
+        $info->extension_requirement = $read_types(
+            $tags['psalm-require-extends'] ?? $tags['phpstan-require-extends'] ?? [],
+        )[0] ?? null;
+        $info->implementation_requirements = $read_types(
+            $tags['psalm-require-implements'] ?? $tags['phpstan-require-implements'] ?? [],
+        );
+
+        $info->yield = $read_types($tags['psalm-yield'] ?? [])[0] ?? null;
+
+        $info->deprecated = isset($tags['deprecated']);
+        $info->internal = isset($tags['internal']);
+        $info->final = isset($tags['final']);
+        $info->consistent_constructor = isset($tags['psalm-consistent-constructor']);
+        $info->consistent_templates = isset($tags['psalm-consistent-templates']);
+
+        try {
+            $info->named_arguments = DocblockParser::getNamedArguments($parsed_docblock);
+        } catch (DocblockParseException $e) {
+            $report($e);
         }
 
-        $extension_requirements = $parsed_docblock->tags['psalm-require-extends']
-            ?? $parsed_docblock->tags['phpstan-require-extends']
-            ?? [];
-
-        if (count($extension_requirements) > 0) {
-            $info->extension_requirement = self::getTagType(
-                $extension_requirements[array_key_first($extension_requirements)],
-            );
+        try {
+            $info->psalm_internal = DocblockParser::handlePsalmInternal($parsed_docblock);
+        } catch (DocblockParseException $e) {
+            $report($e);
         }
 
-        $implementation_requirements = $parsed_docblock->tags['psalm-require-implements']
-            ?? $parsed_docblock->tags['phpstan-require-implements']
-            ?? [];
-
-        foreach ($implementation_requirements as $implementation_requirement) {
-            $info->implementation_requirements[] = self::getTagType($implementation_requirement);
-        }
-
-        if (isset($parsed_docblock->combined_tags['implements'])) {
-            foreach ($parsed_docblock->combined_tags['implements'] as $template_line) {
-                $info->template_implements[] = self::getTagType($template_line);
-            }
-        }
-
-        if (isset($parsed_docblock->tags['psalm-yield'])) {
-            $info->yield = self::getTagType((string) reset($parsed_docblock->tags['psalm-yield']));
-        }
-
-        if (isset($parsed_docblock->tags['deprecated'])) {
-            $info->deprecated = true;
-        }
-
-        if (isset($parsed_docblock->tags['internal'])) {
-            $info->internal = true;
-        }
-
-        if (isset($parsed_docblock->tags['final'])) {
-            $info->final = true;
-        }
-
-        if (isset($parsed_docblock->tags['psalm-consistent-constructor'])) {
-            $info->consistent_constructor = true;
-        }
-
-        if (isset($parsed_docblock->tags['psalm-consistent-templates'])) {
-            $info->consistent_templates = true;
-        }
-
-        $info->named_arguments = DocblockParser::getNamedArguments($parsed_docblock);
-
-        if (count($info->psalm_internal = DocblockParser::handlePsalmInternal($parsed_docblock)) !== 0) {
-            $info->internal = true;
-        }
-
-        if (isset($parsed_docblock->tags['mixin'])) {
-            foreach ($parsed_docblock->tags['mixin'] as $rawMixin) {
-                $mixin = self::getTagType(trim($rawMixin));
-
-                if ($mixin) {
-                    $info->mixins[] = $mixin;
-                } else {
-                    throw new DocblockParseException('@mixin annotation used without specifying class');
-                }
-            }
-        }
+        $info->mixins = DocblockParser::readTags(
+            $tags['mixin'] ?? [],
+            static fn(string $mixin): string => self::getTagType(trim($mixin))
+                ?: throw new DocblockParseException('@mixin annotation used without specifying class'),
+            $report,
+        );
 
         foreach (['', 'psalm-'] as $prefix) {
-            if (isset($parsed_docblock->tags[$prefix . 'seal-properties'])) {
+            if (isset($tags[$prefix . 'seal-properties'])) {
                 $info->sealed_properties = true;
             }
-            if (isset($parsed_docblock->tags[$prefix . 'no-seal-properties'])) {
+            if (isset($tags[$prefix . 'no-seal-properties'])) {
                 $info->sealed_properties = false;
             }
 
-            if (isset($parsed_docblock->tags[$prefix . 'seal-methods'])) {
+            if (isset($tags[$prefix . 'seal-methods'])) {
                 $info->sealed_methods = true;
             }
-            if (isset($parsed_docblock->tags[$prefix . 'no-seal-methods'])) {
+            if (isset($tags[$prefix . 'no-seal-methods'])) {
                 $info->sealed_methods = false;
             }
         }
 
-        if (isset($parsed_docblock->combined_tags['psalm-inheritors'])) {
-            foreach ($parsed_docblock->combined_tags['psalm-inheritors'] as $template_line) {
-                $info->inheritors = self::getTagType($template_line);
-            }
-        }
-
-        $info->capabilities = Capabilities::ALL;
+        $inheritors = $read_types($parsed_docblock->combined_tags['psalm-inheritors'] ?? []);
+        $info->inheritors = $inheritors[count($inheritors) - 1] ?? null;
 
         if (isset($parsed_docblock->tags['psalm-pure'])
         ) {
@@ -209,133 +175,82 @@ final class ClassLikeDocblockParser
             }
         }
 
-        if (isset($parsed_docblock->tags['psalm-taint-specialize'])) {
-            $info->taint_specialize = true;
-        }
+        $info->taint_specialize = isset($tags['psalm-taint-specialize']);
+        $info->cli_only = isset($tags['psalm-cli-only']);
+        $info->cli_only_instances = isset($tags['psalm-cli-only-instances']);
+        $info->taint_property_bag = DocblockParser::readTags(
+            $tags['psalm-taint-property-bag'] ?? [],
+            self::getPropertyBagName(...),
+            $report,
+        )[0] ?? null;
 
-        if (isset($parsed_docblock->tags['psalm-cli-only'])) {
-            $info->cli_only = true;
-        }
+        $info->override_property_visibility = isset($tags['psalm-override-property-visibility']);
+        $info->override_method_visibility = isset($tags['psalm-override-method-visibility']);
 
-        if (isset($parsed_docblock->tags['psalm-cli-only-instances'])) {
-            $info->cli_only_instances = true;
-        }
+        $info->suppressed_issues = DocblockParser::getSuppressedIssues($tags['psalm-suppress'] ?? []);
 
-        if (isset($parsed_docblock->tags['psalm-taint-property-bag'])) {
-            $property_bag = trim((string) reset($parsed_docblock->tags['psalm-taint-property-bag']));
-            if (preg_match('/^\$([A-Za-z_]\w*)$/', $property_bag, $matches) !== 1 || !isset($matches[1])) {
-                throw new IncorrectDocblockException(
-                    '@psalm-taint-property-bag "' . $property_bag . '" does not name a property, like $properties',
-                );
-            }
+        $info->imported_types = self::getImportedTypes($parsed_docblock, $comment, $report);
 
-            $info->taint_property_bag = $matches[1];
-        }
-
-        if (isset($parsed_docblock->tags['psalm-override-property-visibility'])) {
-            $info->override_property_visibility = true;
-        }
-
-        if (isset($parsed_docblock->tags['psalm-override-method-visibility'])) {
-            $info->override_method_visibility = true;
-        }
-
-        $info->suppressed_issues = DocblockParser::getSuppressedIssues($parsed_docblock->tags['psalm-suppress'] ?? []);
-
-        $imported_types = ($parsed_docblock->tags['phpstan-import-type'] ?? []) +
-            ($parsed_docblock->tags['psalm-import-type'] ?? []);
-
-        foreach ($imported_types as $offset => $imported_type_entry) {
-            $info->imported_types[] = [
-                'line_number' => DocblockParser::getTagLineNumber($comment, $offset),
-                'start_offset' => $offset,
-                'end_offset' => $offset + strlen($imported_type_entry),
-                'parts' => CommentAnalyzer::splitDocLine($imported_type_entry),
+        foreach ($parsed_docblock->combined_tags['method'] ?? [] as $offset => $method_entry) {
+            $info->methods[] = [
+                'entry' => $method_entry,
+                'offset' => $offset,
+                'psalm_tag' => isset($tags['psalm-method'][$offset]),
             ];
         }
 
-        if (isset($parsed_docblock->combined_tags['method'])) {
-            if ($info->sealed_methods === null) {
-                $info->sealed_methods = true;
-            }
-            // the purity templates of the class, for `Closure[P]` in a signature: only their names
-            // matter here, the types are printed back into the docblock of a pseudo-method
-            $purity_template_map = [];
-
-            foreach ($info->purity_templates as $purity_template) {
-                $purity_template_map[$purity_template] = ['' => new Union([new TCapabilities(Capabilities::ALL)])];
-            }
-
-            // the class's other templates, for its parameter types
-            $param_template_map = $purity_template_map + array_fill_keys(array_column($info->templates, 0), true);
-
-            // the names of the class's type aliases, declared (`Row = …`) or imported (`Row from A [as Alias]`)
-            $type_alias_names = [];
-
-            foreach ([
-                ...$parsed_docblock->tags['psalm-type'] ?? [],
-                ...$parsed_docblock->tags['phpstan-type'] ?? [],
-            ] as $type_alias_entry) {
-                if (preg_match('/^\s*([a-zA-Z_]\w*)/', $type_alias_entry, $type_alias_matches)) {
-                    $type_alias_names[$type_alias_matches[1]] = true;
-                }
-            }
-
-            foreach ($info->imported_types as ['parts' => $parts]) {
-                $type_alias_name = ($parts[3] ?? null) === 'as' ? $parts[4] ?? null : $parts[0] ?? null;
-
-                if ($type_alias_name !== null && $type_alias_name !== '') {
-                    $type_alias_names[$type_alias_name] = true;
-                }
-            }
-
-            foreach ($parsed_docblock->combined_tags['method'] as $offset => $method_entry) {
-                $method_node = PseudoMethodParser::parse(
-                    $codebase,
-                    $aliases,
-                    $node,
-                    $comment,
-                    $method_entry,
-                    $offset,
-                    $purity_template_map,
-                    $param_template_map,
-                    $type_alias_names,
-                );
-
-                $method_node->setAttribute(
-                    'psalm_tag',
-                    isset($parsed_docblock->tags['psalm-method'][$offset]),
-                );
-
-                $info->methods[] = $method_node;
-            }
-        }
-
-        if (isset($parsed_docblock->tags['psalm-stub-override'])) {
-            $info->stub_override = true;
-        }
+        $info->stub_override = isset($tags['psalm-stub-override']);
 
         if ($parsed_docblock->description) {
             $info->description = $parsed_docblock->description;
         }
 
-        $info->public_api = isset($parsed_docblock->tags['psalm-api']) || isset($parsed_docblock->tags['api']);
+        $info->public_api = isset($tags['psalm-api']) || isset($tags['api']);
 
-        if (isset($parsed_docblock->tags['property'])
-            && $codebase->config->docblock_property_types_seal_properties
-            && $info->sealed_properties === null
-        ) {
-            $info->sealed_properties = true;
+        $error_count = count($info->errors);
+
+        // the later ones win
+        foreach (['property', 'property-read', 'property-write'] as $tag) {
+            foreach (['', 'psalm-'] as $prefix) {
+                $properties = DocblockParser::readTags(
+                    $tags[$prefix . $tag] ?? [],
+                    static fn(string $property): ?array => self::parseProperty($property, $tag),
+                    $report,
+                );
+                $info->properties = [...$info->properties, ...$properties];
+            }
         }
 
-        self::addMagicPropertyToInfo($comment, $info, $parsed_docblock->tags, 'property');
-        self::addMagicPropertyToInfo($comment, $info, $parsed_docblock->tags, 'psalm-property');
-        self::addMagicPropertyToInfo($comment, $info, $parsed_docblock->tags, 'property-read');
-        self::addMagicPropertyToInfo($comment, $info, $parsed_docblock->tags, 'psalm-property-read');
-        self::addMagicPropertyToInfo($comment, $info, $parsed_docblock->tags, 'property-write');
-        self::addMagicPropertyToInfo($comment, $info, $parsed_docblock->tags, 'psalm-property-write');
+        // a property whose tag can't be read would be undefined in a sealed class
+        if (isset($tags['property'])
+            && count($info->errors) === $error_count
+            && Config::getInstance()->docblock_property_types_seal_properties
+        ) {
+            $info->sealed_properties ??= true;
+        }
 
         return $info;
+    }
+
+    /**
+     * The `@psalm-import-type` tags of a docblock before a class
+     *
+     * @param Closure[_](DocblockParseException): void $report what to do with a malformed tag
+     * @return list<array{line_number: int, start_offset: int, end_offset: int, parts: list<string>}>
+     * @psalm-capabilities read-props
+     */
+    public static function getImportedTypes(ParsedDocblock $parsed_docblock, Doc $comment, Closure $report): array
+    {
+        return DocblockParser::readTags(
+            ($parsed_docblock->tags['phpstan-import-type'] ?? []) + ($parsed_docblock->tags['psalm-import-type'] ?? []),
+            static fn(string $imported_type, int $offset): array => [
+                'line_number' => DocblockParser::getTagLineNumber($comment, $offset),
+                'start_offset' => $offset,
+                'end_offset' => $offset + strlen($imported_type),
+                'parts' => CommentAnalyzer::splitDocLine($imported_type),
+            ],
+            $report,
+        );
     }
 
     /**
@@ -350,42 +265,44 @@ final class ClassLikeDocblockParser
     }
 
     /**
-     * @param array<string, array<int, string>> $specials
-     * @param 'property'|'psalm-property'|'property-read'|
-     *     'psalm-property-read'|'property-write'|'psalm-property-write' $property_tag
-     * @throws DocblockParseException
+     * @throws IncorrectDocblockException
+     * @psalm-pure
      */
-    private static function addMagicPropertyToInfo(
-        Doc $comment,
-        ClassLikeDocblockComment $info,
-        array $specials,
-        string $property_tag,
-    ): void {
-        $magic_property_comments = $specials[$property_tag] ?? [];
+    private static function getPropertyBagName(string $tag_text): string
+    {
+        $property_bag = trim($tag_text);
 
-        foreach ($magic_property_comments as $offset => $property) {
-            $parsed = CommentAnalyzer::parseVariableDocLine($property, false);
-
-            if ($parsed === false) {
-                throw new DocblockParseException('Badly-formatted @property');
-            }
-
-            if ($parsed === null) {
-                continue;
-            }
-
-            if (!preg_match('/^\$([a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*)$/', $parsed['name'])) {
-                throw new DocblockParseException('Badly-formatted @property name');
-            }
-
-            $info->properties[] = [
-                'name' => $parsed['name'],
-                'type' => $parsed['type'],
-                'line_number' => DocblockParser::getTagLineNumber($comment, $offset),
-                'tag' => $property_tag,
-                'start' => $offset,
-                'end' => $offset + $parsed['type_length'],
-            ];
+        if (preg_match('/^\$([A-Za-z_]\w*)$/', $property_bag, $matches) !== 1 || !isset($matches[1])) {
+            throw new IncorrectDocblockException(
+                '@psalm-taint-property-bag "' . $property_bag . '" does not name a property, like $properties',
+            );
         }
+
+        return $matches[1];
+    }
+
+    /**
+     * @param 'property'|'property-read'|'property-write' $tag
+     * @return array{name: string, type: string, tag: 'property'|'property-read'|'property-write'}|null
+     * @throws DocblockParseException
+     * @psalm-pure
+     */
+    private static function parseProperty(string $property, string $tag): ?array
+    {
+        $parsed = CommentAnalyzer::parseVariableDocLine($property, false);
+
+        if ($parsed === false) {
+            throw new DocblockParseException('Badly-formatted @property');
+        }
+
+        if ($parsed === null) {
+            return null;
+        }
+
+        if (!preg_match('/^\$([a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*)$/', $parsed['name'])) {
+            throw new DocblockParseException('Badly-formatted @property name');
+        }
+
+        return ['name' => $parsed['name'], 'type' => $parsed['type'], 'tag' => $tag];
     }
 }

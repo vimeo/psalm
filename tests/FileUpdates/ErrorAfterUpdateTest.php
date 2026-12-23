@@ -159,6 +159,43 @@ final class ErrorAfterUpdateTest extends TestCase
                 ],
                 'error_message' => 'UndefinedMethod',
             ],
+            'invalidateCallOfAPrivateStaticMethodThroughASubclassThatDeclaresIt' => [
+                'file_stages' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            namespace Foo;
+
+                            /** @psalm-api */
+                            class A {
+                                private static function m(): int { return 1; }
+                                public static function test(): int { return B::m(); }
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            namespace Foo;
+
+                            /** @psalm-api */
+                            final class B extends A {}',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            namespace Foo;
+
+                            /** @psalm-api */
+                            class A {
+                                private static function m(): int { return 1; }
+                                public static function test(): int { return B::m(); }
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            namespace Foo;
+
+                            /** @psalm-api */
+                            final class B extends A {
+                                public static function m(): string { return "a"; }
+                            }',
+                    ],
+                ],
+                'error_message' => 'InvalidReturnStatement',
+            ],
             'invalidateCallerOfAMethodOfTheMixinOfATrait' => [
                 'file_stages' => [
                     [
