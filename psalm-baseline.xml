@@ -1349,16 +1349,6 @@
       <code><![CDATA[$statements_source->getTemplateTypeMap()]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
-  <file src="src/Psalm/Internal/Provider/ReturnTypeProvider/ArrayReduceReturnTypeProvider.php">
-    <ImplicitToStringCast>
-      <code><![CDATA[$carry_param->type]]></code>
-      <code><![CDATA[$item_param->type]]></code>
-      <code><![CDATA[$reduce_return_type]]></code>
-    </ImplicitToStringCast>
-    <PossiblyUndefinedIntArrayOffset>
-      <code><![CDATA[$method_name]]></code>
-    </PossiblyUndefinedIntArrayOffset>
-  </file>
   <file src="src/Psalm/Internal/Provider/ReturnTypeProvider/PdoStatementReturnTypeProvider.php">
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$fetch_class_name]]></code>

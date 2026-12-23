@@ -33,6 +33,26 @@ final class ArrayFunctionCallTest extends TestCase
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
 
+    public function testArrayReduceReportsTheItemParamOnceAndKeepsTheReturnType(): void
+    {
+        Config::getInstance()->throw_exception = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param list<int> $l */
+                function f(array $l): int {
+                    return array_reduce($l, fn(int $carry, stdClass $_item): int => $carry, 0);
+                }',
+        );
+        $this->analyzeFile('somefile.php', new Context());
+
+        $this->assertSame(
+            ['InvalidArgument'],
+            array_column(IssueBuffer::getIssuesDataForFile('somefile.php'), 'type'),
+        );
+    }
+
     public function testArrayFirstNullableReturnWithoutIgnoreInternalFunctionNullReturn(): void
     {
         $this->expectException(CodeException::class);
@@ -5302,6 +5322,204 @@ final class ArrayFunctionCallTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['PossiblyInvalidArgument', 'UnusedClosureParam'],
+            ],
+            'arrayReduceTakesEveryCallbackOfAUnion' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $l
+                     * @param (Closure(int|string, int): int)|(Closure(int|string, int): string) $either
+                     * @param (Closure(int, int): int)|null $maybe
+                     */
+                    function f(array $l, Closure $either, ?Closure $maybe): void {
+                        $a = array_reduce($l, $either, 0);
+                        /** @psalm-check-type-exact $a = int|string */;
+
+                        /** @psalm-suppress PossiblyNullArgument */
+                        $b = array_reduce($l, $maybe, 0);
+                        /** @psalm-check-type-exact $b = int */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'arrayReduceBindsTheTypesOfAMethod' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {
+                        /** @param T $value */
+                        public function __construct(private mixed $value) {}
+
+                        /** @return T */
+                        public function get(mixed $carry, mixed $item): mixed {
+                            return $this->value;
+                        }
+
+                        /** @return static */
+                        public static function make(mixed $carry, mixed $item): static {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @extends Box<int> */
+                    final class IntBox extends Box {}
+
+                    /**
+                     * @param list<int> $l
+                     * @param Box<string> $box
+                     */
+                    function f(array $l, Box $box, IntBox $int_box): void {
+                        $a = array_reduce($l, [$box, "get"], "x");
+                        /** @psalm-check-type-exact $a = string */;
+                        $b = array_reduce($l, [IntBox::class, "make"], null);
+                        /** @psalm-check-type-exact $b = IntBox|null */;
+                        $c = array_reduce($l, [rand(0, 1) ? $box : $int_box, "get"], 0);
+                        /** @psalm-check-type-exact $c = int|string */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'arrayReduceTakesACallbackRelativeToTheCallingClass' => [
+                'code' => '<?php
+                    class A {
+                        public static function add(int $carry, int $item): int {
+                            return $carry + $item;
+                        }
+                    }
+
+                    final class B extends A {
+                        /** @param list<int> $l */
+                        public function f(array $l): void {
+                            $a = array_reduce($l, ["parent", "add"], 0);
+                            /** @psalm-check-type-exact $a = int */;
+                            $b = array_reduce($l, "parent::add", 0);
+                            /** @psalm-check-type-exact $b = int */;
+                            $c = array_reduce($l, ["self", "add"], 0);
+                            /** @psalm-check-type-exact $c = int */;
+                            $d = array_reduce($l, "self::add", 0);
+                            /** @psalm-check-type-exact $d = int */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
+            ],
+            'arrayReduceKeepsTheStaticTypeOfARelativeCallback' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Box {
+                        /** @var T */
+                        public mixed $value;
+
+                        /** @return static */
+                        public static function make(mixed $carry, mixed $item): static {
+                            throw new Exception();
+                        }
+
+                        /** @return T */
+                        public function get(mixed $carry, mixed $item): mixed {
+                            return $this->value;
+                        }
+                    }
+
+                    /** @extends Box<int> */
+                    abstract class IntBox extends Box {
+                        /**
+                         * @param non-empty-list<int> $l
+                         * @return list<static>
+                         */
+                        public static function makeAll(array $l): array {
+                            return [
+                                array_reduce($l, "static::make"),
+                                array_reduce($l, "self::make"),
+                                array_reduce($l, ["static", "make"]),
+                                array_reduce($l, ["self", "make"]),
+                            ];
+                        }
+
+                        /** @param non-empty-list<int> $l */
+                        public function getInt(array $l): int {
+                            return array_reduce($l, ["parent", "get"]);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
+                'php_version' => '8.1',
+            ],
+            'arrayReduceTakesEachReceiverAndMethodOfAPair' => [
+                'code' => '<?php
+                    class A {
+                        public static function int(mixed $carry, int $item): int {
+                            return $item;
+                        }
+
+                        public static function string(mixed $carry, int $item): string {
+                            return "a" . $item;
+                        }
+                    }
+
+                    /** @param non-empty-list<int> $l */
+                    function f(array $l, ?A $maybe): void {
+                        $a = array_reduce($l, [A::class, rand(0, 1) ? "int" : "string"]);
+                        /** @psalm-check-type-exact $a = int|string */;
+
+                        $b = array_reduce($l, [$maybe, "int"]);
+                        /** @psalm-check-type-exact $b = int */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'arrayReduceTakesACallbackNamedByAVariableOrATemplate' => [
+                'code' => '<?php
+                    function add(int $carry, int $item): int {
+                        return $carry + $item;
+                    }
+
+                    function sub(int $carry, int $item): int {
+                        return $carry - $item;
+                    }
+
+                    /**
+                     * @template T of callable(int, int): int
+                     * @param list<int> $l
+                     * @param T $callback
+                     */
+                    function f(array $l, callable $callback): void {
+                        $a = array_reduce($l, rand(0, 1) ? "add" : "sub", 0);
+                        /** @psalm-check-type-exact $a = int */;
+                        $b = array_reduce($l, $callback, 0);
+                        /** @psalm-check-type-exact $b = int */;
+                    }',
+            ],
+            'arrayReduceOfANonEmptyArrayReturnsWhatTheCallbackReturns' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $l
+                     * @param list<int> $maybe_empty
+                     */
+                    function f(array $l, array $maybe_empty, mixed $initial): void {
+                        $a = array_reduce($l, fn(?int $carry, int $item): int => max($carry ?? $item, $item));
+                        /** @psalm-check-type-exact $a = int */;
+                        $b = array_reduce($l, fn(mixed $carry, int $item): int => $item, $initial);
+                        /** @psalm-check-type-exact $b = int */;
+                        $c = array_reduce($maybe_empty, fn(?int $carry, int $item): int => $item);
+                        /** @psalm-check-type-exact $c = int|null */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedClosureParam'],
+                'php_version' => '8.1',
+            ],
+            'arrayReduceDoesNotTakeAnUnpackedArrayForTheInitialValue' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $l
+                     * @param list<int> $rest
+                     */
+                    function f(array $l, array $rest): void {
+                        /** @psalm-suppress MixedAssignment */
+                        $a = array_reduce($l, fn(?int $carry, int $item): int => (int) $carry + $item, ...$rest);
+                        /** @psalm-check-type-exact $a = mixed */;
+                    }',
             ],
             'implodeMultiDimensionalArray' => [
                 'code' => '<?php
@@ -11429,6 +11647,28 @@ final class ArrayFunctionCallTest extends TestCase
                         /** @return int|string */
                         $fn = fn(int $c, int $x) => $x ? $c : "a";
                         return array_reduce($l, $fn, 0);
+                    }',
+                'error_message' => 'PossiblyInvalidArgument',
+            ],
+            'arrayReduceMethodThatDoesNotTakeTheInitialValue' => [
+                'code' => '<?php
+                    class A {
+                        public static function add(int $carry, int $item): int {
+                            return $carry + $item;
+                        }
+                    }
+
+                    /** @param list<int> $l */
+                    function f(array $l): void {
+                        array_reduce($l, [A::class, "add"], "a");
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:42',
+            ],
+            'arrayReduceInitialValueOnlyPartlyAccepted' => [
+                'code' => '<?php
+                    /** @param list<int> $l */
+                    function f(array $l, ?int $initial): int {
+                        return array_reduce($l, fn(int $carry, int $item): int => $carry + $item, $initial);
                     }',
                 'error_message' => 'PossiblyInvalidArgument',
             ],
