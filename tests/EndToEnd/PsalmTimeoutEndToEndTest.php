@@ -75,7 +75,7 @@ final class PsalmTimeoutEndToEndTest extends TestCase
             $process->getErrorOutput(),
         );
         $this->assertSame(
-            'Analysis stopped after 20s (timeout) during ANALYSIS: 1/4 files analyzed' . PHP_EOL,
+            'Analysis stopped after 20s (timeout) during ANALYSIS: 1/4 files analyzed' . "\n",
             $process->getErrorOutput(),
         );
     }
@@ -97,7 +97,7 @@ final class PsalmTimeoutEndToEndTest extends TestCase
         );
         $this->assertSame(
             'Analysis stopped after 20s (timeout) during ANALYSIS: 2/4 files analyzed; in flight: src'
-                . DIRECTORY_SEPARATOR . 'c.php' . PHP_EOL,
+                . DIRECTORY_SEPARATOR . 'c.php' . "\n",
             $process->getErrorOutput(),
         );
     }
@@ -137,7 +137,7 @@ final class PsalmTimeoutEndToEndTest extends TestCase
         $this->assertSame(124, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
         $this->assertSame('[]' . "\n", $process->getOutput());
         $this->assertSame(
-            'Analysis stopped after 5s (timeout) during SCAN: no files analyzed' . PHP_EOL,
+            'Analysis stopped after 5s (timeout) during SCAN: no files analyzed' . "\n",
             $process->getErrorOutput(),
         );
         $this->assertSame(
