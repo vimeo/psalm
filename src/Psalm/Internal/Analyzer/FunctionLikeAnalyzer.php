@@ -1724,6 +1724,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
                     // `self`, a template or a type alias stays right when the class it stands for is renamed
                     if ($codebase->alter_code
+                        && !preg_match(
+                            '/(?<![\w\\\\])(?:self|static|parent)(?![\w\\\\])/i',
+                            $throw_location->getSelectedText(),
+                        )
                         && $this->namesClass($throw_location->getSelectedText(), $expected_exception)
                     ) {
                         $codebase->classlikes->handleDocblockTypeInMigration(

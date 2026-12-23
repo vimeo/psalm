@@ -80,6 +80,7 @@ use function array_column;
 use function array_diff;
 use function array_diff_key;
 use function array_fill_keys;
+use function array_filter;
 use function array_map;
 use function array_merge;
 use function array_values;
@@ -88,10 +89,12 @@ use function implode;
 use function in_array;
 use function is_string;
 use function ltrim;
+use function min;
 use function preg_match;
 use function preg_quote;
 use function str_contains;
 use function str_ends_with;
+use function str_replace;
 use function str_starts_with;
 use function strlen;
 use function strtolower;
@@ -166,7 +169,8 @@ final class FunctionLikeDocblockScanner
             try {
                 $throw_names = self::getThrownNames(
                     self::getTypeTokens(
-                        CommentAnalyzer::sanitizeDocblockType($throw),
+                        // `@throws Foo()` means the class
+                        str_replace('()', '', CommentAnalyzer::sanitizeDocblockType($throw)),
                         $aliases,
                         $template_types,
                         $type_aliases,
@@ -182,7 +186,10 @@ final class FunctionLikeDocblockScanner
                 continue;
             }
 
-            foreach ($throw_names as $intersected_names) {
+            // the null of `?A` and `A|null` can't be thrown
+            foreach (array_filter($throw_names, static fn(array $names): bool => $names !== ['null'])
+                ?: $throw_names as $intersected_names
+            ) {
                 // a template stands for the classes of its bound, each thrown on its own
                 if (count($intersected_names) === 1 && isset($template_types[$intersected_names[0]])) {
                     foreach ($template_types[$intersected_names[0]] as $defining_entity => $bound) {
@@ -246,46 +253,76 @@ final class FunctionLikeDocblockScanner
 
     /**
      * The names of the classes and templates of a thrown type, one list per intersection type of its union, without
-     * their type arguments, which are not tracked for thrown exceptions, and without null, which can't be thrown
+     * their type arguments, which are not tracked for thrown exceptions
      *
      * @param list<array{0: string, 1: int, 2?: string, 3?: string}> $tokens
      * @return list<non-empty-list<string>>
-     * @psalm-pure
+     * @psalm-external-mutation-free
      */
-    private static function getThrownNames(array $tokens): array
+    private static function getThrownNames(array $tokens, int &$offset = 0): array
     {
-        $groups = [['']];
+        $union = [];
+        // the intersection types of the part of the union being read
+        $groups = [[]];
+        $name = '';
         $generic_depth = 0;
 
-        foreach ($tokens as [$token]) {
+        for ($count = count($tokens); $offset <= $count; ++$offset) {
+            $token = $tokens[$offset][0] ?? ')';
+
             if ($token === '<') {
                 ++$generic_depth;
             } elseif ($token === '>') {
                 --$generic_depth;
-            } elseif ($generic_depth > 0) {
+            } elseif ($generic_depth > 0 && $offset < $count) {
                 continue;
-            } elseif ($token === '|') {
-                $groups[] = [''];
-            } elseif ($token === '&') {
-                $groups[count($groups) - 1][] = '';
-            } elseif (!in_array($token, ['(', ')', '?'], true)) {
-                // the parentheses of `(A&B)|C` only group: `&` binds tighter than `|`
-                $group = count($groups) - 1;
-                $groups[$group][count($groups[$group]) - 1] .= $token;
+            } elseif ($token === '(') {
+                ++$offset;
+                $groups = self::intersectThrownNames($groups, self::getThrownNames($tokens, $offset));
+                // an unclosed parenthesis ends with the type
+                $offset = min($offset, $count - 1);
+            } elseif ($token === '|' || $token === '&' || $token === ')') {
+                if ($name !== '') {
+                    $groups = self::intersectThrownNames($groups, [[$name]]);
+                    $name = '';
+                }
+
+                if ($token !== '&') {
+                    $union = [...$union, ...array_values(array_filter($groups))];
+                    $groups = [[]];
+                }
+
+                if ($token === ')') {
+                    break;
+                }
+            } elseif ($token !== '?') {
+                $written_name = strtolower($tokens[$offset][2] ?? $token);
+                $name .= in_array($written_name, ['self', 'static', 'parent'], true) ? $written_name : $token;
             }
         }
 
-        $names = [];
+        return $union;
+    }
+
+    /**
+     * `(A|B)&C` is `(A&C)|(B&C)`
+     *
+     * @param non-empty-list<list<string>> $groups
+     * @param list<non-empty-list<string>> $other_groups
+     * @return non-empty-list<list<string>>
+     * @psalm-pure
+     */
+    private static function intersectThrownNames(array $groups, array $other_groups): array
+    {
+        $intersections = [];
 
         foreach ($groups as $group) {
-            $group = array_values(array_diff($group, ['', 'null']));
-
-            if ($group !== []) {
-                $names[] = $group;
+            foreach ($other_groups as $other_group) {
+                $intersections[] = [...$group, ...$other_group];
             }
         }
 
-        return $names;
+        return $intersections ?: $groups;
     }
 
     /**
