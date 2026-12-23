@@ -2080,6 +2080,64 @@ final class AnalysisStopTest extends TestCase
                     });',
                 ['NoValue 8', 'UnevaluatedCode 9', 'NoValue 16', 'UnevaluatedCode 17'],
             ],
+            'whatAClosureYieldsInAnExpressionThatIsNotAnalysedIsUnknown' => [
+                '<?php
+                    $returns = function (): iterable {
+                        return yield Missing::make();
+                    };
+                    $throws = function (): iterable {
+                        throw Missing::make(yield 1);
+                    };
+                    $delegates = function (): iterable {
+                        yield from MISSING;
+                    };
+                    foreach ($returns() as $_v) {
+                        echo 1;
+                    }
+                    foreach ($throws() as $_v) {
+                        echo 1;
+                    }
+                    foreach ($delegates() as $_v) {
+                        echo 1;
+                    }
+                    echo strlen([]);',
+                ['UndefinedClass 3', 'UndefinedClass 6', 'UndefinedConstant 9', 'InvalidArgument 20'],
+            ],
+            'whatAFunctionThatIsNotAnalysedReturnsIsUnknown' => [
+                '<?php
+                    function declared(Missing $_m): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function inferred(Missing $_m) {
+                        return strtolower("A");
+                    }
+
+                    function throws(Missing $_m): int {
+                        throw new LogicException();
+                    }',
+                [
+                    'UndefinedClass 2',
+                    'UnanalyzedCode 3',
+                    'UndefinedClass 6',
+                    'UnanalyzedCode 7',
+                    'MissingReturnType 6',
+                    'UndefinedClass 10',
+                    'UnanalyzedCode 11',
+                ],
+            ],
+            'literalReturnedAfterAStop' => [
+                '<?php
+                    /** @param Closure(): true $_c */
+                    function run(Closure $_c): void {}
+
+                    run(function () {
+                        $m = Missing::make();
+                        $m->run();
+                        return true;
+                    });',
+                ['UndefinedClass 6', 'UnanalyzedCode 7'],
+            ],
             'byRefParamSetAfterAStop' => [
                 '<?php
                     /** @param-out int $o */
