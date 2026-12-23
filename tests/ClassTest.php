@@ -3647,6 +3647,79 @@ final class ClassTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'staticMethodUsingNewStaticOnlyForSubclassesCalledOnTheAbstractClass' => [
+                'code' => '<?php
+                    abstract class Foo {
+                        final public function __construct() {}
+
+                        public static function create(): self {
+                            if (static::class === self::class) {
+                                return new DefaultFoo();
+                            }
+
+                            return new static();
+                        }
+                    }
+
+                    final class DefaultFoo extends Foo {}
+
+                    Foo::create();',
+            ],
+            'staticMethodUsingNewStaticInABranchOrAGeneratorCalledOnTheAbstractClass' => [
+                'code' => '<?php
+                    abstract class Foo {
+                        final public function __construct() {}
+
+                        public static function ternary(): self {
+                            return self::class === static::class ? new DefaultFoo() : new static();
+                        }
+
+                        public static function param(string $type): self {
+                            if ($type === "default") {
+                                return new DefaultFoo();
+                            }
+
+                            return new static();
+                        }
+
+                        public static function reflection(): ?self {
+                            if ((new ReflectionClass(static::class))->isAbstract()) {
+                                return null;
+                            }
+
+                            return new static();
+                        }
+
+                        public static function coalesce(?self $s): self {
+                            return $s ?? new static();
+                        }
+
+                        public static function nullsafe(?Foo $s): ?self {
+                            return $s?->with(new static());
+                        }
+
+                        public function with(self $o): self {
+                            return $o;
+                        }
+
+                        /** @return Generator<int, static> */
+                        public static function generate(): Generator {
+                            yield new static();
+                        }
+                    }
+
+                    final class DefaultFoo extends Foo {}
+
+                    Foo::ternary();
+                    Foo::param("x");
+                    Foo::reflection();
+                    Foo::coalesce(null);
+                    Foo::nullsafe(null);
+                    Foo::generate();',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'staticOfAMethodOverriddenWithSelfIsBoundToTheCalledClass' => [
                 'code' => '<?php
                     abstract class Factory {
@@ -5111,6 +5184,24 @@ final class ClassTest extends TestCase
 
                     Foo::create();',
                 'error_message' => 'AbstractInstantiation - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:21 - Unable to instantiate an abstract class Foo: Foo::create() uses new static',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodPassingNewStaticToACallAfterOtherStatementsCalledOnTheAbstractClass' => [
+                'code' => '<?php
+                    abstract class Foo {
+                        final public function __construct() {}
+
+                        public static function name(): string {
+                            $prefix = "a";
+                            echo $prefix;
+
+                            return get_class(new static());
+                        }
+                    }
+
+                    Foo::name();',
+                'error_message' => 'AbstractInstantiation - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:21 - Unable to instantiate an abstract class Foo: Foo::name() uses new static',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
