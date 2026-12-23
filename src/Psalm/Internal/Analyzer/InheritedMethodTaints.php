@@ -6,22 +6,17 @@ namespace Psalm\Internal\Analyzer;
 
 use InvalidArgumentException;
 use PhpParser\Node\Expr\PropertyFetch;
-use PhpParser\Node\Expr\StaticCall;
 use PhpParser\Node\Expr\Variable;
-use PhpParser\Node\Name;
 use Psalm\Codebase;
 use Psalm\Context;
-use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Codebase\Properties;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\IssueBuffer;
-use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 
 use function array_key_exists;
-use function in_array;
 use function spl_object_id;
 use function strtolower;
 
@@ -78,11 +73,35 @@ final class InheritedMethodTaints
 
         self::$bodies[$key] = null;
 
-        if (!self::hasBodyFor($codebase, $class_storage, $declaring_method_id)) {
+        try {
+            $method_storage = $codebase->methods->getStorage($declaring_method_id);
+        } catch (InvalidArgumentException) {
             return null;
         }
 
         $declaring_class_storage = $codebase->classlike_storage_provider->get($declaring_method_id->fq_class_name);
+
+        // the taints of an object of a class specialized per instance already travel with the object
+        if ($method_storage->is_static
+            || $declaring_class_storage->specialize_instance
+            || $class_storage->specialize_instance
+            || $method_storage->abstract
+            || $method_storage->location === null
+            || !$declaring_class_storage->user_defined
+            || $declaring_class_storage->is_trait
+            || $declaring_class_storage->is_interface
+            || $class_storage->is_trait
+            || $class_storage->is_interface
+            || !$codebase->config->isInProjectDirs($method_storage->location->file_path)
+            // only a deep scan queues the classes a body names: a full run deep-scans every project file, and a
+            // partial one the files declaring the methods the classes it names inherit (see
+            // Scanner::queueFilesOfInheritedMethods()), but the body of a file only shallow-scanned (e.g. through a
+            // class only a body analyzed again names) may name a class that wasn't scanned, e.g. narrowing `$this`
+            || !($codebase->scanner->getScannedFiles()[$method_storage->location->file_path] ?? false)
+            || !$codebase->classExtends($class_storage->name, $declaring_class_storage->name)
+        ) {
+            return null;
+        }
 
         $suffix = ' for ' . $class_storage->name;
         self::$bodies[$key] = $suffix;
@@ -105,174 +124,6 @@ final class InheritedMethodTaints
         );
 
         return $suffix;
-    }
-
-    /**
-     * Whether the body of $declaring_method_id is analyzed for the class of $class_storage
-     */
-    private static function hasBodyFor(
-        Codebase $codebase,
-        ClassLikeStorage $class_storage,
-        MethodIdentifier $declaring_method_id,
-    ): bool {
-        try {
-            $method_storage = $codebase->methods->getStorage($declaring_method_id);
-        } catch (InvalidArgumentException) {
-            return false;
-        }
-
-        $declaring_class_storage = $codebase->classlike_storage_provider->get($declaring_method_id->fq_class_name);
-
-        return !($method_storage->is_static
-            // the taints of an object of a class specialized per instance already travel with the object
-            || $declaring_class_storage->specialize_instance
-            || $class_storage->specialize_instance
-            || $method_storage->abstract
-            || $method_storage->location === null
-            || !$declaring_class_storage->user_defined
-            || $declaring_class_storage->is_trait
-            || $declaring_class_storage->is_interface
-            || $class_storage->is_trait
-            || $class_storage->is_interface
-            || !$codebase->config->isInProjectDirs($method_storage->location->file_path)
-            // only a deep scan queues the classes a body names: a full run deep-scans every project file, and a
-            // partial one the files declaring the methods the classes it names inherit (see
-            // Scanner::queueFilesOfInheritedMethods()), but the body of a file only shallow-scanned (e.g. through a
-            // class only a body analyzed again names) may name a class that wasn't scanned, e.g. narrowing `$this`
-            || !($codebase->scanner->getScannedFiles()[$method_storage->location->file_path] ?? false)
-            || !$codebase->classExtends($class_storage->name, $declaring_class_storage->name)
-        );
-    }
-
-    /**
-     * The classes inheriting property $prop_name of $class whose objects run the body being analyzed, the one of
-     * $method_id, as it is, or null if all of them may. An object of a class overriding the method only runs it
-     * through a call naming it (parent::, ...), which goes to the body analyzed for that class.
-     *
-     * @return list<string>|null
-     */
-    public static function getClassesRunningBody(
-        Codebase $codebase,
-        string $class,
-        string $method_id,
-        string $prop_name,
-    ): ?array {
-        if (DataFlowNode::$body_suffix !== null || !MethodIdentifier::isValidMethodIdReference($method_id)) {
-            return null;
-        }
-
-        $method_id = MethodIdentifier::wrap($method_id);
-        $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
-
-        if ($declaring_method_id === null || strtolower($declaring_method_id->fq_class_name) !== strtolower($class)) {
-            return null;
-        }
-
-        $class_storage = $codebase->classlike_storage_provider->get($class);
-        $classes = [];
-        $is_overridden = false;
-
-        foreach ($class_storage->dependent_classlikes as $dependent_class => $_) {
-            $dependent_storage = $codebase->classlike_storage_provider->get($dependent_class);
-            $dependent_method_id = $dependent_storage->declaring_method_ids[$method_id->method_name] ?? null;
-
-            if ($dependent_method_id !== null
-                && (string) $dependent_method_id !== (string) $declaring_method_id
-                && self::hasBodyFor($codebase, $dependent_storage, $declaring_method_id)
-            ) {
-                $is_overridden = true;
-            } elseif (in_array(
-                $class_storage->name,
-                InstancePropertyAssignmentAnalyzer::getPropertyAncestors($codebase, $dependent_class, $prop_name),
-                true,
-            )) {
-                $classes[] = $dependent_storage->name;
-            }
-        }
-
-        return $is_overridden ? $classes : null;
-    }
-
-    /**
-     * Links the parameters of the method $stmt names (parent::, self::, A::) to those of its body analyzed for the
-     * classes overriding it whose objects may run it there: the class of `$this` for a callable of the method, whose
-     * calls go to the method itself, and the subclasses of the class of `$this` for a call in the class declaring it.
-     */
-    public static function addNamedMethod(
-        StatementsAnalyzer $statements_analyzer,
-        StaticCall $stmt,
-        Context $context,
-        MethodIdentifier $method_id,
-    ): void {
-        $codebase = $statements_analyzer->codebase;
-        $graph = $codebase->taint_flow_graph;
-        $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
-
-        if ($graph === null
-            || $declaring_method_id === null
-            || !isset($context->vars_in_scope['$this'])
-            || !$stmt->class instanceof Name
-            || $stmt->class->toLowerString() === 'static'
-        ) {
-            return;
-        }
-
-        $method_name = $declaring_method_id->method_name;
-        $classes = [];
-
-        foreach ($context->vars_in_scope['$this']->getAtomicTypes() as $this_atomic) {
-            if (!$this_atomic instanceof TNamedObject
-                || !$codebase->classlike_storage_provider->has($this_atomic->value)
-            ) {
-                continue;
-            }
-
-            if ($stmt->isFirstClassCallable()) {
-                $classes[] = $this_atomic->value;
-            }
-
-            if (strtolower($this_atomic->value) !== strtolower($declaring_method_id->fq_class_name)) {
-                continue;
-            }
-
-            $this_storage = $codebase->classlike_storage_provider->get($this_atomic->value);
-
-            foreach ($this_storage->dependent_classlikes as $class => $_) {
-                $overriding_method_id = $codebase->classlike_storage_provider->get($class)
-                    ->declaring_method_ids[$method_name] ?? null;
-
-                if ($overriding_method_id !== null
-                    && (string) $overriding_method_id !== (string) $declaring_method_id
-                ) {
-                    $classes[] = $class;
-                }
-            }
-        }
-
-        foreach ($classes as $class) {
-            $suffix = self::getBodySuffix($statements_analyzer, $class, $declaring_method_id);
-
-            if ($suffix === null) {
-                continue;
-            }
-
-            $method_storage = $codebase->methods->getStorage($declaring_method_id);
-            $cased_method_id = $codebase->methods->getCasedMethodId($declaring_method_id);
-
-            foreach ($method_storage->params as $offset => $_) {
-                $create = static fn(): DataFlowNode => DataFlowNode::getForMethodArgument(
-                    $cased_method_id,
-                    $offset,
-                    $method_storage,
-                );
-                $method_node = self::outsideOfBodies($create);
-                $body_node = self::withMethodSuffix($declaring_method_id, $suffix, $create);
-
-                $graph->addNode($method_node);
-                $graph->addNode($body_node);
-                $graph->addPath($method_node, $body_node, 'arg');
-            }
-        }
     }
 
     private static function analyzeBody(
