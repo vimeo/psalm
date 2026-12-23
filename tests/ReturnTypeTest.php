@@ -728,6 +728,83 @@ final class ReturnTypeTest extends TestCase
                         return $i;
                     }',
             ],
+            'ifThatJumpsBackBeforeItOrThrows' => [
+                'code' => '<?php
+                    function f(): int {
+                        start:
+                        $x = rand(0, 1) ? 1 : null;
+                        if ($x === null) {
+                            if (rand(0, 1)) {
+                                goto start;
+                            }
+                            throw new Exception();
+                        }
+                        return $x;
+                    }
+
+                    function assignedInTheCondition(?int $i): int {
+                        start:
+                        if (($x = rand(0, 1) ? $i : null) === null) {
+                            goto start;
+                        }
+                        return $x;
+                    }
+
+                    function everyOtherBranch(): int {
+                        start:
+                        if (rand(0, 1)) {
+                            $x = 1;
+                        } elseif (rand(0, 1)) {
+                            goto start;
+                        } else {
+                            goto start;
+                        }
+                        return $x;
+                    }',
+            ],
+            'ifThatJumpsBackBeforeItKeepsWhatItAssigned' => [
+                'code' => '<?php
+                    function f(int $n): string {
+                        if ($n !== 1 && $n !== 2) {
+                            return "";
+                        }
+                        $a = ["k" => 1];
+                        start:
+                        if (rand(0, 1)) {
+                            $n = 3;
+                            $a["k"] = "s";
+                            goto start;
+                        }
+                        /** @psalm-check-type-exact $a = array{k: "s"|1} */
+                        return $n === 3 ? "three" : "other";
+                    }
+
+                    function loop(): void {
+                        $n = "a";
+                        start:
+                        foreach ([1, 2] as $_i) {
+                            if (rand(0, 1)) {
+                                $n = 5;
+                                goto start;
+                            }
+                        }
+                        /** @psalm-check-type-exact $n = "a"|5 */
+                        echo "done";
+                    }',
+            ],
+            'gotoBackToALabelInALoop' => [
+                'code' => '<?php
+                    function f(): void {
+                        foreach ([1, 2] as $_i) {
+                            again:
+                            $x = rand(0, 1) ? 1 : null;
+                            if ($x === null) {
+                                goto again;
+                            }
+                            echo $x + 1;
+                        }
+                    }',
+            ],
             'gotoIntoAnotherBranchThatReturns' => [
                 'code' => '<?php
                     function f(int $i): int {
@@ -4811,6 +4888,60 @@ final class ReturnTypeTest extends TestCase
                         end:
                     }',
                 'error_message' => 'Not all code paths of f end in a return statement',
+            ],
+            'variableUnsetBeforeJumpingBackIsPossiblyUndefined' => [
+                'code' => '<?php
+                    function f(): int {
+                        $x = 1;
+                        start:
+                        if (rand(0, 1)) {
+                            unset($x);
+                            goto start;
+                        }
+                        return $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'variableOnlyDefinedBeforeJumpingBackIsPossiblyUndefined' => [
+                'code' => '<?php
+                    function f(): int {
+                        start:
+                        if (rand(0, 1)) {
+                            $x = 1;
+                            goto start;
+                        }
+                        return $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'variableSkippedByAGotoToAClosureLabelWithTheNameOfAnOuterOneIsPossiblyUndefined' => [
+                'code' => '<?php
+                    function f(bool $b): Closure {
+                        end:
+                        return function () use ($b): int {
+                            if ($b) {
+                                goto end;
+                            } else {
+                                $x = 1;
+                            }
+                            end:
+                            return $x;
+                        };
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'codeAfterALabelIsAnalysedAfterAReturn' => [
+                'code' => '<?php
+                    function f(int $i): int {
+                        $x = "a";
+                        if ($i === 1) {
+                            goto end;
+                        }
+                        return 2;
+                        end:
+                        return $x;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
             ],
             'objectCastOfAnArrayIsNotAnotherClass' => [
                 'code' => '<?php
