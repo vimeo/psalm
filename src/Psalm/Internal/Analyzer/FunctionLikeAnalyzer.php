@@ -128,6 +128,7 @@ use function is_string;
 use function ltrim;
 use function max;
 use function preg_match;
+use function preg_match_all;
 use function sort;
 use function str_ends_with;
 use function str_starts_with;
@@ -1721,12 +1722,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         );
                     }
 
-                    // `self`, `static` and `parent` stay right when a class is renamed
+                    // `self`, a template or a type alias stays right when the class it stands for is renamed
                     if ($codebase->alter_code
-                        && !preg_match(
-                            '/(?<![\w\\\\])(?:self|static|parent)(?![\w\\\\])/i',
-                            $throw_location->getSelectedText(),
-                        )
+                        && $this->namesClass($throw_location->getSelectedText(), $expected_exception)
                     ) {
                         $codebase->classlikes->handleDocblockTypeInMigration(
                             $codebase,
@@ -1753,6 +1751,21 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             'parent' => $context->parent ?? $class_name,
             default => $class_name,
         };
+    }
+
+    /**
+     * Whether a docblock type written in this file has the name of the class, qualified or imported
+     */
+    private function namesClass(string $docblock_type, string $fq_class_name): bool
+    {
+        preg_match_all('/[\w\\\\]+/', $docblock_type, $names);
+        $aliases = $this->getAliases();
+
+        return array_any(
+            $names[0],
+            static fn(string $name): bool
+                => strtolower(Type::getFQCLNFromString($name, $aliases)) === strtolower($fq_class_name),
+        );
     }
 
     /**
