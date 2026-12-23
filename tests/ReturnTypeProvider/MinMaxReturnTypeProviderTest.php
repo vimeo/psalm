@@ -136,6 +136,62 @@ final class MinMaxReturnTypeProviderTest extends TestCase
                 '$s===' => 'int<1, 3>',
             ],
         ];
+        yield 'unpackedClassStringMap' => [
+            'code' => '<?php
+                /** @param class-string-map<T as Exception, T> $map */
+                function f(array $map): void {
+                    $r = max(1, ...$map);
+                    /** @psalm-check-type-exact $r = mixed */
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => ['MixedAssignment'],
+        ];
+        yield 'unpackedTemplatedList' => [
+            'code' => '<?php
+                /**
+                 * @template T of list<int<0, 5>>
+                 * @param T $numbers
+                 */
+                function f(array $numbers): void {
+                    $r = min(9, ...$numbers);
+                    /** @psalm-check-type-exact $r = int<0, 9> */
+                }
+            ',
+            'assertions' => [],
+        ];
+        yield 'unpackedListsThatMayAllBeEmpty' => [
+            'code' => '<?php
+                /**
+                 * @var list<int<0, 5>> $a
+                 * @var list<int<3, 8>> $b
+                 */
+                $r = min(...$a, ...$b);
+                $s = max(...$a, ...$b);
+            ',
+            'assertions' => [
+                '$r===' => 'int<0, 8>',
+                '$s===' => 'int<0, 8>',
+            ],
+        ];
+        yield 'unpackedEmptyArray' => [
+            'code' => '<?php
+                $r = min(5, 7, ...[]);
+            ',
+            'assertions' => [
+                '$r===' => '5',
+            ],
+        ];
+        yield 'arrayOrFalse' => [
+            'code' => '<?php
+                /** @var non-empty-list<int<0, 5>>|false $a */
+                $r = max($a);
+            ',
+            'assertions' => [
+                '$r===' => 'int<0, 5>',
+            ],
+            'ignored_issues' => ['PossiblyFalseArgument'],
+        ];
         yield 'unpackedKeyedArrayOptionalEntry' => [
             'code' => '<?php
                 /**
