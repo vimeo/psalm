@@ -1706,8 +1706,10 @@ final class AtomicTypeComparator
                 if ($first_part instanceof TNamedObject
                     && $second_part instanceof TNamedObject
                     && !self::canBeIdentical($codebase, $first_part, $second_part, false)
-                    && !(AssertionReconciler::canBeIntersected($codebase, $first_part, $second_part)
-                        && self::canUnrelatedObjectsShareAChild($codebase, $first_part, $second_part))
+                    && (!AssertionReconciler::canBeIntersected($codebase, $first_part, $second_part)
+                        || self::isClosedToTheClass($codebase, $first_part, $second_part)
+                        || self::isClosedToTheClass($codebase, $second_part, $first_part)
+                        || !self::canUnrelatedObjectsShareAChild($codebase, $first_part, $second_part))
                 ) {
                     return false;
                 }
@@ -1715,6 +1717,27 @@ final class AtomicTypeComparator
         }
 
         return true;
+    }
+
+    /**
+     * Whether PHP keeps $interface for its own classes and their children, and $class is not one of them
+     */
+    private static function isClosedToTheClass(Codebase $codebase, TNamedObject $interface, TNamedObject $class): bool
+    {
+        if (!$codebase->interfaceExists($interface->value) || !$codebase->classExists($class->value)) {
+            return false;
+        }
+
+        foreach (['DateTimeInterface', 'Throwable'] as $closed_interface) {
+            if ((strtolower($interface->value) === strtolower($closed_interface)
+                    || $codebase->interfaceExtends($interface->value, $closed_interface))
+                && !$codebase->classImplements($class->value, $closed_interface)
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

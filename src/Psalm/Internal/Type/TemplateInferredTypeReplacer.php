@@ -1789,9 +1789,12 @@ final class TemplateInferredTypeReplacer
 
         foreach ($conditional_type->getAtomicTypes() as $conditional_atomic_type) {
             if ($candidate instanceof TClassString) {
+                // a child of a class is neither an interface nor an enum
                 $conditional_atomic_type = $conditional_atomic_type instanceof TClassString
-                    ? $conditional_atomic_type->as_type
-                    : null;
+                    && ((!$conditional_atomic_type->is_interface && !$conditional_atomic_type->is_enum)
+                        || $codebase->interfaceExists($object->value))
+                        ? $conditional_atomic_type->as_type
+                        : null;
             }
 
             if ($conditional_atomic_type instanceof TNamedObject
