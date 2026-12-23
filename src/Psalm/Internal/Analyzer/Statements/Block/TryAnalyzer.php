@@ -1083,7 +1083,8 @@ final class TryAnalyzer
         $context->intersectReleasedReferences($finally_context);
         $context->removeClausesOfVarsChangedIn($finally_context);
 
-        foreach ($finally_scope->returns as $pending_return) {
+        // a `finally` that leaves replaces the returns before it
+        foreach ($finally_context->has_returned ? [] : $finally_scope->returns as $pending_return) {
             $pending_return = $pending_return->afterFinally(
                 $finally_context->vars_in_scope,
                 $finally_context->assigned_var_ids,
@@ -1107,8 +1108,12 @@ final class TryAnalyzer
 
             if ($type_after_finally !== null) {
                 $context->vars_in_scope[$var_id] = $type_after_finally;
+                $context->vars_possibly_in_scope[$var_id] = true;
             }
         }
+
+        $context->assigned_var_ids = [...$context->assigned_var_ids, ...$finally_context->assigned_var_ids];
+        $context->possibly_assigned_var_ids += $finally_context->possibly_assigned_var_ids;
 
         // what the finally forgot by assigning its object, array or key isn't known after the try
         foreach ($context->getItemsForgottenIn(
@@ -1467,7 +1472,7 @@ final class TryAnalyzer
      */
     private static function leavesThroughFinally(array $stmts): bool
     {
-        $visitor = new class () extends PhpParser\NodeVisitorAbstract {
+        $visitor = new class extends PhpParser\NodeVisitorAbstract {
             public bool $leaves = false;
 
             private int $loop_depth = 0;

@@ -211,7 +211,7 @@ final class ClassLikeStorageProvider
 
         $this->cache?->evict($fq_classlike_name_lc, $file_path);
 
-        unset(self::$storage[$fq_classlike_name_lc]);
+        unset(self::$storage[$fq_classlike_name_lc], self::$new_storage[$fq_classlike_name_lc]);
     }
 
     /**

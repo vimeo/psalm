@@ -140,6 +140,33 @@ final class PropertyMoveTest extends DeferredAnalyzerTestCase
                     'Ns\A::$foo' => 'Ns\A::$fooBar',
                 ],
             ],
+            'renameInstancePropertyOfCloneWith' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        /** @var ?int */
+                        public $foo;
+                    }
+
+                    function foo(A $a): A {
+                        return clone($a, ["foo" => 10]);
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        /** @var ?int */
+                        public $fooBar;
+                    }
+
+                    function foo(A $a): A {
+                        return clone($a, [\'fooBar\' => 10]);
+                    }',
+                'migrations' => [
+                    'Ns\A::$foo' => 'Ns\A::$fooBar',
+                ],
+            ],
             'renameInstancePropertyReadTwiceAndOnThis' => [
                 'input' => '<?php
                     namespace Ns;

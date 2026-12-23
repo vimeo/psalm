@@ -35,6 +35,14 @@ final class NamespaceAnalyzer extends SourceAnalyzer
     private static array $public_namespace_constants = [];
 
     /**
+     * What the analysis of every file found, also of the files before the current one: the type of each constant by
+     * namespace, and the file declaring it
+     *
+     * @var array<string, array<string, array{Union, string}>>
+     */
+    private static array $constants_of_all_files = [];
+
+    /**
      * @psalm-mutation-free
      */
     public function __construct(
@@ -61,14 +69,8 @@ final class NamespaceAnalyzer extends SourceAnalyzer
                 $leftover_stmts[] = $stmt;
             } elseif ($stmt instanceof PhpParser\Node\Stmt\ClassLike) {
                 $this->source->addClassLikeAnalyzer($stmt, $this);
-            } elseif ($stmt instanceof PhpParser\Node\Stmt\Use_) {
+            } elseif ($stmt instanceof PhpParser\Node\Stmt\Use_ || $stmt instanceof PhpParser\Node\Stmt\GroupUse) {
                 $this->visitUse($stmt);
-
-                if ($stmt->getDocComment()) {
-                    $leftover_stmts[] = new PhpParser\Node\Stmt\Nop($stmt->getAttributes());
-                }
-            } elseif ($stmt instanceof PhpParser\Node\Stmt\GroupUse) {
-                $this->visitGroupUse($stmt);
 
                 if ($stmt->getDocComment()) {
                     $leftover_stmts[] = new PhpParser\Node\Stmt\Nop($stmt->getAttributes());
@@ -107,11 +109,12 @@ final class NamespaceAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|read-globals|write-globals
      */
     public function setConstType(string $const_name, Union $const_type): void
     {
         self::$public_namespace_constants[strtolower($this->namespace_name)][$const_name] = $const_type;
+        self::$constants_of_all_files[strtolower($this->namespace_name)][$const_name] = [$const_type, $this->file_path];
     }
 
     /**
@@ -137,6 +140,41 @@ final class NamespaceAnalyzer extends SourceAnalyzer
     public static function clearCache(): void
     {
         self::$public_namespace_constants = [];
+        self::$constants_of_all_files = [];
+    }
+
+    /**
+     * Starts the analysis of a file and those it includes, which know the constants of the others from the scan
+     *
+     * @psalm-capabilities write-globals
+     */
+    public static function startFile(): void
+    {
+        self::$public_namespace_constants = [];
+    }
+
+    /**
+     * Forgets what the analysis found in a file that changed or is gone
+     *
+     * @psalm-capabilities read-globals|write-globals
+     */
+    public static function forgetFile(string $file_path): void
+    {
+        foreach (self::$constants_of_all_files as $namespace_name => $constants) {
+            foreach ($constants as $const_name => [, $declaring_file_path]) {
+                if ($declaring_file_path === $file_path) {
+                    unset(self::$constants_of_all_files[$namespace_name][$const_name]);
+                }
+            }
+        }
+    }
+
+    /**
+     * @psalm-capabilities read-globals
+     */
+    public static function getConstantOfAnyFile(string $namespace_name, string $const_name): ?Union
+    {
+        return self::$constants_of_all_files[strtolower($namespace_name)][$const_name][0] ?? null;
     }
 
     #[Override]

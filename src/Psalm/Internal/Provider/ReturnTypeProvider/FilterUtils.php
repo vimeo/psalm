@@ -59,6 +59,7 @@ use function array_values;
 use function filter_var;
 use function implode;
 use function in_array;
+use function is_array;
 use function is_int;
 use function is_numeric;
 use function preg_match;
@@ -162,7 +163,93 @@ final class FilterUtils
         return Type::getNull();
     }
 
-    public static function getFilterArgValueOrError(
+    /**
+     * The arguments by the names of the parameters, null if which parameters they are given to isn't known
+     *
+     * @param array<int, Arg> $args
+     * @param list<string> $param_names
+     * @return array<string, Arg>|null
+     * @psalm-capabilities read-props
+     */
+    public static function getArgsByName(array $args, array $param_names): ?array
+    {
+        $args_by_name = [];
+
+        foreach ($args as $i => $arg) {
+            $name = $arg->name->name ?? $param_names[$i] ?? null;
+
+            if ($arg->unpack || !in_array($name, $param_names, true)) {
+                return null;
+            }
+
+            $args_by_name[$name] = $arg;
+        }
+
+        return $args_by_name;
+    }
+
+    /**
+     * Whether an argument of this type can be one of the int constants the filter functions take
+     */
+    public static function canBeInt(Union $type, Codebase $codebase): bool
+    {
+        return UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $type, Type::getInt());
+    }
+
+    /**
+     * The filter, its flags and its options, or what the function returns whatever the value is (null if it isn't
+     * known)
+     *
+     * @return array{int, int, TKeyedArray|null}|Union|null
+     */
+    public static function getFilterFlagsAndOptions(
+        ?Arg $filter_arg,
+        ?Arg $options_arg,
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        CodeLocation $code_location,
+        string $function_id,
+    ): array|Union|null {
+        $codebase = $statements_analyzer->codebase;
+
+        $filter_int_used = $filter_arg === null
+            ? FILTER_DEFAULT
+            : self::getFilterArgValueOrError($filter_arg, $statements_analyzer, $codebase);
+
+        if (!is_int($filter_int_used)) {
+            return $filter_int_used;
+        }
+
+        $flags_and_options = $options_arg === null
+            ? ['flags_int_used' => FILTER_FLAG_NONE, 'options' => null]
+            : self::getOptionsArgValueOrError(
+                $options_arg,
+                $statements_analyzer,
+                $context,
+                $codebase,
+                $code_location,
+                $function_id,
+                $filter_int_used,
+            );
+
+        if (!is_array($flags_and_options)) {
+            return $flags_and_options;
+        }
+
+        // if we reach this point with callback, the callback is missing
+        if ($filter_int_used === FILTER_CALLBACK) {
+            return self::missingFilterCallbackCallable(
+                $function_id,
+                $code_location,
+                $statements_analyzer,
+                $codebase,
+            );
+        }
+
+        return [$filter_int_used, $flags_and_options['flags_int_used'], $flags_and_options['options']];
+    }
+
+    private static function getFilterArgValueOrError(
         Arg $filter_arg,
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
@@ -173,7 +260,7 @@ final class FilterUtils
         }
 
         if (! $filter_arg_type->isInt()) {
-            if ($filter_arg_type->hasMixed() || $filter_arg_type->hasInt()) {
+            if (self::canBeInt($filter_arg_type, $codebase)) {
                 // may be a valid filter
                 return null;
             }
@@ -200,7 +287,7 @@ final class FilterUtils
     }
 
     /** @return array{flags_int_used: int, options: TKeyedArray|null}|Union|null */
-    public static function getOptionsArgValueOrError(
+    private static function getOptionsArgValueOrError(
         Arg $options_arg,
         StatementsAnalyzer $statements_analyzer,
         Context $context,
@@ -402,7 +489,7 @@ final class FilterUtils
         return null;
     }
 
-    public static function missingFilterCallbackCallable(
+    private static function missingFilterCallbackCallable(
         string $function_id,
         CodeLocation $code_location,
         StatementsAnalyzer $statements_analyzer,

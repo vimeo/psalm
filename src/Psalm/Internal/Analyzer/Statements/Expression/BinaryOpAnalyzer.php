@@ -851,7 +851,7 @@ final class BinaryOpAnalyzer
             if ($offset === 1 && $left_context->getSinkTaints() !== 0) {
                 ConcatAnalyzer::addPositionSinks(
                     $statements_analyzer,
-                    $left_context,
+                    [$left_context],
                     $operand_parent_nodes,
                     $operand_type->getTaintsToRemove($statements_analyzer->codebase->getInputTaints()),
                     new CodeLocation($statements_analyzer, $operand),

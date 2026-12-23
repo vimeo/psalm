@@ -1578,6 +1578,8 @@ class Reconciler
                     if (count($key_parts) === 4
                         && $key_parts[1] === '['
                         && str_ends_with($key_parts[2], '::class')
+                        && $key_parts[2] !== 'static::class'
+                        && $key_parts[2] !== 'parent::class'
                         && str_starts_with($key_parts[0], '$')
                     ) {
                         $new_types[$key_parts[0]][] = [new HasArrayKey($key_parts[2])];

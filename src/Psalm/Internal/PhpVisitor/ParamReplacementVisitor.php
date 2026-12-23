@@ -7,10 +7,12 @@ namespace Psalm\Internal\PhpVisitor;
 use Override;
 use PhpParser;
 use Psalm\FileManipulation;
-use Psalm\Internal\Analyzer\CommentAnalyzer;
+use Psalm\Internal\FileManipulation\FunctionDocblockManipulator;
 use Psalm\Internal\Scanner\DocblockParser;
 
+use function preg_replace;
 use function rtrim;
+use function str_contains;
 use function str_replace;
 use function strlen;
 
@@ -76,32 +78,28 @@ final class ParamReplacementVisitor extends PhpParser\NodeVisitorAbstract
 
             $replaced = false;
 
-            foreach ($parsed_docblock->tags as $tag_name => $tags) {
-                foreach ($tags as $i => $tag) {
-                    if ($tag_name === 'param'
-                        || $tag_name === 'psalm-param'
-                        || $tag_name === 'phpstan-param'
-                        || $tag_name === 'phan-param'
-                    ) {
-                        $parts = CommentAnalyzer::splitDocLine($tag);
+            foreach (['param', 'psalm-param', 'phpstan-param', 'phan-param'] as $tag_name) {
+                $param_tag = FunctionDocblockManipulator::findParamTag($parsed_docblock, $tag_name, $this->old_name);
 
-                        if (($parts[1] ?? '') === '$' . $this->old_name) {
-                            $parsed_docblock->tags[$tag_name][$i] = str_replace(
-                                '$' . $this->old_name,
-                                '$' . $this->new_name,
-                                $tag,
-                            );
-                            $replaced = true;
-                        }
-                    }
+                if ($param_tag !== null) {
+                    $parsed_docblock->tags[$tag_name][$param_tag['offset']] = (string) preg_replace(
+                        '/\$' . $this->old_name . '(?![\w\x80-\xff])/',
+                        '$' . $this->new_name,
+                        $param_tag['text'],
+                    );
+                    $replaced = true;
                 }
             }
 
             if ($replaced) {
+                $new_docblock = rtrim($parsed_docblock->render($parsed_docblock->first_line_padding));
+
                 $this->replacements[] = new FileManipulation(
                     $docblock->getStartFilePos(),
                     $docblock->getStartFilePos() + strlen($docblock->getText()),
-                    rtrim($parsed_docblock->render($parsed_docblock->first_line_padding)),
+                    str_contains($docblock->getText(), "\r\n")
+                        ? str_replace("\n", "\r\n", $new_docblock)
+                        : $new_docblock,
                     false,
                     false,
                 );

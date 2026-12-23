@@ -649,8 +649,7 @@ final class ArgumentsAnalyzer
                 $context,
                 false,
                 null,
-                null,
-                $high_order_template_result,
+                $high_order_callable_info?->is_analysed_alone ? null : $high_order_template_result,
             ) === false) {
                 $context->inside_isset = $was_inside_isset;
                 $context->inside_call = $was_inside_call;
@@ -3107,6 +3106,7 @@ final class ArgumentsAnalyzer
     /**
      * @param   list<PhpParser\Node\Arg>  $args
      * @param   array<int,FunctionLikeParameter>        $function_params
+     * @param   ?ClassLikeStorage $called_class_storage the class the method is called on, null if `$method_id` has it
      * @psalm-suppress ComplexMethod there's just not much that can be done about this
      */
     public static function checkArgumentsMatch(
@@ -3120,6 +3120,7 @@ final class ArgumentsAnalyzer
         CodeLocation $code_location,
         Context $context,
         bool $static_is_called_class = false,
+        ?ClassLikeStorage $called_class_storage = null,
     ): void {
         $method_id_string = (string) $method_id;
         $in_call_map = $method_id ? InternalCallMapHandler::inCallMap($method_id_string) : false;
@@ -3174,9 +3175,9 @@ final class ArgumentsAnalyzer
             );
         }
 
-        $calling_class_storage = $class_storage;
+        $calling_class_storage = $called_class_storage ?? $class_storage;
 
-        $static_fq_class_name = $fq_class_name;
+        $static_fq_class_name = $called_class_storage->name ?? $fq_class_name;
         $self_fq_class_name = $fq_class_name;
 
         if ($method_id instanceof MethodIdentifier) {

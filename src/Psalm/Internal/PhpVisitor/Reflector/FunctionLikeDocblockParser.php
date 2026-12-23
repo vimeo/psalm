@@ -307,23 +307,7 @@ final class FunctionLikeDocblockParser
      */
     private function readTags(array $tags, Closure $read): array
     {
-        $read_tags = [];
-
-        foreach ($tags as $offset => $tag) {
-            try {
-                $read_tag = $read($tag, $offset);
-            } catch (DocblockParseException $e) {
-                $this->addException($e);
-
-                continue;
-            }
-
-            if ($read_tag !== null) {
-                $read_tags[] = $read_tag;
-            }
-        }
-
-        return $read_tags;
+        return DocblockParser::readTags($tags, $read, $this->addException(...));
     }
 
     private function addIssue(string $message): void

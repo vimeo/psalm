@@ -507,7 +507,7 @@ final class InstancePropertyFetchAnalyzer
      * @return list<TNamedObject>
      * @psalm-pure
      */
-    private static function getObjects(Union $type): array
+    public static function getObjects(Union $type): array
     {
         $objects = [];
         $atomic_types = array_values($type->getAtomicTypes());

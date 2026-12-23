@@ -7,6 +7,8 @@ namespace Psalm\Tests\FileManipulation;
 use Override;
 use Psalm\Tests\TestConfig;
 
+use function str_replace;
+
 /**
  * @psalm-immutable
  */
@@ -47,6 +49,35 @@ final class ParamNameMismatchTest extends FileManipulationTestCase
                         }
                     }',
                 'php_version' => '7.1',
+                'issues_to_fix' => ['ParamNameMismatch'],
+                'safe_types' => true,
+            ],
+            'fixMismatchingParamNameInADocblockWithAMalformedParam' => [
+                'input' => str_replace("\n", "\r\n", '<?php
+                    class A {
+                        public function foo(string &$str): void {}
+                    }
+
+                    class B extends A {
+                        /**
+                         * @param int> $a
+                         * @param string &$string the $string, not $strings
+                         */
+                        public function foo(string &$string): void {}
+                    }'),
+                'output' => str_replace("\n", "\r\n", '<?php
+                    class A {
+                        public function foo(string &$str): void {}
+                    }
+
+                    class B extends A {
+                        /**
+                         * @param int> $a
+                         * @param string &$str the $str, not $strings
+                         */
+                        public function foo(string &$str): void {}
+                    }'),
+                'php_version' => '8.0',
                 'issues_to_fix' => ['ParamNameMismatch'],
                 'safe_types' => true,
             ],

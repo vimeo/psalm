@@ -32,6 +32,8 @@ use Psalm\Issue\TypeDoesNotContainType;
 use Psalm\IssueBuffer;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\Falsy;
+use Psalm\Storage\Assertion\IsIsset;
+use Psalm\Storage\Assertion\IsNotIsset;
 use Psalm\Storage\Assertion\IsNotType;
 use Psalm\Storage\Assertion\IsType;
 use Psalm\Storage\Assertion\Truthy;
@@ -56,6 +58,7 @@ use function in_array;
 use function is_array;
 use function is_string;
 use function spl_object_id;
+use function str_contains;
 use function str_starts_with;
 
 /**
@@ -114,7 +117,8 @@ final class IfConditionalAnalyzer
                             static fn(Clause $c): bool => count($c->possibilities) > 1
                                 || $c->wedge
                                 || (count($c->possibilities) > 0
-                                    && !isset($changed_var_ids[array_key_first($c->possibilities)])
+                                    && (!isset($changed_var_ids[array_key_first($c->possibilities)])
+                                        || self::isIssetUnknownToTheType($c, $vars_reconciled))
                                 ),
                         ),
                     );
@@ -347,6 +351,18 @@ final class IfConditionalAnalyzer
             );
         }
 
+        // an exception thrown in a branch enters the catches and the finally with what the condition assigned, even if
+        // the branch assigns it again (0 marks what isn't written)
+        if ($post_if_context->try_scope !== null || $post_if_context->finally_scope !== null) {
+            foreach (array_filter($assigned_in_conditional_var_ids) as $var_id => $_) {
+                if (isset($post_if_context->vars_in_scope[$var_id])) {
+                    $type = $post_if_context->vars_in_scope[$var_id];
+                    $if_context->types_assigned_in_try[$var_id] = $type;
+                    $post_if_context->types_assigned_in_try[$var_id] = $type;
+                }
+            }
+        }
+
         $newish_var_ids = array_fill_keys(
             array_keys(array_diff_key(
                 $if_conditional_context->vars_in_scope,
@@ -478,28 +494,7 @@ final class IfConditionalAnalyzer
 
         $context->removeClausesOfVarsChangedSince($pre_cond_remove_vars);
 
-        $if_context->clauses = $body_entry_clauses
-            ? Algebra::simplifyCNF([...$body_entry_clauses, ...$simplified_if_clauses])
-            : $simplified_if_clauses;
-
-        if ($if_context->reconciled_expression_clauses) {
-            $reconciled_expression_clauses = $if_context->reconciled_expression_clauses;
-
-            $if_context->clauses = array_values(
-                array_filter(
-                    $if_context->clauses,
-                    static fn(Clause $c): bool => !in_array($c->hash, $reconciled_expression_clauses, true),
-                ),
-            );
-
-            if (count($if_context->clauses) === 1
-                && $if_context->clauses[0]->wedge
-                && !$if_context->clauses[0]->possibilities
-            ) {
-                $if_context->clauses = [];
-                $if_context->reconciled_expression_clauses = [];
-            }
-        }
+        self::setBodyClauses($if_context, $body_entry_clauses, $simplified_if_clauses);
 
         try {
             $if_scope->negated_clauses = $get_negated_clauses();
@@ -517,6 +512,38 @@ final class IfConditionalAnalyzer
             $negated_referenced_var_ids,
             $if_scope->active_negated_types,
         );
+    }
+
+    /**
+     * Gives the body the clauses that held before the condition and those of the condition, without the ones the
+     * operands of the condition reconciled
+     *
+     * @param list<Clause> $entry_clauses
+     * @param list<Clause> $cond_clauses
+     */
+    public static function setBodyClauses(Context $body_context, array $entry_clauses, array $cond_clauses): void
+    {
+        $clauses = $entry_clauses
+            ? Algebra::simplifyCNF([...$entry_clauses, ...$cond_clauses])
+            : $cond_clauses;
+
+        $reconciled_expression_clauses = $body_context->reconciled_expression_clauses;
+
+        if ($reconciled_expression_clauses) {
+            $clauses = array_values(array_filter(
+                $clauses,
+                static fn(Clause $c): bool => !in_array($c->hash, $reconciled_expression_clauses, true),
+            ));
+
+            if (count($clauses) === 1 && $clauses[0]->wedge && !$clauses[0]->possibilities) {
+                $clauses = [];
+            }
+
+            // the body may test a new value of the variable in the same way
+            $body_context->reconciled_expression_clauses = [];
+        }
+
+        $body_context->clauses = $clauses;
     }
 
     /**
@@ -598,10 +625,33 @@ final class IfConditionalAnalyzer
     }
 
     /**
-     * The clauses, where one about a variable that changed, or an item or property of it, is unknown
+     * Whether testing again what the clause says is not reported from the type: that a property or an item is not set,
+     * or that an item or a property of unknown type is
+     *
+     * @param array<string, Union> $types
+     * @psalm-pure
+     */
+    private static function isIssetUnknownToTheType(Clause $clause, array $types): bool
+    {
+        foreach ($clause->possibilities as $var_id => $assertions) {
+            foreach ($assertions as $assertion) {
+                if (!($assertion instanceof IsNotIsset && !ExpressionIdentifier::isPlainVarId($var_id))
+                    && !($assertion instanceof IsIsset
+                        && (str_contains($var_id, '[') || ($types[$var_id] ?? null)?->hasMixed()))
+                ) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * The clauses, where one about a variable that changed (see isChangedByAny()) is unknown
      *
      * @param list<Clause> $clauses
-     * @param array<string, mixed> $changed_var_ids
+     * @param array<string, int|true> $changed_var_ids
      * @param list<Clause> $clauses_of_new_values clauses to keep: they are about the variables after the change
      * @return list<Clause>
      * @psalm-pure
@@ -621,7 +671,7 @@ final class IfConditionalAnalyzer
         foreach ($clauses as $clause) {
             if (!in_array($clause, $clauses_of_new_values, true)) {
                 foreach ($clause->possibilities as $key => $_) {
-                    if (isset($changed_var_ids[$key]) || BranchWrites::isItemOfAny($key, $changed_var_ids)) {
+                    if (self::isChangedByAny($key, $changed_var_ids)) {
                         $clause = new Clause([], $cond_object_id, $cond_object_id, true);
                         break;
                     }
@@ -632,6 +682,29 @@ final class IfConditionalAnalyzer
         }
 
         return $remaining_clauses;
+    }
+
+    /**
+     * Whether what is known of $var_id is stale once the variables change: it is one of them, an item or property of
+     * one, or an item whose key is one. A variable marked 0 is only narrowed (`f($i)` with an `int` parameter), so it
+     * is still the same key
+     *
+     * @param array<string, int|true> $changed_var_ids
+     * @psalm-pure
+     */
+    public static function isChangedByAny(string $var_id, array $changed_var_ids): bool
+    {
+        foreach ($changed_var_ids as $changed_var_id => $written) {
+            if ($var_id === $changed_var_id
+                || ($written === 0 && ExpressionIdentifier::isPlainVarId($changed_var_id)
+                    ? BranchWrites::isItemOf($var_id, $changed_var_id)
+                    : ExpressionIdentifier::dependsOnVar($var_id, $changed_var_id))
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

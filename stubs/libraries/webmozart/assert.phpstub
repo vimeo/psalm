@@ -6195,7 +6195,7 @@ trait Mixin
      * @psalm-pure
      *
      * @template T
-     * @psalm-assert iterable<array<string, T>|null> $array
+     * @psalm-assert iterable<non-empty-array<string, T>|null> $array
      *
      * @param iterable<array<string, T>|null> $array
      * @param string|callable():string        $message

@@ -423,32 +423,15 @@ final class ForeachAnalyzer
 
         self::addOffsetsOfEveryItem($statements_analyzer, $stmt, $inner_loop_context, $loop_scope);
 
-        $foreach_context->loop_scope = null;
-
-        $context->vars_possibly_in_scope = [
-            ...$foreach_context->vars_possibly_in_scope,
-            ...$context->vars_possibly_in_scope,
-        ];
-
-        LoopAnalyzer::addVarsPossiblyDefinedInLoop(
+        LoopAnalyzer::leaveLoop(
+            $statements_analyzer,
             $context,
             $inner_loop_context,
             $loop_scope,
+            $stmt,
+            $entry_vars_in_scope,
             $vars_possibly_in_scope_before_loop,
         );
-
-        LoopAnalyzer::addVarsDefinedByTheLoop($context, $entry_vars_in_scope, $stmt);
-
-        $context->mergeVariableChecks($inner_loop_context);
-
-        if ($loop_scope->jumps_skip_variable_checks) {
-            $context->check_variables = false;
-        }
-
-        if ($context->collect_exceptions) {
-            $context->mergeExceptions($foreach_context);
-            $context->mergeExceptions($inner_loop_context);
-        }
 
         return null;
     }
@@ -767,8 +750,7 @@ final class ForeachAnalyzer
                 if ($value instanceof TLiteralInt) {
                     $offsets[] = $value->value;
                 } elseif ($value instanceof TLiteralString) {
-                    $int_key = ArrayAnalyzer::getLiteralArrayKeyInt($value->value);
-                    $offsets[] = $int_key === false ? ExpressionIdentifier::quoteOffset($value->value) : $int_key;
+                    $offsets[] = ExpressionIdentifier::getLiteralOffsetId($value->value);
                 } else {
                     $offsets = null;
                     break;
@@ -2037,25 +2019,17 @@ final class ForeachAnalyzer
                     );
 
                     if ($iterator_value_type && !$iterator_value_type->isMixed()) {
-                        // remove null coming from current() to signify invalid iterations
-                        // we're in a foreach context, so we know we're not going iterate past the end
-                        if (isset($type_params[1]) && !$type_params[1]->isNullable()) {
-                            $iterator_value_type = $iterator_value_type->getBuilder();
-                            $iterator_value_type->removeType('null');
-                            $iterator_value_type = $iterator_value_type->freeze();
-                        }
-                        $value_type = Type::combineUnionTypes($value_type, $iterator_value_type);
+                        $value_type = Type::combineUnionTypes(
+                            $value_type,
+                            self::removeNullOfTheEnd($iterator_value_type, $type_params[1] ?? null),
+                        );
                     }
 
                     if ($iterator_key_type && !$iterator_key_type->isMixed()) {
-                        // remove null coming from key() to signify invalid iterations
-                        // we're in a foreach context, so we know we're not going iterate past the end
-                        if (isset($type_params[0]) && !$type_params[0]->isNullable()) {
-                            $iterator_key_type = $iterator_key_type->getBuilder();
-                            $iterator_key_type->removeType('null');
-                            $iterator_key_type = $iterator_key_type->freeze();
-                        }
-                        $key_type = Type::combineUnionTypes($key_type, $iterator_key_type);
+                        $key_type = Type::combineUnionTypes(
+                            $key_type,
+                            self::removeNullOfTheEnd($iterator_key_type, $type_params[0] ?? null),
+                        );
                     }
                 } elseif (self::classLikeIs($codebase, $context, $iterator_atomic_type->value, 'Iterator')) {
                     $has_valid_iterator = true;
@@ -2079,31 +2053,17 @@ final class ForeachAnalyzer
                     );
 
                     if ($iterator_value_type && !$iterator_value_type->isMixed()) {
-                        // null from current() signifies an invalid iteration, and foreach never reaches one
-                        if ($template_value_type
-                            && !$template_value_type->isMixed()
-                            && !$template_value_type->isNullable()
-                        ) {
-                            $iterator_value_type = $iterator_value_type->getBuilder();
-                            $iterator_value_type->removeType('null');
-                            $iterator_value_type = $iterator_value_type->freeze();
-                        }
-
-                        $value_type = Type::combineUnionTypes($value_type, $iterator_value_type);
+                        $value_type = Type::combineUnionTypes(
+                            $value_type,
+                            self::removeNullOfTheEnd($iterator_value_type, $template_value_type),
+                        );
                     }
 
                     if ($iterator_key_type && !$iterator_key_type->isMixed()) {
-                        // null from key() signifies an invalid iteration, and foreach never reaches one
-                        if ($template_key_type
-                            && !$template_key_type->isMixed()
-                            && !$template_key_type->isNullable()
-                        ) {
-                            $iterator_key_type = $iterator_key_type->getBuilder();
-                            $iterator_key_type->removeType('null');
-                            $iterator_key_type = $iterator_key_type->freeze();
-                        }
-
-                        $key_type = Type::combineUnionTypes($key_type, $iterator_key_type);
+                        $key_type = Type::combineUnionTypes(
+                            $key_type,
+                            self::removeNullOfTheEnd($iterator_key_type, $template_key_type),
+                        );
                     }
                 } else {
                     $has_valid_iterator = true;
@@ -2123,6 +2083,32 @@ final class ForeachAnalyzer
                 return;
             }
         }
+    }
+
+    /**
+     * current() and key() return null past the end of the iterator, which a foreach never reaches
+     *
+     * @param ?Union $template_type the type the iterator is declared with, null if there is none
+     * @psalm-pure
+     */
+    private static function removeNullOfTheEnd(Union $type, ?Union $template_type): Union
+    {
+        if ($template_type === null
+            || $template_type->isMixed()
+            || $template_type->isNullable()
+            || $template_type->isVoid()
+        ) {
+            return $type;
+        }
+
+        if ($type->isNull()) {
+            return Type::getNever();
+        }
+
+        $builder = $type->getBuilder();
+        $builder->removeType('null');
+
+        return $builder->freeze();
     }
 
     /**

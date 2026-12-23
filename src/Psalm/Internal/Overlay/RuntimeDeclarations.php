@@ -4,108 +4,104 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Overlay;
 
-use JsonException;
+use PhpParser\Node;
+use PhpParser\Node\Expr\FuncCall;
+use PhpParser\Node\Name;
+use PhpParser\Node\Stmt\Const_;
+use PhpParser\Node\Stmt\Namespace_;
+use PhpParser\NodeDumper;
+use PhpParser\NodeFinder;
 use Psalm\Codebase;
-use Psalm\Config;
+use Psalm\Internal\Provider\StatementsProvider;
 
-use function array_diff_key;
+use function array_fill_keys;
 use function array_filter;
 use function array_flip;
-use function array_key_exists;
 use function array_keys;
 use function array_values;
-use function get_defined_constants;
-use function get_defined_functions;
 use function get_included_files;
 use function getenv;
+use function in_array;
 use function is_array;
 use function is_string;
 use function json_decode;
 use function json_encode;
-use function strrpos;
-use function strtolower;
-use function substr;
 
 use const JSON_THROW_ON_ERROR;
 
 /**
- * The functions and constants of an overlaid file that the process defines already: Composer loaded the file as it is
- * on disk (`autoload.files`). What the scan of the file declares and the scan of its overlay no longer does must not
- * be taken from the process.
+ * What an overlaid file declares in this process already: Composer loaded the file as it is on disk (`autoload.files`)
  *
- * @psalm-type Declarations = array{functions: array<string, true>, constants: array<string, true>}
- * @psalm-type Removed = array{functions: list<string>, constants: list<string>}
+ * @psalm-type Removed = list<string> the lowercase ids of functions
  * @internal
  */
 final class RuntimeDeclarations
 {
-    /** What a fresh process forgets: the declarations the overlay pass found removed, as JSON */
+    /** What a fresh process forgets: the functions the overlay pass found removed, as JSON */
     public const REMOVED_ENV = 'PSALM_OVERLAY_REMOVED';
 
     /**
-     * What the scans of the files this process loaded declare: lowercase function ids and constant names
+     * What the scans of the files this process loaded declare. The functions the scan of an overlay no longer has must
+     * not be taken from the process.
      *
      * @param list<string> $paths
-     * @return Declarations
+     * @return array<string, true> by lowercase id
      */
-    public static function getDeclarations(Codebase $codebase, array $paths): array
+    public static function getFunctions(Codebase $codebase, array $paths): array
     {
         $loaded = array_flip(get_included_files());
-        $declarations = ['functions' => [], 'constants' => []];
+        $functions = [];
 
         foreach ($paths as $path) {
-            if (!isset($loaded[$path]) || !$codebase->file_storage_provider->has($path)) {
-                continue;
-            }
-
-            $file_storage = $codebase->file_storage_provider->get($path);
-            foreach (array_keys($file_storage->functions) as $function_id) {
-                $declarations['functions'][$function_id] = true;
-            }
-            foreach (array_keys($file_storage->constants) as $constant) {
-                $declarations['constants'][$constant] = true;
+            if (isset($loaded[$path]) && $codebase->file_storage_provider->has($path)) {
+                $functions += array_fill_keys(
+                    array_keys($codebase->file_storage_provider->get($path)->functions),
+                    true,
+                );
             }
         }
 
-        return $declarations;
+        return $functions;
     }
 
     /**
-     * @param Declarations $before
-     * @param Declarations $after
-     * @return Removed
-     * @psalm-pure
+     * @throws OverlayFailure if this process has a constant or a class alias of the file that the overlay changes: it
+     *     cannot be undone, and only running the project tells what else is made of it
      */
-    public static function getRemoved(array $before, array $after): array
+    public static function requireSameDefinitions(Codebase $codebase, string $path, string $contents): void
     {
-        return [
-            'functions' => array_keys(array_diff_key($before['functions'], $after['functions'])),
-            'constants' => array_keys(array_diff_key($before['constants'], $after['constants'])),
-        ];
+        if (in_array($path, get_included_files(), true)
+            && self::dumpDefinitions($codebase, $codebase->file_provider->getContents($path, true))
+                !== self::dumpDefinitions($codebase, $contents)
+        ) {
+            throw new OverlayFailure(
+                OverlayFailure::UNSUPPORTED,
+                'Psalm has loaded ' . $path . ': an overlay cannot change its constants and class aliases',
+            );
+        }
     }
 
     /**
-     * Only what the process defines from its own code: what PHP and its extensions define stays
-     *
-     * @param Removed $removed
+     * The top-level statements that define a constant or a class alias, with the conditions around the definition, and
+     * without comments and positions
      */
-    public static function forget(Config $config, array $removed): void
+    private static function dumpDefinitions(Codebase $codebase, string $contents): string
     {
-        $user_functions = array_flip(get_defined_functions()['user']);
-        $user_constants = get_defined_constants(true)['user'] ?? [];
+        $is_definition = static fn(Node $node): bool => $node instanceof Const_
+            || ($node instanceof FuncCall
+                && $node->name instanceof Name
+                && in_array($node->name->toLowerString(), ['define', 'class_alias'], true));
 
-        $config->forgetPredefined(
-            array_values(array_filter(
-                $removed['functions'],
-                static fn(string $function): bool => isset($user_functions[$function]),
-            )),
-            array_values(array_filter(
-                $removed['constants'],
-                // a constant can be null
-                static fn(string $constant): bool => array_key_exists($constant, $user_constants)
-                    || array_key_exists(self::getRuntimeName($constant), $user_constants),
-            )),
-        );
+        $definitions = [];
+        foreach (StatementsProvider::parseStatements($contents, $codebase->analysis_php_version_id) as $stmt) {
+            foreach ($stmt instanceof Namespace_ ? $stmt->stmts : [$stmt] as $statement) {
+                if ((new NodeFinder())->findFirst($statement, $is_definition) !== null) {
+                    $definitions[] = [$stmt instanceof Namespace_ ? $stmt->name : null, $statement];
+                }
+            }
+        }
+
+        return (new NodeDumper())->dump($definitions);
     }
 
     /**
@@ -124,41 +120,9 @@ final class RuntimeDeclarations
      */
     public static function fromEnvironment(): array
     {
-        $json = getenv(self::REMOVED_ENV);
-        $removed = ['functions' => [], 'constants' => []];
-        if (!is_string($json)) {
-            return $removed;
-        }
+        /** @var mixed $removed */
+        $removed = json_decode((string) getenv(self::REMOVED_ENV), true);
 
-        try {
-            /** @var mixed $data */
-            $data = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
-        } catch (JsonException) {
-            return $removed;
-        }
-
-        foreach (['functions', 'constants'] as $kind) {
-            /** @var mixed $names */
-            $names = is_array($data) ? $data[$kind] ?? [] : [];
-            if (is_array($names)) {
-                $removed[$kind] = array_values(array_filter($names, is_string(...)));
-            }
-        }
-
-        return $removed;
-    }
-
-    /**
-     * The name PHP gives a constant: its namespace in lowercase
-     *
-     * @psalm-pure
-     */
-    private static function getRuntimeName(string $constant): string
-    {
-        $separator = strrpos($constant, '\\');
-
-        return $separator === false
-            ? $constant
-            : strtolower(substr($constant, 0, $separator)) . substr($constant, $separator);
+        return is_array($removed) ? array_values(array_filter($removed, is_string(...))) : [];
     }
 }

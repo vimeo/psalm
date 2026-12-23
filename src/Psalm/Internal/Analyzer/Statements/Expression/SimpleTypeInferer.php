@@ -276,28 +276,9 @@ final class SimpleTypeInferer
                 $fq_classlike_name,
             );
 
-            if ($stmt_expr_type === null) {
-                return null;
-            }
-
-            $invalidTypes = $stmt_expr_type->getBuilder();
-            $invalidTypes->removeType('string');
-            $invalidTypes->removeType('int');
-            $invalidTypes->removeType('float');
-
-            if (!$invalidTypes->isUnionEmpty()) {
-                return null;
-            }
-
-            $types = [];
-            if ($stmt_expr_type->hasString()) {
-                $types[] = Type::getString();
-            }
-            if ($stmt_expr_type->hasInt() || $stmt_expr_type->hasFloat()) {
-                $types[] = Type::getInt();
-            }
-
-            return $types ? Type::combineUnionTypeArray($types, null) : null;
+            return $stmt_expr_type === null || $stmt_expr_type->hasMixed()
+                ? null
+                : BitwiseNotAnalyzer::getResultType($codebase, $stmt_expr_type);
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\BooleanNot) {

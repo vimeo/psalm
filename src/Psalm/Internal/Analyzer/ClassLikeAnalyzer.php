@@ -8,6 +8,7 @@ use Closure;
 use InvalidArgumentException;
 use Override;
 use PhpParser;
+use PhpParser\NodeFinder;
 use Psalm\Aliases;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
@@ -216,8 +217,15 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             && strtolower($called_method_id->fq_class_name) === strtolower($this->fq_class_name);
 
         if ($called_method_id === null || $is_own_method) {
-            $this->getFunctionLikeAnalyzer($actual_method_name)
-                ?->analyze($context, new NodeDataProvider(), null, true);
+            $method_analyzer = $this->getFunctionLikeAnalyzer($actual_method_name);
+
+            // nothing is reported in an ignored file: only what the method initialises matters
+            if ($method_analyzer !== null
+                && !($codebase->config->mustBeIgnored($this->getFilePath())
+                    && self::returnsWithoutReachingThis($method_analyzer->getFunctionLikeNode()))
+            ) {
+                self::analyzeCalledMethod($method_analyzer, $context);
+            }
         }
 
         if (!$is_own_method) {
@@ -235,6 +243,36 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         }
 
         $context->strict_types = $strict_types;
+    }
+
+    /**
+     * Whether the method initialises no property of the object it is called on and the code calling it goes on
+     */
+    private static function returnsWithoutReachingThis(PhpParser\Node\FunctionLike $method): bool
+    {
+        $stmts = $method->getStmts() ?? [];
+
+        // the constructor may end at the call of a method that only throws
+        return ScopeAnalyzer::getControlActions($stmts, null, [], false) !== [ScopeAnalyzer::ACTION_END]
+            && (new NodeFinder())->findFirst(
+                $stmts,
+                // a method called statically gets `$this` if it is not static
+                static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\StaticCall
+                    || $node instanceof PhpParser\Node\Expr\Include_
+                    || ($node instanceof PhpParser\Node\Expr\Variable && $node->name === 'this'),
+            ) === null;
+    }
+
+    /**
+     * Analyses the body of a method in the context of the code calling it, which goes on after a `return` of the method
+     */
+    private static function analyzeCalledMethod(MethodAnalyzer $method_analyzer, Context $context): void
+    {
+        $method_analyzer->analyze($context, new NodeDataProvider(), null, true);
+
+        if ($method_analyzer->mayReturn()) {
+            $context->has_returned = false;
+        }
     }
 
     /**
@@ -315,12 +353,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                         $trait_stmt->getEndFilePos(),
                     );
 
-                    $method_analyzer->analyze(
-                        $context,
-                        new NodeDataProvider(),
-                        null,
-                        true,
-                    );
+                    self::analyzeCalledMethod($method_analyzer, $context);
                 }
             }
 
@@ -1125,7 +1158,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
      *
      * @psalm-mutation-free
      */
-    private static function isProtectedPropertyVisible(
+    public static function isProtectedPropertyVisible(
         Codebase $codebase,
         string $appearing_class,
         string $property_name,
@@ -1242,7 +1275,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         }
 
         if (!$storage->is_trait && !$storage->is_interface) {
-            $scopes = MixinLookup::getScopes($codebase->classlike_storage_provider, $codebase->classlikes, $storage);
+            $scopes = MixinLookup::getScopes($codebase->classlikes, $storage);
 
             foreach ($scopes as $scope) {
                 if ($scope === $storage) {
