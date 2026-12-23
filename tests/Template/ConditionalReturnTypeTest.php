@@ -919,6 +919,32 @@ final class ConditionalReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'assertionsOfAnOverrideOnAParamReplaceThoseItInheritsOnIt' => [
+                'code' => '<?php
+                    abstract class Base {
+                        /**
+                         * @psalm-assert-if-true int $a
+                         * @psalm-assert-if-true positive-int $a
+                         */
+                        abstract public function check(mixed $a): bool;
+                    }
+
+                    final class Impl extends Base {
+                        /** @psalm-assert-if-true int $a */
+                        public function check(mixed $a): bool {
+                            return is_int($a) && $a > 0;
+                        }
+                    }
+
+                    function f(Impl $i, mixed $a): void {
+                        if ($i->check($a)) {
+                            /** @psalm-check-type-exact $a = int */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'conditionalReturnTypeOfAnAssertFunctionAssertsAlongsideWhatItsBodyAsserts' => [
                 'code' => '<?php
                     function isOpaque(mixed $v): bool { return is_int($v); }
