@@ -10,9 +10,9 @@ use UnexpectedValueException;
 use function array_push;
 use function count;
 use function is_string;
+use function rtrim;
 use function strtolower;
 use function substr;
-use function trim;
 
 /**
  * @internal
@@ -41,65 +41,43 @@ final class ClassStatementsDiffer extends AstDiffer
         string $b_code,
         ?string $changed_imports_regex = null,
     ): array {
-        $diff_map = [];
-
-        [$trace, $x, $y, $bc] = self::calculateTrace(
-            static function (
-                PhpParser\Node\Stmt $a,
-                PhpParser\Node\Stmt $b,
-                string $a_code,
-                string $b_code,
-                bool &$body_change = false,
-            ) use (&$diff_map): bool {
-                return self::isSameMember($a, $b, $a_code, $b_code, $body_change, $diff_map);
-            },
-            $a,
-            $b,
-            $a_code,
-            $b_code,
-        );
-
-        $diff = self::extractDiff($trace, $x, $y, $a, $b, $bc);
+        [$trace, $x, $y, $bc] = self::calculateTrace(self::isSameMember(...), $a, $b, $a_code, $b_code);
 
         $keep = [];
         $keep_signature = [];
         $add_or_delete = [];
+        $diff_map = [];
         $deletion_ranges = [];
 
-        foreach ($diff as $diff_elem) {
+        foreach (self::extractDiff($trace, $x, $y, $a, $b, $bc) as $diff_elem) {
+            /** @var PhpParser\Node\Stmt|null */
+            $old = $diff_elem->old;
+            /** @var PhpParser\Node\Stmt|null */
+            $new = $diff_elem->new;
             /** @var PhpParser\Node\Stmt */
-            $stmt = $diff_elem->old ?? $diff_elem->new;
+            $stmt = $old ?? $new;
+            $is_unchanged = $diff_elem->type === DiffElem::TYPE_KEEP;
+            $member_ids = self::getMemberIds($name, [$stmt]);
 
-            if ($diff_elem->type === DiffElem::TYPE_KEEP || $diff_elem->type === DiffElem::TYPE_KEEP_SIGNATURE) {
-                if (self::signatureMatches($stmt, $a_code, $changed_imports_regex)) {
-                    array_push($add_or_delete, ...self::getMemberIds($name, [$stmt]));
-                } elseif ($diff_elem->type === DiffElem::TYPE_KEEP
-                    && !self::codeMatches($stmt, $a_code, $changed_imports_regex)
-                ) {
-                    array_push($keep, ...self::getMemberIds($name, [$stmt]));
-                } else {
-                    // the body changed, or uses a name whose import changed: only some uses of a class name
-                    // reference the import (see Codebase::addReferenceToUseAlias())
-                    array_push($keep_signature, ...self::getMemberIds($name, [$stmt]));
-                }
-
-                if ($diff_elem->type === DiffElem::TYPE_KEEP_SIGNATURE
-                    && $stmt instanceof PhpParser\Node\Stmt\ClassMethod
-                ) {
-                    // the body is analysed again, and what the old one reported is not in the range of the new one
-                    // if the body got shorter
-                    $deletion_ranges[] = self::getRange($stmt);
-                }
+            if ($old === null || $new === null || self::signatureMatches($old, $a_code, $changed_imports_regex)) {
+                array_push($add_or_delete, ...$member_ids);
+            } elseif ($is_unchanged && !self::codeMatches($old, $a_code, $changed_imports_regex)) {
+                array_push($keep, ...$member_ids);
             } else {
-                array_push($add_or_delete, ...self::getMemberIds($name, [$stmt]));
+                // the body changed, or uses a name whose import changed: only some uses of a class name
+                // reference the import (see Codebase::addReferenceToUseAlias())
+                array_push($keep_signature, ...$member_ids);
+            }
 
-                if ($diff_elem->type === DiffElem::TYPE_REMOVE) {
-                    $deletion_ranges[] = self::getRange($stmt);
-                }
+            if ($old !== null && $new !== null && $is_unchanged) {
+                $diff_map[] = self::getShift($old, $new);
+            } elseif ($old !== null && ($new === null || $old instanceof PhpParser\Node\Stmt\ClassMethod)) {
+                // if the body of a method changed, it is analysed again, and what the old one reported is not in the
+                // range of the new one if the body got shorter
+                $deletion_ranges[] = self::getRange($old);
             }
         }
 
-        /** @var array<int, array{int, int, int, int}> $diff_map */
         return [$keep, $keep_signature, $add_or_delete, $diff_map, $deletion_ranges];
     }
 
@@ -148,159 +126,77 @@ final class ClassStatementsDiffer extends AstDiffer
     }
 
     /**
-     * Whether two statements of a class or file are the same member, a property or a method or function whose
-     * signature didn't change, and whether its body changed. An unchanged member is added to $diff_map, which
-     * maps its offsets in the old code to the new.
-     *
-     * @param list<array{int, int, int, int}> $diff_map
+     * Whether two statements of a class or file are the same member with the same signature, and whether its body
+     * changed. The body of a method or a function starts at the brace: an edit of the whitespace before its first
+     * statement moves its code, but not its signature. The body of a property is its default value.
      */
     public static function isSameMember(
         PhpParser\Node\Stmt $a,
         PhpParser\Node\Stmt $b,
         string $a_code,
         string $b_code,
-        bool &$body_change,
-        array &$diff_map,
+        bool &$body_change = false,
     ): bool {
-        if ($a::class !== $b::class) {
+        if ($a::class !== $b::class || self::getSignature($a, $a_code) !== self::getSignature($b, $b_code)) {
             return false;
         }
 
-        $a_start = (int)$a->getAttribute('startFilePos');
-        $a_end = (int)$a->getAttribute('endFilePos');
+        $a_start = self::getStart($a);
+        $b_start = self::getStart($b);
 
-        $b_start = (int)$b->getAttribute('startFilePos');
-        $b_end = (int)$b->getAttribute('endFilePos');
+        $body_change = substr($a_code, $a_start, (int) $a->getAttribute('endFilePos') - $a_start)
+            !== substr($b_code, $b_start, (int) $b->getAttribute('endFilePos') - $b_start);
 
-        $a_comments_end = $a_start;
-        $b_comments_end = $b_start;
+        return true;
+    }
 
-        $a_comments = $a->getComments();
-        $b_comments = $b->getComments();
+    /**
+     * The range of an unchanged member in the old code, and the offset and the line by which it moves in the new
+     *
+     * @return array{int, int, int, int}
+     */
+    public static function getShift(PhpParser\Node\Stmt $old, PhpParser\Node\Stmt $new): array
+    {
+        $start = self::getStart($old);
 
-        $signature_change = false;
-        $body_change = false;
+        return [
+            $start,
+            (int) $old->getAttribute('endFilePos'),
+            self::getStart($new) - $start,
+            $new->getLine() - $old->getLine(),
+        ];
+    }
 
-        if ($a_comments) {
-            if (!$b_comments) {
-                $signature_change = true;
+    /**
+     * The code of a statement, without the body of a method or a function or the default value of a property
+     */
+    private static function getSignature(PhpParser\Node\Stmt $stmt, string $code): string
+    {
+        $start = self::getStart($stmt);
+        $end = (int) $stmt->getAttribute('endFilePos');
+
+        if ($stmt instanceof PhpParser\Node\Stmt\ClassMethod || $stmt instanceof PhpParser\Node\Stmt\Function_) {
+            if (isset($stmt->stmts[0])) {
+                $end = self::getStart($stmt->stmts[0]);
             }
-
-            $a_start = $a_comments[0]->getStartFilePos();
-        }
-
-        if ($b_comments) {
-            if (!$a_comments) {
-                $signature_change = true;
-            }
-
-            $b_start = $b_comments[0]->getStartFilePos();
-        }
-
-        $a_size = $a_end - $a_start;
-        $b_size = $b_end - $b_start;
-
-        if ($a_size === $b_size
-            && substr($a_code, $a_start, $a_size) === substr($b_code, $b_start, $b_size)
-        ) {
-            $start_diff = $b_start - $a_start;
-            $line_diff = $b->getLine() - $a->getLine();
-
-            $diff_map[] = [$a_start, $a_end, $start_diff, $line_diff];
-
-            return true;
-        }
-
-        if (!$signature_change
-            && substr($a_code, $a_start, $a_comments_end - $a_start)
-            !== substr($b_code, $b_start, $b_comments_end - $b_start)
-        ) {
-            $signature_change = true;
-        }
-
-        if (($a instanceof PhpParser\Node\Stmt\ClassMethod && $b instanceof PhpParser\Node\Stmt\ClassMethod)
-            || ($a instanceof PhpParser\Node\Stmt\Function_ && $b instanceof PhpParser\Node\Stmt\Function_)
-        ) {
-            if ((string) $a->name !== (string) $b->name) {
-                return false;
-            }
-
-            if ($a->stmts) {
-                $first_stmt = $a->stmts[0];
-                $a_stmts_start = (int) $first_stmt->getAttribute('startFilePos');
-
-                if ($a_stmt_comments = $first_stmt->getComments()) {
-                    $a_stmts_start = $a_stmt_comments[0]->getStartFilePos();
-                }
-            } else {
-                $a_stmts_start = $a_end;
-            }
-
-            if ($b->stmts) {
-                $first_stmt = $b->stmts[0];
-                $b_stmts_start = (int) $first_stmt->getAttribute('startFilePos');
-
-                if ($b_stmt_comments = $first_stmt->getComments()) {
-                    $b_stmts_start = $b_stmt_comments[0]->getStartFilePos();
-                }
-            } else {
-                $b_stmts_start = $b_end;
-            }
-
-            $a_body_size = $a_end - $a_stmts_start;
-            $b_body_size = $b_end - $b_stmts_start;
-
-            $body_change = $a_body_size !== $b_body_size
-                || substr($a_code, $a_stmts_start, $a_end - $a_stmts_start)
-                    !== substr($b_code, $b_stmts_start, $b_end - $b_stmts_start);
-
-            // trimmed: the signature ends with the whitespace before the first statement of the body
-            if (!$signature_change
-                && trim(substr($a_code, $a_start, $a_stmts_start - $a_start))
-                    !== trim(substr($b_code, $b_start, $b_stmts_start - $b_start))
-            ) {
-                $signature_change = true;
-            }
-        } elseif ($a instanceof PhpParser\Node\Stmt\Property && $b instanceof PhpParser\Node\Stmt\Property) {
-            if (count($a->props) !== 1 || count($b->props) !== 1) {
-                return false;
-            }
-
-            if ((string) $a->props[0]->name !== (string) $b->props[0]->name || $a->flags !== $b->flags) {
-                return false;
-            }
-
+        } elseif ($stmt instanceof PhpParser\Node\Stmt\Property
+            && count($stmt->props) === 1
             // a hook can change the type that is read or written
-            if ($a->hooks !== [] || $b->hooks !== []) {
-                return false;
-            }
-
-            if ($a->type xor $b->type) {
-                return false;
-            }
-
-            if ($a->type) {
-                $a_type_start = (int) $a->type->getAttribute('startFilePos');
-                $a_type_end = (int) $a->type->getAttribute('endFilePos');
-                $b_type_start = (int) $b->type->getAttribute('startFilePos');
-                $b_type_end = (int) $b->type->getAttribute('endFilePos');
-                if (substr($a_code, $a_type_start, $a_type_end - $a_type_start + 1)
-                    !== substr($b_code, $b_type_start, $b_type_end - $b_type_start + 1)
-                ) {
-                    return false;
-                }
-            }
-
-            $body_change = substr($a_code, $a_comments_end, $a_end - $a_comments_end)
-                !== substr($b_code, $b_comments_end, $b_end - $b_comments_end);
-        } else {
-            $signature_change = true;
+            && $stmt->hooks === []
+        ) {
+            $end = (int) $stmt->props[0]->name->getAttribute('endFilePos') + 1;
         }
 
-        if (!$signature_change && !$body_change) {
-            $diff_map[] = [$a_start, $a_end, $b_start - $a_start, $b->getLine() - $a->getLine()];
-        }
+        return rtrim(substr($code, $start, $end - $start));
+    }
 
-        return !$signature_change;
+    /**
+     * The start of the first comment of a statement, or of the statement without one
+     */
+    private static function getStart(PhpParser\Node\Stmt $stmt): int
+    {
+        $comments = $stmt->getComments();
+
+        return $comments ? $comments[0]->getStartFilePos() : (int) $stmt->getAttribute('startFilePos');
     }
 }
