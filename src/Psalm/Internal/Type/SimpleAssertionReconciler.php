@@ -1049,16 +1049,11 @@ final class SimpleAssertionReconciler extends Reconciler
                                 ? $properties[$x]->setPossiblyUndefined(false)
                                 : $array_atomic_type->fallback_params[1];
                         }
-                        $list = TKeyedArray::make(
-                            $properties,
-                            null,
-                            $shape_count < $assertion->count ? $array_atomic_type->fallback_params : null,
-                            true,
-                        );
                         $existing_var_type->removeType('array');
-                        $existing_var_type->addType(
-                            $list instanceof TKeyedArray ? $list->keepFlagsOf($array_atomic_type) : $list,
-                        );
+                        $existing_var_type->addType($array_atomic_type->withItems(
+                            $properties,
+                            $shape_count < $assertion->count ? $array_atomic_type->fallback_params : null,
+                        ));
                     } else {
                         $redundant = false;
                         $required_properties = array_filter(
@@ -2268,11 +2263,10 @@ final class SimpleAssertionReconciler extends Reconciler
                 $property = $properties[$class_name] ?? $atomic_type->fallback_params[1] ?? Type::getMixed();
                 $properties[$class_name] = $property->setPossiblyUndefined(false);
 
-                $types[$key] = TKeyedArray::make(
+                $types[$key] = $atomic_type->withItems(
                     $properties,
-                    [$class_name => true] + ($atomic_type->class_strings ?? []),
                     $atomic_type->fallback_params,
-                    $atomic_type->is_list,
+                    [$class_name => true],
                 );
             }
         }
@@ -2506,7 +2500,7 @@ final class SimpleAssertionReconciler extends Reconciler
         }
 
         foreach ($properties as $key => $property) {
-            if ($key < $last_required_key) {
+            if ($key <= $last_required_key) {
                 $properties[$key] = $property->setPossiblyUndefined(false);
             }
         }
@@ -2529,7 +2523,13 @@ final class SimpleAssertionReconciler extends Reconciler
 
         $list = TKeyedArray::make($properties, $keyed_array->class_strings, null, true, $keyed_array->from_docblock);
 
-        return $list instanceof TKeyedArray ? $list->setIsCallable($keyed_array->is_callable) : $list;
+        if (!$list instanceof TKeyedArray) {
+            return $list;
+        }
+
+        $list = $list->setIsCallable($keyed_array->is_callable);
+
+        return $keyed_array->isNonEmpty() ? $list->setNonEmpty() : $list;
     }
 
     /**
@@ -2593,7 +2593,7 @@ final class SimpleAssertionReconciler extends Reconciler
                 $array_types[] = $list;
                 $redundant = $redundant && $list === $type;
             } elseif ($type instanceof TKeyedArray
-                && ($list_of_shape = self::getListOfSealedShape($type, $is_non_empty)) !== null
+                && ($list_of_shape = self::getListOfSealedShape($type, $is_non_empty || $type->isNonEmpty())) !== null
             ) {
                 $array_types[] = $list_of_shape;
                 $redundant = false;
@@ -3061,11 +3061,13 @@ final class SimpleAssertionReconciler extends Reconciler
                 return null;
             }
 
-            return self::getCallableArrayOfValues($codebase, [$type->type_params[1], $type->type_params[1]]);
+            $items = self::getCallableItems($codebase, [$type->type_params[1], $type->type_params[1]]);
+
+            return $items === null ? null : TKeyedArray::makeCallable($items);
         }
 
         if (count($type->properties) === 2 && isset($type->properties[0], $type->properties[1])) {
-            return TKeyedArray::makeCallable($type->properties);
+            return self::getCallableShape($type, [$type->properties[0], $type->properties[1]]);
         }
 
         // an array is callable when it holds two elements, the first naming a class or being an object and the second
@@ -3089,18 +3091,35 @@ final class SimpleAssertionReconciler extends Reconciler
             return null;
         }
 
-        return self::getCallableArrayOfValues($codebase, [$first, $second]);
+        $items = self::getCallableItems($codebase, [$first, $second]);
+
+        return $items === null ? null : self::getCallableShape($type, $items);
+    }
+
+    /**
+     * @param array{0: Union, 1: Union} $items
+     * @psalm-pure
+     */
+    private static function getCallableShape(TKeyedArray $type, array $items): ?TKeyedArray
+    {
+        $shape = $type->withItems([
+            $items[0]->setPossiblyUndefined(false),
+            $items[1]->setPossiblyUndefined(false),
+        ], null);
+
+        return $shape instanceof TKeyedArray ? $shape->setIsCallable(true) : null;
     }
 
     /**
      * @param array{0: Union, 1: Union} $values
+     * @return array{0: Union, 1: Union}|null
      */
-    private static function getCallableArrayOfValues(Codebase $codebase, array $values): ?TKeyedArray
+    private static function getCallableItems(Codebase $codebase, array $values): ?array
     {
         $callable_array = Atomic::create('callable-array');
         assert($callable_array instanceof TKeyedArray);
 
-        $properties = [];
+        $items = [];
 
         foreach ($callable_array->properties as $offset => $property) {
             $value = $offset === 0 ? $values[0] : $values[1];
@@ -3121,10 +3140,10 @@ final class SimpleAssertionReconciler extends Reconciler
                 return null;
             }
 
-            $properties[$offset] = $item;
+            $items[] = $item;
         }
 
-        return TKeyedArray::makeCallable($properties);
+        return count($items) === 2 ? $items : null;
     }
 
     private static function intersectCallableItem(
