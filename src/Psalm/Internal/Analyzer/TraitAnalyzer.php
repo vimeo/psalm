@@ -122,6 +122,20 @@ final class TraitAnalyzer extends ClassLikeAnalyzer
         foreach ($stmt->stmts as $trait_stmt) {
             if ($trait_stmt instanceof ClassConst) {
                 ClassLikeAnalyzer::checkDeprecatedConstantNames($statements_analyzer, $trait_stmt, $suppressed_issues);
+
+                // the attributes are those of every constant of the statement
+                $const_storage = $storage->constants[$trait_stmt->consts[0]->name->name] ?? null;
+
+                if ($const_storage !== null) {
+                    AttributesAnalyzer::analyze(
+                        $statements_analyzer,
+                        new Context($fq_trait_name),
+                        $const_storage,
+                        $trait_stmt->attrGroups,
+                        Attribute::TARGET_CLASS_CONSTANT,
+                        $const_storage->suppressed_issues + $suppressed_issues,
+                    );
+                }
             }
         }
 
