@@ -1369,11 +1369,13 @@ final class StatementsAnalyzer extends SourceAnalyzer
             TraitAnalyzer::analyze($this, $stmt, $context);
         } elseif ($stmt instanceof PhpParser\Node\Stmt\ClassLike) {
             $this->analyzeNestedClassLike($stmt, $context, $global_context);
-        } elseif ($stmt instanceof PhpParser\Node\Stmt\Nop
-            || $stmt instanceof PhpParser\Node\Stmt\Goto_
-            || $stmt instanceof PhpParser\Node\Stmt\Label
-        ) {
+        } elseif ($stmt instanceof PhpParser\Node\Stmt\Nop || $stmt instanceof PhpParser\Node\Stmt\Goto_) {
             // do nothing
+        } elseif ($stmt instanceof PhpParser\Node\Stmt\Label) {
+            // a goto anywhere in the function may go to it
+            if ($context->collect_initializations) {
+                $context->has_returned = false;
+            }
         } elseif ($stmt instanceof PhpParser\Node\Stmt\Declare_) {
             DeclareAnalyzer::analyze($this, $stmt, $context);
         } elseif ($stmt instanceof PhpParser\Node\Stmt\HaltCompiler) {

@@ -366,8 +366,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         $storage = $this->storage;
 
         // the variables at the returns of an earlier analysis of the body are not those of this one: it may follow
-        // calls the earlier one did not
-        $this->return_vars_in_scope = $add_mutations ? [] : null;
+        // calls the earlier one did not. $context->constructor_exits has those of the constructor being checked
+        $this->return_vars_in_scope = $add_mutations && $context->constructor_exits?->constructor !== $storage
+            ? []
+            : null;
         $this->return_vars_possibly_in_scope = [];
 
         // the code runs under the strict_types of its own file, which for a trait is not the file of the class
