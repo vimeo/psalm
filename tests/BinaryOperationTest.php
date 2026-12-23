@@ -909,6 +909,102 @@ final class BinaryOperationTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testCoalesceNarrowsWhatItsLeftOperandReadsOnlyIfItNeverReturns(): void
+    {
+        Config::getInstance()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Node {
+                    public int $size = 1;
+
+                    public function limit(): ?int {
+                        return rand(0, 1) ? $this->size : null;
+                    }
+                }
+
+                function number(): int {
+                    return 1;
+                }
+
+                function returns(?Node $node): int {
+                    $limit = $node?->limit() ?? 1;
+
+                    return $limit + $node->size;
+                }
+
+                function alwaysSet(): int {
+                    return number() ?? throw new Exception();
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+
+        self::assertSame(
+            [
+                '17: PossiblyNullPropertyFetch',
+                '17: PossiblyNullOperand',
+                '21: RedundantCondition',
+                '21: TypeDoesNotContainNull',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->line_from . ': ' . $issue->type,
+                IssueBuffer::getIssuesDataForFile('somefile.php'),
+            ),
+        );
+    }
+
+    public function testCoalesceOfACallThatGivesNothingOrIsNeverNullIsReported(): void
+    {
+        Config::getInstance()->throw_exception = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Queue {
+                    public function ackVoid(): void {}
+
+                    public function ackBool(): bool {
+                        return true;
+                    }
+
+                    public function ackNullable(): ?bool {
+                        return null;
+                    }
+                }
+
+                function ackVoid(Queue $queue): bool {
+                    return $queue->ackVoid() ?? true;
+                }
+
+                function ackBool(Queue $queue): bool {
+                    return $queue->ackBool() ?? true;
+                }
+
+                function ackNullable(Queue $queue): bool {
+                    return $queue->ackNullable() ?? true;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+
+        self::assertSame(
+            [
+                '15: TypeDoesNotContainType: Type null for $queue->ackVoid() is always null, so its negation can '
+                    . 'never be true',
+                '19: RedundantCondition: Type bool for $queue->ackBool() is never null',
+                '19: TypeDoesNotContainNull: Cannot resolve types for $queue->ackBool() - bool does not contain null',
+            ],
+            array_map(
+                static fn(IssueData $issue): string =>
+                    $issue->line_from . ': ' . $issue->type . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile('somefile.php'),
+            ),
+        );
+    }
+
     public function testPluginsSeeAnOperationThatIsAnOperandOfAnother(): void
     {
         $hook = new class implements BeforeExpressionAnalysisInterface, AfterExpressionAnalysisInterface {
@@ -5117,6 +5213,123 @@ final class BinaryOperationTest extends TestCase
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'coalesceThatNeverReturnsNarrowsWhatItsLeftOperandReads' => [
+                'code' => '<?php
+                    final class Node {
+                        public int $size = 1;
+                        public ?int $limit = null;
+                        public ?Node $next = null;
+
+                        public function limit(): ?int {
+                            return $this->limit;
+                        }
+
+                        public function next(): ?Node {
+                            return $this->next;
+                        }
+                    }
+
+                    /** @psalm-immutable */
+                    final class Options {
+                        /** @param array{max?: int} $values */
+                        public function __construct(private ?int $min, private array $values) {}
+
+                        public function min(): ?int {
+                            return $this->min;
+                        }
+
+                        /** @return array{max?: int} */
+                        public function values(): array {
+                            return $this->values;
+                        }
+                    }
+
+                    function maybe(): ?int {
+                        return rand(0, 1) ? 1 : null;
+                    }
+
+                    function fail(): never {
+                        exit(1);
+                    }
+
+                    function nullsafeCall(?Node $node): int {
+                        $limit = $node?->limit() ?? throw new Exception();
+
+                        return $node->size + $limit;
+                    }
+
+                    function nullsafeCalls(?Node $node): int {
+                        $node?->next()?->limit() ?? exit(1);
+
+                        return $node->size;
+                    }
+
+                    function propertyOfANullsafeCall(?Node $node): int {
+                        $node?->next()->limit ?? throw new Exception();
+
+                        return $node->size;
+                    }
+
+                    function assignment(): int {
+                        ($value = maybe()) ?? exit(1);
+
+                        return $value;
+                    }
+
+                    function rememberedCall(Options $options): int {
+                        $options->min() ?? fail();
+
+                        return $options->min();
+                    }
+
+                    function itemOfARememberedCall(Options $options): int {
+                        $options->values()["max"] ?? throw new Exception();
+
+                        return $options->values()["max"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'coalesceOfAValueThatIsAlwaysSetIsTheValue' => [
+                'code' => '<?php
+                    function number(): int {
+                        return 1;
+                    }
+
+                    function nothing(): void {}
+
+                    $call = number() ?? "default";
+                    $assignment = ($number = number()) ?? "default";
+                    $void = nothing() ?? "default";
+
+                    $array = ["content-type" => number()];
+                    echo $array["content-type"];
+                    $item = $array["content-type"] ?? "default";
+
+                    final class Keys {
+                        public static string $current = "a";
+                    }
+
+                    /** @var array<string, int> $numbers */
+                    $numbers = [];
+                    echo $numbers[Keys::$current];
+                    $itemUnderAProperty = $numbers[Keys::$current] ?? "default";
+
+                    /** @var array<string, string> $names */
+                    $names = [];
+                    echo $numbers[$names[Keys::$current]];
+                    $itemUnderANestedProperty = $numbers[$names[Keys::$current]] ?? "default";',
+                'assertions' => [
+                    '$call===' => 'int',
+                    '$assignment===' => 'int',
+                    '$void===' => "'default'",
+                    '$item===' => 'int',
+                    '$itemUnderAProperty===' => "'default'|int",
+                    '$itemUnderANestedProperty===' => "'default'|int",
+                ],
+                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainNull', 'TypeDoesNotContainType'],
             ],
             'ternaryWithAThrowingBranchKeepsTheAssignmentOfTheOtherBranch' => [
                 'code' => '<?php
