@@ -7,8 +7,11 @@ namespace Psalm\Internal\PhpVisitor;
 use Override;
 use PhpParser\Comment\Doc;
 use PhpParser\Node;
+use PhpParser\Node\Expr\ClassConstFetch;
 use PhpParser\Node\FunctionLike;
+use PhpParser\Node\Name;
 use PhpParser\Node\Stmt;
+use PhpParser\NodeFinder;
 use PhpParser\NodeTraverser;
 use PhpParser\NodeVisitorAbstract;
 use Psalm\Aliases;
@@ -32,6 +35,7 @@ use function preg_match;
 use function preg_match_all;
 use function preg_replace;
 use function preg_replace_callback;
+use function preg_split;
 use function rtrim;
 use function str_repeat;
 use function str_starts_with;
@@ -43,27 +47,31 @@ use const PREG_OFFSET_CAPTURE;
 use const PREG_SET_ORDER;
 
 /**
- * Renames the classes in the docblock tags whose types the analysis does not migrate: those of class-likes
- * (`@mixin`, `@property`, `@extends`...), the assertions, and the references to other code (`@see`). Only the names
- * change, the rest of the tag stays as written.
+ * Renames the classes where the analysis does not migrate them: in the docblock tags of class-likes (`@mixin`,
+ * `@property`, `@extends`...), the assertions, the references to other code (`@see`) and the tags that a `@psalm-` one
+ * hides, in the `use` of traits, the cases of enums, and the properties and the constants of traits. Only the names
+ * change, the rest stays as written.
  *
  * @internal
  */
-final class DocblockReferencesMigrator extends NodeVisitorAbstract
+final class ClassReferencesMigrator extends NodeVisitorAbstract
 {
     /** The tags starting with a type, with or without a `psalm-` or `phpstan-` prefix */
     private const TYPE_TAGS = [
         'mixin', 'extends', 'template-extends', 'inherits', 'implements', 'template-implements', 'use', 'template-use',
         'property', 'property-read', 'property-write', 'require-extends', 'require-implements', 'inheritors', 'sealed',
         'yield', 'param-out', 'param-closure-this', 'self-out', 'this-out', 'if-this-is', 'assert', 'assert-if-true',
-        'assert-if-false',
+        'assert-if-false', 'global', 'scope-this',
     ];
+
+    /** The tags the analysis migrates, unless one with a stronger prefix hides them */
+    private const ANALYSED_TAGS = ['param', 'return', 'var'];
 
     private const NAME = '\\\\?[a-zA-Z_\x80-\xff][\w\x80-\xff]*(?:\\\\[a-zA-Z_\x80-\xff][\w\x80-\xff]*)*';
 
     private const QUOTED = '\'(?:[^\'\\\\]|\\\\.)*\'|"(?:[^"\\\\]|\\\\.)*"';
 
-    /** @var list<?string> the class-likes around the node, null for an anonymous class */
+    /** @var list<?string> the named class-likes around the node, null if there is none */
     private array $class_names = [];
 
     /** @var list<array<string, true>> the names of the templates and of the type aliases, in each scope around the node */
@@ -99,8 +107,9 @@ final class DocblockReferencesMigrator extends NodeVisitorAbstract
         }
 
         if ($node instanceof Stmt\ClassLike) {
+            $outer_class_name = end($this->class_names);
             $this->class_names[] = $node->name === null
-                ? null
+                ? ($outer_class_name === false ? null : $outer_class_name)
                 : Type::getFQCLNFromString($node->name->name, new Aliases($this->source->getNamespace()));
         }
 
@@ -115,7 +124,47 @@ final class DocblockReferencesMigrator extends NodeVisitorAbstract
             }
         }
 
+        if ($node instanceof Stmt\ClassLike) {
+            $this->migrateMembers($node);
+        }
+
         return null;
+    }
+
+    private function migrateMembers(Stmt\ClassLike $class): void
+    {
+        $members = $class->getConstants();
+
+        if ($class instanceof Stmt\Trait_) {
+            $members = [...$members, ...$class->getProperties()];
+        }
+
+        foreach ($members as $member) {
+            $docblock = $member->getDocComment();
+
+            if ($docblock !== null) {
+                $this->migrateDocblock($docblock, true);
+            }
+        }
+
+        foreach ($class->stmts as $stmt) {
+            if ($stmt instanceof Stmt\EnumCase || ($class instanceof Stmt\Trait_ && in_array($stmt, $members, true))) {
+                foreach ((new NodeFinder())->findInstanceOf($stmt, ClassConstFetch::class) as $fetch) {
+                    $this->migrateNode($fetch->class);
+                }
+            } elseif ($stmt instanceof Stmt\TraitUse) {
+                foreach ((new NodeFinder())->findInstanceOf($stmt, Name::class) as $trait) {
+                    $this->migrateNode($trait);
+                }
+            }
+        }
+    }
+
+    private function migrateNode(Node $name): void
+    {
+        if ($name instanceof Name) {
+            $this->migrateName($name->toCodeString(), $name->getStartFilePos(), false);
+        }
     }
 
     /**
@@ -156,14 +205,17 @@ final class DocblockReferencesMigrator extends NodeVisitorAbstract
         return $names;
     }
 
-    private function migrateDocblock(Doc $docblock): void
+    /**
+     * @param bool $migrates_var whether `@var` is to migrate, as the analysis does not do it
+     */
+    private function migrateDocblock(Doc $docblock, bool $migrates_var = false): void
     {
         $text = $docblock->getText();
         $start = $docblock->getStartFilePos();
 
         // the first word of the tag may also be a URL, a file or the start of a sentence
         preg_match_all(
-            '~(?:^[ \t]*(?:/\*)?\*+[ \t]*|\{)@(?:see|link|uses)[ \t]+(' . self::NAME . ')'
+            '~(?:^[ \t]*(?:/\*)?\*+[ \t]*|\{)@(?:see|link|uses|covers)[ \t]+(' . self::NAME . ')'
                 . '(?=::|[\s},;]|\.(?:\s|$)|\*/|$)~m',
             $text,
             $references,
@@ -177,17 +229,69 @@ final class DocblockReferencesMigrator extends NodeVisitorAbstract
             }
         }
 
-        foreach (DocComment::parsePreservingLength($docblock, true)->tags as $tag => $declarations) {
+        $tags = DocComment::parsePreservingLength($docblock, true)->tags;
+        $hidden_offsets = self::getHiddenOffsets($tags);
+
+        foreach ($tags as $tag => $declarations) {
             $tag = (string) preg_replace('/^(?:psalm|phpstan)-/', '', (string) $tag);
 
             foreach ($declarations as $offset => $_) {
-                $declaration = substr($text, $offset - $start, -strlen('*/'));
+                if (in_array($tag, self::ANALYSED_TAGS, true)
+                    && !isset($hidden_offsets[$offset])
+                    && !($migrates_var && $tag === 'var')
+                ) {
+                    continue;
+                }
+
+                // up to the next tag or empty line, where DocblockParser ends it
+                $declaration = preg_split(
+                    '/\n(?=[ \t]*\*?[ \t]*@\w|\s*\n)/',
+                    substr($text, $offset - $start, -strlen('*/')),
+                    2,
+                )[0] ?? '';
 
                 foreach (self::getTypeRanges($tag, $declaration) as $type_offset => $length) {
                     $this->migrateNames(substr($declaration, $type_offset, $length), $offset + $type_offset);
                 }
             }
         }
+    }
+
+    /**
+     * Where the tags are that another one replaces: `@param A[] $a` before `@psalm-param list<A> $a`
+     *
+     * @param array<string, array<int, string>> $tags
+     * @return array<int, true>
+     */
+    private static function getHiddenOffsets(array $tags): array
+    {
+        $hidden_offsets = [];
+
+        foreach (self::ANALYSED_TAGS as $tag) {
+            $declared = [];
+
+            foreach (['psalm-' . $tag, 'phpstan-' . $tag, $tag] as $prefixed_tag) {
+                $names = [];
+
+                foreach ($tags[$prefixed_tag] ?? [] as $offset => $declaration) {
+                    $has_name = $tag !== 'return' && preg_match(
+                        '/\$[\w\x80-\xff]+/',
+                        substr($declaration, self::getTypeLength($declaration)),
+                        $matches,
+                    ) === 1;
+                    $name = $has_name ? ($matches[0] ?? '') : '';
+                    $names[$name] = true;
+
+                    if (isset($declared[$name])) {
+                        $hidden_offsets[$offset] = true;
+                    }
+                }
+
+                $declared += $names;
+            }
+        }
+
+        return $hidden_offsets;
     }
 
     /**
@@ -211,7 +315,7 @@ final class DocblockReferencesMigrator extends NodeVisitorAbstract
         $before_type = match (true) {
             $tag === 'type' => '/^[\w\x80-\xff]+\s*=?\s*/',
             $tag === 'check-type' || $tag === 'check-type-exact' => '/^\$[^=]+=\s*/',
-            in_array($tag, self::TYPE_TAGS, true) => '/^[!=\s]*/',
+            in_array($tag, self::TYPE_TAGS, true), in_array($tag, self::ANALYSED_TAGS, true) => '/^[!=\s*]*/',
             default => null,
         };
 
@@ -228,29 +332,31 @@ final class DocblockReferencesMigrator extends NodeVisitorAbstract
     }
 
     /**
-     * The return type, the name and the parameters in `static Foo bar(Baz $baz = Baz::A)`, and the return type in
-     * `bar(): Foo`
+     * The return type and the parameters in `static Foo bar(Baz $baz = Baz::A)`, and all of `bar(Baz $baz): Foo`
      *
      * @return array<int, int>
      * @psalm-pure
      */
     private static function getMethodRanges(string $declaration): array
     {
+        $offset = preg_match('/^static\s+/', $declaration, $matches) === 1 ? strlen($matches[0] ?? '') : 0;
+        $length = self::getTypeLength(substr($declaration, $offset));
+        $ranges = [$offset => $length];
+
         $params = '(?<params>\((?:' . self::QUOTED . '|[^()\'"]|(?&params))*+\))';
-        $name = '(?:^|[\s&])(?!(?:im)?(?:pure-)?(?:callable|Closure)\b)[a-zA-Z_\x80-\xff][\w\x80-\xff]*\s*';
 
-        if (preg_match('/' . $name . $params . '/', $declaration, $matches, PREG_OFFSET_CAPTURE) !== 1
-            || !isset($matches[0])
+        if ($length !== 0
+            && preg_match(
+                '/\G\s*&?\s*[a-zA-Z_\x80-\xff][\w\x80-\xff]*\s*(?:<[^()]*>\s*)?' . $params . '/',
+                $declaration,
+                $matches,
+                PREG_OFFSET_CAPTURE,
+                $offset + $length,
+            ) === 1
+            && isset($matches['params'])
         ) {
-            return [];
-        }
-
-        $end = $matches[0][1] + strlen($matches[0][0]);
-        $ranges = [0 => $end];
-
-        if (preg_match('/\G\s*:\s*/', $declaration, $matches, 0, $end) === 1) {
-            $offset = $end + strlen($matches[0] ?? '');
-            $ranges[$offset] = self::getTypeLength(substr($declaration, $offset));
+            [$params, $params_offset] = $matches['params'];
+            $ranges[$params_offset] = strlen($params);
         }
 
         return $ranges;
@@ -263,28 +369,37 @@ final class DocblockReferencesMigrator extends NodeVisitorAbstract
      */
     private static function getTypeLength(string $text): int
     {
-        // splitDocLine() removes the comments
-        $text = (string) preg_replace_callback(
-            '~' . self::QUOTED . '|//[^\n]*~',
-            static fn(array $matches): string => str_starts_with($matches[0], '/')
-                ? str_repeat(' ', strlen($matches[0]))
-                : $matches[0],
-            $text,
-        );
-
         try {
-            return strlen(CommentAnalyzer::splitDocLine($text)[0]);
+            // splitDocLine() removes the comments
+            return strlen(CommentAnalyzer::splitDocLine(self::blankComments($text))[0]);
         } catch (DocblockParseException) {
             // the scanner reports it
             return 0;
         }
     }
 
+    /**
+     * Replaces the `//` comments with as many spaces
+     *
+     * @psalm-pure
+     */
+    private static function blankComments(string $type): string
+    {
+        return (string) preg_replace_callback(
+            '~' . self::QUOTED . '|//[^\n]*~',
+            static fn(array $matches): string => str_starts_with($matches[0], '/')
+                ? str_repeat(' ', strlen($matches[0]))
+                : $matches[0],
+            $type,
+        );
+    }
+
     private function migrateNames(string $type, int $start): void
     {
+        $type = self::blankComments($type);
+
         preg_match_all(
-            '~' . self::QUOTED . '|//[^\n]*'
-                . '|(?<![\w\x80-\xff\\\\$-])(?<!::)(' . self::NAME . ')(?![\w\x80-\xff\\\\-]|\s*\()~',
+            '~' . self::QUOTED . '|(?<![\w\x80-\xff\\\\$-])(?<!::)(' . self::NAME . ')(?![\w\x80-\xff\\\\-]|\s*\()~',
             $type,
             $matches,
             PREG_OFFSET_CAPTURE | PREG_SET_ORDER,
@@ -345,6 +460,11 @@ final class DocblockReferencesMigrator extends NodeVisitorAbstract
             }
 
             $new_name = Type::getStringFromFQCLN($new_fq_class_name, $namespace, $uses_flipped, null);
+
+            // the new name may already be the one of a template or of a type alias
+            if (isset(end($this->type_names)[$new_name])) {
+                $new_name = '\\' . $new_fq_class_name;
+            }
         }
 
         if ($new_name !== $name) {

@@ -857,6 +857,238 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                     'Ns\A' => 'Lib\Deep\B',
                 ],
             ],
+            'moveEnumWithTheConstantsAndTheTraitsItUses' => [
+                'input' => '<?php
+                    namespace Ns {
+                        enum Suit: int {
+                            use Tr;
+                            use Tr2, \Ns\Tr3 {
+                                Tr2::foo insteadof Tr3;
+                                Tr3::foo as bar;
+                            }
+
+                            const Z = D::Q;
+                            case A = D::Q;
+                            case B = self::Z + 1;
+                            case C = \Ns\D::Q + 2;
+                        }
+                    }
+
+                    namespace Ns {
+                        class D { const Q = 1; }
+                        trait Tr {}
+                        trait Tr2 { public function foo(): void {} }
+                        trait Tr3 { public function foo(): void {} }
+                    }',
+                'output' => '<?php
+                    namespace Other {
+                        enum Color: int {
+                            use \Ns\Tr;
+                            use \Ns\Tr2, \Ns\Tr3 {
+                                \Ns\Tr2::foo insteadof \Ns\Tr3;
+                                \Ns\Tr3::foo as bar;
+                            }
+
+                            const Z = \Ns\D::Q;
+                            case A = \Ns\D::Q;
+                            case B = self::Z + 1;
+                            case C = \Ns\D::Q + 2;
+                        }
+                    }
+
+                    namespace Ns {
+                        class D { const Q = 1; }
+                        trait Tr {}
+                        trait Tr2 { public function foo(): void {} }
+                        trait Tr3 { public function foo(): void {} }
+                    }',
+                'migrations' => [
+                    'Ns\Suit' => 'Other\Color',
+                ],
+            ],
+            'renameClassInThePropertiesAndTheConstantsOfATrait' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class Suit { const A = 1; }
+
+                    trait Tr {
+                        /** @var Suit|null */
+                        public $t = null;
+                        public int $u = Suit::A;
+                        public ?Suit $v = null;
+                        /** @var list<Suit::*> */
+                        const X = [Suit::A, self::Y];
+                        const Y = 1;
+                    }
+
+                    final class User { use Tr; }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class Color { const A = 1; }
+
+                    trait Tr {
+                        /** @var Color|null */
+                        public $t = null;
+                        public int $u = Color::A;
+                        public ?Color $v = null;
+                        /** @var list<Color::*> */
+                        const X = [Color::A, self::Y];
+                        const Y = 1;
+                    }
+
+                    final class User { use Tr; }',
+                'migrations' => [
+                    'Ns\Suit' => 'Ns\Color',
+                ],
+            ],
+            'renameClassInTheTagsThatAnotherOneHides' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {}
+
+                    class C {
+                        /**
+                         * @var A[]
+                         * @psalm-var list<A>
+                         */
+                        public $all = [];
+
+                        /**
+                         * @param A[] $a the A
+                         * @param A $b
+                         * @param A[] $c
+                         * @phpstan-param list<A> $c
+                         * @psalm-param list<A> $a
+                         * @return A[]
+                         * @psalm-return list<A>
+                         */
+                        public function foo($a, $b, $c) { return $a; }
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class B {}
+
+                    class C {
+                        /**
+                         * @var B[]
+                         * @psalm-var list<B>
+                         */
+                        public $all = [];
+
+                        /**
+                         * @param B[] $a the A
+                         * @param B $b
+                         * @param B[] $c
+                         * @phpstan-param list<B> $c
+                         * @psalm-param list<B> $a
+                         * @return B[]
+                         * @psalm-return list<B>
+                         */
+                        public function foo($a, $b, $c) { return $a; }
+                    }',
+                'migrations' => [
+                    'Ns\A' => 'Ns\B',
+                ],
+            ],
+            'renameClassIntoTheNameOfATemplate' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {}
+
+                    /**
+                     * @template B
+                     * @mixin A
+                     */
+                    class C {}',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class B {}
+
+                    /**
+                     * @template B
+                     * @mixin \Ns\B
+                     */
+                    class C {}',
+                'migrations' => [
+                    'Ns\A' => 'Ns\B',
+                ],
+            ],
+            'renameClassKeepsTheShapeKeyAfterAComment' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {}
+
+                    /**
+                     * @psalm-type Foo = array{
+                     *     a: A, // first, it\'s an A
+                     *     A: int, // key after a comment
+                     *     A?: A,
+                     * }
+                     */
+                    class C {}',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class B {}
+
+                    /**
+                     * @psalm-type Foo = array{
+                     *     a: B, // first, it\'s an A
+                     *     A: int, // key after a comment
+                     *     A?: B,
+                     * }
+                     */
+                    class C {}',
+                'migrations' => [
+                    'Ns\A' => 'Ns\B',
+                ],
+            ],
+            'renameClassKeepsTheTextAfterAMethodTag' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {}
+
+                    /**
+                     * @method A foo
+                     * @author A Person
+                     * @property int $z A number, not a class
+                     *
+                     * A paragraph starting with A
+                     *
+                     * @method static A gen<T>(T $x, A $y) a gen(A)
+                     * @method int bar() a bar (A)
+                     * @method baz(A $a): A a baz(A)
+                     */
+                    class C {}',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class B {}
+
+                    /**
+                     * @method B foo
+                     * @author A Person
+                     * @property int $z A number, not a class
+                     *
+                     * A paragraph starting with A
+                     *
+                     * @method static B gen<T>(T $x, B $y) a gen(A)
+                     * @method int bar() a bar (A)
+                     * @method baz(B $a): B a baz(A)
+                     */
+                    class C {}',
+                'migrations' => [
+                    'Ns\A' => 'Ns\B',
+                ],
+            ],
             'renameClassInTheParamTypeOfAParameterOfAConditionalReturnType' => [
                 'input' => '<?php
                     namespace Ns;

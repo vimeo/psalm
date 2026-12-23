@@ -18,7 +18,7 @@ use Psalm\Internal\Codebase\Reflection;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
-use Psalm\Internal\PhpVisitor\DocblockReferencesMigrator;
+use Psalm\Internal\PhpVisitor\ClassReferencesMigrator;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileReferenceProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
@@ -198,7 +198,7 @@ class FileAnalyzer extends SourceAnalyzer
         $leftover_stmts = $this->populateCheckers($stmts);
 
         if ($codebase->class_transforms) {
-            DocblockReferencesMigrator::migrate($codebase, $this, $stmts);
+            ClassReferencesMigrator::migrate($codebase, $this, $stmts);
         }
 
         // statements outside a namespace (a shebang line) come before it, so its return or exit doesn't affect them
