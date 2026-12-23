@@ -574,12 +574,22 @@ final class ToStringTest extends TestCase
                     function takesString(Getter $_getter): void {}
 
                     /**
+                     * @template T of Getter<Stringable>
                      * @param Getter<Stringable>&StringGetter $first
                      * @param StringGetter&Getter<Stringable> $last
+                     * @param T&StringGetter $first_template
+                     * @param StringGetter&T $last_template
                      */
-                    function give(Getter $first, Getter $last): void {
+                    function give(
+                        Getter $first,
+                        Getter $last,
+                        Getter $first_template,
+                        Getter $last_template,
+                    ): void {
                         takesString($first);
                         takesString($last);
+                        takesString($first_template);
+                        takesString($last_template);
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],

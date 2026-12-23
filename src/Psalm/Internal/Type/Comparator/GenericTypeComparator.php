@@ -216,7 +216,7 @@ final class GenericTypeComparator
             );
 
             // a `mixed` argument is only what its template allows, but another one wider than the bound is a mismatch
-            if (!$fits && !$input_is_star && ($contravariant || $input_param->isMixed())) {
+            if (!$fits && !$input_is_star && ($contravariant || $input_param->hasMixed())) {
                 $narrowed_param = self::narrowToBound(
                     $codebase,
                     $container_type_part,
