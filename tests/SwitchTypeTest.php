@@ -1155,6 +1155,44 @@ final class SwitchTypeTest extends TestCase
                         return $y;
                     }',
             ],
+            'caseEndingWithAnInfiniteLoopThatLeavesTheSwitchByAContinue' => [
+                'code' => '<?php
+                    function f(int $m): string {
+                        switch ($m) {
+                            case 1:
+                                for (;;) {
+                                    if (random_int(0, 1)) {
+                                        $y = "a";
+                                        continue 2;
+                                    }
+                                }
+                            default:
+                                $y = "c";
+                        }
+                        return $y;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ContinueTargetingSwitch'],
+            ],
+            'caseEndingWithALoopTrueByItsTypeThatLeavesTheSwitch' => [
+                'code' => '<?php
+                    function f(int $m, stdClass $o): string {
+                        switch ($m) {
+                            case 1:
+                                for (; $o;) {
+                                    if (random_int(0, 1)) {
+                                        $y = "a";
+                                        break 2;
+                                    }
+                                }
+                            default:
+                                $y = "c";
+                        }
+                        return $y;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantCondition'],
+            ],
             'caseWithAnInfiniteLoopThatLeavesTheSwitchInAnIf' => [
                 'code' => '<?php
                     /** @return "a"|"b"|"c" */

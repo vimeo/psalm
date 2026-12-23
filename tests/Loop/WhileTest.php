@@ -4330,6 +4330,22 @@ final class WhileTest extends TestCase
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
             ],
+            'codeAfterALoopTrueByItsTypeIsAnalysed' => [
+                'code' => '<?php
+                    final class Worker {
+                        /** @var true */
+                        private bool $running = true;
+
+                        public function run(): void {
+                            while ($this->running) {
+                                echo "a";
+                            }
+                            echo strlen(1);
+                        }
+                    }',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => ['RedundantCondition', 'RedundantPropertyInitializationCheck'],
+            ],
             'forEnteredInOnlyOneClassUsingTheTrait' => [
                 'code' => '<?php
                     trait T {
