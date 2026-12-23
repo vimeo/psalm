@@ -149,7 +149,7 @@ final class PartialParserVisitor extends PhpParser\NodeVisitorAbstract
         //
         // This transformation will break that.
         $parts = preg_split(
-            '/(?<=->|::)(?=\n\s*(?:if|list)\s*\()/',
+            '/(?<=->|::)(?=\r?\n\s*(?:if|list)\s*\()/',
             substr($this->b_file_contents, $start_pos, $end_pos - $start_pos + 1),
         );
 
@@ -172,7 +172,7 @@ final class PartialParserVisitor extends PhpParser\NodeVisitorAbstract
         $fake_class .= '}';
 
         $error_handler = new Collecting();
-        $stmts = $this->parser->parse($fake_class, $error_handler) ?: [];
+        $stmts = $this->parser->parse($fake_class, $error_handler) ?? [];
 
         if (!isset($stmts[0]) || !$stmts[0] instanceof PhpParser\Node\Stmt\ClassLike) {
             // changes "): {" to ") {"
@@ -183,7 +183,7 @@ final class PartialParserVisitor extends PhpParser\NodeVisitorAbstract
             );
 
             if ($hacky_class_fix !== $fake_class) {
-                $stmts = $this->parser->parse($hacky_class_fix, $error_handler) ?: [];
+                $stmts = $this->parser->parse($hacky_class_fix, $error_handler) ?? [];
             }
         }
 
