@@ -11520,6 +11520,18 @@ final class TaintTest extends TestCase
                         $xpath->query("//a[@n + \'" . $id . "\' > 3]");
                     }',
             ],
+            'valueWithoutQuotesInAnXpathStringLiteralAfterOneStartingWithAParenthesis' => [
+                'code' => '<?php
+                    function find(DOMXPath $xpath): void {
+                        $id = trim((string) $_GET["id"]);
+                        if (!preg_match("#^[a-zA-Z0-9 ]+$#", $id)) {
+                            return;
+                        }
+                        $xpath->query("//a[translate(@x, \')\', \'\')=\'" . $id . "\']");
+                        $xpath->query("//a[contains(., \' and " . $id . "\')]");
+                        $xpath->query("//a[translate(@x, \')\', \'\')=\'$id\']");
+                    }',
+            ],
             'valueWithoutQuotesInAnXpathStringLiteralFollowedByAnotherQuote' => [
                 'code' => '<?php
                     function find(DOMXPath $xpath): void {
