@@ -262,13 +262,15 @@ final class ArrayValueAssertionReconciler
 
         $new_shape = TKeyedArray::make(
             $properties,
-            $class_strings ?: null,
+            $class_strings === [] ? null : $class_strings,
             $fallback_params,
             $shape->is_list,
             $shape->from_docblock,
         );
 
-        return $new_shape instanceof TKeyedArray ? $new_shape->keepFlagsOf($shape) : $new_shape;
+        return $new_shape instanceof TKeyedArray
+            ? $new_shape->keepFlagsOf($shape)->setNextKey($shape->next_key)
+            : $new_shape;
     }
 
     /**

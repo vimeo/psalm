@@ -1004,8 +1004,9 @@ final class InArrayTest extends TestCase
                      * @param array{a?: int, b?: int} $sealed
                      * @param array{a?: int, b?: int} $loose
                      * @param array{a?: int, ...<string, int>} $open
+                     * @param array{a?: int, ...<string, string>} $openWithOneMatch
                      */
-                    function test(array $sealed, array $loose, array $open): void {
+                    function test(array $sealed, array $loose, array $open, array $openWithOneMatch): void {
                         if (in_array(1, $sealed, true)) {
                             /** @psalm-check-type-exact $sealed = array{a: int, b?: int}|array{a?: int, b: int} */
                             echo count($sealed);
@@ -1019,6 +1020,11 @@ final class InArrayTest extends TestCase
                         if (in_array(1, $open, true)) {
                             /** @psalm-check-type-exact $open = non-empty-array{a?: int, ...<string, int>} */
                             echo count($open);
+                        }
+
+                        if (in_array(1, $openWithOneMatch, true)) {
+                            /** @psalm-check-type-exact $openWithOneMatch = array{a: 1, ...<string, string>} */
+                            echo $openWithOneMatch["a"];
                         }
                     }
 
@@ -1102,6 +1108,18 @@ final class InArrayTest extends TestCase
                             echo 1;
                         }
                     }',
+            ],
+            'notInArrayOfAListKeepsTheKeyOfTheNextAppend' => [
+                'code' => '<?php
+                    $list = [rand(1, 2), rand(1, 2)];
+                    unset($list[1]);
+                    if (in_array(1, $list, true)) {
+                        exit;
+                    }
+                    $list[] = 7;',
+                'assertions' => [
+                    '$list===' => 'array{0: int<2, 2>, 2: 7}',
+                ],
             ],
             'inArrayOfATemplateBoundedByDisjointShapesPicksTheShape' => [
                 'code' => '<?php
@@ -1446,6 +1464,18 @@ final class InArrayTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'notInArrayOfADocblockListStillRefinesTheSignature' => [
+                'code' => '<?php
+                    /** @param list{0?: 1|2, 1?: 1|2} $list */
+                    function test(array $list): void {
+                        if (!in_array(1, $list, true) && array_is_list($list)) {
+                            echo count($list);
+                        }
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'strictInArrayOfNonEmptyArraysOfUnrelatedValuesIsImpossible' => [
                 'code' => '<?php
                     final class FA {}
