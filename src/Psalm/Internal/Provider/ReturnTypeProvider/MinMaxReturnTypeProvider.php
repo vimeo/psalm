@@ -10,6 +10,7 @@ use Psalm\Codebase;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Type\ArrayType;
 use Psalm\Internal\Type\LoopTypeWidener;
+use Psalm\Internal\Type\TypeCombiner;
 use Psalm\NodeTypeProvider;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
@@ -17,12 +18,16 @@ use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TClassStringMap;
+use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Union;
 
+use function array_filter;
 use function count;
+use function in_array;
+use function is_int;
 use function max;
 use function min;
 
@@ -131,7 +136,10 @@ final class MinMaxReturnTypeProvider implements FunctionReturnTypeProviderInterf
                     $compared_types[] = [$array_type->fallback_params[1], true];
                 }
             } elseif ($array_type instanceof TArray) {
-                $compared_types[] = [$array_type->type_params[1], !$array_type instanceof TNonEmptyArray];
+                if ($array_type instanceof TNonEmptyArray) {
+                    $compared_types[] = [$array_type->type_params[1], false];
+                }
+                $compared_types[] = [$array_type->type_params[1], true];
             } else {
                 return null;
             }
@@ -142,13 +150,13 @@ final class MinMaxReturnTypeProvider implements FunctionReturnTypeProviderInterf
 
     /**
      * @param list<array{Union, bool}> $compared_types
-     * @psalm-pure
+     * @psalm-external-mutation-free
      */
     private static function getIntType(array $compared_types, bool $is_min): Union
     {
-        $range = null;
         // min() returns at most the highest int of each value that is always there, max() at least the lowest one
         $limits = [];
+        $optional_limits = [];
 
         foreach ($compared_types as [$type, $is_optional]) {
             $bounds = LoopTypeWidener::getIntBounds($type);
@@ -156,35 +164,44 @@ final class MinMaxReturnTypeProvider implements FunctionReturnTypeProviderInterf
                 continue;
             }
 
-            $range = $range === null ? $bounds : [
-                TIntRange::getNewLowestBound($range[0], $bounds[0]),
-                TIntRange::getNewHighestBound($range[1], $bounds[1]),
-            ];
-
-            $limit = $is_min ? $bounds[1] : $bounds[0];
-            if (!$is_optional && $limit !== null) {
-                $limits[] = $limit;
-            }
-        }
-
-        [$min_bound, $max_bound] = $range ?? [null, null];
-
-        if ($limits !== []) {
-            if ($is_min) {
-                $max_bound = min($limits);
+            if ($is_optional) {
+                $optional_limits[] = $bounds[$is_min ? 1 : 0];
             } else {
-                $min_bound = max($limits);
+                $limits[] = $bounds[$is_min ? 1 : 0];
             }
         }
 
-        if ($min_bound === null && $max_bound === null) {
-            return Type::getInt();
+        // a single int is a TypeError, so one of the optional values is there too
+        if (count($limits) === 1 && $optional_limits !== [] && !in_array(null, $optional_limits, true)) {
+            $limits[] = $is_min ? max($optional_limits) : min($optional_limits);
         }
 
-        if ($min_bound === $max_bound) {
-            return Type::getInt(false, $min_bound);
+        $limits = array_filter($limits, is_int(...));
+        $limit = $limits === [] ? null : ($is_min ? min($limits) : max($limits));
+        $possible_range = $is_min ? new TIntRange(null, $limit) : new TIntRange($limit, null);
+
+        $ranges = [];
+        foreach ($compared_types as [$type]) {
+            foreach ($type->getAtomicTypes() as $atomic_type) {
+                $range = $atomic_type instanceof TInt
+                    ? TIntRange::intersectIntRanges(TIntRange::convertToIntRange($atomic_type), $possible_range)
+                    : null;
+
+                if ($range !== null) {
+                    $ranges[] = new TIntRange($range->min_bound, $range->max_bound);
+                }
+            }
         }
 
-        return Type::getIntRange($min_bound, $max_bound);
+        $int_type = $ranges === [] ? Type::getInt() : TypeCombiner::combine($ranges);
+        if (!$int_type->isSingleAtomic()) {
+            return $int_type;
+        }
+
+        [$min_bound, $max_bound] = LoopTypeWidener::getIntBounds($int_type) ?? [null, null];
+
+        return $min_bound !== null && $min_bound === $max_bound
+            ? Type::getInt(false, $min_bound)
+            : Type::getIntRange($min_bound, $max_bound);
     }
 }

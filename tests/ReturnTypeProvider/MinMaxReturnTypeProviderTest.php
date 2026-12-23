@@ -83,8 +83,8 @@ final class MinMaxReturnTypeProviderTest extends TestCase
                 $s = max($a, 5);
             ',
             'assertions' => [
-                '$r===' => 'int<1, 5>',
-                '$s===' => 'int<5, 10>',
+                '$r===' => '1|5',
+                '$s===' => '5|10',
             ],
         ];
         yield 'unionOfRanges' => [
@@ -94,8 +94,8 @@ final class MinMaxReturnTypeProviderTest extends TestCase
                 $s = max($a, 5);
             ',
             'assertions' => [
-                '$r===' => 'int<1, 5>',
-                '$s===' => 'int<5, 10>',
+                '$r===' => '5|int<1, 3>',
+                '$s===' => '5|int<8, 10>',
             ],
         ];
         yield 'nonspecificLiteralInt' => [
@@ -120,9 +120,9 @@ final class MinMaxReturnTypeProviderTest extends TestCase
                 $t = max($x > 0 ? 3 : 8, 5);
             ',
             'assertions' => [
-                '$r===' => 'int<1, 10>',
-                '$s===' => 'int<1, 10>',
-                '$t===' => 'int<5, 8>',
+                '$r===' => '1|10',
+                '$s===' => '1|10',
+                '$t===' => '5|8',
             ],
         ];
         yield 'unpackedNonEmptyList' => [
@@ -132,8 +132,8 @@ final class MinMaxReturnTypeProviderTest extends TestCase
                 $s = max(0, ...$l);
             ',
             'assertions' => [
-                '$r===' => 'int<1, 3>',
-                '$s===' => 'int<1, 3>',
+                '$r===' => '1|3',
+                '$s===' => '1|3',
             ],
         ];
         yield 'unpackedClassStringMap' => [
@@ -155,10 +155,38 @@ final class MinMaxReturnTypeProviderTest extends TestCase
                  */
                 function f(array $numbers): void {
                     $r = min(9, ...$numbers);
-                    /** @psalm-check-type-exact $r = int<0, 9> */
+                    /** @psalm-check-type-exact $r = int<0, 5> */
                 }
             ',
             'assertions' => [],
+        ];
+        yield 'unpackedPossiblyEmptyListAfterOneOrSeveralInts' => [
+            'code' => '<?php
+                /**
+                 * @var list<int<0, 5>> $low
+                 * @var list<int<20, 30>> $high
+                 * @var list<int> $any
+                 * @var non-empty-list<int<0, 9>> $filled
+                 */
+                $a = min(9, ...$low);
+                $b = min(9, 12, ...$low);
+                $c = max(9, ...$high);
+                $d = max(9, 7, ...$high);
+                $e = min(9, ...$high);
+                $f = min(9, ...$low, ...$high);
+                $g = min(9, ...$any);
+                $h = min(...$filled, ...$low);
+            ',
+            'assertions' => [
+                '$a===' => 'int<0, 5>',
+                '$b===' => '9|int<0, 5>',
+                '$c===' => 'int<20, 30>',
+                '$d===' => '9|int<20, 30>',
+                '$e===' => '9',
+                '$f===' => '9|int<0, 5>',
+                '$g===' => 'int<min, 9>',
+                '$h===' => 'int<0, 9>',
+            ],
         ];
         yield 'unpackedListOrTraversable' => [
             'code' => '<?php
@@ -217,8 +245,8 @@ final class MinMaxReturnTypeProviderTest extends TestCase
                 $s = max(1, ...$b);
             ',
             'assertions' => [
-                '$r===' => 'int<1, 10>',
-                '$s===' => 'int<1, 10>',
+                '$r===' => '1|10',
+                '$s===' => '1|10',
             ],
         ];
     }
