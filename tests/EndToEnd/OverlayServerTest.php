@@ -44,8 +44,6 @@ use function usleep;
 
 use const JSON_THROW_ON_ERROR;
 use const PHP_BINARY;
-use const SIGKILL;
-use const SIGTERM;
 
 /**
  * What `psalm --overlay-server` adds to `psalm --overlay`. OverlayOracleTest compares their answers.
@@ -328,8 +326,11 @@ final class OverlayServerTest extends TestCase
         $this->assertSame([3, null], self::getOutcome($this->ask(self::analyze(3, self::VISIBILITY))));
     }
 
-    #[TestWith([SIGTERM])]
-    #[TestWith([SIGKILL])]
+    /**
+     * @param int $signal SIGTERM and SIGKILL, constants that Windows does not have
+     */
+    #[TestWith([15])]
+    #[TestWith([9])]
     public function testNothingOutlivesAServerThatIsStopped(int $signal): void
     {
         $this->start([], ['PSALM_TEST_SLEEP' => '30']);
