@@ -851,6 +851,24 @@ final class FileReferenceProvider
     }
 
     /**
+     * Records the files inheriting from each of the files, which updateReferenceCache() does for the files it visits
+     * after an analysis: a language server needs them to scan the files inheriting from a file again before its
+     * first analysis
+     *
+     * @param array<string, mixed> $files
+     */
+    public function updateInheritingFiles(Codebase $codebase, array $files): void
+    {
+        foreach ($files as $file => $_) {
+            self::$file_references[$file]['a'] ??= [];
+            self::$file_references[$file]['i'] = array_keys(
+                array_fill_keys(self::$file_references[$file]['i'] ?? [], true)
+                    + self::calculateFilesInheritingFile($codebase, $file),
+            );
+        }
+    }
+
+    /**
      * @param  array<string, string|bool>  $visited_files
      */
     public function updateReferenceCache(Codebase $codebase, array $visited_files): void

@@ -2567,6 +2567,63 @@ final class TryCatchTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment', 'MixedMethodCall'],
             ],
+            'catchSeesMixedWithoutWhatTheConditionOfABranchNarrowsItTo' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @throws Exception */
+                    function mightThrow(): void {}
+
+                    function inTheIf(mixed $v): void {
+                        $k = null;
+                        try {
+                            $k = $v;
+                            if (is_string($k)) {
+                                mightThrow();
+                            }
+                            mightThrow();
+                        } catch (Exception $_) {
+                            if ($k !== null) {
+                                $k->go();
+                            }
+                        }
+                    }
+
+                    function inTheElseif(mixed $v, bool $b): void {
+                        $k = null;
+                        try {
+                            $k = $v;
+                            if ($b) {
+                            } elseif (is_string($k)) {
+                                mightThrow();
+                            }
+                            mightThrow();
+                        } catch (Exception $_) {
+                            if ($k !== null) {
+                                $k->go();
+                            }
+                        }
+                    }
+
+                    function inTheElse(mixed $v): void {
+                        $k = null;
+                        try {
+                            $k = $v;
+                            if (!is_string($k)) {
+                            } else {
+                                mightThrow();
+                            }
+                            mightThrow();
+                        } catch (Exception $_) {
+                            if ($k !== null) {
+                                $k->go();
+                            }
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment', 'MixedMethodCall'],
+                'php_version' => '8.0',
+            ],
             'finallySeesMixedWithoutWhatABranchNarrowsItToAfterABranchThatAssignsIt' => [
                 'code' => <<<'PHP'
                     <?php

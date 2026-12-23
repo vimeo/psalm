@@ -1366,6 +1366,36 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                     'Bar\Bat' => 'Bar\Baz\Bahh',
                 ],
             ],
+            'renameClassImportedWithItsOwnNameAsAlias' => [
+                'input' => '<?php
+                    namespace Foo {
+                        use Bar\Bat as Bat;
+                        use Bar\Cat as CAT;
+
+                        /** @param list<Bat|CAT> $all */
+                        function doSomething(Bat $b, CAT $c, array $all) : void {}
+                    }
+                    namespace Bar {
+                        class Bat {}
+                        class Cat {}
+                    }',
+                'output' => '<?php
+                    namespace Foo {
+                        use Bar\Baz\Bahh as Bat;
+                        use Bar\Baz\Cahh as CAT;
+
+                        /** @param list<Bat|CAT> $all */
+                        function doSomething(Bat $b, CAT $c, array $all) : void {}
+                    }
+                    namespace Bar\Baz {
+                        class Bahh {}
+                        class Cahh {}
+                    }',
+                'migrations' => [
+                    'Bar\Bat' => 'Bar\Baz\Bahh',
+                    'Bar\Cat' => 'Bar\Baz\Cahh',
+                ],
+            ],
             'moveClassDeeperIntoNamespaceDontAdjustGroupUse' => [
                 'input' => '<?php
                     namespace Foo {

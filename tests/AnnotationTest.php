@@ -15,6 +15,7 @@ use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_column;
+use function array_keys;
 use function array_map;
 
 use const DIRECTORY_SEPARATOR;
@@ -379,6 +380,53 @@ final class AnnotationTest extends TestCase
             }',
             ['InvalidDocblock: Invalid string array<int]> $key', 'Trace: $value: int'],
         ];
+        yield 'unknownTagOfAClass' => [
+            '/**
+             * @psalm-foo
+             * @psalm-type Row = array{id: int}
+             * @property Row $row
+             */
+            final class A {
+                public function __get(string $name): mixed { return $name; }
+            }
+            $row = (new A())->row;
+            /** @psalm-trace $row */
+            echo $row["id"];',
+            ['Trace: $row: array{id: int}', 'InvalidDocblock: Unrecognised annotation @psalm-foo'],
+        ];
+        yield 'malformedMethodOfAClass' => [
+            '/**
+             * @method bad(int|array<int $x)
+             * @method int good()
+             */
+            final class A {
+                public function __call(string $name, array $args): mixed { return $name; }
+            }
+            $good = (new A())->good();
+            /** @psalm-trace $good */
+            echo $good;',
+            [
+                'Trace: $good: int',
+                'InvalidDocblock: bad(int|array<int $x) is not a valid method: Unterminated bracket in docblock for A',
+            ],
+        ];
+        yield 'malformedTagInADocblockWithAnImport' => [
+            '/** @psalm-type Row = array{id: int} */
+            final class Schema {}
+            /**
+             * @psalm-import-type Row from Schema
+             * @property array<int]> $p
+             */
+            /** The class */
+            final class A {
+                /** @return Row */
+                public function row(): array { return ["id" => 1]; }
+            }
+            $row = (new A())->row();
+            /** @psalm-trace $row */
+            echo $row["id"];',
+            ['Trace: $row: array{id: int}'],
+        ];
         yield 'unknownTagOfAConstant' => [
             'class A {
                 /**
@@ -422,6 +470,34 @@ final class AnnotationTest extends TestCase
             echo count($p);',
             ['InvalidDocblock: Unrecognised annotation @psalm-foo', 'Trace: $p: list<int>'],
         ];
+    }
+
+    public function testMalformedMethodDoesNotSealTheMethods(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @method int good() */
+                final class Sealed {}
+
+                /**
+                 * @method int good()
+                 * @method bad(int|array<int $x)
+                 */
+                final class Unreadable {}',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $storage_provider = $this->project_analyzer->getCodebase()->classlike_storage_provider;
+
+        self::assertTrue($storage_provider->get('Sealed')->sealed_methods);
+        self::assertNull($storage_provider->get('Unreadable')->sealed_methods);
+        self::assertSame(['good'], array_keys($storage_provider->get('Unreadable')->pseudo_methods));
     }
 
     public function testVariadicListAnnotationWithWrongValuesIsReportedOnce(): void

@@ -6,8 +6,11 @@ namespace Psalm\Tests\Type;
 
 use Psalm\Tests\TestCase;
 use Psalm\Type;
+use Psalm\Type\Atomic\TArrayKey;
+use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TClassString;
+use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TLiteralClassString;
@@ -16,10 +19,13 @@ use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TLowercaseString;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNonFalsyString;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParamClass;
+use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Atomic\TUnknownClassString;
 use Psalm\Type\MutableUnion;
 use Psalm\Type\Union;
@@ -91,6 +97,37 @@ final class MutableUnionTest extends TestCase
 
         $union->substitute(Type::getArray());
         self::assertSame(['Traversable'], array_keys($union->getAtomicTypes()));
+    }
+
+    public function testSubstituteHalfOfAWiderType(): void
+    {
+        $union = new MutableUnion([new TBool(), new TIterable(), new TNull()]);
+
+        $union->substitute(new Union([new TFalse(), new TNamedObject('Traversable')]));
+        self::assertSame(['null', 'true', 'array'], array_keys($union->getAtomicTypes()));
+
+        $union = new MutableUnion([new TBool(), new TArrayKey()]);
+
+        $union->substitute(new Union([new TTrue(), new TString()]));
+        self::assertSame(['false', 'int'], array_keys($union->getAtomicTypes()));
+
+        $union = new MutableUnion([new TIterable(), new TArrayKey()]);
+
+        $union->substitute(Type::getInt());
+        self::assertSame(['iterable', 'string'], array_keys($union->getAtomicTypes()));
+    }
+
+    public function testSubstitutePartOfAHalfKeepsTheWiderType(): void
+    {
+        $union = new MutableUnion([new TIterable(), new TArrayKey()]);
+
+        $union->substitute(new Union([
+            new TLiteralInt(0),
+            new TLowercaseString(),
+            new TNonEmptyArray([Type::getArrayKey(), Type::getMixed()]),
+            new TNamedObject('Traversable', false, false, ['Countable' => new TNamedObject('Countable')]),
+        ]));
+        self::assertSame(['iterable', 'array-key'], array_keys($union->getAtomicTypes()));
     }
 
     public function testSubstituteRegistersLiterals(): void

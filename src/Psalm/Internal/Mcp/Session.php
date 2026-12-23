@@ -174,6 +174,9 @@ final class Session
         foreach ($setup_files as $file_path) {
             $this->setup_states->record($file_path);
         }
+
+        // before the plugins read them, and in the language server before it is copied: isOutdated() compares with this
+        $this->config->getPluginFileReads()->getCacheDependencies();
     }
 
     /**
@@ -320,7 +323,7 @@ final class Session
             }
         }
 
-        if ($this->recordSetupFiles()) {
+        if ($this->recordSetupFiles() || $this->config->arePluginFileReadsOutdated()) {
             return true;
         }
 

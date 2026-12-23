@@ -661,6 +661,49 @@ final class ErrorFixTest extends TestCase
         ];
     }
 
+    #[DataProvider('providerLinesBeforeTheFirstStatementOfAMethod')]
+    public function testTheIssuesOfAMethodFollowItsFirstStatement(string $before, string $after, int $line): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->diff_methods = true;
+
+        $file = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php';
+
+        $this->file_provider->registerFile($file, $before);
+        $codebase->addFilesToAnalyze([$file => $file]);
+        $codebase->scanFiles();
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+        $this->assertSame([2], array_column(IssueBuffer::clear()[$file] ?? [], 'line_from'));
+
+        $this->file_provider->registerFile($file, $after);
+        $codebase->reloadFiles($this->project_analyzer, [$file]);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $issues = IssueBuffer::clear()[$file] ?? [];
+        $this->assertSame([$line], array_column($issues, 'line_from'));
+        $this->assertSame(['B'], array_column($issues, 'selected_text'));
+    }
+
+    /**
+     * @return array<string, array{string, string, int}>
+     * @psalm-pure
+     */
+    public static function providerLinesBeforeTheFirstStatementOfAMethod(): array
+    {
+        return [
+            'added' => [
+                "<?php class A { public function a(): void {\n new B(); } }",
+                "<?php class A { public function a(): void {\n\n new B(); } }",
+                3,
+            ],
+            'removed' => [
+                "<?php class A { public function a(): void {\n new B(); } }",
+                '<?php class A { public function a(): void { new B(); } }',
+                1,
+            ],
+        ];
+    }
+
     public function testARenamedClassIsNoLongerOneOfTheClassesOfItsFile(): void
     {
         $codebase = $this->project_analyzer->getCodebase();

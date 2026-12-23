@@ -881,7 +881,7 @@ final class OrAnalyzer
      * @param array<string, int>|null $var_ids
      * @return array<string, bool> the variables whose type changed
      */
-    private static function applyClauses(
+    public static function applyClauses(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         array $clauses,

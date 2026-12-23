@@ -110,7 +110,7 @@ final class LiteralCallEvaluatorTest extends TestCase
             'assertions' => [
                 '$repeat===' => 'non-empty-string',
                 '$pad===' => 'non-empty-string',
-                '$width===' => 'string',
+                '$width===' => 'non-empty-string',
                 '$custom===' => 'non-empty-string',
                 '$argument===' => 'string',
             ],

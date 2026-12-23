@@ -65,7 +65,7 @@ final class TraceTest extends TestCase
                     }',
                 'error_message' => 'parent::$items: array<array-key, Box',
             ],
-            'traceSelfPropertyIgnoresWhatWasWrittenThroughStatic' => [
+            'traceSelfPropertyWrittenThroughStatic' => [
                 'code' => '<?php
                     class Registry {
                         /** @var list<int> */
@@ -76,9 +76,9 @@ final class TraceTest extends TestCase
                             /** @psalm-trace self::$ids */;
                         }
                     }',
-                'error_message' => 'self::$ids: list<int',
+                'error_message' => 'self::$ids: list{1',
             ],
-            'traceStaticPropertyIgnoresWhatWasWrittenThroughSelf' => [
+            'traceStaticPropertyWrittenThroughSelf' => [
                 'code' => '<?php
                     class Registry {
                         /** @var list<int> */
@@ -89,7 +89,25 @@ final class TraceTest extends TestCase
                             /** @psalm-trace static::$ids */;
                         }
                     }',
-                'error_message' => 'static::$ids: list<int',
+                'error_message' => 'static::$ids: list{1',
+            ],
+            'traceSelfPropertyIgnoresWhatWasWrittenToTheOneAChildClassMayRedeclare' => [
+                'code' => '<?php
+                    class Registry {
+                        /** @var list<int> */
+                        public static array $ids = [];
+
+                        public static function reset(): void {
+                            static::$ids = [1];
+                            /** @psalm-trace self::$ids */;
+                        }
+                    }
+
+                    final class ChildRegistry extends Registry {
+                        /** @var list<int> */
+                        public static array $ids = [];
+                    }',
+                'error_message' => 'self::$ids: list<int',
             ],
             'traceInstancePropertyNamedStaticallyIsUndefined' => [
                 'code' => '<?php
