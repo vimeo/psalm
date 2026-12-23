@@ -526,7 +526,7 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
      * ... (see DatabaseTaints), with parameters as offsets
      *
      * @var list<array{
-     *     0: 'query'|'prepare'|'execute'|'bind'|'insert'|'update'|'select'|'fetch',
+     *     0: 'query'|'prepare'|'execute'|'bind'|'insert'|'update'|'select'|'fetch'|'bind_result',
      *     sql?: int,
      *     params?: int,
      *     statement?: int,

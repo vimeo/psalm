@@ -557,6 +557,16 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             );
         }
 
+        // `[$this, 'init']()` and `call_user_func([$this, 'init'])` call the method after their arguments, as
+        // `$this->init()` does
+        if ($context->collect_initializations
+            && !$is_first_class_callable
+            && ($method_name = self::getMethodOfThisCalled($function_name)) !== null
+            && ($source = $statements_analyzer->getSource()) instanceof FunctionLikeAnalyzer
+        ) {
+            CallAnalyzer::collectSpecialInformation($source, $method_name, $context);
+        }
+
         // after the arguments, which may themselves give back `$this`
         ReturnsThisAnalyzer::markFuncCallReturningThis(
             $codebase,
@@ -775,9 +785,12 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $context,
         );
 
-        if ($function_call_info->callable_ids === []) {
-            self::taintCallOfUnknownCallable($statements_analyzer, $stmt, $real_stmt);
-        }
+        self::taintCallOfUnknownCallable(
+            $statements_analyzer,
+            $stmt,
+            $real_stmt,
+            array_keys($function_call_info->callable_ids),
+        );
 
         FunctionCallReturnTypeFetcher::taintUnknownClosureParams(
             $statements_analyzer,
@@ -1053,11 +1066,15 @@ final class FunctionCallAnalyzer extends CallAnalyzer
      * A call of a closure the analysis doesn't know the target of, e.g. of one a function-like returned, gives what
      * the closure holds: what the closures it may be return (see ClosureAnalyzer::analyzeExpression()). Other callable
      * values hold more than what calling them gives, as the object of a callable array.
+     *
+     * @param list<non-empty-lowercase-string> $callable_ids the callables the callee may be that are known. The
+     *                                                       closure of a method may hold more too: its object.
      */
     private static function taintCallOfUnknownCallable(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\FuncCall $stmt,
         PhpParser\Node\Expr $real_stmt,
+        array $callable_ids,
     ): void {
         $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
 
@@ -1074,6 +1091,14 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             || !array_all(
                 $callable_type->getAtomicTypes(),
                 static fn(Atomic $atomic): bool => $atomic instanceof TClosure,
+            )
+            || ($callable_ids !== [] && !FunctionCallReturnTypeFetcher::mayBeUnknownCallable($callable_type))
+            || array_any(
+                $callable_ids,
+                static fn(string $callable_id): bool => FunctionCallReturnTypeFetcher::isMethodHeldWithItsObject(
+                    $statements_analyzer,
+                    $callable_id,
+                ),
             )
         ) {
             return;
@@ -1127,6 +1152,30 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 '$this',
             );
         }
+    }
+
+    /**
+     * The method a callable array `[$this, 'method']` written out in the call names
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getMethodOfThisCalled(PhpParser\Node\Name|PhpParser\Node\Expr $function_name): ?string
+    {
+        if (!$function_name instanceof PhpParser\Node\Expr\Array_ || count($function_name->items) !== 2) {
+            return null;
+        }
+
+        [$object, $method] = $function_name->items;
+
+        return $object->key === null
+            && $method->key === null
+            && !$object->unpack
+            && !$method->unpack
+            && $object->value instanceof PhpParser\Node\Expr\Variable
+            && $object->value->name === 'this'
+            && $method->value instanceof PhpParser\Node\Scalar\String_
+                ? $method->value->value
+                : null;
     }
 
     /**
@@ -2530,6 +2579,15 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         $codebase = $statements_analyzer->codebase;
         $source = $statements_analyzer->getSource();
 
+        // the first-class callable of a native function with several signatures has only the first
+        if ($var_type_part instanceof TClosure && !$stmt->isFirstClassCallable()) {
+            $var_type_part = PartialApplicationAnalyzer::getCallMapSignature(
+                $statements_analyzer,
+                $stmt->getArgs(),
+                $var_type_part,
+            ) ?? $var_type_part;
+        }
+
         $closure_capabilities = self::analyzeClosureCallCapabilities(
             $statements_analyzer,
             $context,
@@ -3305,7 +3363,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     $statements_analyzer->removeMixedAssignments($context, $var_id);
                 }
 
-                if (isset($op_vars_in_scope[$var_id])) {
+                // the assert() that stands for a condition always runs
+                if (isset($op_vars_in_scope[$var_id]) && !$stmt->name instanceof VirtualFullyQualified) {
                     $op_vars_in_scope[$var_id] = $op_vars_in_scope[$var_id]->setProperties(['from_docblock' => true]);
                 }
             }
@@ -3405,7 +3464,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         if (!$context->collect_initializations
             && ($context->isExternalMutationFree()
-                || $codebase->find_unused_variables
+                || $codebase->reportsUselessCode()
                 || !$config->remember_property_assignments_after_call
                 || ($statements_analyzer->getSource() instanceof FunctionLikeAnalyzer
                     && $statements_analyzer->getSource()->track_mutations))
@@ -3499,7 +3558,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 && !$has_other_callees
                 && $mutations === Capabilities::NONE
                 && !$function_call_info->function_storage?->assertions
-                && $codebase->find_unused_variables
+                && $codebase->reportsUselessCode()
                 && !$context->inside_conditional
                 && !$context->inside_unset
                 && !self::isGivenAClosureWritingByReference($stmt->getArgs())

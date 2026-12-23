@@ -93,6 +93,21 @@ final class TGenericObject extends TNamedObject
     }
 
     /**
+     * @param  array<lowercase-string, string> $aliased_classes
+     */
+    #[Override]
+    public function toNamespacedString(
+        ?string $namespace,
+        array $aliased_classes,
+        ?string $this_class,
+        bool $use_phpdoc_format,
+    ): string {
+        return $this->getNamespacedClassName($namespace, $aliased_classes, $this_class)
+            . ($use_phpdoc_format ? '' : $this->getNamespacedTypeParams($namespace, $aliased_classes, $this_class))
+            . $this->getNamespacedIntersectionTypes($namespace, $aliased_classes, $this_class, $use_phpdoc_format);
+    }
+
+    /**
      * @internal
      * @psalm-mutation-free
      */
