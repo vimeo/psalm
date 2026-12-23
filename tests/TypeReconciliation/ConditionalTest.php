@@ -1815,6 +1815,18 @@ final class ConditionalTest extends TestCase
                         }
                     }',
             ],
+            'clauseOfTheSkippedTernaryBranchIsKeptWhenTheBranchAssignmentMakesItTrue' => [
+                'code' => '<?php
+                    function processFoo(?stdClass $foo): void {
+                        $fooId = rand(0, 1);
+
+                        is_null($foo) && 0 !== $fooId ? ($foo = new stdClass()) : null;
+
+                        if (0 !== $fooId) {
+                            /** @psalm-check-type-exact $foo = stdClass */;
+                        }
+                    }',
+            ],
             'clauseOfTheSkippedBranchIsKeptWhenEveryBranchAssignmentMakesItTrue' => [
                 'code' => '<?php
                     function f(?string $s, bool $b, int $i): void {
