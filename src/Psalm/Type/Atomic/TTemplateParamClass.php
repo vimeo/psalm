@@ -116,14 +116,8 @@ final class TTemplateParamClass extends TClassString
             if ($bound instanceof TNamedObject) {
                 $as_type = $bound;
             }
-        } elseif (!$template->as->hasMixed() && !$template->as->hasObject()) {
-            $union_parts = [];
-
-            foreach ($template->as->getAtomicTypes() as $atomic) {
-                if ($atomic instanceof TNamedObject || $atomic instanceof TTemplateParam) {
-                    $union_parts[] = $atomic;
-                }
-            }
+        } else {
+            $union_parts = self::getUnionBoundParts($template->as);
 
             if (count($union_parts) === 1 && $union_parts[0] instanceof TNamedObject) {
                 $as_type = $union_parts[0];
@@ -172,19 +166,30 @@ final class TTemplateParamClass extends TClassString
             $bound = $single;
         }
 
-        if ($bound->as->hasMixed() || $bound->as->hasObject()) {
-            return null;
+        $union_parts = self::getUnionBoundParts($bound->as);
+
+        return count($union_parts) > 1 ? new Union($union_parts) : null;
+    }
+
+    /**
+     * @return list<TNamedObject|TTemplateParam>
+     * @psalm-pure
+     */
+    private static function getUnionBoundParts(Union $bound): array
+    {
+        if ($bound->hasMixed() || $bound->hasObject()) {
+            return [];
         }
 
         $union_parts = [];
 
-        foreach ($bound->as->getAtomicTypes() as $atomic) {
+        foreach ($bound->getAtomicTypes() as $atomic) {
             if ($atomic instanceof TNamedObject || $atomic instanceof TTemplateParam) {
                 $union_parts[] = $atomic;
             }
         }
 
-        return count($union_parts) > 1 ? new Union($union_parts) : null;
+        return $union_parts;
     }
 
     /**
@@ -336,14 +341,8 @@ final class TTemplateParamClass extends TClassString
         $bound_template = $bound_atomic_type instanceof TTemplateParam ? $bound_atomic_type : null;
         $union_bound = null;
 
-        if ($bound_atomic_type === null && !$bound->hasMixed() && !$bound->hasObject()) {
-            $union_parts = [];
-
-            foreach ($bound->getAtomicTypes() as $atomic) {
-                if ($atomic instanceof TNamedObject || $atomic instanceof TTemplateParam) {
-                    $union_parts[] = $atomic;
-                }
-            }
+        if ($bound_atomic_type === null) {
+            $union_parts = self::getUnionBoundParts($bound);
 
             if (count($union_parts) === 1) {
                 $bound_atomic_type = $union_parts[0];

@@ -52,6 +52,7 @@ use function array_all;
 use function array_filter;
 use function array_find;
 use function array_intersect_key;
+use function array_key_last;
 use function array_slice;
 use function assert;
 use function count;
@@ -1194,11 +1195,7 @@ final class CallableTypeComparator
         }
 
         if ($bound instanceof TTemplateParamClass) {
-            $bound_objects = $bound->getBoundNamedObjects();
-
-            return $bound_objects !== null && count($bound_objects) === 1
-                ? $bound_objects[0]->value
-                : null;
+            return self::getSingleTemplateParamClassName($bound);
         }
 
         if ($bound instanceof TClassString) {
@@ -1300,10 +1297,7 @@ final class CallableTypeComparator
                         : self::getTemplateBoundClassName($lhs_atomic_type);
                 }
             } elseif ($lhs_atomic_type instanceof TTemplateParamClass) {
-                $bound_objects = $lhs_atomic_type->getBoundNamedObjects();
-                $class_name = $bound_objects !== null && count($bound_objects) === 1
-                    ? $bound_objects[0]->value
-                    : null;
+                $class_name = self::getSingleTemplateParamClassName($lhs_atomic_type);
             } elseif ($lhs_atomic_type instanceof TClassString) {
                 $class_name = $lhs_atomic_type->as;
             }
@@ -1421,8 +1415,20 @@ final class CallableTypeComparator
     }
 
     /**
+     * @psalm-pure
+     */
+    private static function getSingleTemplateParamClassName(TTemplateParamClass $class_string): ?string
+    {
+        $bound_objects = $class_string->getBoundNamedObjects();
+
+        return $bound_objects !== null && count($bound_objects) === 1
+            ? $bound_objects[0]->value
+            : null;
+    }
+
+    /**
      * Combines parameter lists from union-bound callables so trailing optional/variadic parameters
-     * do not discard the whole parameter list.
+     * and overlapping parameter types do not discard the whole parameter list.
      *
      * @param list<FunctionLikeParameter> $left
      * @param ?list<FunctionLikeParameter> $right
@@ -1437,33 +1443,41 @@ final class CallableTypeComparator
             return null;
         }
 
+        $left_last = $left !== [] ? $left[array_key_last($left)] : null;
+        $right_last = $right !== [] ? $right[array_key_last($right)] : null;
+        $left_variadic = $left_last !== null && $left_last->is_variadic ? $left_last : null;
+        $right_variadic = $right_last !== null && $right_last->is_variadic ? $right_last : null;
+
         $combined = [];
         $max_count = max(count($left), count($right));
 
         for ($idx = 0; $idx < $max_count; $idx++) {
-            $p1 = $left[$idx] ?? null;
-            $p2 = $right[$idx] ?? null;
+            $p1 = $left[$idx] ?? $left_variadic;
+            $p2 = $right[$idx] ?? $right_variadic;
 
             if ($p1 !== null && $p2 !== null) {
-                if ($p1->is_variadic !== $p2->is_variadic) {
-                    return null;
-                }
-
                 if ($p1->type === null) {
                     $type = $p2->type;
                 } elseif ($p2->type === null || $p1->type->equals($p2->type)) {
                     $type = $p1->type;
-                } elseif (UnionTypeComparator::isContainedBy($codebase, $p1->type, $p2->type)) {
-                    $type = $p1->type;
-                } elseif (UnionTypeComparator::isContainedBy($codebase, $p2->type, $p1->type)) {
-                    $type = $p2->type;
                 } else {
-                    return null;
+                    $type = Type::intersectUnionTypes(
+                        $p1->type,
+                        $p2->type,
+                        $codebase,
+                        allow_float_int_equality: false,
+                    );
+
+                    if ($type === null) {
+                        return null;
+                    }
                 }
 
                 $param = clone $p1;
                 $param->type = $type;
-                $param->is_optional = $p1->is_optional && $p2->is_optional;
+                $param->is_variadic = $p1->is_variadic && $p2->is_variadic;
+                $param->is_optional = ($p1->is_optional || $p1->is_variadic)
+                    && ($p2->is_optional || $p2->is_variadic);
                 $param->by_ref = $p1->by_ref || $p2->by_ref;
                 $combined[] = $param;
                 continue;
@@ -1472,6 +1486,13 @@ final class CallableTypeComparator
             $only = $p1 ?? $p2;
             assert($only !== null);
             $combined[] = $only;
+        }
+
+        $trailing_variadic = $left_variadic ?? $right_variadic;
+        if ($trailing_variadic !== null
+            && ($combined === [] || !$combined[array_key_last($combined)]->is_variadic)
+        ) {
+            $combined[] = clone $trailing_variadic;
         }
 
         return $combined;
@@ -1488,6 +1509,22 @@ final class CallableTypeComparator
         ?string $self_class,
         bool $has_this,
     ): bool {
+        if ($input instanceof TKeyedArray
+            && ($expanded_pairs = self::expandUnionBoundClassStringPair($input)) !== null
+        ) {
+            foreach ($expanded_pairs as $pair) {
+                if (self::isNonStaticMethodNotCallableInScope($codebase, $pair, $self_class, $has_this)) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        // the class a class-string names may extend the one it is bound to, and implement an abstract method of it
+        $class_may_be_extended = false;
+        $names_static = false;
+
         if ($input instanceof TKeyedArray) {
             $class_type = isset($input->properties[0]) && $input->properties[0]->isSingleAtomic()
                 ? $input->properties[0]->getSingleAtomic()
@@ -1496,64 +1533,30 @@ final class CallableTypeComparator
             // an object calls the method on itself
             if ($class_type instanceof TLiteralString) {
                 $method_id = self::getCallableMethodIdFromTKeyedArray($input, $codebase);
-
-                return $method_id instanceof MethodIdentifier
-                    && self::isMethodIdNotCallableInScope($codebase, $method_id, $self_class, $has_this, false, false);
-            }
-
-            if ($class_type instanceof TClassString
+            } elseif ($class_type instanceof TClassString
+                && $class_type->as_type !== null
                 && count($input->properties) === 2
                 && isset($input->properties[1])
                 && $input->properties[1]->isSingleStringLiteral()
             ) {
-                $class_as_types = $class_type->as_type !== null
-                    ? [$class_type->as_type]
-                    : ($class_type instanceof TTemplateParamClass
-                        ? ($class_type->getBoundNamedObjects() ?? [])
-                        : []);
-
-                if ($class_as_types === []) {
-                    return false;
-                }
-
-                $method_name = strtolower($input->properties[1]->getSingleStringLiteral()->value);
-
-                foreach ($class_as_types as $class_as_type) {
-                    if (self::isMethodIdNotCallableInScope(
-                        $codebase,
-                        new MethodIdentifier($class_as_type->value, $method_name),
-                        $self_class,
-                        $has_this,
-                        true,
-                        $class_as_type->is_static,
-                    )) {
-                        return true;
-                    }
-                }
+                $method_id = new MethodIdentifier(
+                    $class_type->as_type->value,
+                    strtolower($input->properties[1]->getSingleStringLiteral()->value),
+                );
+                $class_may_be_extended = true;
+                $names_static = $class_type->as_type->is_static;
+            } else {
+                return false;
             }
-
+        } elseif ($input instanceof TLiteralString) {
+            $method_id = CallableStringResolver::getId($codebase, $input->value);
+        } else {
             return false;
         }
 
-        if ($input instanceof TLiteralString) {
-            $method_id = CallableStringResolver::getId($codebase, $input->value);
-
-            return $method_id instanceof MethodIdentifier
-                && self::isMethodIdNotCallableInScope($codebase, $method_id, $self_class, $has_this, false, false);
-        }
-
-        return false;
-    }
-
-    private static function isMethodIdNotCallableInScope(
-        Codebase $codebase,
-        MethodIdentifier $method_id,
-        ?string $self_class,
-        bool $has_this,
-        bool $class_may_be_extended,
-        bool $names_static,
-    ): bool {
-        if (!$codebase->classOrInterfaceOrEnumExists($method_id->fq_class_name)) {
+        if (!$method_id instanceof MethodIdentifier
+            || !$codebase->classOrInterfaceOrEnumExists($method_id->fq_class_name)
+        ) {
             return false;
         }
 
