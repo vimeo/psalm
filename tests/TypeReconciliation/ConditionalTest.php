@@ -11032,6 +11032,21 @@ final class ConditionalTest extends TestCase
                 )) . '!($a === null || !ok($b = next_id($a)))' . str_repeat(' && ok($b)))', 20) . ' && ok($b);
                     }',
             ],
+            'varAssignedInNegatedOrsNestedInCallsIsAnalysedInReasonableTime' => [
+                'code' => '<?php
+                    function next_id(int $id): int { return $id + 1; }
+                    function ok(int $id): bool { return $id > 5; }
+                    function same(bool $b): bool { return $b; }
+                    function run(?int $a, int $b, bool ' . implode(', bool ', array_map(
+                    static fn(int $i): string => '$c' . $i,
+                    range(1, 20),
+                )) . '): bool {
+                        return ' . implode('', array_map(
+                    static fn(int $i): string => '!($c' . $i . ' || same(',
+                    range(1, 20),
+                )) . '!($a === null || !ok($b = next_id($a)))' . str_repeat(' && ok($b)))', 20) . ' && ok($b);
+                    }',
+            ],
             'loopBodyKnowsVarAssignedInNegatedOrCondition' => [
                 'code' => '<?php
                     function next_id(int $id): int { return $id + 1; }
