@@ -6531,6 +6531,99 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'propertyInitialisedByAMethodThatReturnsOrThrows' => [
+                'code' => '<?php
+                    final class Plain {
+                        public int $a;
+
+                        public function __construct() {
+                            $this->init();
+                        }
+
+                        private function init(): void {
+                            if (random_int(0, 1) === 1) {
+                                $this->a = 1;
+
+                                return;
+                            }
+
+                            throw new Exception();
+                        }
+                    }
+
+                    final class AfterAReturn {
+                        public int $a;
+
+                        public function __construct(bool $b) {
+                            if ($b) {
+                                $this->a = 1;
+
+                                return;
+                            }
+
+                            $this->init();
+                        }
+
+                        private function init(): void {
+                            switch (random_int(0, 1)) {
+                                case 1:
+                                    $this->a = 1;
+
+                                    return;
+                                default:
+                                    throw new Exception();
+                            }
+                        }
+                    }
+
+                    final class InACondition {
+                        public int $a;
+
+                        public function __construct(bool $b) {
+                            if ($this->init() || $b) {
+                                $this->a = 1;
+                            }
+                        }
+
+                        private function init(): bool {
+                            if (random_int(0, 1) === 1) {
+                                throw new Exception();
+                            }
+
+                            $this->a = 2;
+
+                            return random_int(0, 1) === 1;
+                        }
+                    }',
+            ],
+            'propertyInitialisedBeforeReturnOfConstructorThatElseCallsAMethodThatAlwaysThrows' => [
+                'code' => '<?php
+                    final class A {
+                        public int $a;
+
+                        public function __construct(bool $b) {
+                            if ($b) {
+                                $this->a = 1;
+
+                                return;
+                            }
+
+                            $this->fail($b);
+                        }
+
+                        private function fail(bool $b): void {
+                            if ($b) {
+                                throw new LogicException();
+                            }
+
+                            $this->throwIt();
+                        }
+
+                        private function throwIt(): void {
+                            throw new Exception();
+                        }
+                    }',
+            ],
             'propertyInitialisedByMethodBeforeReturnOfConstructor' => [
                 'code' => '<?php
                     final class A {
@@ -15557,6 +15650,77 @@ final class PropertyTypeTest extends TestCase
 
                         public function b(): bool {
                             return isset($this->items[$this->key]);
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+            ],
+            'notSetWhenConstructorCallsAMethodThatReturns' => [
+                'code' => '<?php
+                    final class A {
+                        private int $a;
+
+                        public function __construct(bool $b) {
+                            if ($b) {
+                                $this->a = 1;
+
+                                return;
+                            }
+
+                            $this->log();
+                        }
+
+                        private function log(): int {
+                            return print("b is false");
+                        }
+
+                        public function get(): int {
+                            return $this->a;
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+            ],
+            'notSetWhenConstructorCallsAMethodOfItsTraitThatReturnsOrThrows' => [
+                'code' => '<?php
+                    trait Logs {
+                        private function log(): void {
+                            if (random_int(0, 1) === 1) {
+                                return;
+                            }
+
+                            throw new Exception();
+                        }
+                    }
+
+                    final class A {
+                        use Logs;
+
+                        public int $a;
+
+                        public function __construct(bool $b) {
+                            if ($b) {
+                                $this->a = 1;
+
+                                return;
+                            }
+
+                            $this->log();
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+            ],
+            'notSetWhenTheConditionOfAnAssignmentCallsAMethodThatReturns' => [
+                'code' => '<?php
+                    final class A {
+                        public int $a;
+
+                        public function __construct(int $n) {
+                            if ($n > 1 || $this->isNegative($n)) {
+                                $this->a = 1;
+                            }
+                        }
+
+                        private function isNegative(int $n): bool {
+                            return $n < 0;
                         }
                     }',
                 'error_message' => 'PropertyNotSetInConstructor',

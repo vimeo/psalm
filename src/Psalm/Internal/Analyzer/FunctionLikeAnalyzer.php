@@ -1184,10 +1184,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
         if ($add_mutations) {
             if ($this->return_vars_in_scope !== null) {
-                $context->vars_in_scope = TypeAnalyzer::combineKeyedTypes(
-                    $context->vars_in_scope,
-                    $this->return_vars_in_scope,
-                );
+                // the end may not be reached, e.g. after a `throw`
+                $context->vars_in_scope = $context->has_returned && $this->return_vars_in_scope !== []
+                    ? $this->return_vars_in_scope
+                    : TypeAnalyzer::combineKeyedTypes($context->vars_in_scope, $this->return_vars_in_scope);
             }
 
             $context->vars_possibly_in_scope = [
