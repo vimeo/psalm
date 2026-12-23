@@ -1012,7 +1012,7 @@ final class FormulaGenerator
 
     /**
      * The expressions that were all evaluated, from left to right, where the condition has the result, each with its
-     * own result: `$a || $b` and `!(!$a && !$b)` are false where both `$a` and `$b` are
+     * own result: `$a || $b`, `!(!$a && !$b)` and `($a || $b) === true` are false where both `$a` and `$b` are
      *
      * @return non-empty-list<array{PhpParser\Node\Expr, bool}>
      * @psalm-mutation-free
@@ -1021,6 +1021,12 @@ final class FormulaGenerator
     {
         if ($cond instanceof PhpParser\Node\Expr\BooleanNot) {
             return self::getExprsEvaluatedWhere($cond->expr, !$result);
+        }
+
+        $compared_condition = self::getComparedCondition($cond);
+
+        if ($compared_condition !== null) {
+            return self::getExprsEvaluatedWhere($compared_condition[0], $compared_condition[1] === $result);
         }
 
         if ($result
@@ -1036,6 +1042,40 @@ final class FormulaGenerator
         }
 
         return [[$cond, $result]];
+    }
+
+    /**
+     * The `&&`, `||` or negation that a comparison with `true` or `false` tests, and its result where the comparison
+     * holds: always a bool, it has the other result where the comparison doesn't hold
+     *
+     * @return array{PhpParser\Node\Expr, bool}|null
+     * @psalm-mutation-free
+     */
+    private static function getComparedCondition(PhpParser\Node\Expr $expr): ?array
+    {
+        $is_equality = $expr instanceof PhpParser\Node\Expr\BinaryOp\Identical
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\Equal;
+
+        if (!$is_equality
+            && !$expr instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical
+            && !$expr instanceof PhpParser\Node\Expr\BinaryOp\NotEqual
+        ) {
+            return null;
+        }
+
+        foreach ([[$expr->left, $expr->right], [$expr->right, $expr->left]] as [$constant, $operand]) {
+            if (AssertionFinder::isBoolLiteral($constant)
+                && ($operand instanceof PhpParser\Node\Expr\BooleanNot
+                    || $operand instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
+                    || $operand instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
+                    || $operand instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
+                    || $operand instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr)
+            ) {
+                return [$operand, AssertionFinder::isBoolLiteral($constant, $is_equality)];
+            }
+        }
+
+        return null;
     }
 
     /**

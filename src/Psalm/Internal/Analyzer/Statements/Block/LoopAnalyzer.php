@@ -14,6 +14,8 @@ use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Block\IfElse\IfAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\AndAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
@@ -2991,6 +2993,11 @@ final class LoopAnalyzer
             $assigned_by_previous_evaluation,
         );
 
+        // the body of `!($a || $b)` is analysed from where the condition started: both operands ran before it
+        $pre_condition_context = $decides && IfConditionalAnalyzer::isTrueOnlyAfterANegatedOr($pre_condition)
+            ? clone $loop_context
+            : null;
+
         $was_inside_conditional = $loop_context->inside_conditional;
         $stamps_before_condition = $loop_context->parent_remove_vars;
 
@@ -3070,6 +3077,25 @@ final class LoopAnalyzer
             }
         }
 
+        $rederived_var_ids = [];
+
+        if ($pre_condition_context !== null) {
+            $rederived_var_ids = array_filter(
+                $loop_context->assigned_var_ids,
+                static fn(int $offset): bool => $offset >= $condition_start && $offset <= $condition_end,
+            );
+
+            IfAnalyzer::addConditionallyAssignedVarsToContext(
+                $statements_analyzer,
+                $pre_condition,
+                $pre_condition_context,
+                $loop_context,
+                $rederived_var_ids,
+                true,
+                true,
+            );
+        }
+
         $new_referenced_var_ids = $loop_context->cond_referenced_var_ids;
         $loop_context->cond_referenced_var_ids = array_merge($pre_referenced_var_ids, $new_referenced_var_ids);
 
@@ -3093,7 +3119,8 @@ final class LoopAnalyzer
 
             [$loop_context->vars_in_scope, $loop_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
                 $reconcilable_while_types,
-                $active_while_types,
+                // the types derived again already assume the condition
+                AndAnalyzer::removeAssignedVarIds($active_while_types, $rederived_var_ids),
                 $loop_context->vars_in_scope,
                 $loop_context->references_in_scope,
                 $changed_var_ids,
