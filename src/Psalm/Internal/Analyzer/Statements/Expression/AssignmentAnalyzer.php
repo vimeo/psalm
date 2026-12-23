@@ -2930,6 +2930,7 @@ final class AssignmentAnalyzer
                 null,
                 $by_ref_out_type,
                 $context,
+                is_indirect: true,
             );
         }
 
