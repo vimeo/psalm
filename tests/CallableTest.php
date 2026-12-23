@@ -9790,6 +9790,21 @@ final class CallableTest extends TestCase
                     }',
                 'error_message' => 'ArgumentTypeCoercion',
             ],
+            'variableNamingAFunctionGivenToANullableCallableParam' => [
+                'code' => '<?php
+                    /** @param (callable(int):bool)|null $callback */
+                    function run(?callable $callback): void {
+                        if ($callback !== null) {
+                            $callback(1);
+                        }
+                    }
+
+                    function wantsArray(array $value): bool { return $value !== []; }
+
+                    $callback = "wantsArray";
+                    run($callback);',
+                'error_message' => 'InvalidArgument',
+            ],
             'callableArrayGivenForAPureCallable' => [
                 'code' => '<?php
                     /** @param pure-callable $c */
