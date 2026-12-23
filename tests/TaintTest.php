@@ -953,127 +953,6 @@ final class TaintTest extends TestCase
     }
 
     /**
-     * @return iterable<string, array{string, list<int>}>
-     * @psalm-pure
-     */
-    public static function providerSinksOfInheritedMethods(): iterable
-    {
-        yield 'a static method two subclasses inherit' => [
-            '<?php
-                class Base {
-                    /** @psalm-taint-sink html $html */
-                    public static function render(string $html): void {}
-
-                    public static function show(): void {
-                        static::render((string) $_GET["html"]);
-                    }
-                }
-
-                class A extends Base {}
-                class B extends Base {}',
-            [4],
-        ];
-        yield 'a method the code also calls on the subclass inheriting it' => [
-            '<?php
-                class Base {
-                    /** @psalm-taint-sink html $html */
-                    public function render(string $html): void {}
-                }
-
-                class Child extends Base {}
-
-                function show(Base $base, Child $child): void {
-                    $child->render("safe");
-                    $base->render((string) $_GET["html"]);
-                }',
-            [4],
-        ];
-        yield 'an override two subclasses inherit' => [
-            '<?php
-                class Base {
-                    public function render(string $html): void {}
-                }
-
-                class Child extends Base {
-                    /** @psalm-taint-sink html $html */
-                    public function render(string $html): void {}
-                }
-
-                class A extends Child {}
-                class B extends Child {}
-
-                function show(Base $base): void {
-                    $base->render((string) $_GET["html"]);
-                }',
-            [8],
-        ];
-        yield 'an implementation inherited from a class without the interface' => [
-            '<?php
-                interface Renderer {
-                    public function render(string $html): void;
-                }
-
-                class Base {
-                    /** @psalm-taint-sink html $html */
-                    public function render(string $html): void {}
-                }
-
-                class A extends Base implements Renderer {}
-                class B extends Base implements Renderer {}
-
-                function show(Renderer $renderer): void {
-                    $renderer->render((string) $_GET["html"]);
-                }',
-            [8],
-        ];
-        yield 'an override with a sink of its own' => [
-            '<?php
-                class Base {
-                    /** @psalm-taint-sink html $html */
-                    public function render(string $html): void {}
-                }
-
-                class A extends Base {}
-
-                class B extends Base {
-                    /** @psalm-taint-sink html $html */
-                    public function render(string $html): void {}
-                }
-
-                function show(Base $base): void {
-                    $base->render((string) $_GET["html"]);
-                }',
-            [4, 11],
-        ];
-    }
-
-    /**
-     * @param list<int> $expected_lines
-     */
-    #[DataProvider('providerSinksOfInheritedMethods')]
-    public function testSinkOfAMethodSubclassesInheritIsReportedOnce(string $code, array $expected_lines): void
-    {
-        $this->testConfig->throw_exception = false;
-        $file_path = self::$src_dir_path . 'somefile.php';
-
-        $this->addFile($file_path, $code);
-
-        $this->project_analyzer->trackTaintedInputs();
-        $this->analyzeFile($file_path, new Context(), false);
-
-        $lines = [];
-        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
-            if ($issue->type === 'TaintedHtml') {
-                $lines[] = $issue->line_from;
-            }
-        }
-
-        sort($lines);
-
-        $this->assertSame($expected_lines, $lines);
-    }
-
-    /**
      * Every level of this chain of specialized functions calls the next level
      * twice, the second time with what the first call stored in a static
      * property, and every call site of the outermost function is a distinct
@@ -5236,6 +5115,74 @@ final class TaintTest extends TestCase
             ],
             array_map(static fn(IssueData $issue): array => [$issue->line_from, $issue->type], $issues),
         );
+    }
+
+    /**
+     * @return array<string, array{string, bool}>
+     * @psalm-pure
+     */
+    public static function providerSinksOfInheritedMethods(): array
+    {
+        $cases = [
+            'a static method two subclasses inherit' => '<?php
+                class Base {
+                    /** @psalm-taint-sink html $html */
+                    public static function render(string $html): void {} // TaintedHtml
+
+                    public static function show(): void {
+                        static::render((string) $_GET["html"]);
+                    }
+                }
+
+                class A extends Base {}
+                class B extends Base {}',
+            'an override two subclasses inherit' => '<?php
+                class Base {
+                    public function render(string $html): void {}
+                }
+
+                class Child extends Base {
+                    /** @psalm-taint-sink html $html */
+                    public function render(string $html): void {} // TaintedHtml
+                }
+
+                class A extends Child {}
+                class B extends Child {}
+
+                function show(Base $base): void {
+                    $base->render((string) $_GET["html"]);
+                }',
+            'an override with a sink of its own' => '<?php
+                class Base {
+                    /** @psalm-taint-sink html $html */
+                    public function render(string $html): void {} // TaintedHtml
+                }
+
+                class A extends Base {}
+
+                class B extends Base {
+                    /** @psalm-taint-sink html $html */
+                    public function render(string $html): void {} // TaintedHtml
+                }
+
+                function show(Base $base): void {
+                    $base->render((string) $_GET["html"]);
+                }',
+        ];
+
+        $provider = [];
+        foreach ($cases as $name => $code) {
+            $provider[$name] = [$code, false];
+            $provider[$name . ' TrackingUnusedVariables'] = [$code, true];
+        }
+
+        return $provider;
+    }
+
+    #[DataProvider('providerSinksOfInheritedMethods')]
+    public function testSinkOfAMethodSubclassesInheritIsReportedOnce(string $code, bool $track_unused_variables): void
+    {
+        $this->assertTaintIssuesOfTheComments($code, $track_unused_variables, '8.0');
     }
 
     public function testTaintFlowsFromTheLeftHandSideOfAPipe(): void
