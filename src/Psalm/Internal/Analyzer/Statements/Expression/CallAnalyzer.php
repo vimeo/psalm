@@ -700,18 +700,40 @@ abstract class CallAnalyzer
 
         foreach ($object_type->getAtomicTypes() as $atomic) {
             if ($atomic instanceof TObjectWithProperties && isset($atomic->properties[$name])) {
-                foreach ($atomic->getIntersectionTypes() as $intersection_type) {
-                    if ($intersection_type instanceof TNamedObject
-                        && $codebase->classlikes->isUniversalObjectCrate($intersection_type->value, $name)
-                    ) {
-                        $properties = $atomic->properties;
-                        $properties[$name] = $written_type ?? Type::getMixed();
-                        $atomic = $atomic->setProperties($properties);
-                        $changed = true;
+                // a property `unset()` left out of the shape holds again what is written to it
+                $replace = $atomic->properties[$name]->isNever();
 
+                foreach ($atomic->getIntersectionTypes() as $intersection_type) {
+                    if ($replace) {
                         break;
                     }
+
+                    $replace = $intersection_type instanceof TNamedObject
+                        && $codebase->classlikes->isUniversalObjectCrate($intersection_type->value, $name);
                 }
+
+                if ($replace) {
+                    $properties = $atomic->properties;
+                    $properties[$name] = $written_type ?? Type::getMixed();
+                    $atomic = $atomic->setProperties($properties);
+                    $changed = true;
+                }
+            } elseif ($atomic instanceof TNamedObject && $atomic->extra_types !== []) {
+                $extra_types = $atomic->extra_types;
+
+                foreach ($extra_types as $key => $extra_type) {
+                    if ($extra_type instanceof TObjectWithProperties
+                        && isset($extra_type->properties[$name])
+                        && $extra_type->properties[$name]->isNever()
+                    ) {
+                        $properties = $extra_type->properties;
+                        $properties[$name] = $written_type ?? Type::getMixed();
+                        $extra_types[$key] = $extra_type->setProperties($properties);
+                        $changed = true;
+                    }
+                }
+
+                $atomic = $atomic->setIntersectionTypes($extra_types);
             }
 
             $atomic_types[] = $atomic;

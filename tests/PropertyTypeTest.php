@@ -12659,6 +12659,45 @@ final class PropertyTypeTest extends TestCase
                         /** @psalm-check-type-exact $p->a = 43 */
                     }',
             ],
+            'objectShapeOfAPropertyAssignedAgainAfterItsUnsetHoldsTheAssignedType' => [
+                'code' => '<?php
+                    /** @param object{a: int, b: string} $o */
+                    function f(object $o): void {
+                        unset($o->a);
+                        $o->a = 42;
+                        /** @psalm-check-type-exact $o = object{a: 42, b: string} */
+                        g($o);
+                        unset($o->a);
+                        /** @psalm-check-type-exact $o = object{a?: never, b: string} */
+                    }
+
+                    /** @param object{a: int, b: string} $o */
+                    function g(object $o): void {}',
+            ],
+            'objectShapeOfAPropertyACallWritesAfterItsUnsetHoldsAnyValue' => [
+                'code' => '<?php
+                    final class A {}
+
+                    /** @param object{a: int, b: string} $o */
+                    function f(object $o): void {
+                        unset($o->a);
+                        w($o);
+                        /** @psalm-check-type-exact $o = object{a: mixed, b: string} */
+                    }
+
+                    /** @param A&object{a: int, b: string} $o */
+                    function g(object $o): void {
+                        unset($o->a);
+                        w($o);
+                        /** @psalm-check-type-exact $o = A&object{a: mixed, b: string} */
+                    }
+
+                    function w(object $o): void {
+                        $o->a = 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedPropertyFetch'],
+            ],
             'unsetPropertyOfAnObjectShapeInABranchIsCombined' => [
                 'code' => '<?php
                     /** @param object{a: int, b: string} $o */
