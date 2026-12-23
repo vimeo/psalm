@@ -413,7 +413,7 @@ final class SwitchCaseAnalyzer
         // but that leaves the switch through `break` statements contributes the variables of its `break`s
         $ends_unless_breaking = $case_context->has_returned
             && $case_scope->break_vars !== null
-            && ($case_scope->has_nested_switch_leaving_it
+            && ($case_scope->has_nested_statement_leaving_it
                 || ($case_actions !== [ScopeAnalyzer::ACTION_LEAVE_SWITCH]
                     && ($case_exit_type !== 'break' || array_intersect(
                         [ScopeAnalyzer::ACTION_END, ScopeAnalyzer::ACTION_BREAK, ScopeAnalyzer::ACTION_CONTINUE],

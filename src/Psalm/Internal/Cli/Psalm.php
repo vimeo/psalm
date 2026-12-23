@@ -160,6 +160,7 @@ final class Psalm
         'no-reflection-cache',
         'no-file-cache',
         'no-reference-cache',
+        'read-only-cache',
         'output-format:',
         'plugin:',
         'report:',
@@ -318,6 +319,8 @@ final class Psalm
             $config->cache_directory = null;
         }
 
+        $config->read_only_cache = isset($options['read-only-cache']);
+
         $config->min_type_coverage = $min_type_coverage ?? $config->min_type_coverage;
 
         $config->setIncludeCollector($include_collector);
@@ -448,7 +451,7 @@ final class Psalm
             $options,
             $config,
             $current_dir,
-            $overlay_mode ? CacheMode::ReadOnly : CacheMode::Persistent,
+            $overlay_mode || $config->read_only_cache ? CacheMode::ReadOnly : CacheMode::Persistent,
         );
 
         if (isset($options['record-references'])
@@ -460,6 +463,10 @@ final class Psalm
                     . ' --no-reference-cache, no noCache="true" in the config' . PHP_EOL,
             );
             exit(1);
+        }
+
+        if ($config->read_only_cache && $providers->file_storage_provider->cache?->isCold() === true) {
+            fwrite(STDERR, '--read-only-cache found no cache for this run: Psalm scans every file' . PHP_EOL);
         }
 
         $stdout_report_options = self::initStdoutReportOptions($options, $show_info, $output_format, $in_ci);
@@ -1721,6 +1728,9 @@ final class Psalm
 
             --no-cache
                 Runs Psalm without using cache
+
+            --read-only-cache
+                Reads the cache of an earlier run and writes nothing to the cache directory
 
             --no-reflection-cache
                 Runs Psalm without using cached representations of unchanged classes and files.

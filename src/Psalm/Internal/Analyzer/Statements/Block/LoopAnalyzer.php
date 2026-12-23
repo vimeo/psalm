@@ -56,6 +56,7 @@ use function array_diff_key;
 use function array_fill_keys;
 use function array_filter;
 use function array_flip;
+use function array_intersect;
 use function array_intersect_key;
 use function array_keys;
 use function array_map;
@@ -184,6 +185,7 @@ final class LoopAnalyzer
             $stmts,
             $statements_analyzer->node_data,
             [],
+            is_analysed: false,
         );
 
         $does_always_break = $final_actions === [ScopeAnalyzer::ACTION_BREAK];
@@ -1313,17 +1315,6 @@ final class LoopAnalyzer
                 $always_assigned_unmodified_vars,
                 is_left_after_an_iteration: $pre_conditions === [],
             );
-
-            // a loop entered at least once whose body always returns or throws never goes on after it; a call of a
-            // function that never returns is only known to do so once the body was analysed
-            if ($pre_conditions === []
-                && ScopeAnalyzer::getControlActions($stmts, $statements_analyzer->node_data, []) === [
-                    ScopeAnalyzer::ACTION_END,
-                ]
-                && !ScopeAnalyzer::containsGoto($stmts)
-            ) {
-                $loop_parent_context->has_returned = true;
-            }
         }
 
         $loop_parent_context->releaseKeysReleasedOn(
@@ -1661,6 +1652,9 @@ final class LoopAnalyzer
         array $pre_conditions,
         array $post_expressions,
     ): void {
+        // read by ScopeAnalyzer::getControlActions()
+        $stmt->setAttribute('alwaysEntered', false);
+
         // the variables the condition is first evaluated with
         $entry_vars_in_scope = $context->vars_in_scope;
         $vars_possibly_in_scope_before_loop = $context->vars_possibly_in_scope;
@@ -1720,6 +1714,8 @@ final class LoopAnalyzer
                 $vars_possibly_in_scope_before_loop,
             );
 
+        $stmt->setAttribute('alwaysEntered', $always_enters_loop);
+
         if ($always_enters_loop) {
             self::keepReferencesReleasedOnEveryPath(
                 $context,
@@ -1755,6 +1751,7 @@ final class LoopAnalyzer
         }
 
         self::leaveLoop(
+            $statements_analyzer,
             $context,
             $inner_loop_context,
             $loop_scope,
@@ -1764,18 +1761,6 @@ final class LoopAnalyzer
             is_only_left_by_break: $while_true,
             is_ever_left: $can_leave_loop,
         );
-
-        // nothing after the loop runs if no break leaves it, or if it is always entered and its body always returns or
-        // throws; a goto may leave it either way
-        if ((!$can_leave_loop
-                || ($always_enters_loop
-                    && ScopeAnalyzer::getControlActions($stmt->stmts, $statements_analyzer->node_data, []) === [
-                        ScopeAnalyzer::ACTION_END,
-                    ]))
-            && !ScopeAnalyzer::containsGoto($stmt->stmts)
-        ) {
-            $context->has_returned = true;
-        }
     }
 
     /**
@@ -1786,10 +1771,11 @@ final class LoopAnalyzer
      * @param bool $is_only_left_by_break whether the loop is only left by a break (`while (true)`)
      */
     public static function leaveLoop(
+        StatementsAnalyzer $statements_analyzer,
         Context $context,
         Context $inner_loop_context,
         LoopScope $loop_scope,
-        PhpParser\Node\Stmt $stmt,
+        PhpParser\Node\Stmt\Foreach_|PhpParser\Node\Stmt\For_|PhpParser\Node\Stmt\While_|PhpParser\Node\Stmt\Do_ $stmt,
         array $entry_vars_in_scope,
         array $vars_possibly_in_scope_before_loop,
         bool $is_only_left_by_break = false,
@@ -1823,6 +1809,35 @@ final class LoopAnalyzer
         if ($context->collect_exceptions) {
             $context->mergeExceptions($loop_scope->loop_context);
             $context->mergeExceptions($inner_loop_context);
+        }
+
+        // a call of a function that never returns is only known to do so once the body was analysed
+        $control_actions = ScopeAnalyzer::getControlActions(
+            [$stmt],
+            $statements_analyzer->node_data,
+            $context->break_types,
+        );
+
+        if (in_array(ScopeAnalyzer::ACTION_NONE, $control_actions, true)) {
+            return;
+        }
+
+        $leaves_switch = in_array(ScopeAnalyzer::ACTION_LEAVE_SWITCH, $control_actions, true);
+
+        // what makes the type of a condition always true may be changed out of sight (`while ($this->running)`, by a
+        // signal handler): the code after the loop is still analysed
+        if ($is_only_left_by_break
+            || $leaves_switch
+            || !array_intersect(
+                ScopeAnalyzer::getControlActions($stmt->stmts, $statements_analyzer->node_data, []),
+                [ScopeAnalyzer::ACTION_NONE, ScopeAnalyzer::ACTION_CONTINUE],
+            )
+        ) {
+            $context->has_returned = true;
+
+            if ($leaves_switch && $context->case_scope) {
+                $context->case_scope->has_nested_statement_leaving_it = true;
+            }
         }
     }
 

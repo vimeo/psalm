@@ -290,14 +290,10 @@ final class ClassLikeDocblockParser
             }
 
             foreach ($parsed_docblock->combined_tags['method'] as $offset => $method_entry) {
-                /** @var Doc $node_doc_comment */
-                $node_doc_comment = $node->getDocComment();
-
                 $method_node = PseudoMethodParser::parse(
                     $codebase,
                     $aliases,
                     $node,
-                    $node_doc_comment,
                     $comment,
                     $method_entry,
                     $offset,

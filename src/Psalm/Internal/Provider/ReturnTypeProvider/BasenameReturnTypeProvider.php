@@ -61,13 +61,7 @@ final class BasenameReturnTypeProvider implements FunctionReturnTypeProviderInte
                 : null;
         }
 
-        $evaled_path = IncludeAnalyzer::getPathTo(
-            $path_arg->value,
-            null,
-            null,
-            $statements_source->getFileName(),
-            $statements_source->getCodebase()->config,
-        );
+        $evaled_path = IncludeAnalyzer::getPathTo($path_arg->value, null, $statements_source->getFilePath());
 
         if ($evaled_path === null) {
             $union = $statements_source->getNodeTypeProvider()->getType($path_arg->value);

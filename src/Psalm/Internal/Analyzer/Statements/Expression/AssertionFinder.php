@@ -5323,6 +5323,11 @@ final class AssertionFinder
             return [];
         }
 
+        // the type of the values has one `bool` for the two
+        if (isset($always_held_values['true'], $always_held_values['false'])) {
+            $always_held_values['bool'] = true;
+        }
+
         $held_types = [];
         $assertions = [];
         $needle_can_be_any_value = true;
@@ -5333,9 +5338,7 @@ final class AssertionFinder
             }
 
             $held_types[] = $atomic_value_type;
-            $assertions[] = $atomic_value_type instanceof TFalse
-                || $atomic_value_type instanceof TTrue
-                || $atomic_value_type instanceof TNull
+            $assertions[] = $atomic_value_type instanceof TBool || $atomic_value_type instanceof TNull
                 ? new IsType($atomic_value_type)
                 : new IsIdentical($atomic_value_type);
             $needle_can_be_any_value = $needle_can_be_any_value

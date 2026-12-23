@@ -2606,6 +2606,38 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingReturnType', 'MissingClosureReturnType'],
                 'safe_types' => true,
             ],
+            'addMissingReturnTypeAfterAParenthesisInACommentBeforeTheParams' => [
+                'input' => '<?php
+                    function foo /* (none) */ () {
+                        return rand() ? "a" : 1.5;
+                    }',
+                'output' => '<?php
+                    function foo /* (none) */ (): string|float {
+                        return rand() ? "a" : 1.5;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingReturnTypeNextToAnUnknownAnnotation' => [
+                'input' => '<?php
+                    /**
+                     * @psalm-foo
+                     */
+                    function foo() {
+                        return new stdClass();
+                    }',
+                'output' => '<?php
+                    /**
+                     * @psalm-foo
+                     */
+                    function foo(): stdClass {
+                        return new stdClass();
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
             'staticPropertyFetch' => [
                 'input' => '<?php
                     final class Holder

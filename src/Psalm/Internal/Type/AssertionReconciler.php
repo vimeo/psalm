@@ -743,7 +743,7 @@ final class AssertionReconciler extends Reconciler
         }
 
         if ($assertion instanceof HasArrayValue) {
-            return ArrayValueAssertionReconciler::reconcileHasArrayValue(
+            return ArrayValueAssertionReconciler::reconcile(
                 $assertion,
                 $existing_var_type,
                 $statements_analyzer,

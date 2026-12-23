@@ -1242,7 +1242,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         }
 
         if (!$storage->is_trait && !$storage->is_interface) {
-            $scopes = MixinLookup::getScopes($codebase->classlike_storage_provider, $codebase->classlikes, $storage);
+            $scopes = MixinLookup::getScopes($codebase->classlikes, $storage);
 
             foreach ($scopes as $scope) {
                 if ($scope === $storage) {

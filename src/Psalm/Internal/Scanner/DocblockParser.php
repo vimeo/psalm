@@ -153,7 +153,7 @@ final class DocblockParser
                 // Strip the leading *, if present.
                 // technically only need to preg_replace('/^ *\*/', '', $lines[$k], 1)
                 // however it's slower and removing all spaces and * is fine
-                $lines[$k] = ltrim($lines[$k], ' *');
+                $lines[$k] = ltrim($line, ' *');
             }
 
             $line_offset += $original_line_length + 1;

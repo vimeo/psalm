@@ -649,7 +649,6 @@ final class ArgumentsAnalyzer
                 $context,
                 false,
                 null,
-                null,
                 $high_order_template_result,
             ) === false) {
                 $context->inside_isset = $was_inside_isset;

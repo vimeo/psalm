@@ -104,5 +104,6 @@ replaces the default issue message. Calls Psalm cannot resolve to a declared met
 | `maxShapedArraySize` | `100` | most keys of an array shape built from an array literal, `array_fill()` with literal arguments or a `count()` check on a list; past it, the remaining items get the generic type. Also the most keys of a shape `array_merge()` / `array_replace()` return when they add no item under a new int key |
 | `maxDisjointShapes` | `8` | most array shapes a union keeps apart, so that a check of a tag key narrows it to one; past it, the shapes combine into one whose keys hold the types of all of them |
 | `hoistConstants` | `false` | constants count as defined from the start of their file: no `UndefinedConstant` for a use before the `const` |
+| `ignoreIncludeSideEffects` | `false` | `true`: the top-level code of included files is not analysed at the include. A variable set before counts as used, and an empty array may have been filled there |
 
 `issueHandlers` and baselines: [fixing.md](fixing.md).

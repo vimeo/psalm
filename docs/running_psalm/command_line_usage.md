@@ -131,6 +131,18 @@ Entries written by later runs are stored as separate files again, so consolidate
 With `ext-zstd` the consolidated cache is compressed with a dictionary made from its entries, which makes it about a third smaller than the separate entries.
 With another compressor it takes more disk space than the separate files, because each entry stays compressed on its own.
 
+### Reading the cache without writing to it
+
+`--read-only-cache` reads the cache of an earlier run and writes nothing to the cache directory, for example in CI jobs that restore a cache they must not change:
+
+```bash
+vendor/bin/psalm                                      # writes the cache
+vendor/bin/psalm --read-only-cache                    # reads it
+vendor/bin/psalm --read-only-cache --error-level=3    # has no cache with this error level: scans every file, and says so
+```
+
+Under `--read-only-cache`, `Config::getCacheDirectory()` returns `null`, so plugins have no directory to write to.
+
 ## Reviewing issues in your IDE of choice
 
 Psalm now offers a `psalm-review` tool which allows you to manually review issues one by one in your favorite IDE.  

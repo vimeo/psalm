@@ -2067,13 +2067,7 @@ final class Populator
             while ($pending) {
                 $current_storage = array_pop($pending);
 
-                $scopes = MixinLookup::getScopes(
-                    $this->classlike_storage_provider,
-                    $this->classlikes,
-                    $current_storage,
-                );
-
-                foreach ($scopes as $scope) {
+                foreach (MixinLookup::getScopes($this->classlikes, $current_storage) as $scope) {
                     foreach ($scope->getMixins() as $mixin) {
                         if (!$mixin instanceof TNamedObject) {
                             continue;

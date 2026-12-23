@@ -6012,8 +6012,8 @@ final class ArrayFunctionCallTest extends TestCase
                     '$a===' => 'list{1, 2, 3}',
                     '$b===' => 'list{1, 2, 3}',
                     '$c' => 'array{1: array{a: int}, 2: array{a: int}, 3: array{a: int}}',
-                    '$d' => 'array<array-key, array{a: int}>',
-                    '$e' => 'array<array-key, mixed>',
+                    '$d' => 'non-empty-array<array-key, array{a: int}>',
+                    '$e' => 'array<array-key, int>',
                     '$f' => 'array{a: int, b: int}',
                     '$g' => 'array<never, never>',
                     '$h' => 'list<mixed>',
@@ -6021,7 +6021,7 @@ final class ArrayFunctionCallTest extends TestCase
                     '$j' => 'list<mixed>',
                     '$k' => 'list<bool>',
                     '$l' => 'list<string>',
-                    '$m' => 'list<mixed>',
+                    '$m' => 'list<string>',
                     '$n' => 'list{string}',
                     '$o' => 'list<int>',
                     '$p' => 'list<int>',
@@ -6100,10 +6100,10 @@ final class ArrayFunctionCallTest extends TestCase
                     '$null===' => "non-empty-array<'', 1>",
                     '$false===' => 'non-empty-array<0, 1>',
                     '$true===' => 'non-empty-array<1, 1>',
-                    '$float===' => 'non-empty-array<int, 1>',
+                    '$float===' => 'non-empty-array<1, 1>',
                     '$mixed===' => "non-empty-array<''|'a', 1|2>",
                     '$stringable===' => 'non-empty-array<string, 1>',
-                    '$string===' => "non-empty-array<'a', 1>",
+                    '$string===' => 'array{a: 1}',
                 ],
             ],
             'arrayColumnExactInference' => [
@@ -6212,13 +6212,260 @@ final class ArrayFunctionCallTest extends TestCase
 
                     $f = array_column([null, false], "id");',
                 'assertions' => [
-                    '$a===' => 'list<mixed>',
+                    '$a===' => 'list<string>',
                     '$b===' => 'list<mixed>',
-                    '$c===' => 'list<mixed>',
+                    '$c===' => 'list{0: 1, 1?: int}',
                     '$d===' => 'list{array<never, never>, 5, array{a: 1}}',
                     '$e===' => 'list{1, 2}',
                     '$f===' => 'array<never, never>',
                 ],
+            ],
+            'arrayColumnSkipsTheRowsThatHaveNoColumns' => [
+                'code' => '<?php
+                    /** @var list<array{id: int, name: string}|null> $nullable */
+                    $nullable = [];
+                    $a = array_column($nullable, "name");
+                    $b = array_column($nullable, "id", "name");
+                    $c = array_column($nullable, null, "name");
+
+                    /** @var non-empty-list<array{id: int}|false> $falsable */
+                    $falsable = [false];
+                    $d = array_column($falsable, "id");
+
+                    /** @var array{array{id: 1}, array{id: 2}|null} $last */
+                    $last = [["id" => 1], null];
+                    $e = array_column($last, "id");
+                    $f = array_column($last, null, "id");
+
+                    /** @var list<array{id: int}|callable> $callables */
+                    $callables = [];
+                    $g = array_column($callables, "id");',
+                'assertions' => [
+                    '$a===' => 'list<string>',
+                    '$b===' => 'array<string, int>',
+                    '$c===' => 'array<int|string, array{id: int, name: string}|null>',
+                    '$d===' => 'list<int>',
+                    '$e===' => 'list{0: 1, 1?: 2}',
+                    '$f===' => 'non-empty-array<int, array{id: 1|2}|null>',
+                    '$g===' => 'list<mixed>',
+                ],
+            ],
+            'arrayColumnOfRowsOfSeveralTypesReadsEachOne' => [
+                'code' => '<?php
+                    final class A {
+                        public int $id = 1;
+                    }
+
+                    final class B {
+                        public string $id = "b";
+                        public ?stdClass $index = null;
+                    }
+
+                    final class WithoutId {
+                        public stdClass $index;
+
+                        public function __construct() {
+                            $this->index = new stdClass;
+                        }
+                    }
+
+                    /** @var non-empty-list<A|B> $objects */
+                    $objects = [new A];
+                    $a = array_column($objects, "id");
+
+                    /** @var non-empty-list<A|array{id: float}> $objects_and_arrays */
+                    $objects_and_arrays = [new A];
+                    $b = array_column($objects_and_arrays, "id");
+
+                    // the index of a row without the value column is not read
+                    /** @var list<array{id: int, index: string}|WithoutId> $rows */
+                    $rows = [];
+                    $c = array_column($rows, "id", "index");',
+                'assertions' => [
+                    '$a===' => 'non-empty-list<int|string>',
+                    '$b===' => 'non-empty-list<float|int>',
+                    '$c===' => 'array<string, int>',
+                ],
+            ],
+            'arrayColumnOfATemplateReadsItsBound' => [
+                'code' => '<?php
+                    /**
+                     * @template TRow of array{id: int, name: string}
+                     * @param list<TRow> $rows
+                     * @return array<int, string>
+                     */
+                    function ofRows(array $rows): array {
+                        return array_column($rows, "name", "id");
+                    }
+
+                    /**
+                     * @template TRow of array{id: int, name: string}
+                     * @param list<TRow> $rows
+                     * @return array<int, TRow>
+                     */
+                    function byId(array $rows): array {
+                        return array_column($rows, null, "id");
+                    }
+
+                    /**
+                     * @template TRows of list<array{id: int, name: string}>
+                     * @param TRows $rows
+                     * @return list<string>
+                     */
+                    function ofArray(array $rows): array {
+                        return array_column($rows, "name");
+                    }',
+            ],
+            'arrayColumnOfAnArrayThatMayBeFalse' => [
+                'code' => '<?php
+                    /** @var list<array{id: int}>|false $rows */
+                    $rows = false;
+                    $a = array_column($rows, "id");',
+                'assertions' => [
+                    '$a===' => 'list<int>',
+                ],
+                'ignored_issues' => ['PossiblyFalseArgument'],
+            ],
+            'arrayColumnByAFalsyOrNullIndexKeepsTheShape' => [
+                'code' => '<?php
+                    $a = array_column([["a", 1], ["b", 2]], 1, 0);
+                    $b = array_column([["" => "a", "v" => 1]], "v", "");
+                    $c = array_column([["a", 1], ["b", 2]], 1, null);',
+                'assertions' => [
+                    '$a===' => 'array{a: 1, b: 2}',
+                    '$b===' => 'array{a: 1}',
+                    '$c===' => 'list{1, 2}',
+                ],
+            ],
+            'arrayColumnOfWholeRowsOfANonEmptyArrayIsNotEmpty' => [
+                'code' => '<?php
+                    /** @var non-empty-list<array{id: int}> $rows */
+                    $rows = [["id" => 1]];
+                    $a = array_column($rows, null);
+                    $b = array_column($rows, null, "id");',
+                'assertions' => [
+                    '$a===' => 'non-empty-list<array{id: int}>',
+                    '$b===' => 'non-empty-array<int, array{id: int}>',
+                ],
+            ],
+            'arrayColumnByAColumnThatIsNotKnownTakesAnyValueOfAShape' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<array{id: int, name: string}> $rows
+                     * @param list<array{id: int, ...}> $unsealed
+                     */
+                    function f(array $rows, array $unsealed, string $column, ?string $nullable): void {
+                        $a = array_column($rows, $column);
+                        /** @psalm-check-type-exact $a = list<int|string> */
+                        $b = array_column($unsealed, $column);
+                        /** @psalm-check-type-exact $b = list<mixed> */
+                        $c = array_column($rows, $nullable);
+                        /** @psalm-check-type-exact $c = list<mixed> */
+                    }',
+            ],
+            'arrayColumnByAColumnThatMayBeNullKeepsRowsWithoutColumns' => [
+                'code' => '<?php
+                    /**
+                     * @template C of string|null
+                     * @param C $template
+                     */
+                    function f(?string $nullable, mixed $mixed, $template): void {
+                        $a = array_column([1, 2], $nullable);
+                        /** @psalm-check-type-exact $a = list<mixed> */
+                        $b = array_column([[]], $nullable);
+                        /** @psalm-check-type-exact $b = list<mixed> */
+                        $c = array_column([1, 2], $mixed);
+                        /** @psalm-check-type-exact $c = list<mixed> */
+                        $d = array_column([1, 2], $template);
+                        /** @psalm-check-type-exact $d = list<mixed> */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument'],
+                'php_version' => '8.0',
+            ],
+            'arrayColumnByOneOfSeveralColumnsReadsOnlyThose' => [
+                'code' => '<?php
+                    /** @var non-empty-list<array{name: string, schema: string|null, qualified: string, size?: int}> $tables */
+                    $tables = [["name" => "a", "schema" => null, "qualified" => "s.a"]];
+                    $a = array_column($tables, rand(0, 1) ? "qualified" : "name");
+                    $b = array_column($tables, rand(0, 1) ? "size" : "name");
+                    $c = array_column($tables, "size", rand(0, 1) ? "qualified" : "name");
+                    $d = array_column([["x" => 1, "y" => 2]], rand(0, 1) ? "x" : "y");',
+                'assertions' => [
+                    '$a===' => 'non-empty-list<string>',
+                    '$b===' => 'list<int|string>',
+                    '$c===' => 'array<string, int>',
+                    '$d===' => 'list{1|2}',
+                ],
+            ],
+            'arrayColumnOfObjectsThatMayHaveOtherPropertiesKeepsMixed' => [
+                'code' => '<?php
+                    #[AllowDynamicProperties]
+                    final class Bag {
+                        public int $id = 1;
+                    }
+
+                    final class ExtendsStdClass extends stdClass {
+                        public int $id = 1;
+                    }
+
+                    /** @var list<object{id: int}|array{name: string}> $objects */
+                    $objects = [];
+                    $a = array_column($objects, "name");
+
+                    /** @var list<UnitEnum|array{value: float}> $enums */
+                    $enums = [];
+                    $b = array_column($enums, "value");
+
+                    /** @var array{Bag|null} $bags */
+                    $bags = [null];
+                    $c = array_column($bags, "name");
+
+                    $with_dynamic_properties = array_column([new Bag], "name");
+                    $extends_std_class = array_column([new ExtendsStdClass], "name");
+
+                    /** @param list<object{id: int}> $rows */
+                    function byAnyColumn(array $rows, string $column): void {
+                        $d = array_column($rows, $column);
+                        /** @psalm-check-type-exact $d = list<mixed> */
+                    }
+
+                    /**
+                     * @template T of object{id: int}
+                     * @param T $row
+                     */
+                    function ofTemplate(object $row): void {
+                        $e = array_column([$row], "name");
+                        /** @psalm-check-type-exact $e = list<mixed> */
+                    }',
+                'assertions' => [
+                    '$a===' => 'list<mixed>',
+                    '$b===' => 'list<mixed>',
+                    '$c===' => 'list<mixed>',
+                    '$with_dynamic_properties===' => 'list<mixed>',
+                    '$extends_std_class===' => 'list<mixed>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'arrayColumnOfObjectsOfAnUnknownClassGivesMixed' => [
+                'code' => '<?php
+                    /** @var list<Missing> $rows */
+                    $rows = [];
+                    $a = array_column($rows, "name");',
+                'assertions' => [
+                    '$a===' => 'list<mixed>',
+                ],
+                'ignored_issues' => ['UndefinedDocblockClass'],
+            ],
+            'arrayColumnKeepsTheClassNamesOfTheIndexColumn' => [
+                'code' => '<?php
+                    /** @param class-string $class */
+                    function takesClass(string $class): void {}
+
+                    foreach (array_column([["class" => stdClass::class, "v" => 1]], "v", "class") as $class => $_) {
+                        takesClass($class);
+                    }',
             ],
             'arrayColumnOfShapeRowsWithAnOptionalIndexColumn' => [
                 'code' => '<?php

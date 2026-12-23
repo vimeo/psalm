@@ -627,15 +627,22 @@ final class PluginTest extends DeferredAnalyzerTestCase
                 /** @psalm-cli-only */
                 function prepare(): void {
                     require_once __DIR__ . "/once.php";
+                    require_once __DIR__ . "/once_with_include.php";
                 }
 
                 require_once __DIR__ . "/once.php";
+                require_once __DIR__ . "/once_with_include.php";
                 require __DIR__ . "/console_ns.php";
                 require __DIR__ . "/command_child.php";',
             'boot.php' => '<?php
                 import();',
             'once.php' => '<?php
                 import();',
+            'once_with_include.php' => '<?php
+                require __DIR__ . "/leaf.php";
+                import();',
+            'leaf.php' => '<?php
+                echo 1;',
             'console_ns.php' => '<?php
                 namespace App;
 
@@ -687,6 +694,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                 'console.php:14 CliOnlyCall',
                 'console.php:15 TaintedHtml',
                 'once.php:2 CliOnlyCall',
+                'once_with_include.php:3 CliOnlyCall',
                 'web.php:3 CliOnlyCall',
                 'web.php:4 TaintedHtml',
             ],

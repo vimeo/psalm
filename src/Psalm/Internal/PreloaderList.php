@@ -952,6 +952,7 @@ final class PreloaderList {
         \Psalm\Internal\LanguageServer\Reference::class,
         \Psalm\Internal\LanguageServer\Server\TextDocument::class,
         \Psalm\Internal\LanguageServer\Server\Workspace::class,
+        \Psalm\Internal\LocatedCode::class,
         \Psalm\Internal\Lz4Serializer::class,
         \Psalm\Internal\Mcp\Arguments::class,
         \Psalm\Internal\Mcp\CheckReport::class,
