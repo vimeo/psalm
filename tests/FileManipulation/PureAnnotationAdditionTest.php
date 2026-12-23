@@ -737,10 +737,10 @@ final class PureAnnotationAdditionTest extends FileManipulationTestCase
             'addWildcardPurityToTheTypeOnly' => [
                 'input' => '<?php
                     /**
-                     * @param Closure(): int $Closure the Closure to call
+                     * @param Closure $Closure the Closure to call
                      */
-                    function foo(Closure $Closure): int {
-                        return $Closure();
+                    function foo(Closure $Closure): void {
+                        $Closure();
                     }
 
                     /**
@@ -751,12 +751,12 @@ final class PureAnnotationAdditionTest extends FileManipulationTestCase
                     }',
                 'output' => '<?php
                     /**
-                     * @param Closure[_](): int $Closure the Closure to call
+                     * @param Closure[_] $Closure the Closure to call
                      *
-                     * @psalm-pure
+                     * @psalm-capabilities read-props
                      */
-                    function foo(Closure $Closure): int {
-                        return $Closure();
+                    function foo(Closure $Closure): void {
+                        $Closure();
                     }
 
                     /**
