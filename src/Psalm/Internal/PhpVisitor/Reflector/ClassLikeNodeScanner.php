@@ -1363,7 +1363,7 @@ final class ClassLikeNodeScanner
                 foreach ($type->template_params as $template_param => $bound_tokens) {
                     $template_params[$template_param] = $bound_tokens === []
                         ? Type::getMixed()
-                        : TypeParser::parseTokens($bound_tokens, null, [], $this->type_aliases, true);
+                        : TypeParser::parseTokens($bound_tokens, null, $template_type_map, $this->type_aliases, true);
                     $template_type_map[$template_param] = [
                         $template_defining_class => $template_params[$template_param],
                     ];
@@ -2776,13 +2776,14 @@ final class ClassLikeNodeScanner
             $template_param_tokens = [];
 
             try {
+                // a bound may use the templates before it
                 foreach ($own_template_params as $template_param => $bound) {
                     $template_param_tokens[$template_param] = $bound === null
                         ? []
                         : TypeTokenizer::getFullyQualifiedTokens(
                             $bound,
                             $aliases,
-                            $template_names,
+                            $template_names + array_fill_keys(array_keys($template_param_tokens), true),
                             $type_alias_tokens + $type_aliases,
                             $self_fqcln,
                         );

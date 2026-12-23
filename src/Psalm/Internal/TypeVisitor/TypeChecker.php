@@ -54,6 +54,7 @@ use Psalm\Type\Atomic\TResource;
 use Psalm\Type\Atomic\TShapeWithConstantKeys;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
+use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\Atomic\TValueOf;
 use Psalm\Type\MutableUnion;
 use Psalm\Type\TypeNode;
@@ -292,6 +293,12 @@ final class TypeChecker extends TypeVisitor
             $this->checkIndexedAccess($type);
         } elseif ($type instanceof TKeyOf || $type instanceof TValueOf) {
             $this->checkKeyOrValueOfAlias($type);
+        } elseif ($type instanceof TTypeAlias && $type->type_params !== []) {
+            $this->checkTypeAliasParams($type);
+            $this->markChecked($type);
+
+            // its type arguments are checked in the type it expands to
+            return self::DONT_TRAVERSE_CHILDREN;
         }
 
         $this->markChecked($type);
@@ -529,6 +536,34 @@ final class TypeChecker extends TypeVisitor
         }
 
         return null;
+    }
+
+    /**
+     * Reports type arguments that an imported `@psalm-type Name<T> = ...` has no template for (those of an alias of
+     * the class itself are reported where they are parsed)
+     */
+    private function checkTypeAliasParams(TTypeAlias $atomic): void
+    {
+        $codebase = $this->source->getCodebase();
+        $declaring_class = $codebase->classlikes->getUnAliasedName($atomic->declaring_fq_classlike_name);
+
+        if (!$codebase->classlike_storage_provider->has($declaring_class)) {
+            return;
+        }
+
+        $type_alias = $codebase->classlike_storage_provider->get($declaring_class)
+            ->type_aliases[$atomic->alias_name] ?? null;
+
+        if ($type_alias !== null && count($atomic->type_params) > count($type_alias->template_params)) {
+            IssueBuffer::maybeAdd(
+                new TooManyTemplateParams(
+                    'Type alias ' . $atomic->alias_name . ' has too many template params, expecting '
+                        . count($type_alias->template_params),
+                    $this->code_location,
+                ),
+                $this->getSuppressedIssues(),
+            );
+        }
     }
 
     /**
@@ -1026,8 +1061,8 @@ final class TypeChecker extends TypeVisitor
 
     /**
      * Checks the intersections, offset accesses and class constant keys of shapes of a declared type that were
-     * deferred until the class constants and type aliases they refer to are known: expanding the type replaces them,
-     * so that checking the expanded type doesn't check them
+     * deferred until the class constants and type aliases they refer to are known, and the number of type arguments
+     * of its type aliases: expanding the type replaces them, so that checking the expanded type doesn't check them
      *
      * @param array<string> $suppressed_issues
      * @psalm-capabilities read-props
