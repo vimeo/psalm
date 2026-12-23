@@ -4813,13 +4813,17 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * The abstract constructor that binds every constructor below it, even when a parent implements it
+     * The abstract constructor that binds every constructor below it, even when a parent implements it,
+     * unless an interface declares it first: ClassAnalyzer compares with that one
+     *
+     * @psalm-capabilities read-props
      *
      * @return array<string, MethodIdentifier>
      */
     private static function getFirstAbstractConstructor(Codebase $codebase, string $fq_class_name): array
     {
         $constructor_id = null;
+        $interfaces = [];
         $parent_class = $codebase->classlike_storage_provider->get($fq_class_name)->parent_class;
 
         while ($parent_class !== null && $codebase->classlike_storage_provider->has($parent_class)) {
@@ -4828,12 +4832,25 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
             if ($parent_constructor_id !== null && $codebase->methods->getStorage($parent_constructor_id)->abstract) {
                 $constructor_id = $parent_constructor_id;
+                $interfaces = $parent_storage->class_implements;
             }
 
             $parent_class = $parent_storage->parent_class;
         }
 
-        return $constructor_id === null ? [] : [$constructor_id->fq_class_name => $constructor_id];
+        if ($constructor_id === null) {
+            return [];
+        }
+
+        foreach ($interfaces as $interface) {
+            if ($codebase->classlike_storage_provider->has($interface)
+                && isset($codebase->classlike_storage_provider->get($interface)->methods['__construct'])
+            ) {
+                return [];
+            }
+        }
+
+        return [$constructor_id->fq_class_name => $constructor_id];
     }
 
     /**
