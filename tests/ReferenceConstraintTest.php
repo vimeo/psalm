@@ -1702,6 +1702,57 @@ final class ReferenceConstraintTest extends TestCase
                         return $value;
                     }',
             ],
+            'staticVariableThatIsOnlyReadInWhatIsWrittenHasTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    /** @return array<string, int> */
+                    function f(string $s): array {
+                        static $prefix = "x";
+                        static $suffix = "y";
+
+                        $keys = [$prefix . $s => 1];
+                        $keys[$prefix] = 2;
+                        [$suffix => $value] = ["y" => 3];
+                        $keys[strtoupper($suffix . $s)] = $value;
+                        /** @psalm-check-type-exact $prefix = "x" */
+                        /** @psalm-check-type-exact $suffix = "y" */
+
+                        return $keys;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'staticVariableNextToANestedScopeThatExtractsHasTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function f(): int {
+                        static $value = 1;
+
+                        $g = function (array $vars): void { extract($vars); };
+                        $g(["value" => "a"]);
+
+                        return $value;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'staticVariableHoldingAClosureThatReturnsAnObjectShapeHasTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function returned(): int {
+                        static $make = /** @return object{a: int} */ fn(): object => (object) ["a" => 1];
+
+                        return $make()->a;
+                    }
+
+                    function taken(): int {
+                        static $read = /** @param object{a: int} $o */ fn(object $o): int => $o->a;
+
+                        return $read((object) ["a" => 1]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'staticVariableKeepsItsConstraint' => [
                 'code' => '<?php
                     function counter(): int {
@@ -2301,6 +2352,142 @@ final class ReferenceConstraintTest extends TestCase
                     }',
                 'error_message' => 'MixedReturnStatement',
                 'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'staticVariableWhoseItemIsDestructuredByReferenceIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function f(): int {
+                        static $value = [1];
+
+                        if (rand(0, 1)) {
+                            return $value[0];
+                        }
+
+                        [&$item] = $value; $item = "a";
+
+                        return 0;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => ['MixedArrayAccess', 'MixedPropertyFetch'],
+                'php_version' => '8.3',
+            ],
+            'staticVariableWhoseItemsAreIteratedByReferenceInAListIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function f(): int {
+                        static $value = [[1]];
+
+                        if (rand(0, 1)) {
+                            return $value[0][0];
+                        }
+
+                        foreach ($value as [&$item]) { $item = "a"; }
+
+                        return 0;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => ['MixedArrayAccess', 'MixedPropertyFetch'],
+                'php_version' => '8.3',
+            ],
+            'staticVariableWhoseItemIsAssignedIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function f(): int {
+                        static $value = [1];
+
+                        if (rand(0, 1)) {
+                            return $value[0];
+                        }
+
+                        $value[0] = "a";
+
+                        return 0;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => ['MixedArrayAccess', 'MixedPropertyFetch'],
+                'php_version' => '8.3',
+            ],
+            'staticVariableWhosePropertyIsAssignedIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function f(): int {
+                        static $value = (object) ["a" => 1];
+
+                        if (rand(0, 1)) {
+                            return $value->a;
+                        }
+
+                        $value->a = "a";
+
+                        return 0;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => ['MixedArrayAccess', 'MixedPropertyFetch'],
+                'php_version' => '8.3',
+            ],
+            'staticVariableWhoseObjectIsWrittenThroughACopyIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function f(): int {
+                        static $value = (object) ["a" => 1];
+
+                        if (rand(0, 1)) {
+                            return $value->a;
+                        }
+
+                        $copy = $value; $copy->a = "a";
+
+                        return 0;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => ['MixedArrayAccess', 'MixedPropertyFetch', 'MixedAssignment', 'MixedPropertyAssignment'],
+                'php_version' => '8.3',
+            ],
+            'staticVariableWhoseObjectIsWrittenInAClosureIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function f(): int {
+                        static $value = (object) ["a" => 1];
+
+                        if (rand(0, 1)) {
+                            return $value->a;
+                        }
+
+                        (function () use ($value): void { $value->a = "a"; })();
+
+                        return 0;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => ['MixedArrayAccess', 'MixedPropertyFetch', 'MixedAssignment', 'MixedPropertyAssignment'],
+                'php_version' => '8.3',
+            ],
+            'staticVariableWhoseObjectIsPassedInAnArrayIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function f(): int {
+                        static $value = (object) ["a" => 1];
+
+                        if (rand(0, 1)) {
+                            return $value->a;
+                        }
+
+                        array_map(function (object $o): void { $o->a = "a"; }, [$value]);
+
+                        return 0;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => ['MixedArrayAccess', 'MixedPropertyFetch', 'MixedAssignment', 'MixedPropertyAssignment'],
+                'php_version' => '8.3',
+            ],
+            'staticVariableWhoseItemIsAnObjectWrittenThroughACopyIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function f(): int {
+                        static $value = [(object) ["a" => 1]];
+
+                        if (rand(0, 1)) {
+                            return $value[0]->a;
+                        }
+
+                        $copy = $value[0]; $copy->a = "a";
+
+                        return 0;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => ['MixedArrayAccess', 'MixedPropertyFetch', 'MixedAssignment', 'MixedPropertyAssignment'],
                 'php_version' => '8.3',
             ],
             'staticVariableThatIsExtractedIsNotOfTheTypeOfItsInitializer' => [

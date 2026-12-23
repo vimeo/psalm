@@ -1382,6 +1382,28 @@ final class ConditionalReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'contravariantArgumentOfIntIsNotOneOfFloat' => [
+                'code' => '<?php
+                    /** @template-contravariant T */
+                    interface Sink {}
+
+                    /**
+                     * @template T of Sink
+                     * @param T $sink
+                     * @return (T is Sink<int> ? "int" : "other")
+                     */
+                    function kind(Sink $sink): string {
+                        return $sink instanceof Countable ? "int" : "other";
+                    }
+
+                    /** @var Sink<float> $sink */
+                    $sink = new class implements Sink {};
+                    $kind = kind($sink);',
+                'assertions' => [
+                    '$kind===' => '\'other\'',
+                ],
+                'ignored_issues' => ['MissingTemplateParam'],
+            ],
             'floatsInAListAreInsideAnArrayOfFloatsCondition' => [
                 'code' => '<?php
                     /**

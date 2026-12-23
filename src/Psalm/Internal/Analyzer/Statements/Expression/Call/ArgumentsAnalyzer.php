@@ -649,8 +649,7 @@ final class ArgumentsAnalyzer
                 $context,
                 false,
                 null,
-                null,
-                $high_order_template_result,
+                $high_order_callable_info?->is_analysed_alone ? null : $high_order_template_result,
             ) === false) {
                 $context->inside_isset = $was_inside_isset;
                 $context->inside_call = $was_inside_call;

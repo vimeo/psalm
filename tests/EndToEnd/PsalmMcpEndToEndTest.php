@@ -13,6 +13,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Internal\Mcp\SharedSession;
 use Psalm\Internal\Mcp\Worker;
 use Psalm\Internal\VersionUtils;
+use Psalm\Tests\Config\Plugin\FactsPlugin;
 use Psalm\Tests\Config\Plugin\FileHooksPlugin;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
@@ -235,6 +236,29 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
 
         $output = $this->callTool('psalm_check', ['paths' => ['src']]);
         $this->assertStringContainsString('No issues found in 1 file.', $output);
+    }
+
+    public function testAChangedFileThatAPluginReadsIsLoadedAgain(): void
+    {
+        $this->initPsalm();
+        $config = (string) file_get_contents(self::$tmpDir . '/psalm.xml');
+        $plugins = '<plugins>' . FactsPlugin::DECLARATION . '</plugins></psalm>';
+        file_put_contents(self::$tmpDir . '/psalm.xml', str_replace('</psalm>', $plugins, $config));
+        file_put_contents(self::$tmpDir . '/src/Old.php', "<?php\nnamespace Acme\\SampleProject;\nfinal class Old {}\n");
+        file_put_contents(self::$tmpDir . '/src/UsesOld.php', "<?php\nnamespace Acme\\SampleProject;\nnew Old();\n");
+        mkdir(self::$tmpDir . '/facts');
+        $check = ['paths' => ['src/UsesOld.php']];
+
+        try {
+            $this->startServer();
+            $this->assertStringContainsString('No issues found', $this->callTool('psalm_check', $check));
+
+            file_put_contents(self::$tmpDir . '/facts/deprecated.txt', 'Acme\SampleProject\Old');
+            $this->assertStringContainsString('DeprecatedClass', $this->callTool('psalm_check', $check));
+        } finally {
+            @unlink(self::$tmpDir . '/facts/deprecated.txt');
+            rmdir(self::$tmpDir . '/facts');
+        }
     }
 
     public function testAChangedBaselineIsLoadedAgain(): void

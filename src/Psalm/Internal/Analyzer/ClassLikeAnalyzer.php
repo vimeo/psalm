@@ -222,9 +222,9 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             // nothing is reported in an ignored file: only what the method initialises matters
             if ($method_analyzer !== null
                 && !($codebase->config->mustBeIgnored($this->getFilePath())
-                    && self::neverReachesThis($method_analyzer->getFunctionLikeNode()))
+                    && self::returnsWithoutReachingThis($method_analyzer->getFunctionLikeNode()))
             ) {
-                $method_analyzer->analyze($context, new NodeDataProvider(), null, true);
+                self::analyzeCalledMethod($method_analyzer, $context);
             }
         }
 
@@ -246,17 +246,36 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * Whether nothing in the method can initialise a property of the object it is called on
+     * Whether the method initialises no property of the object it is called on and the code calling it goes on
      */
-    private static function neverReachesThis(PhpParser\Node\FunctionLike $method): bool
+    private static function returnsWithoutReachingThis(PhpParser\Node\FunctionLike $method): bool
     {
-        return (new NodeFinder())->findFirst(
-            $method->getStmts() ?? [],
+        $stmts = $method->getStmts() ?? [];
+
+        // without a `return`, it may only throw, or call what never returns
+        return in_array(
+            ScopeAnalyzer::ACTION_RETURN,
+            ScopeAnalyzer::getControlActions($stmts, null, [], false),
+            true,
+        ) && (new NodeFinder())->findFirst(
+            $stmts,
             // a method called statically gets `$this` if it is not static
             static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\StaticCall
                 || $node instanceof PhpParser\Node\Expr\Include_
                 || ($node instanceof PhpParser\Node\Expr\Variable && $node->name === 'this'),
         ) === null;
+    }
+
+    /**
+     * Analyses the body of a method in the context of the code calling it, which goes on after a `return` of the method
+     */
+    private static function analyzeCalledMethod(MethodAnalyzer $method_analyzer, Context $context): void
+    {
+        $method_analyzer->analyze($context, new NodeDataProvider(), null, true);
+
+        if ($method_analyzer->mayReturn()) {
+            $context->has_returned = false;
+        }
     }
 
     /**
@@ -337,12 +356,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                         $trait_stmt->getEndFilePos(),
                     );
 
-                    $method_analyzer->analyze(
-                        $context,
-                        new NodeDataProvider(),
-                        null,
-                        true,
-                    );
+                    self::analyzeCalledMethod($method_analyzer, $context);
                 }
             }
 
@@ -1147,7 +1161,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
      *
      * @psalm-mutation-free
      */
-    private static function isProtectedPropertyVisible(
+    public static function isProtectedPropertyVisible(
         Codebase $codebase,
         string $appearing_class,
         string $property_name,
@@ -1264,7 +1278,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         }
 
         if (!$storage->is_trait && !$storage->is_interface) {
-            $scopes = MixinLookup::getScopes($codebase->classlike_storage_provider, $codebase->classlikes, $storage);
+            $scopes = MixinLookup::getScopes($codebase->classlikes, $storage);
 
             foreach ($scopes as $scope) {
                 if ($scope === $storage) {
