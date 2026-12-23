@@ -18,5 +18,8 @@ return Architecture::define()
         ],
         Psr1Preset::FILES_SHOULD_DECLARE_SYMBOLS_OR_SIDE_EFFECTS,
         Psr1Preset::METHODS_MUST_BE_CAMEL_CASE,
-        PerPreset::ENUM_CASES_MUST_BE_PASCAL_CASE,
+        PerPreset::ENUM_CASES_MUST_BE_PASCAL_CASE => [
+            __DIR__ . '/src/Psalm/Progress/Phase.php',
+            __DIR__ . '/src/Psalm/Storage/NamedArguments.php',
+        ],
     ]);
