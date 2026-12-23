@@ -22177,6 +22177,30 @@ final class TaintTest extends TestCase
                         : fn(string $value): string => htmlspecialchars($value, ENT_QUOTES);
                     echo $format((string) $_GET["x"]);',
             ],
+            'dontTaintTheResultOfAMethodOfATaintedImmutableObjectNextToAnUnknownClosure' => [
+                'code' => '<?php
+                    /** @psalm-immutable */
+                    final class Page {
+                        public function __construct(private string $title) {}
+
+                        public function escape(string $value): string {
+                            return htmlspecialchars($value, ENT_QUOTES);
+                        }
+
+                        public function getTitle(): string {
+                            return $this->title;
+                        }
+                    }
+
+                    /** @param ?Closure(string): string $format */
+                    function show(Page $page, ?Closure $format = null): void {
+                        $format ??= $page->escape(...);
+                        echo $format("a");
+                    }
+
+                    show(new Page((string) $_GET["x"]));',
+                'php_version' => '8.1',
+            ],
             'dontTaintTheResultOfTwoKnownClosures' => [
                 'code' => '<?php
                     $escape = fn(string $value): string => htmlspecialchars($value, ENT_QUOTES);

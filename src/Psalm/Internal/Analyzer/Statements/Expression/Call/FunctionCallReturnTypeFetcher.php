@@ -1234,6 +1234,19 @@ final class FunctionCallReturnTypeFetcher
     }
 
     /**
+     * Whether the closure of the callable holds the object its method is called on (see
+     * MethodCallReturnTypeFetcher::getClosureOfCall())
+     */
+    public static function isMethodHeldWithItsObject(
+        StatementsAnalyzer $statements_analyzer,
+        string $callable_id,
+    ): bool {
+        $storage = self::getCallableTarget($statements_analyzer, $callable_id)[0] ?? null;
+
+        return $storage instanceof MethodStorage && $storage->specialize_call && !$storage->is_static;
+    }
+
+    /**
      * A callable passed to a parameter of a function-like: the calls of the parameter in its body give what the
      * callable returns, and what they pass flows into its parameters (see taintCallableParamCall()). The callables
      * are those $input_type holds: closures and typed callables, and, given to a parameter that takes callables,
