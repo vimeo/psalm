@@ -354,7 +354,12 @@ final class SwitchAnalyzer
         $still_holds = static fn(Clause $clause): bool => !array_any(
             $clause->possibilities,
             static fn(array $_, string $var_id): bool
-                => self::mayBeChangedByTheConditions($var_id, $changed_var_ids, $has_call),
+                => self::mayBeChangedByTheConditions($var_id, $changed_var_ids, $has_call)
+                    || (count($clause->possibilities) > 1
+                        && FormulaGenerator::isChangedByAnyAssigned(
+                            $var_id,
+                            $switch_scope->vars_changed_by_conditions,
+                        )),
         );
 
         $negated_clauses = array_values(array_filter($switch_scope->negated_clauses, $still_holds));
