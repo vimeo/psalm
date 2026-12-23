@@ -41,6 +41,7 @@ use Psalm\Internal\Analyzer\Statements\ReturnAnalyzer;
 use Psalm\Internal\Analyzer\Statements\StaticAnalyzer;
 use Psalm\Internal\Analyzer\Statements\UnsetAnalyzer;
 use Psalm\Internal\Analyzer\Statements\UnusedAssignmentRemover;
+use Psalm\Internal\Analyzer\Statements\UnusedExpressionAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
 use Psalm\Internal\Codebase\TaintFlowGraph;
@@ -1524,6 +1525,9 @@ final class StatementsAnalyzer extends SourceAnalyzer
             fwrite(STDERR, $this->getFilePath() . ':' . $stmt->getLine() . "\n");
         }
 
+        // the clauses an earlier statement's expression reconciled are established after it like the others
+        $context->reconciled_expression_clauses = [];
+
         $ignored_variable_property = $context->ignore_variable_property;
         $ignored_variable_method = $context->ignore_variable_method;
         $new_issues = [];
@@ -1699,6 +1703,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
             FunctionAnalyzer::analyzeStatement($this, $stmt, $context);
         } elseif ($stmt instanceof PhpParser\Node\Stmt\Expression) {
             $result = ExpressionAnalyzer::analyze($this, $stmt->expr, $context, false, $stmt);
+
+            if ($result !== false) {
+                UnusedExpressionAnalyzer::analyze($this, $stmt, $context);
+            }
 
             if ($result !== false && $stmt->expr instanceof PhpParser\Node\Expr\New_) {
                 $new_type = $this->node_data->getType($stmt->expr);

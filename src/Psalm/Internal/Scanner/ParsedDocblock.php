@@ -27,7 +27,7 @@ final class ParsedDocblock
      * @param array<string, array<int, string>> $tags
      * @psalm-mutation-free
      */
-    public function __construct(public string $description, public array $tags, public string $first_line_padding = '')
+    public function __construct(public string $description, public array $tags)
     {
     }
 
@@ -78,7 +78,7 @@ final class ParsedDocblock
             $description_lines = explode("\n", $this->description);
 
             foreach ($description_lines as $line) {
-                $doc_comment_text .= $left_padding . ' *' . (trim($line) ? ' ' . $line : '') . "\n";
+                $doc_comment_text .= $left_padding . ' *' . (trim($line) !== '' ? ' ' . $line : '') . "\n";
             }
         }
 
