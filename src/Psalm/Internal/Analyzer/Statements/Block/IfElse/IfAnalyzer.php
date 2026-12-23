@@ -14,7 +14,6 @@ use Psalm\Internal\Analyzer\AlgebraAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\BranchWrites;
 use Psalm\Internal\Analyzer\Statements\Block\IfElseAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Block\TryAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\AndAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
@@ -181,8 +180,6 @@ final class IfAnalyzer
         $old_if_context = clone $if_context;
 
         $codebase = $statements_analyzer->codebase;
-
-        TryAnalyzer::rememberAssignedTypes($if_context, $if_context->assigned_var_ids);
 
         $assigned_var_ids = $if_context->assigned_var_ids;
         $possibly_assigned_var_ids = $if_context->possibly_assigned_var_ids;
@@ -731,7 +728,8 @@ final class IfAnalyzer
 
         foreach ($if_context->vars_possibly_in_scope as $var_id => $_) {
             if (!isset($if_context->vars_in_scope[$var_id])
-                && !isset($outer_context->vars_possibly_in_scope[$var_id])
+                && (!isset($outer_context->vars_possibly_in_scope[$var_id])
+                    || isset($if_scope->vars_defined_by_elseif_conds[$var_id]))
             ) {
                 // the assignments of the branch, not those another branch overwrote
                 $if_scope->untyped_new_vars[$var_id] = [

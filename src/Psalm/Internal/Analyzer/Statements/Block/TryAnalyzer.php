@@ -1126,25 +1126,6 @@ final class TryAnalyzer
     }
 
     /**
-     * Remembers what the variables assigned so far hold, for the exceptions the next statements throw: those nested in
-     * a statement, like the body of an if, start from empty $context->assigned_var_ids
-     *
-     * @param array<string, int> $assigned_var_ids
-     */
-    public static function rememberAssignedTypes(Context $context, array $assigned_var_ids): void
-    {
-        if ($context->finally_scope === null && $context->try_scope === null) {
-            return;
-        }
-
-        foreach ($assigned_var_ids + $context->possibly_assigned_var_ids as $var_id => $_) {
-            if (isset($context->vars_in_scope[$var_id])) {
-                $context->types_assigned_in_try[$var_id] = $context->vars_in_scope[$var_id];
-            }
-        }
-    }
-
-    /**
      * An exception the statement throws enters the finally of the try it is in with what the variables hold before the
      * statement, even if they are assigned again later. The condition or the iterator of a loop may also throw after a
      * run of its body.
@@ -1159,7 +1140,12 @@ final class TryAnalyzer
             return;
         }
 
-        self::rememberAssignedTypes($context, $context->assigned_var_ids);
+        // the statements nested in this one start from empty $context->assigned_var_ids
+        foreach ($context->assigned_var_ids + $context->possibly_assigned_var_ids as $var_id => $_) {
+            if (isset($context->vars_in_scope[$var_id])) {
+                $context->types_assigned_in_try[$var_id] = $context->vars_in_scope[$var_id];
+            }
+        }
 
         if ((!$after_loop && $stmt instanceof PhpParser\Node\Stmt\Do_)
             || !self::mayThrowOutsideNestedStatements($stmt, $context)

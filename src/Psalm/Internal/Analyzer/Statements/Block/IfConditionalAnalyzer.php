@@ -351,6 +351,18 @@ final class IfConditionalAnalyzer
             );
         }
 
+        // an exception thrown in a branch enters the catches and the finally with what the condition assigned, even if
+        // the branch assigns it again (0 marks what isn't written)
+        if ($post_if_context->try_scope !== null || $post_if_context->finally_scope !== null) {
+            foreach (array_filter($assigned_in_conditional_var_ids) as $var_id => $_) {
+                if (isset($post_if_context->vars_in_scope[$var_id])) {
+                    $type = $post_if_context->vars_in_scope[$var_id];
+                    $if_context->types_assigned_in_try[$var_id] = $type;
+                    $post_if_context->types_assigned_in_try[$var_id] = $type;
+                }
+            }
+        }
+
         $newish_var_ids = array_fill_keys(
             array_keys(array_diff_key(
                 $if_conditional_context->vars_in_scope,
