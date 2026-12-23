@@ -2650,6 +2650,10 @@ final class AssertionReconciler extends Reconciler
             if ((!$objects_only || $callable instanceof TCallableObject)
                 && AtomicTypeComparator::mayBeTheSameCallableObject($codebase, $callable, $object)
             ) {
+                if ($object instanceof TObjectWithProperties && $object->isCallableType()) {
+                    return $object;
+                }
+
                 // a callable object keeps its signature
                 return $object->addIntersectionType(
                     $callable instanceof TCallableObject && !$callable->extra_types

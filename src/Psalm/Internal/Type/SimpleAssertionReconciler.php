@@ -1864,7 +1864,9 @@ final class SimpleAssertionReconciler extends Reconciler
                 $redundant = false;
             } elseif ($type instanceof TCallable) {
                 $callable_object = new TCallableObject($type->from_docblock, $type);
-                $object_types[] = $callable_object;
+                $object_types[] = $assertion_type instanceof TObjectWithProperties
+                    ? $assertion_type->addIntersectionType($callable_object)
+                    : $callable_object;
                 $redundant = false;
             } elseif ($type instanceof TTemplateParam) {
                 array_push($object_types, ...self::reconcileTemplateBound($assertion, $codebase, $type, $redundant));

@@ -61,6 +61,12 @@ final class TObjectWithProperties extends TObject
         return $properties === [] && $methods === ['__tostring' => 'string'];
     }
 
+    #[Override]
+    public function isCallableType(): bool
+    {
+        return $this->getCallableMember() !== null;
+    }
+
     /**
      * @param array<string|int, Union> $properties
      */

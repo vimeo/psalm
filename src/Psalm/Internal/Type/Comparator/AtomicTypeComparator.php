@@ -63,7 +63,6 @@ use function array_all;
 use function array_any;
 use function array_diff_key;
 use function array_filter;
-use function array_find;
 use function array_intersect_key;
 use function array_map;
 use function array_shift;
@@ -436,20 +435,7 @@ final class AtomicTypeComparator
         if ($input_type_part instanceof TObject &&
             $container_type_part instanceof TCallable
         ) {
-            $callable_object = $input_type_part instanceof TObjectWithProperties
-                ? array_find(
-                    $input_type_part->extra_types,
-                    static fn(Atomic $extra_type): bool => $extra_type instanceof TCallableObject,
-                )
-                : null;
-
-            return $callable_object === null
-                || CallableTypeComparator::isContainedBy(
-                    $codebase,
-                    $callable_object,
-                    $container_type_part,
-                    $atomic_comparison_result,
-                );
+            return true;
         }
 
         // a string may name a function, which is never numeric

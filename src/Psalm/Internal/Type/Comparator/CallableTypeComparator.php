@@ -83,6 +83,10 @@ final class CallableTypeComparator
         // the params and the return type are compared into this result, which is not one created for them
         $atomic_comparison_result = $atomic_comparison_result?->stopRecordingReasons();
 
+        if ($input_type_part instanceof TObjectWithProperties) {
+            $input_type_part = $input_type_part->getCallableMember() ?? $input_type_part;
+        }
+
         if ($input_type_part instanceof TCallableObject && $input_type_part->callable !== null) {
             // a callable object of known signature is checked like that signature
             $input_type_part = $input_type_part->callable;
@@ -814,6 +818,10 @@ final class CallableTypeComparator
         ?Context $context = null,
         bool $expand_callable = false,
     ): TCallable|TClosure|null {
+        if ($input_type_part instanceof TObjectWithProperties) {
+            $input_type_part = $input_type_part->getCallableMember() ?? $input_type_part;
+        }
+
         if ($input_type_part instanceof TCallable || $input_type_part instanceof TClosure) {
             return $input_type_part;
         }
