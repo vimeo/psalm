@@ -2889,6 +2889,19 @@ final class Context
             ) {
                 $vars_to_remove[] = $var_id;
             }
+
+            // a shape can still have a property narrowed when nothing else is known of that property
+            $shape = $methods_only ? null : $type->getAtomicTypes()['object'] ?? null;
+
+            if ($shape instanceof TObjectWithProperties) {
+                foreach ($shape->narrowed_from as $property_name => $_) {
+                    $property_id = $var_id . '->' . $property_name;
+
+                    if (!isset($this->vars_in_scope[$property_id]) && $may_change($property_id)) {
+                        $this->forgetNarrowedShapeProperty($property_id);
+                    }
+                }
+            }
         }
 
         if (!$vars_to_remove) {
@@ -3057,6 +3070,8 @@ final class Context
 
         if (isset($this->vars_in_scope[$property_id])) {
             $this->forgetWrittenVar($property_id);
+        } else {
+            $this->forgetNarrowedShapeProperty($property_id);
         }
     }
 

@@ -12,6 +12,8 @@ use Psalm\Codebase;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Type\ParseTreeCreator;
+use Psalm\Internal\Type\TemplateBound;
+use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\Type\TypeTokenizer;
@@ -4177,6 +4179,47 @@ final class TypeParseTest extends TestCase
             Type::parseString('object{a: int}&I')->toNamespacedString(null, [], null, false),
         );
         $this->assertSame('object', Type::parseString('object{a: int}&I')->toNamespacedString(null, [], null, true));
+    }
+
+    #[DataProvider('objectShapePropertyNameProvider')]
+    public function testNamespacedStringOfAnObjectShapeKeepsThePropertyName(string $name, string $expected): void
+    {
+        $string = (new TObjectWithProperties([$name => Type::getInt()]))->toNamespacedString(null, [], null, false);
+        $this->assertSame($expected, $string);
+
+        $shape = Type::parseString($string)->getSingleAtomic();
+        $this->assertInstanceOf(TObjectWithProperties::class, $shape);
+        $this->assertSame([$name], array_keys($shape->properties));
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function objectShapePropertyNameProvider(): iterable
+    {
+        yield 'identifier' => ['a', 'object{a:int}'];
+        yield 'space' => ['first name', "object{'first name':int}"];
+        yield 'dash' => ['content-type', "object{'content-type':int}"];
+        yield 'syntax of a shape' => ['a:int, b', "object{'a:int, b':int}"];
+        yield 'end of a docblock' => ['a*/', 'object{"a*\\057":int}'];
+    }
+
+    public function testReplacedTemplateOfAnObjectShapeKeepsItsDocblockOrigin(): void
+    {
+        $shape = new TObjectWithProperties(
+            ['a' => new Union([new TTemplateParam('T', Type::getMixed(), 'fn-foo')])],
+            ['foo' => 'object::foo'],
+            [],
+            true,
+        );
+        $template_result = new TemplateResult([], []);
+        $template_result->lower_bounds['T']['fn-foo'] = [new TemplateBound(Type::getInt())];
+
+        $replaced = $shape->replaceTemplateTypesWithArgTypes($template_result, null);
+
+        $this->assertSame('object{a:int, foo()}', $replaced->getId());
+        $this->assertTrue($replaced->from_docblock);
     }
 
     public function testNamespacedStringOfAnObjectShapeWithMethodsParsesBack(): void
