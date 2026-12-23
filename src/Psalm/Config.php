@@ -1821,12 +1821,11 @@ final class Config
     {
         if (isset($config_xml['findUnusedCode'])) {
             $config->find_unused_code = self::isTrue($config_xml['findUnusedCode']);
-            $config->find_unused_variables = $config->find_unused_code;
         }
 
-        if (isset($config_xml['findUnusedVariablesAndParams'])) {
-            $config->find_unused_variables = self::isTrue($config_xml['findUnusedVariablesAndParams']);
-        }
+        $config->find_unused_variables = isset($config_xml['findUnusedVariablesAndParams'])
+            ? self::isTrue($config_xml['findUnusedVariablesAndParams'])
+            : $config->find_unused_code;
 
         if (isset($config_xml['errorLevel'])) {
             $attribute_text = (int) $config_xml['errorLevel'];
@@ -1840,15 +1839,6 @@ final class Config
             $config->level = $attribute_text;
         } else {
             $config->level = 2;
-        }
-
-        // turn on unused variable detection in level 1
-        if (!isset($config_xml['findUnusedCode'])
-            && !isset($config_xml['findUnusedVariablesAndParams'])
-            && $config->level === 1
-            && $config->show_mixed_issues !== false
-        ) {
-            $config->find_unused_variables = true;
         }
     }
 
