@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Psalm\Internal\Provider\ParamsProvider;
 
 use Override;
-use PhpParser\Node\Expr\ConstFetch;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
@@ -21,8 +20,6 @@ use Psalm\Type;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
-
-use function strtolower;
 
 use const ARRAY_FILTER_USE_BOTH;
 use const ARRAY_FILTER_USE_KEY;
@@ -64,6 +61,7 @@ final class ArrayFilterParamsProvider implements FunctionParamsProviderInterface
             return null;
         }
 
+        $context = $event->getContext();
         $function_id = $event->getFunctionId();
         $code_location = $event->getCodeLocation();
         if ($mode_arg) {
@@ -80,9 +78,11 @@ final class ArrayFilterParamsProvider implements FunctionParamsProviderInterface
                 }
 
                 return null;
-            } elseif ($callback_arg->value instanceof ConstFetch
-                && strtolower($callback_arg->value->name->toString()) === 'null'
-            ) {
+            } elseif (SimpleTypeInferer::inferArgType(
+                $statements_source,
+                $callback_arg->value,
+                $context,
+            )?->isNull()) {
                 if ($code_location) {
                     // using e.g. ARRAY_FILTER_USE_KEY as 3rd arg won't have any effect if the 2nd arg is null
                     // as it will still filter on the values
@@ -100,8 +100,10 @@ final class ArrayFilterParamsProvider implements FunctionParamsProviderInterface
             }
         }
 
-        $context = $event->getContext();
-        $first_arg_type = SimpleTypeInferer::inferArgType($statements_source, $array_arg->value, $context);
+        // the arguments before the array may write it
+        $first_arg_type = $array_arg === $call_args[0]
+            ? SimpleTypeInferer::inferArgType($statements_source, $array_arg->value, $context)
+            : null;
         $first_arg_array = $first_arg_type !== null ? ArrayType::getOnlyArray($first_arg_type) : null;
         $array_type = $first_arg_array ? ArrayType::infer($first_arg_array) : null;
 

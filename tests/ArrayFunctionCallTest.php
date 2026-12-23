@@ -2254,6 +2254,47 @@ final class ArrayFunctionCallTest extends TestCase
                 'ignored_issues' => ['UnusedFunctionCall'],
                 'php_version' => '8.0',
             ],
+            'arrayFilterReadsItsCallbackAndItsModeByName' => [
+                'code' => '<?php
+                    final class C {
+                        private int $calls = 0;
+
+                        /** @return callable(int, string):bool */
+                        private function getCallback(): callable {
+                            $this->calls++;
+                            return fn(int $value, string $key): bool => $value > 0 && $key !== "";
+                        }
+
+                        /** @param array<string, int> $map */
+                        public function f(array $map): array {
+                            return array_filter(
+                                mode: ARRAY_FILTER_USE_BOTH,
+                                callback: $this->getCallback(),
+                                array: $map,
+                            );
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'arrayFilterOfAnArrayTheArgumentsBeforeItWrite' => [
+                'code' => '<?php
+                    /**
+                     * @param-out list<int> $map
+                     * @return callable(int):bool
+                     */
+                    function prepare(array &$map): callable {
+                        $map = [1];
+                        return fn(int $i): bool => $i > 0;
+                    }
+
+                    $map = ["a"];
+                    $filtered = array_filter(callback: prepare($map), array: $map);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'arrayFilterWithAModeOf0NarrowsTheValues' => [
                 'code' => '<?php
                     /** @param array<string, int|string|null> $map */
@@ -11596,23 +11637,21 @@ final class ArrayFunctionCallTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.4',
             ],
-            'arrayFilterChecksACallbackGivenBeforeTheArray' => [
+            'arrayFilterChecksTheFunctionAVariableNames' => [
                 'code' => '<?php
-                    final class C {
-                        private int $calls = 0;
+                    function wantsArray(array $key): bool { return $key !== []; }
 
-                        /** @return callable(string):bool */
-                        private function getCallback(): callable {
-                            $this->calls++;
-                            return fn(string $s): bool => $s !== "";
-                        }
-
-                        /** @param array<string, int> $map */
-                        public function f(array $map): array {
-                            return array_filter(callback: $this->getCallback(), array: $map);
-                        }
-                    }',
+                    $callback = "wantsArray";
+                    $filtered = array_filter(["k" => 1], $callback, ARRAY_FILTER_USE_KEY);',
                 'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'arrayFilterThirdArgIsNotUsedWithAVariableHoldingNull' => [
+                'code' => '<?php
+                    $callback = null;
+                    $filtered = array_filter(["k" => 1], $callback, ARRAY_FILTER_USE_KEY);',
+                'error_message' => 'The 3rd argument of array_filter is not used, when the 2nd argument is null',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
