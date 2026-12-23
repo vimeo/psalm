@@ -614,6 +614,40 @@ final class ArrayFunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'namedArgumentsGivenInTheOrderTheyAreAnalysed' => [
+                'code' => '<?php
+                    final class C {
+                        private string $all = "";
+
+                        /** @return list<string> */
+                        private function names(): array {
+                            $this->all .= "a";
+                            return ["a"];
+                        }
+
+                        /** @return callable(string):int */
+                        private function getCallback(): callable {
+                            $this->all .= "b";
+                            return "strlen";
+                        }
+
+                        public function f(string $s): void {
+                            $mapped = array_map(array: $this->names(), callback: fn($name) => $name . $s . "a");
+                            /** @psalm-check-type-exact $mapped = list<non-falsy-string> */;
+                            $lengths = array_map(array: $this->names(), callback: $this->getCallback());
+                            /** @psalm-check-type-exact $lengths = list<int> */;
+                            $reduced = array_reduce(
+                                array: $this->names(),
+                                initial: "",
+                                callback: fn(string $all, string $name): string => $all . $name . $s,
+                            );
+                            /** @psalm-check-type-exact $reduced = string */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'arrayMultisortMovesTheValuesOfAllItsArrays' => [
                 'code' => '<?php
                     $a = ["b", rand()];
@@ -2200,7 +2234,82 @@ final class ArrayFunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $filtered = array<string, int> */;
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['NullArgument'],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'arrayFilterTakesANullableCallbackSincePhp8' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, ?int> $map
+                     * @param (callable(?int):bool)|null $callback
+                     * @param "is_int"|null $name
+                     */
+                    function f(array $map, ?callable $callback, ?string $name): void {
+                        $filtered = array_filter($map, $callback);
+                        /** @psalm-check-type-exact $filtered = array<string, int|null> */;
+                        array_filter($map, $name);
+                        array_filter(callback: null, array: $map);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.0',
+            ],
+            'arrayFilterReadsItsCallbackAndItsModeByName' => [
+                'code' => '<?php
+                    final class C {
+                        private int $calls = 0;
+
+                        /** @return callable(int, string):bool */
+                        private function getCallback(): callable {
+                            $this->calls++;
+                            return fn(int $value, string $key): bool => $value > 0 && $key !== "";
+                        }
+
+                        /** @param array<string, int> $map */
+                        public function f(array $map): array {
+                            return array_filter(
+                                mode: ARRAY_FILTER_USE_BOTH,
+                                callback: $this->getCallback(),
+                                array: $map,
+                            );
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'arrayFilterOfAnArrayTheArgumentsBeforeItWrite' => [
+                'code' => '<?php
+                    /**
+                     * @param-out list<int> $map
+                     * @return callable(int):bool
+                     */
+                    function prepare(array &$map): callable {
+                        $map = [1];
+                        return fn(int $i): bool => $i > 0;
+                    }
+
+                    $map = ["a"];
+                    $filtered = array_filter(callback: prepare($map), array: $map);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'arrayFilterWithAModeAndACallbackTheArrayArgumentWrites' => [
+                'code' => '<?php
+                    /**
+                     * @param-out callable(string):bool $callback
+                     * @return array<string, int>
+                     */
+                    function load(?callable &$callback): array {
+                        $callback = fn(string $key): bool => $key !== "";
+                        return ["a" => 1];
+                    }
+
+                    $callback = null;
+                    $filtered = array_filter(load($callback), $callback, ARRAY_FILTER_USE_KEY);',
+                'assertions' => [],
+                'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
             'arrayFilterWithAModeOf0NarrowsTheValues' => [
@@ -11509,6 +11618,68 @@ final class ArrayFunctionCallTest extends TestCase
                 'code' => '<?php
                     array_filter( $arg, null, ARRAY_FILTER_USE_BOTH );',
                 'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'arrayFilterDoesNotTakeANullCallbackBeforePhp8' => [
+                'code' => '<?php
+                    /** @param array<string, ?int> $map */
+                    function f(array $map): array {
+                        return array_filter($map, null);
+                    }',
+                'error_message' => 'NullArgument',
+                'error_levels' => [],
+                'php_version' => '7.4',
+            ],
+            'arrayFilterDoesNotTakeANullableCallbackBeforePhp8' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, ?int> $map
+                     * @param (callable(?int):bool)|null $callback
+                     */
+                    function f(array $map, ?callable $callback): array {
+                        return array_filter($map, $callback);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '7.4',
+            ],
+            'arrayFindDoesNotTakeANullCallback' => [
+                'code' => '<?php
+                    /** @param array<string, ?int> $map */
+                    function f(array $map): ?int {
+                        return array_find($map, null);
+                    }',
+                'error_message' => 'NullArgument',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'arrayFilterChecksTheFunctionAVariableNames' => [
+                'code' => '<?php
+                    function wantsArray(array $key): bool { return $key !== []; }
+
+                    $callback = "wantsArray";
+                    $filtered = array_filter(["k" => 1], $callback, ARRAY_FILTER_USE_KEY);',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'arrayMapChecksACallbackGivenAfterTheArrayOfACall' => [
+                'code' => '<?php
+                    final class C {
+                        private int $calls = 0;
+
+                        /** @return list<string> */
+                        private function names(): array {
+                            $this->calls++;
+                            return ["a"];
+                        }
+
+                        public function f(int $n): array {
+                            return array_map(array: $this->names(), callback: fn(int $i): int => $i + $n);
+                        }
+                    }',
+                'error_message' => 'InvalidScalarArgument',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
