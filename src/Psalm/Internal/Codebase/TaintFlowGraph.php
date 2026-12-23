@@ -13,6 +13,7 @@ use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\DataFlow\NodeTable;
 use Psalm\Internal\DataFlow\Path;
+use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
 use Psalm\Issue\TaintedCallable;
 use Psalm\Issue\TaintedCookie;
@@ -2964,7 +2965,7 @@ final class TaintFlowGraph extends DataFlowGraph
         $reported = [];
 
         foreach ($sinks as $sink_id => $sink) {
-            $sink_key = DataFlowNode::withoutClassOfBody($sink_id);
+            $sink_key = self::getReportedId($sink_id, $codebase);
             $option = HardcodedSecretSearch::OPTION_SINKS[$sink->unspecialized_id ?? $sink_id] ?? null;
             $found = $this->getSecretSearch($codebase)->find($sink_id, $option === null ? [] : ["'" . $option . "'"]);
 
@@ -4372,6 +4373,29 @@ final class TaintFlowGraph extends DataFlowGraph
 
             $this->addIssue($issue);
         }
+    }
+
+    /**
+     * What tells the node $id from the others in the flows reported: the same for all the classes a body is analyzed
+     * for (see DataFlowNode::withoutClassOfBody()), and those `$this` calls a method they inherit on in it
+     */
+    public static function getReportedId(string $id, Codebase $codebase): string
+    {
+        $id = DataFlowNode::withoutClassOfBody($id);
+
+        if (preg_match('/^(call to |)([^ :#]+)::([^ :#$]+)/', $id, $matches) !== 1
+            || !$codebase->classlike_storage_provider->has($matches[2])
+        ) {
+            return $id;
+        }
+
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId(
+            new MethodIdentifier($matches[2], strtolower($matches[3])),
+        );
+
+        return $declaring_method_id === null
+            ? $id
+            : $matches[1] . $declaring_method_id . substr($id, strlen($matches[0]));
     }
 
     /**

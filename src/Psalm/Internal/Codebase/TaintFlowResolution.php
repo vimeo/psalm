@@ -1106,7 +1106,7 @@ final class TaintFlowResolution
 
     /**
      * Sink id => predecessor id => origin id => taints already reported for that flow, the same for all the classes
-     * using a trait or inheriting a method (see DataFlowNode::withoutClassOfBody())
+     * using a trait or inheriting a method (see TaintFlowGraph::getReportedId())
      *
      * @var array<string, array<string, array<string, int>>>
      */
@@ -5321,8 +5321,9 @@ final class TaintFlowResolution
         $predecessor_id = $this->state_nodes[$state];
 
         // each comparison is reported once at its location, with the flows of its own operands
-        $sink_key = $this->graph->isTimingSink($sink_id) ? $sink_id : DataFlowNode::withoutClassOfBody($sink_id);
-        $predecessor_key = DataFlowNode::withoutClassOfBody($predecessor_id);
+        $sink_key = $this->graph->isTimingSink($sink_id) ? $sink_id
+            : TaintFlowGraph::getReportedId($sink_id, $this->codebase);
+        $predecessor_key = TaintFlowGraph::getReportedId($predecessor_id, $this->codebase);
 
         for ($taint = 1; $taints !== 0; $taint <<= 1) {
             if (($taints & $taint) === 0) {
@@ -5332,7 +5333,10 @@ final class TaintFlowResolution
             $taints &= ~$taint;
 
             // most flows are ones already reported: find their origin without building the whole trace
-            $origin = DataFlowNode::withoutClassOfBody($this->findOrigin($state, $link, $taint, $time));
+            $origin = TaintFlowGraph::getReportedId(
+                $this->findOrigin($state, $link, $taint, $time),
+                $this->codebase,
+            );
             $reported = $this->reported_flows[$sink_key][$predecessor_key][$origin] ?? 0;
 
             if (($reported & $taint) !== 0) {

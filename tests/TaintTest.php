@@ -6381,6 +6381,79 @@ final class TaintTest extends TestCase
                 $b = new B();
                 $b->command = (string) $_GET["b"];
                 $b->run();',
+            'a sink the body calls on $this' => '<?php
+                abstract class Base {
+                    public function run(): void { $this->exec((string) $_GET["run"]); }
+                    /** @psalm-taint-sink shell $command */
+                    protected function exec(string $command): void {} // TaintedShell
+                }
+                final class A extends Base {}
+                final class B extends Base {}
+
+                (new A())->run();
+                (new B())->run();',
+            'a source the body calls on $this' => '<?php
+                abstract class Base {
+                    public function run(): void {
+                        shell_exec($this->input()); // TaintedShell
+                    }
+                    /** @psalm-taint-source input */
+                    protected function input(): string { return ""; }
+                }
+                final class A extends Base {}
+                final class B extends Base {}
+
+                (new A())->run();
+                (new B())->run();',
+            'a sink the body of a trait calls on $this' => '<?php
+                trait Runs {
+                    public function run(): void { $this->exec((string) $_GET["run"]); }
+                    /** @psalm-taint-sink shell $command */
+                    protected function exec(string $command): void {} // TaintedShell
+                }
+                final class A { use Runs; }
+                final class B { use Runs; }
+
+                (new A())->run();
+                (new B())->run();',
+            // B::exec() is reached from the body run on a B, and from the one of any Base
+            'a sink one of the classes overrides' => '<?php
+                abstract class Base {
+                    public function run(): void { $this->exec((string) $_GET["run"]); }
+                    /** @psalm-taint-sink shell $command */
+                    protected function exec(string $command): void {} // TaintedShell
+                }
+                final class A extends Base {}
+                final class B extends Base {
+                    /** @psalm-taint-sink shell $command */
+                    protected function exec(string $command): void {} // TaintedShell, TaintedShell
+                }
+
+                (new A())->run();
+                (new B())->run();',
+            'a source each class is called for at a place of its own' => '<?php
+                abstract class Base {
+                    /** @psalm-taint-source input */
+                    public function input(): string { return ""; }
+                }
+                final class A extends Base {}
+                final class B extends Base {}
+
+                echo (new A())->input(); // TaintedHtml, TaintedTextWithQuotes
+                echo (new B())->input(); // TaintedHtml, TaintedTextWithQuotes
+                shell_exec((new A())->input()); // TaintedShell
+                shell_exec((new B())->input()); // TaintedShell',
+            'arguments given to the constructor' => '<?php
+                abstract class Base {
+                    public function __construct(string $command) {
+                        shell_exec($command); // TaintedShell, TaintedShell
+                    }
+                }
+                final class A extends Base {}
+                final class B extends Base {}
+
+                new A((string) $_GET["a"]);
+                new B((string) $_GET["b"]);',
             'arguments given at each call' => '<?php
                 abstract class Base {
                     /** @psalm-taint-sink shell $command */
