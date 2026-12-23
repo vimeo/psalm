@@ -779,6 +779,136 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => ['MissingClosureParamType'],
                 'php_version' => '8.0',
             ],
+            'closureInAnArrayTypedByOneReceiverOfAnEarlierLoopPassIsNotTypedForAnother' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param array<string, Closure(int): void> $c */
+                        public function run(array $c): void {}
+                    }
+
+                    final class B {
+                        /** @param array<string, Closure> $c */
+                        public function run(array $c): void {}
+                    }
+
+                    function f(bool $flag): void {
+                        $x = new A();
+                        while ($flag) {
+                            $x->run(["k" => function ($q): void {
+                                if (is_string($q)) {
+                                    echo $q;
+                                }
+                            }]);
+                            $x = new B();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureParamType'],
+                'php_version' => '8.0',
+            ],
+            'closureInAnArrayTypedByOneReceiverIsNotTypedForAnother' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param array<string, Closure(int): void> $c */
+                        public function run(array $c): void {}
+                    }
+
+                    final class B {
+                        /** @param array<string, Closure> $c */
+                        public function run(array $c): void {}
+                    }
+
+                    function f(A|B $x): void {
+                        $x->run(["k" => function ($q): void {
+                            if (is_string($q)) {
+                                echo $q;
+                            }
+                        }]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureParamType'],
+                'php_version' => '8.0',
+            ],
+            'closureInANestedArrayTypedByOneReceiverIsNotTypedForAnother' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param array<string, list<Closure(int): void>> $c */
+                        public function run(array $c): void {}
+                    }
+
+                    final class B {
+                        /** @param array<string, list<Closure>> $c */
+                        public function run(array $c): void {}
+                    }
+
+                    function f(A|B $x): void {
+                        $x->run(["k" => [function ($q): void {
+                            if (is_string($q)) {
+                                echo $q;
+                            }
+                        }]]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureParamType'],
+                'php_version' => '8.0',
+            ],
+            'closureInAnArrayTypedByOneClassOfAStaticCallIsNotTypedForAnother' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param array<string, Closure(int): void> $c */
+                        public static function run(array $c): void {}
+                    }
+
+                    final class B {
+                        /** @param array<string, Closure> $c */
+                        public static function run(array $c): void {}
+                    }
+
+                    /** @param class-string<A>|class-string<B> $x */
+                    function f(string $x): void {
+                        $x::run(["k" => function ($q): void {
+                            if (is_string($q)) {
+                                echo $q;
+                            }
+                        }]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureParamType'],
+                'php_version' => '8.0',
+            ],
+            'closureInAnArrayTypedByOneCalleeIsNotTypedForAnother' => [
+                'code' => '<?php
+                    /** @param Closure(array<string, Closure>): void|Closure(array<string, Closure(int): void>): void $f */
+                    function f(Closure $f): void {
+                        $f(["k" => function ($q): void {
+                            if (is_string($q)) {
+                                echo $q;
+                            }
+                        }]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureParamType'],
+                'php_version' => '8.0',
+            ],
+            'arrowFunctionInAnArrayGivenToAUnionIsRedundantOnlyIfItIsForEachReceiver' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param array<string, Closure(int): int> $c */
+                        public function run(array $c): void {}
+                    }
+
+                    final class B {
+                        /** @param array<string, Closure(int|null): int> $c */
+                        public function run(array $c): void {}
+                    }
+
+                    function f(A|B $x): void {
+                        $x->run(["k" => fn(?int $i): int => $i ?? 0]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'closureGivenToAUnionOfGenericObjectsIsRedundantOnlyIfItIsForEachOfThem' => [
                 'code' => '<?php
                     /** @template T */
@@ -9024,6 +9154,87 @@ final class ClosureTest extends TestCase
                         });
                     }',
                 'error_message' => 'MissingClosureParamType',
+            ],
+            'inferredParamTypeOfAClosureInAnArrayDoesNotLeakToTheNextLoopPass' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param array<string, Closure(int): void> $c */
+                        public function run(array $c): void {}
+                    }
+
+                    final class B {
+                        /** @param array<string, Closure> $c */
+                        public function run(array $c): void {}
+                    }
+
+                    function f(bool $flag): void {
+                        $x = new A();
+                        while ($flag) {
+                            $x->run(["k" => function ($q): void {
+                                $_ = $q;
+                            }]);
+                            $x = new B();
+                        }
+                    }',
+                'error_message' => 'MissingClosureParamType',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'inferredParamTypeOfAClosureInAnArrayDoesNotLeakToAnotherReceiverOfTheCall' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param array<string, Closure(int): void> $c */
+                        public function run(array $c): void {}
+                    }
+
+                    final class B {
+                        /** @param array<string, Closure> $c */
+                        public function run(array $c): void {}
+                    }
+
+                    function f(B|A $x): void {
+                        $x->run(["k" => function ($q): void {
+                            $_ = $q;
+                        }]);
+                    }',
+                'error_message' => 'MissingClosureParamType',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'inferredParamTypeOfAClosureInAnArrayDoesNotLeakToAnotherCalleeOfTheCall' => [
+                'code' => '<?php
+                    /** @param Closure(array<string, Closure>): void|Closure(array<string, Closure(int): void>): void $f */
+                    function f(Closure $f): void {
+                        $f(["k" => function ($q): void {
+                            $_ = $q;
+                        }]);
+                    }',
+                'error_message' => 'MissingClosureParamType',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'conditionInAClosureInAnArrayIsContradictoryForEachReceiver' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param array<string, Closure(int): void> $c */
+                        public function run(array $c): void {}
+                    }
+
+                    final class B {
+                        /** @param array<string, Closure(float): void> $c */
+                        public function run(array $c): void {}
+                    }
+
+                    function f(A|B $x): void {
+                        $x->run(["k" => function ($q): void {
+                            if (is_string($q)) {
+                                echo $q;
+                            }
+                        }]);
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'wrongArg' => [
                 'code' => '<?php
