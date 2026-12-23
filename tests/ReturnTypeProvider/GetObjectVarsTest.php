@@ -225,6 +225,37 @@ final class GetObjectVarsTest extends TestCase
             'php_version' => '8.0',
         ];
 
+        yield 'propertiesOfAClassExtendingAGenericClassHaveItsTypeArguments' => [
+            'code' => '<?php
+                /** @template T */
+                abstract class Base {
+                    /** @var T */
+                    public $item;
+
+                    /** @param T $item */
+                    public function __construct($item) {
+                        $this->item = $item;
+                    }
+                }
+
+                /** @extends Base<int> */
+                final class IntBox extends Base {}
+
+                /**
+                 * @template U
+                 * @extends Base<list<U>>
+                 */
+                final class ListBox extends Base {}
+
+                /** @param ListBox<string> $list */
+                function f(IntBox $int, ListBox $list): void {
+                    $int_vars = get_object_vars($int);
+                    /** @psalm-check-type-exact $int_vars = array{item: int} */
+                    $list_vars = get_object_vars($list);
+                    /** @psalm-check-type-exact $list_vars = array{item: list<string>} */
+                }',
+        ];
+
         yield 'dynamicProperties' => [
             'code' => '<?php
                 class a {
