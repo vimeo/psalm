@@ -818,6 +818,105 @@ final class TypeAnnotationTest extends TestCase
                     '$imported_entry===' => 'array{key: string, values: list<string>}',
                 ],
             ],
+            'typeAliasWithTemplatesGivesItsArgumentsToANestedAlias' => [
+                'code' => '<?php
+                    /** @psalm-type Pair<T> = array{T, T} */
+                    final class Types {}
+
+                    /**
+                     * @psalm-import-type Pair from Types
+                     * @psalm-type Pairs<U> = list<Pair<U>>
+                     */
+                    final class Middle {
+                        /** @return Pairs<string> */
+                        public static function local(): array {
+                            return [["a", "b"]];
+                        }
+                    }
+
+                    /** @psalm-import-type Pairs from Middle */
+                    final class User {
+                        /** @return Pairs<string> */
+                        public static function imported(): array {
+                            return [["a", "b"]];
+                        }
+                    }
+
+                    $local = Middle::local();
+                    $imported = User::imported();',
+                'assertions' => [
+                    '$local===' => 'list<list{string, string}>',
+                    '$imported===' => 'list<list{string, string}>',
+                ],
+            ],
+            'typeAliasWithTemplatesInAKeyOfAConditionalAndAnOffsetAccess' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-type Keys<T of array> = key-of<T>
+                     * @psalm-type Cond<T> = (T is int ? string : bool)
+                     * @psalm-type Item<T of array, K of array-key> = T[K]
+                     */
+                    final class Types {
+                        /** @return Keys<array{a: 1, b: 2}> */
+                        public static function keys(): string {
+                            return "a";
+                        }
+
+                        /** @return Cond<int> */
+                        public static function cond(): string {
+                            return "a";
+                        }
+
+                        /** @return Cond<string> */
+                        public static function otherCond(): bool {
+                            return true;
+                        }
+
+                        /** @return Item<array{a: int, b: string}, "b"> */
+                        public static function item(): string {
+                            return "a";
+                        }
+                    }
+
+                    /**
+                     * @psalm-import-type Keys from Types
+                     * @psalm-import-type Cond from Types
+                     * @psalm-import-type Item from Types
+                     */
+                    final class User {
+                        /** @return Keys<array{c: 1}> */
+                        public static function keys(): string {
+                            return "c";
+                        }
+
+                        /** @return Cond<int> */
+                        public static function cond(): string {
+                            return "a";
+                        }
+
+                        /** @return Item<array{a: int, b: string}, "a"> */
+                        public static function item(): int {
+                            return 1;
+                        }
+                    }
+
+                    $keys = Types::keys();
+                    $cond = Types::cond();
+                    $other_cond = Types::otherCond();
+                    $item = Types::item();
+                    $imported_keys = User::keys();
+                    $imported_cond = User::cond();
+                    $imported_item = User::item();',
+                'assertions' => [
+                    '$keys===' => "'a'|'b'",
+                    '$cond===' => 'string',
+                    '$other_cond===' => 'bool',
+                    '$item===' => 'string',
+                    '$imported_keys===' => "'c'",
+                    '$imported_cond===' => 'string',
+                    '$imported_item===' => 'int',
+                ],
+            ],
             'classTypeAliasImportWithAlias' => [
                 'code' => '<?php
                     namespace Bar;
@@ -3043,7 +3142,7 @@ final class TypeAnnotationTest extends TestCase
                             return [1, 2];
                         }
                     }',
-                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:25 - Type alias Pair takes 1 template argument',
+                'error_message' => 'TooManyTemplateParams - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:37 - Type alias Pair has too many template params, expecting 1',
             ],
             'importedClassTypeAliasWithTemplatesGivenTooManyArguments' => [
                 'code' => '<?php
@@ -3058,6 +3157,37 @@ final class TypeAnnotationTest extends TestCase
                         }
                     }',
                 'error_message' => 'TooManyTemplateParams - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:36 - Type alias Pair has too many template params, expecting 1',
+            ],
+            'typeAliasWithTemplatesGivenAnArgumentOutsideTheBound' => [
+                'code' => '<?php
+                    /** @psalm-type Num<T of int> = array{v: T} */
+                    final class Types {
+                        /** @return Num<string> */
+                        public static function f(): array {
+                            return ["v" => "a"];
+                        }
+                    }',
+                'error_message' => 'InvalidTemplateParam - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:37 - Template param T of type alias Num expects type int, type string given',
+            ],
+            'importedTypeAliasWithTemplatesGivenAnArgumentOutsideTheBound' => [
+                'code' => '<?php
+                    /** @psalm-type Num<T of int> = array{v: T} */
+                    final class Types {}
+
+                    /** @psalm-import-type Num from Types */
+                    final class User {
+                        /** @return Num<string> */
+                        public static function f(): array {
+                            return ["v" => "a"];
+                        }
+                    }',
+                'error_message' => 'InvalidTemplateParam - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:37 - Template param T of type alias Num expects type int, type string given',
+            ],
+            'typeAliasWithTemplatesOutsideAClass' => [
+                'code' => '<?php
+                    /** @psalm-type Pair<T> = array{T, T} */
+                    $x = 1;',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:21 - Type alias Pair has templates, which only a type alias of a class can have',
             ],
             'classTypeAliasWithTemplatesReferringToItself' => [
                 'code' => '<?php

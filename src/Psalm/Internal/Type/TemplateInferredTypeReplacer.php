@@ -97,12 +97,12 @@ final class TemplateInferredTypeReplacer
     ): Union {
         $recursive_parts = $union->getRecursiveParts();
 
-        // an alias can't hold a template: only the types next to it can
+        // a recursive alias can't hold a template: only the types next to it, and the arguments of other aliases, can
         if ($recursive_parts !== null) {
             $parts = [];
 
             foreach ($recursive_parts as $part) {
-                if ($part instanceof TTypeAlias) {
+                if ($part instanceof TTypeAlias && $part->type_params === []) {
                     $parts[] = $part;
                     continue;
                 }
@@ -694,6 +694,18 @@ final class TemplateInferredTypeReplacer
             );
         }
 
+        // the arguments of an alias may name the templates around it, as in `Pairs<U> = list<Pair<U>>`
+        if ($atomic_type instanceof TTypeAlias && $atomic_type->type_params !== []) {
+            return new TTypeAlias(
+                $atomic_type->declaring_fq_classlike_name,
+                $atomic_type->alias_name,
+                array_map(
+                    static fn(Union $type_param): Union => self::replace($type_param, $template_result, $codebase),
+                    $atomic_type->type_params,
+                ),
+            );
+        }
+
         if ((!$atomic_type instanceof TCallable && !$atomic_type instanceof TClosure)
             || $atomic_type->templates === null
         ) {
@@ -1157,7 +1169,7 @@ final class TemplateInferredTypeReplacer
         TemplateResult $template_result,
         ?Codebase $codebase,
     ): bool {
-        // an alias can't hold a template
+        // a recursive alias can't hold a template
         return $union->getRecursiveParts() === null && array_all(
             $union->getAtomicTypes(),
             static fn(Atomic $atomic_type): bool => self::isNeverAsInput($atomic_type, $template_result, $codebase),

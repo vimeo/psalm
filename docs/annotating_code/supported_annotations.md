@@ -819,7 +819,7 @@ class Types {
 }
 ```
 
-An alias with templates can't refer to itself.
+An argument outside the bound of its template is an `InvalidTemplateParam`. Only an alias of a class can have templates, and an alias with templates can't refer to itself.
 
 ### `@psalm-import-type`
 
