@@ -168,6 +168,7 @@ trait GenericTrait
         $contravariant_offsets = null;
 
         $type_params = $this->type_params;
+        $bounds_before = [];
 
         foreach ($type_params as $offset => $type_param) {
             // no template to look the input up for
@@ -235,6 +236,8 @@ trait GenericTrait
                 && isset($input_offsets[$offset])
                 && $input_type->getProjection($input_offsets[$offset]) === TypeArgumentProjection::Inferred;
 
+            $bounds_before[] = $template_result->lower_bounds;
+
             $type_params[$offset] = TemplateStandinTypeReplacer::replace(
                 $type_param,
                 $template_result,
@@ -257,6 +260,8 @@ trait GenericTrait
                 $depth + 1,
             );
         }
+
+        TemplateStandinTypeReplacer::alignDepthsOfItems($template_result, $bounds_before);
 
         return $type_params === $this->type_params ? null : $type_params;
     }

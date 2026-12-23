@@ -11317,6 +11317,115 @@ final class FunctionTemplateTest extends TestCase
                     '$b===' => 'array{id?: never, ...<string, string>}',
                 ],
             ],
+            'templateOfSeveralItemsIsBoundByEachWhateverItsDepth' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param array{a: T, b: list<T>} $x
+                     * @return T
+                     */
+                    function shape(array $x) {
+                        return $x["a"];
+                    }
+
+                    /**
+                     * @template T
+                     * @param list{T, list<T>} $x
+                     * @return T
+                     */
+                    function pair(array $x) {
+                        return $x[0];
+                    }
+
+                    /**
+                     * @template T
+                     * @param array{a: list<list<T>>, b: T, ...<string, list<T>>} $x
+                     * @return T
+                     */
+                    function unsealed(array $x) {
+                        return $x["b"];
+                    }
+
+                    /**
+                     * @template T of array-key
+                     * @param array<T, list<T>> $x
+                     * @return list<T>
+                     */
+                    function keyAndValue(array $x) {
+                        return array_keys($x);
+                    }
+
+                    /**
+                     * @template T
+                     * @param object{a: T, b: list<T>} $x
+                     * @return T
+                     */
+                    function objectShape(object $x) {
+                        return $x->a;
+                    }
+
+                    $shape = shape(["a" => 1, "b" => ["s"]]);
+                    $emptyList = shape(["a" => 1, "b" => []]);
+                    $pair = pair([1, ["s"]]);
+                    $unsealed = unsealed(["a" => [["s"]], "b" => 1, "x" => [true]]);
+                    $keyAndValue = keyAndValue([1 => ["s"]]);
+                    $objectShape = objectShape((object) ["a" => 1, "b" => ["s"]]);',
+                'assertions' => [
+                    '$shape===' => "'s'|1",
+                    '$emptyList===' => '1',
+                    '$pair===' => "'s'|1",
+                    '$unsealed===' => "'s'|1|true",
+                    '$keyAndValue===' => "list<'s'|1>",
+                    '$objectShape===' => "'s'|1",
+                ],
+            ],
+            'alternativesInsideAnItemStillBindByTheirDeepestOne' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param array{a: T, b: T|iterable<T>} $x
+                     * @return T
+                     */
+                    function alternatives(array $x) {
+                        return $x["a"];
+                    }
+
+                    $list = alternatives(["a" => 1, "b" => ["s"]]);
+                    $bare = alternatives(["a" => 1, "b" => "s"]);',
+                'assertions' => [
+                    '$list===' => "'s'|1",
+                    '$bare===' => "'s'|1",
+                ],
+            ],
+            'itemPinnedByAnInvariantArgumentTakesTheTypeOfTheArgument' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @var T */
+                        public $value;
+
+                        /** @param T $value */
+                        public function __construct($value) {
+                            $this->value = $value;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param array{a: T, b: Box<T>} $x
+                     * @return T
+                     */
+                    function boxed(array $x) {
+                        return $x["a"];
+                    }
+
+                    /** @param Box<float> $box */
+                    function test(Box $box): float {
+                        $pinned = boxed(["a" => 1, "b" => $box]);
+                        /** @psalm-check-type-exact $pinned = float */
+                        return $pinned;
+                    }',
+            ],
             'templateOfTheItemsAShapeDoesNotList' => [
                 'code' => '<?php
                     /**
