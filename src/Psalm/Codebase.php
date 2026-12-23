@@ -3028,11 +3028,7 @@ final class Codebase
                             $member_keys[$completion_item->kind . ' ' . $completion_item->label] = true;
                         }
 
-                        foreach (MixinLookup::getScopes(
-                            $this->classlike_storage_provider,
-                            $this->classlikes,
-                            $class_storage,
-                        ) as $scope) {
+                        foreach (MixinLookup::getScopes($this->classlikes, $class_storage) as $scope) {
                             foreach ($scope->getMixins() as $mixin) {
                                 if (!$mixin instanceof TNamedObject
                                     || in_array($mixin->value, $ignore_fq_class_names, true)
