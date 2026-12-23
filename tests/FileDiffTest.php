@@ -2306,6 +2306,26 @@ final class FileDiffTest extends TestCase
                 [[1, 0]],
                 [[54, 122], [141, 209]],
             ],
+            'addLineBeforeTheFirstStatementOfAFunction' => [
+                '<?php
+                namespace Foo;
+
+                function foo() : void {
+                    $a = 1;
+                }',
+                '<?php
+                namespace Foo;
+
+                function foo() : void {
+
+                    $a = 1;
+                }',
+                [],
+                ['foo\foo'],
+                [],
+                [],
+                [[54, 122]],
+            ],
             'functionSignatureChange' => [
                 '<?php
                 namespace Foo;
