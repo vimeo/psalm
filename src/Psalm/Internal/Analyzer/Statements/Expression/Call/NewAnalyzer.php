@@ -1303,28 +1303,32 @@ final class NewAnalyzer extends CallAnalyzer
             return;
         }
 
-        foreach ($stmt->getArgs() as $argument_offset => $arg) {
-            $param_offset = ArgumentsAnalyzer::getParamOffsetOfArg($method_storage->params, $arg, $argument_offset);
-            $path_type = $param_offset !== null ? $method_storage->return_source_params[$param_offset] ?? null : null;
-            $arg_type = $statements_analyzer->node_data->getType($arg->value);
+        $args = $stmt->getArgs();
 
-            if ($path_type === null || !$arg_type) {
-                continue;
-            }
+        foreach ($method_storage->return_source_params as $param_offset => $path_type) {
+            $arg_indices = FunctionCallReturnTypeFetcher::callableArgIndices(
+                $method_storage->params,
+                $args,
+                $param_offset,
+            );
 
-            foreach ($arg_type->parent_nodes as $parent_node) {
-                $graph->addPath(
-                    $parent_node,
-                    $method_source,
-                    $path_type,
-                    $method_storage->added_taints,
-                    $method_storage->removed_taints,
-                    0,
-                    FunctionCallReturnTypeFetcher::getRestoredTaints(
-                        ($method_storage->defining_fqcln ?? '') . '::__construct',
-                        $stmt->getArgs(),
-                    ),
-                );
+            foreach ($arg_indices as $arg_index) {
+                $arg_type = $statements_analyzer->node_data->getType($args[$arg_index]->value);
+
+                foreach ($arg_type->parent_nodes ?? [] as $parent_node) {
+                    $graph->addPath(
+                        $parent_node,
+                        $method_source,
+                        $path_type,
+                        $method_storage->added_taints,
+                        $method_storage->removed_taints,
+                        0,
+                        FunctionCallReturnTypeFetcher::getRestoredTaints(
+                            ($method_storage->defining_fqcln ?? '') . '::__construct',
+                            $args,
+                        ),
+                    );
+                }
             }
         }
     }

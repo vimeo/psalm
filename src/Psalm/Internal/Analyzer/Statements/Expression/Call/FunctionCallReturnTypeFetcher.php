@@ -2124,7 +2124,7 @@ final class FunctionCallReturnTypeFetcher
      * @return list<int>
      * @psalm-mutation-free
      */
-    private static function callableArgIndices(array $params, array $args, int $i): array
+    public static function callableArgIndices(array $params, array $args, int $i): array
     {
         $param = $params[$i] ?? null;
         $indices = [];
