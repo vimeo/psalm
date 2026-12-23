@@ -819,18 +819,20 @@ final class StaticPropertyFetchAnalyzer
         foreach ($class_type->getAtomicTypes() as $atomic_type) {
             $object_types = [];
 
-            foreach ($atomic_type instanceof TTemplateParam ? self::getReceiverTypes($atomic_type->as) : [] as $type) {
-                if (!$type instanceof TNamedObject) {
-                    $object_types = [];
+            if ($atomic_type instanceof TTemplateParam) {
+                foreach (self::getReceiverTypes($atomic_type->as) as $bound_type) {
+                    if (!$bound_type instanceof TNamedObject) {
+                        $object_types = [];
 
-                    break;
+                        break;
+                    }
+
+                    foreach ($atomic_type->extra_types as $extra_type) {
+                        $bound_type = $bound_type->addIntersectionType($extra_type);
+                    }
+
+                    $object_types[] = $bound_type;
                 }
-
-                foreach ($atomic_type->extra_types as $extra_type) {
-                    $type = $type->addIntersectionType($extra_type);
-                }
-
-                $object_types[] = $type;
             }
 
             $receiver_types = [...$receiver_types, ...($object_types === [] ? [$atomic_type] : $object_types)];
