@@ -115,7 +115,7 @@ final class TypeChecker extends TypeVisitor
     private ?TemplateVariance $bound_position = null;
 
     /**
-     * The templates of functions whose bound is being checked: a template named inside its own bound
+     * The templates whose bound is being checked: a template named inside its own bound
      * (`Q of Model<Q>`) is declared there without the bound it is declared with
      *
      * @var array<string, TTemplateParam>
@@ -261,21 +261,19 @@ final class TypeChecker extends TypeVisitor
         } elseif ($type instanceof TTemplateParam) {
             $this->checkTemplateParam($type);
 
-            if (str_starts_with($type->defining_class, 'fn-')) {
-                $this->markChecked($type);
+            $this->markChecked($type);
 
-                foreach ($type->extra_types as $extra_type) {
-                    $this->traverse($extra_type);
-                }
-
-                $this->traverseTemplateBound($type->as, $type);
-
-                return self::DONT_TRAVERSE_CHILDREN;
+            foreach ($type->extra_types as $extra_type) {
+                $this->traverse($extra_type);
             }
+
+            $this->traverseTemplateBound($type->as, $type);
+
+            return self::DONT_TRAVERSE_CHILDREN;
         } elseif ($type instanceof TTemplateParamClass) {
             $this->checkTemplateParam($type);
 
-            if ($type->as_type !== null && str_starts_with($type->defining_class, 'fn-')) {
+            if ($type->as_type !== null) {
                 $this->markChecked($type);
 
                 $this->traverseTemplateBound($type->as_type, new TTemplateParam(
@@ -302,7 +300,7 @@ final class TypeChecker extends TypeVisitor
     }
 
     /**
-     * Checks the bound of the template of a function, where $template stands for itself
+     * Checks the bound of a template, where $template stands for itself
      *
      * @psalm-external-mutation-free
      */
@@ -310,8 +308,14 @@ final class TypeChecker extends TypeVisitor
     {
         $outer_bound_position = $this->bound_position;
         $outer_templates = $this->templates_in_their_bound;
-        $this->bound_position = TemplateVariance::Contravariant;
-        $this->templates_in_their_bound[$template->param_name . ':' . $template->defining_class] = $template;
+
+        if (str_starts_with($template->defining_class, 'fn-')) {
+            $this->bound_position = TemplateVariance::Contravariant;
+        }
+
+        // what the type intersects the template with is not in the bound
+        $this->templates_in_their_bound[$template->param_name . ':' . $template->defining_class]
+            = $template->setIntersectionTypes([]);
 
         $this->traverse($bound);
 
@@ -694,7 +698,10 @@ final class TypeChecker extends TypeVisitor
                         $self_template_key = $self_template->param_name . ':' . $self_template->defining_class;
 
                         if (isset($this->templates_in_their_bound[$self_template_key])) {
-                            $type_param = new Union([$this->templates_in_their_bound[$self_template_key]]);
+                            $type_param = new Union([
+                                $this->templates_in_their_bound[$self_template_key]
+                                    ->setIntersectionTypes($self_template->extra_types),
+                            ]);
                         }
                     }
 

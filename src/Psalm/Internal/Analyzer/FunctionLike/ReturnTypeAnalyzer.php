@@ -187,8 +187,10 @@ final class ReturnTypeAnalyzer
             || MethodComparator::isSignatureReturnTypeContainedBy(
                 $codebase,
                 $defining_class_storage,
+                $storage,
                 $defining_class_storage,
                 $defining_class_storage,
+                $storage,
                 $type,
                 $storage->signature_return_type,
                 $defining_class_storage->name,
@@ -215,19 +217,22 @@ final class ReturnTypeAnalyzer
                     )) {
                         return false;
                     }
-                } elseif ($type !== null
-                    && strtolower((string) $overridden_method_id) === $method_id
-                    && (!$contains_current_type || !MethodComparator::isSignatureReturnTypeContainedBy(
+                } elseif ($type !== null && strtolower((string) $overridden_method_id) === $method_id) {
+                    $override_storage = $codebase->methods->getStorage($declaring_method_id);
+
+                    if (!$contains_current_type || !MethodComparator::isSignatureReturnTypeContainedBy(
                         $codebase,
                         $defining_class_storage,
+                        $storage,
                         $codebase->classlike_storage_provider->get($declaring_method_id->fq_class_name),
                         $class_storage,
+                        $override_storage,
                         $type,
-                        $codebase->methods->getStorage($declaring_method_id)->signature_return_type,
+                        $override_storage->signature_return_type,
                         $class_storage->name,
-                    ))
-                ) {
-                    return false;
+                    )) {
+                        return false;
+                    }
                 }
             }
         }
