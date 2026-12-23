@@ -18,7 +18,9 @@ use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BitwiseNotAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BooleanNotAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\CallableStringResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ReturnsThisAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\MethodCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\NewAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\PartialApplicationAnalyzer;
@@ -65,9 +67,9 @@ use Psalm\IssueBuffer;
 use Psalm\Node\Expr\PartialApplication;
 use Psalm\Node\Expr\VirtualFuncCall;
 use Psalm\Node\Expr\VirtualPipeValue;
+use Psalm\Node\Name\VirtualFullyQualified;
 use Psalm\Node\Scalar\VirtualInterpolatedString;
 use Psalm\Node\VirtualArg;
-use Psalm\Node\VirtualName;
 use Psalm\Node\VirtualNode;
 use Psalm\Plugin\EventHandler\Event\AfterExpressionAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\BeforeExpressionAnalysisEvent;
@@ -84,13 +86,11 @@ use function array_filter;
 use function count;
 use function in_array;
 use function is_string;
-use function ltrim;
 use function preg_match;
 use function spl_object_id;
 use function str_contains;
 use function strpos;
 use function strtolower;
-use function substr;
 
 /**
  * @internal
@@ -117,7 +117,6 @@ final class ExpressionAnalyzer
         PhpParser\Node\Expr $stmt,
         Context $context,
         bool $array_assignment = false,
-        ?Context $global_context = null,
         ?PhpParser\Node\Stmt $from_stmt = null,
         ?TemplateResult $template_result = null,
         bool $assigned_to_reference = false,
@@ -172,7 +171,6 @@ final class ExpressionAnalyzer
             $stmt,
             $context,
             $array_assignment,
-            $global_context,
             $from_stmt,
             $template_result,
             $assigned_to_reference,
@@ -214,30 +212,18 @@ final class ExpressionAnalyzer
         if (!$context->inside_conditional
             && (AssertionFinder::isComparison($stmt)
                 || $stmt instanceof PhpParser\Node\Expr\Instanceof_
-                || $stmt instanceof PhpParser\Node\Expr\BooleanNot
                 || $stmt instanceof PhpParser\Node\Expr\FuncCall)
+            && $statements_analyzer->node_data->getAssertions($stmt) === null
         ) {
-            $assertions = $statements_analyzer->node_data->getAssertions($stmt);
-
-            if ($assertions === null) {
-                $negate = $context->inside_negation;
-                $negated_expr = $stmt;
-
-                while ($negated_expr instanceof PhpParser\Node\Expr\BooleanNot) {
-                    $negated_expr = $negated_expr->expr;
-                    $negate = !$negate;
-                }
-
-                AssertionFinder::scrapeAssertions(
-                    $negated_expr,
-                    $context->self,
-                    $statements_analyzer,
-                    $codebase,
-                    $negate,
-                    true,
-                    false,
-                );
-            }
+            AssertionFinder::scrapeAssertions(
+                $stmt,
+                $context->self,
+                $statements_analyzer,
+                $codebase,
+                $context->inside_negation,
+                true,
+                false,
+            );
         }
 
         if ($event_dispatcher->after_expression_checks !== []
@@ -265,14 +251,10 @@ final class ExpressionAnalyzer
         $codebase = $statements_analyzer->codebase;
 
         $method_id = null;
-        $separator = $atomic instanceof TLiteralString ? strpos($atomic->value, '::') : false;
         if ($atomic instanceof TKeyedArray) {
             $method_id = CallableTypeComparator::getCallableMethodIdFromTKeyedArray($atomic, $codebase);
-        } elseif ($atomic instanceof TLiteralString && $separator !== false && $separator > 0) {
-            $method_id = new MethodIdentifier(
-                $codebase->classlikes->getUnAliasedName(ltrim(substr($atomic->value, 0, $separator), '\\')),
-                strtolower(substr($atomic->value, $separator + 2)),
-            );
+        } elseif ($atomic instanceof TLiteralString && strpos($atomic->value, '::') > 0) {
+            $method_id = CallableStringResolver::getId($codebase, $atomic->value);
         } elseif ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Concat && $context->self !== null) {
             // a class name only known at runtime, as in static::class . '::method', may name the class the code is in
             $suffix = '';
@@ -283,6 +265,11 @@ final class ExpressionAnalyzer
                 }
 
                 $suffix = $right_type->getSingleStringLiteral()->value . $suffix;
+
+                // what comes before can only complete the name of the method, or the `::`
+                if (preg_match('/^:?[a-zA-Z0-9_\x80-\xff]*$/D', $suffix) !== 1) {
+                    break;
+                }
             }
 
             if (preg_match('/::([a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*)$/D', $suffix, $matches) === 1) {
@@ -441,20 +428,16 @@ final class ExpressionAnalyzer
         PhpParser\Node\Expr $stmt,
         Context $context,
         bool $array_assignment,
-        ?Context $global_context,
         ?PhpParser\Node\Stmt $from_stmt,
-        ?TemplateResult $template_result = null,
-        bool $assigned_to_reference = false,
+        ?TemplateResult $template_result,
+        bool $assigned_to_reference,
     ): bool {
         if ($stmt instanceof PhpParser\Node\Expr\Variable) {
             return VariableFetchAnalyzer::analyze(
                 $statements_analyzer,
                 $stmt,
                 $context,
-                false,
-                null,
                 $array_assignment,
-                false,
                 $assigned_to_reference,
             );
         }
@@ -467,12 +450,15 @@ final class ExpressionAnalyzer
             return AssignmentAnalyzer::analyzeAssignmentOperation($statements_analyzer, $stmt, $context);
         }
 
-        if (($stmt instanceof PhpParser\Node\Expr\MethodCall || $stmt instanceof PhpParser\Node\Expr\NullsafeMethodCall)
-            && $statements_analyzer->codebase->analysis_php_version_id >= 8_00_00
-            && ($short_circuited = NullsafeAnalyzer::analyzeShortCircuitedCall($statements_analyzer, $stmt, $context))
+        if ($statements_analyzer->codebase->analysis_php_version_id >= 8_00_00
+            && ($short_circuited = NullsafeAnalyzer::analyzeShortCircuitedLink($statements_analyzer, $stmt, $context))
                 !== null
         ) {
             return $short_circuited;
+        }
+
+        if ($stmt instanceof PhpParser\Node\Expr\MethodCall || $stmt instanceof PhpParser\Node\Expr\StaticCall) {
+            ReturnsThisAnalyzer::resetReturnsThis($stmt);
         }
 
         if ((($stmt instanceof PhpParser\Node\Expr\MethodCall || $stmt instanceof PhpParser\Node\Expr\StaticCall)
@@ -533,14 +519,12 @@ final class ExpressionAnalyzer
             return true;
         }
 
-
         if ($stmt instanceof PhpParser\Node\Expr\UnaryMinus || $stmt instanceof PhpParser\Node\Expr\UnaryPlus) {
             return UnaryPlusMinusAnalyzer::analyze($statements_analyzer, $stmt, $context);
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\Isset_) {
             IssetAnalyzer::analyze($statements_analyzer, $stmt, $context);
-            $statements_analyzer->node_data->setType($stmt, Type::getBool());
 
             return true;
         }
@@ -571,14 +555,10 @@ final class ExpressionAnalyzer
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\BinaryOp) {
-            /** @var int $nesting */
-            $nesting = $stmt->getAttribute(BinaryOpAnalyzer::NESTING_ATTRIBUTE, 0);
-
             return BinaryOpAnalyzer::analyze(
                 $statements_analyzer,
                 $stmt,
                 $context,
-                $nesting,
                 $from_stmt !== null,
             );
         }
@@ -657,7 +637,7 @@ final class ExpressionAnalyzer
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\Include_) {
-            return IncludeAnalyzer::analyze($statements_analyzer, $stmt, $context, $global_context);
+            return IncludeAnalyzer::analyze($statements_analyzer, $stmt, $context);
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\Eval_) {
@@ -719,32 +699,30 @@ final class ExpressionAnalyzer
             );
 
             $concat = new VirtualInterpolatedString($stmt->parts, $stmt->getAttributes());
-            $virtual_call = new VirtualFuncCall(new VirtualName(['shell_exec']), [
+            $virtual_call = new VirtualFuncCall(new VirtualFullyQualified(['shell_exec']), [
                 new VirtualArg($concat),
             ], $stmt->getAttributes());
-            return self::handleExpression(
-                $statements_analyzer,
-                $virtual_call,
-                $context,
-                $array_assignment,
-                $global_context,
-                $from_stmt,
-                $template_result,
-                $assigned_to_reference,
-            );
+
+            if (!FunctionCallAnalyzer::analyze($statements_analyzer, $virtual_call, $context)) {
+                return false;
+            }
+
+            $call_type = $statements_analyzer->node_data->getType($virtual_call);
+
+            if ($call_type) {
+                $statements_analyzer->node_data->setType($stmt, $call_type);
+            }
+
+            return true;
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\Print_) {
             $was_inside_call = $context->inside_call;
             $context->inside_call = true;
-            if (PrintAnalyzer::analyze($statements_analyzer, $stmt, $context) === false) {
-                $context->inside_call = $was_inside_call;
-
-                return false;
-            }
+            $analyzed = PrintAnalyzer::analyze($statements_analyzer, $stmt, $context);
             $context->inside_call = $was_inside_call;
 
-            return true;
+            return $analyzed;
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\Yield_) {
@@ -813,7 +791,7 @@ final class ExpressionAnalyzer
         }
 
         try {
-            $suppressed = DocComment::parsePreservingLength($docblock)->tags['psalm-suppress'] ?? [];
+            $suppressed = DocComment::parsePreservingLength($docblock, true)->tags['psalm-suppress'] ?? [];
         } catch (DocblockParseException) {
             return [];
         }

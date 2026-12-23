@@ -626,6 +626,19 @@ final class ForTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.2',
             ],
+            'variableAssignedByTwoForConditionsBeforeTheDecidingOneHasTheLastAssignedType' => [
+                'code' => '<?php
+                    /** @param resource $h */
+                    function f($h): string {
+                        for (; $line = fgets($h), $line = trim((string) $line), $line !== "";) {
+                            if (rand(0, 1)) {
+                                break;
+                            }
+                        }
+
+                        return $line;
+                    }',
+            ],
             'variableDefinedBeforeAForAndAssignedSeveralTimesInItsConditionHasWhatTheLastConditionLeaves' => [
                 'code' => '<?php
                     $value = "a";
@@ -1966,6 +1979,21 @@ final class ForTest extends TestCase
             ],
             'variableAssignedAfterAnInnerLoopBreakingTheOuterOneIsPossiblyUndefined' => [
                 'code' => '<?php
+                    function f(int $n): void {
+                        for ($i = 0; $i < 10; ++$i) {
+                            for ($j = 0; $j < $n; ++$j) {
+                                break 2;
+                            }
+
+                            $foo = 1;
+                        }
+
+                        echo $foo;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'variableAssignedAfterAnInnerLoopAlwaysBreakingTheOuterOneIsUndefined' => [
+                'code' => '<?php
                     function f(): void {
                         for ($i = 0; $i < 10; ++$i) {
                             for ($j = 0; $j < 10; ++$j) {
@@ -1977,7 +2005,7 @@ final class ForTest extends TestCase
 
                         echo $foo;
                     }',
-                'error_message' => 'PossiblyUndefinedVariable',
+                'error_message' => 'UndefinedVariable',
             ],
             'variableAssignedAfterASwitchAndALoopBreakingTheOuterLoopIsPossiblyUndefined' => [
                 'code' => '<?php

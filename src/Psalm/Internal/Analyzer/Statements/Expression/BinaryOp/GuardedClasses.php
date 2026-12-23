@@ -22,6 +22,7 @@ use const ARRAY_FILTER_USE_BOTH;
 final class GuardedClasses
 {
     private const FUNCTIONS = ['class_exists', 'interface_exists', 'enum_exists'];
+    private const FUNCTION_CHECKS = ['function_exists'];
 
     /**
      * Those of the classes that exist when the expression evaluates to the given result that Psalm doesn't know,
@@ -36,6 +37,16 @@ final class GuardedClasses
             static fn(bool $_, string $class_name): bool => !$codebase->classOrInterfaceOrEnumExists($class_name),
             ARRAY_FILTER_USE_BOTH,
         );
+    }
+
+    /**
+     * The functions that exist when the expression evaluates to the given result
+     *
+     * @return array<lowercase-string, true>
+     */
+    public static function functionsWhenResult(PhpParser\Node\Expr $expr, bool $result): array
+    {
+        return self::whenResult($expr, $result, self::FUNCTION_CHECKS);
     }
 
     /**
@@ -73,14 +84,19 @@ final class GuardedClasses
 
     /**
      * The classes that exist when the expression evaluates to the given result, because of the
-     * class_exists(), interface_exists() and enum_exists() checks it is made of
+     * class_exists(), interface_exists() and enum_exists() checks it is made of (or the functions, because of its
+     * function_exists() checks)
      *
+     * @param list<string> $checks
      * @return array<lowercase-string, true>
      */
-    public static function whenResult(PhpParser\Node\Expr $expr, bool $result): array
-    {
+    public static function whenResult(
+        PhpParser\Node\Expr $expr,
+        bool $result,
+        array $checks = self::FUNCTIONS,
+    ): array {
         if ($expr instanceof PhpParser\Node\Expr\BooleanNot) {
-            return self::whenResult($expr->expr, !$result);
+            return self::whenResult($expr->expr, !$result, $checks);
         }
 
         if ($expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
@@ -90,8 +106,8 @@ final class GuardedClasses
         ) {
             $is_and = $expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
                 || $expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd;
-            $left = self::whenResult($expr->left, $result);
-            $right = self::whenResult($expr->right, $result);
+            $left = self::whenResult($expr->left, $result, $checks);
+            $right = self::whenResult($expr->right, $result, $checks);
 
             // `a && b` is true when both are, false when either is; `a || b` is the other way round
             return $is_and === $result ? [...$left, ...$right] : array_intersect_key($left, $right);
@@ -112,7 +128,7 @@ final class GuardedClasses
                 ) {
                     $compared_with_true = $other->name->toLowerString() === 'true';
 
-                    return self::whenResult($operand, $result === ($is_equal === $compared_with_true));
+                    return self::whenResult($operand, $result === ($is_equal === $compared_with_true), $checks);
                 }
             }
 
@@ -122,7 +138,7 @@ final class GuardedClasses
         if ($result
             && $expr instanceof PhpParser\Node\Expr\FuncCall
             && $expr->name instanceof PhpParser\Node\Name
-            && in_array($expr->name->toLowerString(), self::FUNCTIONS, true)
+            && in_array($expr->name->toLowerString(), $checks, true)
             && isset($expr->getArgs()[0])
         ) {
             $class = AssertionFinder::getLiteralClassName($expr->getArgs()[0]->value);

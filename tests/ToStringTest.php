@@ -380,6 +380,111 @@ final class ToStringTest extends TestCase
                         echo $a;
                     }',
             ],
+            'intersectionIsStringableWhateverItsOrder' => [
+                'code' => '<?php
+                    interface HasName {}
+
+                    class Tag {
+                        /** @return non-empty-string */
+                        public function __toString(): string { return "tag"; }
+                    }
+
+                    function show(string $s): void {}
+
+                    /** @param non-empty-string $s */
+                    function showNonEmpty(string $s): void {}
+
+                    /** @param stringable-object $o */
+                    function takesStringable(object $o): void {}
+
+                    /**
+                     * @template T of Stringable
+                     * @template TTag of Tag
+                     * @param object{id: int}&Tag $tag_of_shape
+                     * @param Stringable&Tag $tag
+                     * @param HasName&T $template
+                     * @param HasName&TTag $tag_template
+                     */
+                    function f(
+                        HasName&Stringable $name,
+                        object $tag_of_shape,
+                        object $tag,
+                        object $template,
+                        object $tag_template,
+                    ): void {
+                        takesStringable($template);
+                        show($template);
+                        showNonEmpty($tag_template);
+                        takesStringable($name);
+                        show($name);
+                        show($tag_of_shape);
+                        showNonEmpty($tag);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ImplicitToStringCast'],
+                'php_version' => '8.1',
+            ],
+            'intersectionWithATemplateHasEveryToStringOfItsBound' => [
+                'code' => '<?php
+                    interface HasName {}
+
+                    class Tag {
+                        /** @return non-empty-string */
+                        public function __toString(): string { return "tag"; }
+                    }
+
+                    class Label {
+                        /** @return non-empty-string */
+                        public function __toString(): string { return "label"; }
+                    }
+
+                    /** @param non-empty-string $s */
+                    function show(string $s): void {}
+
+                    /**
+                     * @template TFirst of Tag&Stringable
+                     * @template TLast of Stringable&Tag
+                     * @template TNested of TLast
+                     * @template TUnion of (Stringable&Tag)|(Stringable&Label)
+                     * @param HasName&TFirst $first
+                     * @param HasName&TLast $last
+                     * @param HasName&TNested $nested
+                     * @param HasName&TUnion $union
+                     */
+                    function f(object $first, object $last, object $nested, object $union): void {
+                        show($first);
+                        show($last);
+                        show($nested);
+                        show($union);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ImplicitToStringCast'],
+                'php_version' => '8.1',
+            ],
+            'inheritedToStringOfAGenericClassReturnsTheTypeTheChildGivesIt' => [
+                'code' => '<?php
+                    /** @template T of string */
+                    class Box {
+                        /** @param T $value */
+                        public function __construct(private string $value) {}
+
+                        /** @return T */
+                        public function __toString(): string { return $this->value; }
+                    }
+
+                    /** @extends Box<non-empty-string> */
+                    final class NonEmptyBox extends Box {}
+
+                    /** @param non-empty-string $s */
+                    function show(string $s): void {}
+
+                    function f(NonEmptyBox $box): void {
+                        show($box);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ImplicitToStringCast'],
+                'php_version' => '8.0',
+            ],
             'PHP80-stringableInterface' => [
                 'code' => '<?php
                     interface Foo extends Stringable {}
@@ -456,6 +561,39 @@ final class ToStringTest extends TestCase
                         }
                     }
                 ',
+            ],
+            'intersectionWithAPartThatFitsWithoutToString' => [
+                'code' => '<?php
+                    /** @template-covariant T */
+                    interface Getter {}
+
+                    /** @extends Getter<string> */
+                    interface StringGetter extends Getter {}
+
+                    /** @param Getter<string> $_getter */
+                    function takesString(Getter $_getter): void {}
+
+                    /**
+                     * @template T of Getter<Stringable>
+                     * @param Getter<Stringable>&StringGetter $first
+                     * @param StringGetter&Getter<Stringable> $last
+                     * @param T&StringGetter $first_template
+                     * @param StringGetter&T $last_template
+                     */
+                    function give(
+                        Getter $first,
+                        Getter $last,
+                        Getter $first_template,
+                        Getter $last_template,
+                    ): void {
+                        takesString($first);
+                        takesString($last);
+                        takesString($first_template);
+                        takesString($last_template);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'toStringToImplode' => [
                 'code' => '<?php
@@ -559,6 +697,67 @@ final class ToStringTest extends TestCase
                     fooFoo(new A());',
                 'error_message' => 'ImplicitToStringCast',
             ],
+            'covariantArgumentWithToString' => [
+                'code' => '<?php
+                    /** @template-covariant T */
+                    interface Getter {}
+
+                    /** @param Getter<string> $_getter */
+                    function takesString(Getter $_getter): void {}
+
+                    /** @param Getter<Stringable> $getter */
+                    function give(Getter $getter): void {
+                        takesString($getter);
+                    }',
+                'error_message' => 'ImplicitToStringCast',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'iteratorWithToStringForAnIterable' => [
+                'code' => '<?php
+                    /** @param iterable<int, string> $_strings */
+                    function takesStrings(iterable $_strings): void {}
+
+                    /** @param Iterator<int, Stringable> $iterator */
+                    function give(Iterator $iterator): void {
+                        takesStrings($iterator);
+                    }',
+                'error_message' => 'ImplicitToStringCast',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'intersectionWithACovariantArgumentWithToString' => [
+                'code' => '<?php
+                    /** @template-covariant T */
+                    interface Getter {}
+
+                    /** @param Getter<string>&Countable $_getter */
+                    function takesString(Getter $_getter): void {}
+
+                    /** @param Getter<Stringable>&Countable $getter */
+                    function give(Getter $getter): void {
+                        takesString($getter);
+                    }',
+                'error_message' => 'ImplicitToStringCast',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'contravariantArgumentWithToString' => [
+                'code' => '<?php
+                    /** @template-contravariant T */
+                    interface Sink {}
+
+                    /** @param Sink<Stringable> $_sink */
+                    function takesStringable(Sink $_sink): void {}
+
+                    /** @param Sink<string> $sink */
+                    function give(Sink $sink): void {
+                        takesStringable($sink);
+                    }',
+                'error_message' => 'ImplicitToStringCast',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'implicitCastToUnion' => [
                 'code' => '<?php
                     class A {
@@ -575,6 +774,91 @@ final class ToStringTest extends TestCase
                     function fooFoo($b): void {}
                     fooFoo(new A());',
                 'error_message' => 'ImplicitToStringCast',
+            ],
+            'intersectionWithoutToStringIsNoString' => [
+                'code' => '<?php
+                    interface HasName {}
+                    interface HasId {}
+
+                    function show(string $s): void {}
+
+                    function f(HasName&HasId $o): void {
+                        show($o);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'intersectionWithATemplateOfABoundPartlyWithoutToStringIsNoString' => [
+                'code' => '<?php
+                    interface HasName {}
+                    final class Plain {}
+
+                    function show(string $s): void {}
+
+                    /**
+                     * @template T of Stringable|Plain
+                     * @param HasName&T $o
+                     */
+                    function f(object $o): void {
+                        show($o);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'toStringReturningOneOfTheExpectedLiteral' => [
+                'code' => '<?php
+                    class Side {
+                        /** @return "left"|"right" */
+                        public function __toString(): string { return "left"; }
+                    }
+
+                    /** @param "left" $s */
+                    function goLeft(string $s): void {}
+
+                    function f(Side $side): void {
+                        goLeft($side);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+                'error_levels' => ['ImplicitToStringCast'],
+                'php_version' => '8.1',
+            ],
+            'stringableObjectGivenWhereANonEmptyStringIsExpected' => [
+                'code' => '<?php
+                    /** @param non-empty-string $s */
+                    function show(string $s): void {}
+
+                    /** @param stringable-object $o */
+                    function f(object $o): void {
+                        show($o);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+                'error_levels' => ['ImplicitToStringCast'],
+            ],
+            'inheritedToStringOfAGenericClassReturningAnotherType' => [
+                'code' => '<?php
+                    /** @template T of string */
+                    class Box {
+                        /** @param T $value */
+                        public function __construct(private string $value) {}
+
+                        /** @return T */
+                        public function __toString(): string { return $this->value; }
+                    }
+
+                    /** @extends Box<non-empty-string> */
+                    final class NonEmptyBox extends Box {}
+
+                    /** @param numeric-string $s */
+                    function show(string $s): void {}
+
+                    function f(NonEmptyBox $box): void {
+                        show($box);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+                'error_levels' => ['ImplicitToStringCast'],
+                'php_version' => '8.0',
             ],
             'implicitCastFromInterface' => [
                 'code' => '<?php

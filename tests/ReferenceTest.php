@@ -792,6 +792,116 @@ final class ReferenceTest extends TestCase
                     '$arr===' => 'list{decimal-int-string, ...<int>}',
                 ],
             ],
+            'itemOfNestedItemBoundByReferenceIsNarrowedByIssetInAnElseif' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $cols
+                     * @param int|string $value
+                     */
+                    function f(array $cols, $value): void {
+                        $rows = [];
+                        foreach ($cols as $col) {
+                            $ref = &$rows["r"][$col];
+                            if (!isset($ref["attributes"])) {
+                                $ref["attributes"] = $value;
+                            } elseif (!is_int($ref["attributes"])) {
+                                /** @psalm-check-type-exact $ref = array{attributes: string} */;
+                                $ref["attributes"] = 2;
+                            }
+                        }
+                    }
+                ',
+            ],
+            'itemOfNestedItemOfANonEmptyArrayBoundByReferenceIsNarrowedByIssetInAnElseif' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $cols
+                     * @param int|string $value
+                     */
+                    function f(array $cols, $value): void {
+                        $rows = [];
+                        foreach ($cols as $col) {
+                            $rows["r"]["z"] = null;
+                            $ref = &$rows["r"][$col];
+                            if (!isset($ref["attributes"])) {
+                                $ref["attributes"] = $value;
+                            } elseif (!is_int($ref["attributes"])) {
+                                /** @psalm-check-type-exact $ref = array{attributes: string} */;
+                                $ref["attributes"] = 2;
+                            }
+                        }
+                    }
+                ',
+            ],
+            'itemOfNestedItemBoundByReferenceIsNarrowedByInstanceofInAnElseif' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $cols
+                     * @param object $value
+                     */
+                    function f(array $cols, $value): void {
+                        $rows = [];
+                        foreach ($cols as $col) {
+                            $ref = &$rows["r"][$col];
+                            if (!isset($ref["attributes"])) {
+                                $ref["attributes"] = $value;
+                            } elseif (!($ref["attributes"] instanceof ArrayObject)) {
+                                /** @psalm-check-type-exact $ref = array{attributes: object} */;
+                                $ref["attributes"] = new ArrayObject();
+                            }
+                        }
+                    }
+                ',
+            ],
+            'itemBoundByReferenceTakesACountableValue' => [
+                'code' => '<?php
+                    /** @param mixed $v */
+                    function f(string $k, $v): string {
+                        $a = [];
+                        $r = &$a[$k];
+                        if (is_countable($v)) {
+                            $r = $v;
+                            /** @psalm-check-type-exact $a = array<string, Countable|array<array-key, mixed>> */;
+                            if ($a) {
+                                return "filled";
+                            }
+                        }
+                        return "empty";
+                    }
+                ',
+            ],
+            'itemBoundByReferenceTakesAnArrayOrAnObject' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /** @param mixed $v */
+                    function f(string $k, $v): string {
+                        $a = [];
+                        $r = &$a[$k];
+                        if (is_array($v) || $v instanceof Foo) {
+                            $r = $v;
+                            /** @psalm-check-type-exact $a = array<string, Foo|array<array-key, mixed>> */;
+                            if ($a) {
+                                return "filled";
+                            }
+                        }
+                        return "empty";
+                    }
+                ',
+            ],
+            'nestedItemBoundByReferenceTakesACountableValue' => [
+                'code' => '<?php
+                    /** @param mixed $v */
+                    function f(string $k, $v): void {
+                        $a = [];
+                        $r = &$a["r"][$k];
+                        if (is_countable($v)) {
+                            $r = $v;
+                            /** @psalm-check-type-exact $a = array{r: array<string, Countable|array<array-key, mixed>>} */;
+                        }
+                    }
+                ',
+            ],
             'writeThroughReferenceToOffsetChangesArrayType' => [ // #13965
                 'code' => '<?php
                     /** @return array{x: string} */
@@ -1111,6 +1221,17 @@ final class ReferenceTest extends TestCase
                         }
                     };',
             ],
+            'globalReplacesAReferenceBoundInABranch' => [
+                'code' => '<?php
+                    function f(bool $b, int $i): int {
+                        if ($b) {
+                            $v = &$i;
+                        }
+                        global $v;
+                        $v = 1;
+                        return $i;
+                    }',
+            ],
             'globalDetachesVariableFromTheReferencesBoundToIt' => [
                 'code' => '<?php
                     function assignReferencedAfterGlobal(int|string $v): int|string {
@@ -1237,6 +1358,97 @@ final class ReferenceTest extends TestCase
                 ',
                 'assertions' => [
                     '$out===' => 'array{a: array{b: \'z\'}}',
+                ],
+            ],
+            'unsetThroughAReferenceToAnArrayItemChangesTheArray' => [
+                'code' => '<?php
+                    $a = ["k" => ["x" => 1, "y" => 2]];
+                    $r = &$a["k"];
+                    unset($r["x"]);
+
+                    $b = ["k" => ["l" => ["x" => 1, "y" => 2]]];
+                    $s = &$b["k"];
+                    unset($s["l"]["x"]);
+
+                    $c = ["k" => ["l" => ["x" => 1, "y" => 2]]];
+                    $t = &$c["k"]["l"];
+                    unset($t["x"]);
+
+                    $u = ["x" => 1, "y" => 2];
+                    $d = [];
+                    $d["k"] = &$u;
+                    unset($u["x"]);
+
+                    $e = ["k" => ["x" => 1, "y" => 2]];
+                    $v = &$e["k"];
+                    unset($e["k"]);
+                    unset($v["x"]);',
+                'assertions' => [
+                    '$a===' => 'array{k: array{y: 2}}',
+                    '$b===' => 'array{k: array{l: array{y: 2}}}',
+                    '$c===' => 'array{k: array{l: array{y: 2}}}',
+                    '$d===' => 'array{k: array{y: 2}}',
+                    '$e===' => 'array<never, never>',
+                    '$v===' => 'array{y: 2}',
+                ],
+            ],
+            'unsetThroughAPossibleReferenceMayChangeTheArray' => [
+                'code' => '<?php
+                    $a = ["x" => 1, "y" => 2];
+                    $b = ["k" => ["x" => 1, "y" => 2]];
+                    $r = ["x" => 1, "y" => 2];
+                    $s = ["x" => 1, "y" => 2];
+                    if (rand(0, 1)) {
+                        $r = &$a;
+                        $s = &$b["k"];
+                    }
+                    unset($r["x"], $s["x"]);',
+                'assertions' => [
+                    '$a===' => 'array{x?: 1, y: 2}',
+                    '$b===' => 'array{k: array{x?: 1, y: 2}}',
+                ],
+            ],
+            'unsetThroughAPossibleReferenceGivesTheArrayNoItemOfTheOther' => [
+                'code' => '<?php
+                    $a = ["x" => 1, "y" => 2];
+                    $b = ["k" => ["x" => 1, "y" => 2]];
+                    $r = ["x" => "s", "z" => "q"];
+                    $s = ["x" => "s", "z" => "q"];
+                    if (rand(0, 1)) {
+                        $r = &$a;
+                        $s = &$b["k"];
+                    }
+                    unset($r["x"], $s["x"]);
+                    echo $a["y"], $b["k"]["y"];',
+                'assertions' => [
+                    '$a===' => 'array{x?: 1, y: 2}',
+                    '$b===' => 'array{k: array{x?: 1, y: 2}}',
+                ],
+            ],
+            'unsetThroughAReferenceToAListItemKeepsTheList' => [
+                'code' => '<?php
+                    /**
+                     * @param list<array<string, string>> $data
+                     * @return list<array<string, string>>
+                     */
+                    function f(array $data): array {
+                        foreach ($data as $k => $_) {
+                            $row = &$data[$k];
+                            unset($row["city"]);
+                            unset($row);
+                        }
+                        return $data;
+                    }
+                    /** @var list<array{x: int, y: int}> $rows */
+                    $rows = [];
+                    /** @var int<0, max> $i */
+                    $i = 0;
+                    if (isset($rows[$i])) {
+                        $row = &$rows[$i];
+                        unset($row["x"]);
+                    }',
+                'assertions' => [
+                    '$rows===' => 'list<array{x?: int, y: int}>',
                 ],
             ],
             'catchIntoReferenceToOffsetChangesArrayType' => [
@@ -2588,6 +2800,36 @@ final class ReferenceTest extends TestCase
                     $r = "x";
                     echo $b;',
                 'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'foreachByReferenceDoesNotWriteToTheVariableItsValueWasBoundTo' => [
+                'code' => '<?php
+                    $a = "a";
+                    $r = &$a;
+                    foreach ([1, 2] as &$r) {
+                        $r = 3;
+                        $in_the_loop = $a;
+                    }
+
+                    $b = "b";
+                    $s = &$b;
+                    /** @var list<int> $list */
+                    $list = [];
+                    foreach ($list as &$s) {
+                        $s = 3;
+                    }
+                    unset($s);
+
+                    $t = "t";
+                    $c = &$t;
+                    foreach ([1, 2] as &$t) {
+                        $t = 3;
+                    }',
+                'assertions' => [
+                    '$a===' => "'a'",
+                    '$in_the_loop===' => "'a'",
+                    '$b===' => "'b'",
+                    '$c===' => "'t'",
+                ],
             ],
             'referenceBoundToADestructuredItemWritesToTheVariableItWasBoundTo' => [
                 'code' => '<?php
@@ -4710,6 +4952,131 @@ final class ReferenceTest extends TestCase
                         $r = 1;
                         $d["k"] = $s;
                         return $a[$d["k"]];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'unsetThroughAReferenceToAnArrayItemOfTheReturnedArray' => [
+                'code' => '<?php
+                    /**
+                     * @param array{k: array{x: int, y: int}} $a
+                     * @return array{k: array{x: int, y: int}}
+                     */
+                    function f(array $a): array {
+                        $r = &$a["k"];
+                        unset($r["x"]);
+                        return $a;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'unsetThroughAReferenceToAReferenceToAnArrayItemOfTheReturnedArray' => [
+                'code' => '<?php
+                    /**
+                     * @param array{k: array{x: int, y: int}} $a
+                     * @return array{k: array{x: int, y: int}}
+                     */
+                    function f(array $a): array {
+                        $r = &$a["k"];
+                        $s = &$r;
+                        unset($s["x"]);
+                        return $a;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'unsetThroughAPossibleReferenceForgetsTheCheckedItem' => [
+                'code' => '<?php
+                    /** @param array{x?: int, y: int} $a */
+                    function f(array $a): int {
+                        $r = ["x" => 1, "y" => 2];
+                        if (rand(0, 1)) {
+                            $r = &$a;
+                        }
+                        if (isset($a["x"])) {
+                            unset($r["x"]);
+                            return $a["x"];
+                        }
+                        return 0;
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'unsetThroughAPossibleReferenceToAnArrayItemForgetsTheCheckedItem' => [
+                'code' => '<?php
+                    /** @param array{k: array{x?: int, y: int}} $a */
+                    function f(array $a): int {
+                        $r = ["x" => 1, "y" => 2];
+                        if (rand(0, 1)) {
+                            $r = &$a["k"];
+                        }
+                        if (isset($a["k"]["x"])) {
+                            unset($r["x"]);
+                            return $a["k"]["x"];
+                        }
+                        return 0;
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'unsetThroughAPossibleReferenceKeepsTheItemBoundByReference' => [
+                'code' => '<?php
+                    /**
+                     * @param array{x: int, y: int} $a
+                     * @return array{x?: int, y: int}
+                     */
+                    function f(array $a): array {
+                        $e = &$a["x"];
+                        $r = ["x" => 1, "y" => 2];
+                        if (rand(0, 1)) {
+                            $r = &$a;
+                        }
+                        unset($r["x"]);
+                        $e = "str";
+                        return $a;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'unsetOfANestedOffsetThroughAPossibleReferenceForgetsTheCheckedItem' => [
+                'code' => '<?php
+                    /**
+                     * @param array{k: array{x?: int, y: int}} $a
+                     * @return array{x: int, y: int}
+                     */
+                    function f(array $a): array {
+                        $q = ["k" => ["x" => 1, "y" => 2]];
+                        if (rand(0, 1)) {
+                            $q = &$a;
+                        }
+                        if (isset($a["k"]["x"])) {
+                            unset($q["k"]["x"]);
+                            return $a["k"];
+                        }
+                        return ["x" => 1, "y" => 1];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'unsetThroughAReferenceToAnArrayItemForgetsTheCheckedItem' => [
+                'code' => '<?php
+                    /** @param array{k: array{x?: int, y: int}} $a */
+                    function f(array $a): int {
+                        $r = &$a["k"];
+                        if (isset($a["k"]["x"])) {
+                            unset($r["x"]);
+                            return $a["k"]["x"];
+                        }
+                        return 0;
+                    }',
+                'error_message' => 'InvalidArrayOffset',
+            ],
+            'emptyArrayWhoseItemABoundReferenceTakesACountableValueIsNoLongerEmpty' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $v
+                     * @return array<never, never>
+                     */
+                    function f(string $k, $v): array {
+                        $a = [];
+                        $r = &$a[$k];
+                        if (is_countable($v)) {
+                            $r = $v;
+                        }
+                        return $a;
                     }',
                 'error_message' => 'InvalidReturnStatement',
             ],
