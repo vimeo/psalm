@@ -18,6 +18,7 @@ use PhpParser\Node\Expr\StaticPropertyFetch;
 use PhpParser\Node\Expr\Variable;
 use PhpParser\Node\Identifier;
 use PhpParser\Node\Name;
+use PhpParser\Node\Scalar\String_;
 use Psalm\CodeLocation;
 use Psalm\CodeLocation\Raw;
 use Psalm\Config;
@@ -7122,6 +7123,83 @@ final class TaintTest extends TestCase
         self::assertSame($expected_issues, $taint_issues);
     }
 
+    #[DataProvider('providerTrackUnusedVariables')]
+    public function testAPluginSourceOfHardcodedSecretsOnACallOfABuiltinFunction(bool $track_unused_variables): void
+    {
+        if ($track_unused_variables) {
+            $this->trackUnusedVariables();
+        }
+
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            function assigned(): string {
+                $key = getenv("COMMITTED");
+                return hash_hmac("sha256", "data", (string) $key);
+            }
+            function inline(): string {
+                return hash_hmac("sha256", "data", (string) getenv("COMMITTED"));
+            }
+            function assignedAfterTheCast(): string {
+                $key = (string) getenv("COMMITTED");
+                return hash_hmac("sha256", "data", $key);
+            }
+            function other(): string {
+                return hash_hmac("sha256", "data", (string) getenv("OTHER"));
+            }
+        ');
+        $this->project_analyzer->setPhpVersion('8.2', 'tests');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $socket = new PluginRegistrationSocket($codebase->config, $codebase);
+        $socket->registerHooksFromClass((new class implements AfterExpressionAnalysisInterface {
+            #[Override]
+            public static function afterExpressionAnalysis(AfterExpressionAnalysisEvent $event): ?bool
+            {
+                $expr = $event->getExpr();
+                $source = $event->getStatementsSource();
+                $type = $source->getNodeTypeProvider()->getType($expr);
+
+                if (!$expr instanceof FuncCall
+                    || !$expr->name instanceof Name
+                    || $expr->name->toLowerString() !== 'getenv'
+                    || !($expr->getArgs()[0]->value ?? null) instanceof String_
+                    || $expr->getArgs()[0]->value->value !== 'COMMITTED'
+                    || $type === null
+                ) {
+                    return null;
+                }
+
+                $source->getNodeTypeProvider()->setType($expr, $event->getCodebase()->addTaintSource(
+                    $type,
+                    'my-plugin:COMMITTED',
+                    new CodeLocation($source, $expr),
+                    TaintKind::HARDCODED_SECRET,
+                ));
+
+                return null;
+            }
+        })::class);
+        $codebase->config->initializePlugins($this->project_analyzer);
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $issues = array_values(array_filter(
+            IssueBuffer::getIssuesDataForFile($file_path),
+            static fn(IssueData $issue): bool => !in_array($issue->type, self::IGNORE, true),
+        ));
+
+        self::assertEqualsCanonicalizing(
+            [
+                [4, 'TaintedHardcodedSecret'],
+                [7, 'TaintedHardcodedSecret'],
+                [11, 'TaintedHardcodedSecret'],
+            ],
+            array_map(static fn(IssueData $issue): array => [$issue->line_from, $issue->type], $issues),
+        );
+    }
+
     /**
      * The literals of an array go through one node: only the one under the key fetched is in the trace
      */
@@ -12513,6 +12591,53 @@ final class TaintTest extends TestCase
                         }
                     }',
             ],
+            'otherColumnBoundWithMysqliHasNoTaint' => [
+                'code' => '<?php
+                    function store(mysqli $db): void {
+                        $db->query("INSERT INTO posts (title, body) VALUES (\'x\', \'" . $db->real_escape_string($_POST["body"]) . "\')");
+                    }
+
+                    function show(mysqli $db): void {
+                        $statement = $db->prepare("SELECT title, body FROM posts");
+                        $statement->execute();
+                        $statement->bind_result($title, $body);
+                        while ($statement->fetch()) {
+                            echo (string) $title;
+                        }
+                    }',
+            ],
+            'otherColumnBoundWithMysqliStmtBindResultHasNoTaint' => [
+                'code' => '<?php
+                    function store(mysqli $db): void {
+                        $db->query("INSERT INTO posts (title, body) VALUES (\'x\', \'" . $db->real_escape_string($_POST["body"]) . "\')");
+                    }
+
+                    function show(mysqli $db): void {
+                        $statement = mysqli_prepare($db, "SELECT title, body FROM posts");
+                        if ($statement !== false) {
+                            mysqli_stmt_execute($statement);
+                            mysqli_stmt_bind_result($statement, $title, $body);
+                            mysqli_stmt_fetch($statement);
+                            echo (string) $title;
+                        }
+                    }',
+            ],
+            'otherColumnBoundToUnpackedVariablesHasNoTaint' => [
+                'code' => '<?php
+                    function store(mysqli $db): void {
+                        $db->query("INSERT INTO posts (title, body) VALUES (\'x\', \'" . $db->real_escape_string($_POST["body"]) . "\')");
+                    }
+
+                    function show(mysqli $db): void {
+                        $statement = $db->prepare("SELECT title, body FROM posts");
+                        $statement->execute();
+                        $row = [null, null];
+                        $statement->bind_result(...$row);
+                        while ($statement->fetch()) {
+                            echo (string) $row[0];
+                        }
+                    }',
+            ],
             'rowsUnpackedIntoAVariadicParameterKeepTheirColumns' => [
                 'code' => '<?php
                     final class Db {
@@ -12553,6 +12678,17 @@ final class TaintTest extends TestCase
                     function run(PDO $pdo): void {
                         $pdo->prepare("INSERT INTO users (bio) VALUES (?)")->execute([$_GET["bio"]]);
                         echo (string) $pdo->query("SELECT name FROM tags")->fetch()["name"];
+                    }',
+                'php_version' => '8.1',
+            ],
+            'pgQueryParamsTakesValuesWithoutConnection' => [
+                'code' => '<?php
+                    pg_query_params("SELECT * FROM users WHERE name = $1", [(string) $_GET["name"]]);',
+            ],
+            'pgPrepareNameAfterConnectionIsNoSql' => [
+                'code' => '<?php
+                    function prepare(PgSql\Connection $connection): void {
+                        pg_prepare($connection, (string) $_GET["name"], "SELECT 1");
                     }',
                 'php_version' => '8.1',
             ],
@@ -30325,6 +30461,92 @@ final class TaintTest extends TestCase
                         if ($result instanceof mysqli_result) {
                             echo (string) ($result->fetch_assoc() ?? [])["body"];
                         }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'columnBoundWithMysqliIsReadBack' => [
+                'code' => '<?php
+                    function store(mysqli $db): void {
+                        $db->query("INSERT INTO posts (title, body) VALUES (\'x\', \'" . $db->real_escape_string($_POST["body"]) . "\')");
+                    }
+
+                    function show(mysqli $db): void {
+                        $statement = $db->prepare("SELECT title, body FROM posts");
+                        $statement->execute();
+                        $statement->bind_result($title, $body);
+                        while ($statement->fetch()) {
+                            echo (string) $body;
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'columnBoundWithMysqliStmtBindResultIsReadBack' => [
+                'code' => '<?php
+                    function store(mysqli $db): void {
+                        $db->query("INSERT INTO posts (title, body) VALUES (\'x\', \'" . $db->real_escape_string($_POST["body"]) . "\')");
+                    }
+
+                    function show(mysqli $db): void {
+                        $statement = mysqli_prepare($db, "SELECT title, body FROM posts");
+                        if ($statement !== false) {
+                            mysqli_stmt_execute($statement);
+                            mysqli_stmt_bind_result($statement, $title, $body);
+                            mysqli_stmt_fetch($statement);
+                            echo (string) $body;
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'columnsBoundToUnpackedVariablesAreReadBack' => [
+                'code' => '<?php
+                    function store(mysqli $db): void {
+                        $db->query("INSERT INTO posts (title, body) VALUES (\'x\', \'" . $db->real_escape_string($_POST["body"]) . "\')");
+                    }
+
+                    function show(mysqli $db): void {
+                        $statement = $db->prepare("SELECT title, body FROM posts");
+                        $statement->execute();
+                        $row = [null, null];
+                        $statement->bind_result(...$row);
+                        while ($statement->fetch()) {
+                            echo (string) $row[1];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'columnsBoundToVariablesUnpackedAfterOthersAreReadBack' => [
+                'code' => '<?php
+                    function store(mysqli $db): void {
+                        $db->query("INSERT INTO posts (title, body) VALUES (\'x\', \'" . $db->real_escape_string($_POST["body"]) . "\')");
+                    }
+
+                    function show(mysqli $db): void {
+                        $statement = $db->prepare("SELECT title, body FROM posts");
+                        $statement->execute();
+                        $row = [null];
+                        $statement->bind_result($title, ...$row);
+                        while ($statement->fetch()) {
+                            echo (string) $row[0];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'columnBoundToAPropertyIsReadBack' => [
+                'code' => '<?php
+                    function store(mysqli $db): void {
+                        $db->query("INSERT INTO posts (title, body) VALUES (\'x\', \'" . $db->real_escape_string($_POST["body"]) . "\')");
+                    }
+
+                    final class Post {
+                        public mixed $body = null;
+                    }
+
+                    function show(mysqli $db, Post $post): void {
+                        $statement = $db->prepare("SELECT body FROM posts");
+                        $statement->execute();
+                        $statement->bind_result($post->body);
+                        $statement->fetch();
+                        echo (string) $post->body;
                     }',
                 'error_message' => 'TaintedHtml',
             ],
@@ -51299,6 +51521,55 @@ final class TaintTest extends TestCase
 
                     pg_query($connection, "SELECT * FROM tableA where key = " .$args["key"]);
                     ',
+                'error_message' => 'TaintedSql',
+            ],
+            'pgQueryWithoutConnection' => [
+                'code' => '<?php
+                    pg_query("SELECT * FROM users WHERE name = " . (string) $_GET["name"]);',
+                'error_message' => 'TaintedSql',
+            ],
+            'pgQueryOfAMixedValueWithoutConnection' => [
+                'code' => '<?php
+                    function run(mixed $query): void {
+                        pg_query($query);
+                    }
+
+                    run($_GET["query"]);',
+                'error_message' => 'TaintedSql',
+            ],
+            'pgExecWithoutConnection' => [
+                'code' => '<?php
+                    pg_exec("SELECT * FROM users WHERE name = " . (string) $_GET["name"]);',
+                'error_message' => 'TaintedSql',
+            ],
+            'pgPutLineWithoutConnection' => [
+                'code' => '<?php
+                    pg_put_line((string) $_GET["line"]);',
+                'error_message' => 'TaintedSql',
+            ],
+            'pgPrepareWithoutConnection' => [
+                'code' => '<?php
+                    pg_prepare("find", "SELECT * FROM users WHERE name = " . (string) $_GET["name"]);',
+                'error_message' => 'TaintedSql',
+            ],
+            'pgPrepareOfAMixedValueWithoutConnection' => [
+                'code' => '<?php
+                    function run(mixed $name, mixed $query): void {
+                        pg_prepare($name, $query);
+                    }
+
+                    run("find", $_GET["query"]);',
+                'error_message' => 'TaintedSql',
+            ],
+            'pgQueryParamsWithoutConnection' => [
+                'code' => '<?php
+                    pg_query_params("SELECT * FROM " . (string) $_GET["table"] . " WHERE id = $1", [1]);',
+                'error_message' => 'TaintedSql',
+            ],
+            'pgQueryCalledByNameWithoutConnection' => [
+                'code' => '<?php
+                    $query = "pg_query";
+                    $query("SELECT * FROM users WHERE name = " . (string) $_GET["name"]);',
                 'error_message' => 'TaintedSql',
             ],
             'taintSinkWithComments' => [

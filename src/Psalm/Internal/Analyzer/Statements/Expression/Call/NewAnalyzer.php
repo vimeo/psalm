@@ -549,7 +549,7 @@ final class NewAnalyzer extends CallAnalyzer
         Context $context,
         string $fq_class_name,
     ): void {
-        if (!$codebase->find_unused_variables
+        if (!$codebase->reportsUselessCode()
             || $context->collect_initializations
             || $context->insideUse()
             || $context->inside_unset

@@ -13,6 +13,7 @@ use Psalm\Context;
 use Psalm\Exception\RefactorException;
 use Psalm\Exception\UnsupportedIssueToFixException;
 use Psalm\FileManipulation;
+use Psalm\Internal\Codebase\ClassLikes;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\LanguageServer\LanguageServer;
@@ -850,6 +851,15 @@ final class ProjectAnalyzer
         $source_class_storage = $this->codebase->classlike_storage_provider->get($source);
 
         $destination_ns = implode('\\', explode('\\', $destination, -1));
+        $destination_name = ClassLikes::getShortName($destination);
+        $import = $source_class_storage->aliases?->uses[strtolower($destination_name)] ?? null;
+
+        if ($import !== null && strtolower($import) !== strtolower($source)) {
+            throw new RefactorException(
+                'Cannot rename ' . $source . ' into ' . $destination . ': its file imports ' . $import . ' as '
+                    . $destination_name,
+            );
+        }
 
         if ($destination_ns === '' && $source_class_storage->namespace_name_location) {
             $semicolon_namespaces = array_filter(

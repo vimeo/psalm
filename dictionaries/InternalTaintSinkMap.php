@@ -2,7 +2,8 @@
 
 use Psalm\Type\TaintKind;
 
-// This maps internal function names to sink types that we don’t want to end up there
+// This maps internal function names to sink types that we don’t want to end up there. The sinks of a function are those
+// of all its signatures in the callmap, unless another signature (`pg_query'1`, without the connection) has its own.
 
 /**
  * @var non-empty-array<string, non-empty-list<int-mask-of<TaintKind::*>>>
@@ -49,10 +50,15 @@ return [
 'passthru' => [TaintKind::INPUT_SHELL],
 'pcntl_exec' => [TaintKind::INPUT_SHELL],
 'pg_exec' => [0, TaintKind::INPUT_SQL | TaintKind::INPUT_SQL_UNQUOTED],
+"pg_exec'1" => [TaintKind::INPUT_SQL | TaintKind::INPUT_SQL_UNQUOTED],
 'pg_prepare' => [0, 0, TaintKind::INPUT_SQL | TaintKind::INPUT_SQL_UNQUOTED],
+"pg_prepare'1" => [0, TaintKind::INPUT_SQL | TaintKind::INPUT_SQL_UNQUOTED],
 'pg_put_line' => [0, TaintKind::INPUT_SQL | TaintKind::INPUT_SQL_UNQUOTED],
+"pg_put_line'1" => [TaintKind::INPUT_SQL | TaintKind::INPUT_SQL_UNQUOTED],
 'pg_query' => [0, TaintKind::INPUT_SQL | TaintKind::INPUT_SQL_UNQUOTED],
+"pg_query'1" => [TaintKind::INPUT_SQL | TaintKind::INPUT_SQL_UNQUOTED],
 'pg_query_params' => [0, TaintKind::INPUT_SQL | TaintKind::INPUT_SQL_UNQUOTED],
+"pg_query_params'1" => [TaintKind::INPUT_SQL | TaintKind::INPUT_SQL_UNQUOTED],
 'pg_send_prepare' => [0, 0, TaintKind::INPUT_SQL | TaintKind::INPUT_SQL_UNQUOTED],
 'pg_send_query' => [0, TaintKind::INPUT_SQL | TaintKind::INPUT_SQL_UNQUOTED],
 'pg_send_query_params' => [0, TaintKind::INPUT_SQL | TaintKind::INPUT_SQL_UNQUOTED, 0],
