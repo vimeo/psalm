@@ -38,7 +38,7 @@ final class MethodStorage extends FunctionLikeStorage
     public bool $has_empty_body = false;
 
     /**
-     * Whether every call of the body itself (not of a closure in it) uses `new static`
+     * Whether every call of the body itself (not of a closure in it) uses `new static`, set for a static method only
      */
     public bool $instantiates_static = false;
 

@@ -3720,6 +3720,46 @@ final class ClassTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'privateStaticMethodUsingNewStaticCalledOnAConcreteSubclassFromTheAbstractClass' => [
+                'code' => '<?php
+                    abstract class Foo {
+                        final public function __construct() {}
+
+                        private static function create(): static {
+                            return new static();
+                        }
+
+                        public static function make(): Foo {
+                            return Sub::create();
+                        }
+                    }
+
+                    final class Sub extends Foo {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodPassingNewStaticToAStaticCallOnANullsafeChainCalledOnTheAbstractClass' => [
+                'code' => '<?php
+                    abstract class Foo {
+                        final public function __construct() {}
+
+                        public ?Foo $next = null;
+
+                        public static function nullsafe(?Foo $s): ?Foo {
+                            return $s?->next::of(new static());
+                        }
+
+                        public static function of(Foo $o): Foo {
+                            return $o;
+                        }
+                    }
+
+                    Foo::nullsafe(null);',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedClass'],
+                'php_version' => '8.0',
+            ],
             'staticOfAMethodOverriddenWithSelfIsBoundToTheCalledClass' => [
                 'code' => '<?php
                     abstract class Factory {

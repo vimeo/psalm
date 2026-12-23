@@ -305,7 +305,14 @@ final class ExistingAtomicStaticCallAnalyzer
 
         if ($method_storage) {
             self::checkAbstractCall($statements_analyzer, $stmt, $method_id, $code_location);
-            self::checkStaticInstantiation($statements_analyzer, $stmt, $method_id, $code_location);
+            self::checkStaticInstantiation(
+                $statements_analyzer,
+                $stmt,
+                $method_id,
+                $method_storage,
+                $class_storage,
+                $code_location,
+            );
 
             ReturnsThisAnalyzer::markCallReturningThis(
                 $codebase,
@@ -1008,34 +1015,26 @@ final class ExistingAtomicStaticCallAnalyzer
 
     /**
      * Reports a call naming an abstract class of a static method using `new static`: `static` is that class there
+     *
+     * @param ClassLikeStorage $class_storage the class the call names, which $method_id may not when the method is
+     *                                        private to the calling class
      */
-    public static function checkStaticInstantiation(
+    private static function checkStaticInstantiation(
         StatementsAnalyzer $statements_analyzer,
         StaticCall $stmt,
         MethodIdentifier $method_id,
+        MethodStorage $method_storage,
+        ClassLikeStorage $class_storage,
         CodeLocation $code_location,
     ): void {
-        if (!$stmt->class instanceof PhpParser\Node\Name
-            || in_array($stmt->class->toLowerString(), ['self', 'static', 'parent'], true)
-        ) {
-            return;
-        }
-
-        $codebase = $statements_analyzer->codebase;
-        $method_storage = $codebase->methods->getUserMethodStorage($method_id);
-
-        if ($method_storage === null
-            || !$method_storage->is_static
-            || !$method_storage->instantiates_static
-            || !$codebase->classlike_storage_provider->get($method_id->fq_class_name)->abstract
-        ) {
+        if (!self::namesTheClass($stmt) || !$method_storage->instantiates_static || !$class_storage->abstract) {
             return;
         }
 
         IssueBuffer::maybeAdd(
             new AbstractInstantiation(
-                'Unable to instantiate an abstract class ' . $method_id->fq_class_name . ': '
-                    . $codebase->methods->getCasedMethodId($method_id) . '() uses new static',
+                'Unable to instantiate an abstract class ' . $class_storage->name . ': '
+                    . $statements_analyzer->codebase->methods->getCasedMethodId($method_id) . '() uses new static',
                 $code_location,
             ),
             $statements_analyzer->getSuppressedIssues(),
