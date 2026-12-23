@@ -953,12 +953,8 @@ final class CallableTypeComparator
                             : Type::combineUnionTypes($combined_return_type, $callable->return_type, $codebase);
                     }
 
-                    if ($i > 0
-                        && ($params === null
-                            || $callable->params === null
-                            || count($params) !== count($callable->params))
-                    ) {
-                        $params = null;
+                    if ($i > 0 && $params !== null) {
+                        $params = self::combineUnionCallableParams($codebase, $params, $callable->params);
                     }
                 }
 
@@ -1405,7 +1401,6 @@ final class CallableTypeComparator
 
         $lhs_atomic = $input_type_part->properties[0]->getSingleAtomic();
         if (!$lhs_atomic instanceof TTemplateParamClass
-            || $lhs_atomic->as_type !== null
             || ($bound_objects = $lhs_atomic->getBoundNamedObjects()) === null
             || count($bound_objects) < 2
         ) {
@@ -1423,6 +1418,63 @@ final class CallableTypeComparator
         }
 
         return $pairs !== [] ? $pairs : null;
+    }
+
+    /**
+     * Combines parameter lists from union-bound callables so trailing optional/variadic parameters
+     * do not discard the whole parameter list.
+     *
+     * @param list<FunctionLikeParameter> $left
+     * @param ?list<FunctionLikeParameter> $right
+     * @return ?list<FunctionLikeParameter>
+     */
+    private static function combineUnionCallableParams(
+        Codebase $codebase,
+        array $left,
+        ?array $right,
+    ): ?array {
+        if ($right === null) {
+            return null;
+        }
+
+        $combined = [];
+        $max_count = max(count($left), count($right));
+
+        for ($idx = 0; $idx < $max_count; $idx++) {
+            $p1 = $left[$idx] ?? null;
+            $p2 = $right[$idx] ?? null;
+
+            if ($p1 !== null && $p2 !== null) {
+                if ($p1->is_variadic !== $p2->is_variadic) {
+                    return null;
+                }
+
+                if ($p1->type === null) {
+                    $type = $p2->type;
+                } elseif ($p2->type === null || $p1->type->equals($p2->type)) {
+                    $type = $p1->type;
+                } elseif (UnionTypeComparator::isContainedBy($codebase, $p1->type, $p2->type)) {
+                    $type = $p1->type;
+                } elseif (UnionTypeComparator::isContainedBy($codebase, $p2->type, $p1->type)) {
+                    $type = $p2->type;
+                } else {
+                    return null;
+                }
+
+                $param = clone $p1;
+                $param->type = $type;
+                $param->is_optional = $p1->is_optional && $p2->is_optional;
+                $param->by_ref = $p1->by_ref || $p2->by_ref;
+                $combined[] = $param;
+                continue;
+            }
+
+            $only = $p1 ?? $p2;
+            assert($only !== null);
+            $combined[] = $only;
+        }
+
+        return $combined;
     }
 
     /**

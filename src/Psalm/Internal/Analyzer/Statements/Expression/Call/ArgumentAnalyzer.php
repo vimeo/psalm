@@ -1612,24 +1612,71 @@ final class ArgumentAnalyzer
                     $potential_method_id = null;
 
                     if ($atomic_type instanceof TKeyedArray) {
-                        $potential_method_id = CallableTypeComparator::getCallableMethodIdFromTKeyedArray(
-                            $atomic_type,
-                            $codebase,
-                            $context->calling_method_id,
-                            $statements_analyzer->getFilePath(),
-                        );
+                        $expanded_pairs = CallableTypeComparator::expandUnionBoundClassStringPair($atomic_type);
 
-                        // if we had an array callable, mark it as used now, since it's not possible later
-                        if ($potential_method_id instanceof MethodIdentifier) {
-                            $codebase->methodExists(
-                                $potential_method_id,
+                        if ($expanded_pairs !== null) {
+                            $all_valid = true;
+
+                            foreach ($expanded_pairs as $pair) {
+                                $pair_method_id = CallableTypeComparator::getCallableMethodIdFromTKeyedArray(
+                                    $pair,
+                                    $codebase,
+                                    $context->calling_method_id,
+                                    $statements_analyzer->getFilePath(),
+                                );
+
+                                if (!$pair_method_id instanceof MethodIdentifier) {
+                                    continue;
+                                }
+
+                                $codebase->methodExists(
+                                    $pair_method_id,
+                                    $context->calling_method_id,
+                                    $arg_location,
+                                    $statements_analyzer,
+                                    $statements_analyzer->getFilePath(),
+                                    true,
+                                    $context->insideUse(),
+                                );
+
+                                if (!self::verifyCallableInContext(
+                                    $pair_method_id,
+                                    $cased_method_id,
+                                    $method_id,
+                                    $pair,
+                                    $argument_offset,
+                                    $arg_location,
+                                    $context,
+                                    $statements_analyzer,
+                                )) {
+                                    $all_valid = false;
+                                    break;
+                                }
+                            }
+
+                            if (!$all_valid) {
+                                continue;
+                            }
+                        } else {
+                            $potential_method_id = CallableTypeComparator::getCallableMethodIdFromTKeyedArray(
+                                $atomic_type,
+                                $codebase,
                                 $context->calling_method_id,
-                                $arg_location,
-                                $statements_analyzer,
                                 $statements_analyzer->getFilePath(),
-                                true,
-                                $context->insideUse(),
                             );
+
+                            // if we had an array callable, mark it as used now, since it's not possible later
+                            if ($potential_method_id instanceof MethodIdentifier) {
+                                $codebase->methodExists(
+                                    $potential_method_id,
+                                    $context->calling_method_id,
+                                    $arg_location,
+                                    $statements_analyzer,
+                                    $statements_analyzer->getFilePath(),
+                                    true,
+                                    $context->insideUse(),
+                                );
+                            }
                         }
                     } elseif ($atomic_type instanceof TLiteralString) {
                         $potential_method_id = CallableStringResolver::getId($codebase, $atomic_type->value);
@@ -1789,6 +1836,38 @@ final class ArgumentAnalyzer
 
             foreach ($callable_input_type->getAtomicTypes() as $input_type_part) {
                 if ($input_type_part instanceof TKeyedArray) {
+                    $expanded_pairs = CallableTypeComparator::expandUnionBoundClassStringPair($input_type_part);
+
+                    if ($expanded_pairs !== null) {
+                        foreach ($expanded_pairs as $pair) {
+                            $pair_method_id = CallableTypeComparator::getCallableMethodIdFromTKeyedArray(
+                                $pair,
+                                $codebase,
+                                $context->calling_method_id,
+                                $statements_analyzer->getFilePath(),
+                            );
+
+                            if ($pair_method_id instanceof MethodIdentifier) {
+                                if (!$fits_the_rest && !self::verifyCallableInContext(
+                                    $pair_method_id,
+                                    $cased_method_id,
+                                    $method_id,
+                                    $pair,
+                                    $argument_offset,
+                                    $arg_location,
+                                    $context,
+                                    $statements_analyzer,
+                                )) {
+                                    break;
+                                }
+
+                                $potential_method_ids[] = $pair_method_id;
+                            }
+                        }
+
+                        continue;
+                    }
+
                     $potential_method_id = CallableTypeComparator::getCallableMethodIdFromTKeyedArray(
                         $input_type_part,
                         $codebase,
