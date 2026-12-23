@@ -1500,6 +1500,37 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                     'Ns\A' => 'Ns\B',
                 ],
             ],
+            'renameClassKeepsTheTypeAliasInThrows' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A extends \Exception {}
+
+                    /** @psalm-type Failure = \LogicException|A */
+                    class C {
+                        /** @throws Failure */
+                        public function a(): void {}
+
+                        /** @throws A */
+                        public function b(): void {}
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class B extends \Exception {}
+
+                    /** @psalm-type Failure = \LogicException|B */
+                    class C {
+                        /** @throws Failure */
+                        public function a(): void {}
+
+                        /** @throws B */
+                        public function b(): void {}
+                    }',
+                'migrations' => [
+                    'Ns\A' => 'Ns\B',
+                ],
+            ],
             'renameClassInDocblockUnionsWithSpacesAroundPipe' => [
                 'input' => '<?php
                     namespace Ns;
