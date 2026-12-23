@@ -44,6 +44,7 @@ use function array_unique;
 use function array_values;
 use function in_array;
 use function is_string;
+use function max;
 use function preg_match;
 use function strpos;
 use function strtolower;
@@ -1097,7 +1098,12 @@ final class TryAnalyzer
         foreach ($case_scopes as $i => [$case_scope, $break_vars_before_try]) {
             $break_vars = $pending_breaks[$i];
 
-            if ($break_vars !== null && !$finally_context->has_returned) {
+            // a finally that always leaves discards the break
+            if ($finally_context->has_returned) {
+                $break_vars = null;
+            }
+
+            if ($break_vars !== null) {
                 $break_vars = self::getVarsAfterFinallyFromBreak(
                     $statements_analyzer,
                     $finally,
@@ -1213,6 +1219,13 @@ final class TryAnalyzer
 
         foreach ($break_context->assigned_var_ids + $break_context->possibly_assigned_var_ids as $var_id => $_) {
             $case_scope->vars_possibly_in_scope_at_breaks[$var_id] = true;
+        }
+
+        foreach ($break_context->parent_remove_vars as $var_id => $stamp) {
+            $case_scope->parent_remove_vars_at_breaks[$var_id] = max(
+                $stamp,
+                $case_scope->parent_remove_vars_at_breaks[$var_id] ?? 0,
+            );
         }
 
         return $break_context->vars_in_scope;
