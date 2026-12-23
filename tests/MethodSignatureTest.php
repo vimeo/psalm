@@ -1801,6 +1801,85 @@ final class MethodSignatureTest extends TestCase
                     }
                     new B(1);',
             ],
+            'constructorFittingTheAbstractOneOfTheGrandparent' => [
+                'code' => '<?php
+                    abstract class A {
+                        abstract public function __construct(int $a);
+                    }
+
+                    class B extends A {
+                        public function __construct(int $a, int $b = 0) {}
+                    }
+
+                    class C extends B {
+                        public function __construct(int|string $a) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'constructorOfTheClassInPlaceOfTheOneOfATraitTheParentUses' => [
+                'code' => '<?php
+                    trait HasFinal { final public function __construct() {} }
+                    class OwnConstructor {
+                        use HasFinal;
+
+                        public function __construct(int $a) {}
+                    }
+
+                    class A extends OwnConstructor {
+                        public function __construct(string $a) {}
+                    }
+
+                    trait HasAbstract { abstract public function __construct(int $a); }
+                    class B {
+                        use HasAbstract;
+
+                        public function __construct(int $a) {}
+                    }
+
+                    class C extends B {
+                        public function __construct(string $a) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'privateConstructorThatIsNotFinalMayDiffer' => [
+                'code' => '<?php
+                    abstract class A {
+                        private function __construct(int $a) {}
+                    }
+
+                    class B extends A {
+                        private function __construct(string $a) {}
+                    }
+
+                    /** @final */
+                    class C {
+                        private function __construct(int $a) {}
+                    }
+
+                    /** @psalm-suppress InvalidExtendClass */
+                    class D extends C {
+                        public function __construct(string $a) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'newStaticWithTheFinalConstructorOfATrait' => [
+                'code' => '<?php
+                    trait T { final public function __construct() {} }
+                    class A {
+                        use T;
+
+                        public static function create(): static { return new static(); }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'nonAbstractConstructorMayDiffer' => [
                 'code' => '<?php
                     abstract class A {
@@ -4841,6 +4920,51 @@ final class MethodSignatureTest extends TestCase
                         public function __construct(string $a) {}
                     }',
                 'error_message' => 'ConstructorSignatureMismatch',
+            ],
+            'abstractConstructorTheParentImplements' => [
+                'code' => '<?php
+                    abstract class A { abstract public function __construct(int $a); }
+                    class B extends A { public function __construct(int $a) {} }
+                    class C extends B { public function __construct(string $a) {} }',
+                'error_message' => 'Argument 1 of C::__construct has wrong type \'string\', expecting \'int\' as defined by A::__construct',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'abstractConstructorImplementedSeveralClassesAbove' => [
+                'code' => '<?php
+                    abstract class A { abstract public function __construct(int $a); }
+                    class B extends A { public function __construct(int $a) {} }
+                    class C extends B {}
+                    class D extends C { public function __construct() {} }',
+                'error_message' => 'Method D::__construct has fewer parameters than parent method A::__construct',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'finalPrivateConstructor' => [
+                'code' => '<?php
+                    abstract class A { final private function __construct() {} }
+                    class B extends A { private function __construct() {} }',
+                'error_message' => 'Method A::__construct is declared final and cannot be overridden',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'finalPrivateConstructorOfTheGrandparent' => [
+                'code' => '<?php
+                    abstract class A { final private function __construct() {} }
+                    class B extends A {}
+                    class C extends B { public function __construct() {} }',
+                'error_message' => 'Method A::__construct is declared final and cannot be overridden',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'finalConstructorOfATraitTheParentUses' => [
+                'code' => '<?php
+                    trait T { final public function __construct() {} }
+                    class A { use T; }
+                    class B extends A { public function __construct() {} }',
+                'error_message' => 'Method T::__construct is declared final and cannot be overridden',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'inconsistentConstructorImplicitParentConstructor' => [
                 'code' => '<?php
