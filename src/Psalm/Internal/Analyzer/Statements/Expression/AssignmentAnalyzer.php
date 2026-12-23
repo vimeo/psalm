@@ -2035,17 +2035,43 @@ final class AssignmentAnalyzer
         Union $new_type,
     ): void {
         DestructorAnalyzer::chargeOverwrite($statements_analyzer, $context, $var, $var_id, $new_type);
+        self::releaseVariable($statements_analyzer, $context, $var_id, $new_type);
+        // it may now be a reference to any of them
+        $context->forgetReleasedReferencesOf($var_id);
+    }
+
+    /**
+     * The variable $var_id becomes another one, which holds $new_type: what it was bound to keeps its value, and what
+     * is known of its items and properties is gone
+     */
+    public static function releaseVariable(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        string $var_id,
+        Union $new_type,
+    ): void {
         FunctionLikeAnalyzer::unbindByRefParam($statements_analyzer->codebase, $context, $var_id);
 
         $old_type = $context->vars_in_scope[$var_id] ?? null;
         $context->removePossibleReference($var_id);
-        // it may now be a reference to any of them
-        $context->forgetReleasedReferencesOf($var_id);
         unset($context->references_possibly_from_confusing_scope[$var_id]);
 
         if ($old_type !== null) {
             $context->removeDescendents($var_id, $old_type, $new_type, $statements_analyzer);
         }
+    }
+
+    /**
+     * What $var_id, of type $type if it is set, holds once bound by reference or by `global`, which creates it as null
+     * when it is not set. A superglobal is read as set.
+     */
+    public static function createAsNull(Union $type, string $var_id): Union
+    {
+        $type = $type->setPossiblyUndefined(false, false);
+
+        return $type->isNullable() || $type->hasMixed() || VariableFetchAnalyzer::isReadAsSetSuperGlobal($var_id)
+            ? $type
+            : $type->getBuilder()->addType(new TNull())->freeze();
     }
 
     public static function analyzeAssignmentRef(
@@ -2212,13 +2238,7 @@ final class AssignmentAnalyzer
         // binding a reference to a variable or an offset that is not set creates it as null (a superglobal read
         // is taken as defined)
         if ($rhs_possibly_undefined) {
-            $rhs_type = $rhs_type->setPossiblyUndefined(false, false);
-
-            $context->vars_in_scope[$rhs_var_id] = $rhs_type->isNullable()
-                || $rhs_type->hasMixed()
-                || VariableFetchAnalyzer::isReadAsSetSuperGlobal($rhs_var_id)
-                ? $rhs_type
-                : $rhs_type->getBuilder()->addType(new TNull())->freeze();
+            $context->vars_in_scope[$rhs_var_id] = self::createAsNull($rhs_type, $rhs_var_id);
         } elseif ($stmt->expr instanceof ArrayDimFetch
             && !$rhs_was_set
             && !$rhs_type->isNullable()
@@ -2244,6 +2264,11 @@ final class AssignmentAnalyzer
                 $lhs_var_id,
                 $statements_analyzer->codebase->analysis_php_version_id,
             );
+
+            if ($taint_flow_graph = $statements_analyzer->getTaintFlowGraphWithSuppressed()) {
+                $context->by_ref_param_out_nodes[$lhs_var_id]
+                    = GlobalAnalyzer::getGlobalNode($taint_flow_graph, substr($lhs_var_id, 1));
+            }
         }
 
         $context->detachReferencesTo($lhs_var_id);
