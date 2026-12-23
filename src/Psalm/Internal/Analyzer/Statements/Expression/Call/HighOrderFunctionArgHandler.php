@@ -9,7 +9,6 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
@@ -177,7 +176,7 @@ final class HighOrderFunctionArgHandler
         // the callable form drives the template inference, but only the argument as written can be a string param's
         $original_type = $statements_analyzer->node_data->getType($arg_expr);
 
-        if ($arg_expr instanceof PhpParser\Node\Expr\New_) {
+        if ($high_order_callable_info->is_analysed_alone) {
             self::addBoundsOfObject($statements_analyzer->codebase, $high_order_template_result, $original_type);
         }
 
@@ -237,8 +236,24 @@ final class HighOrderFunctionArgHandler
     }
 
     /**
-     * The templates of its class an object binds without a constructor argument naming them: those a constructor
-     * inherited from a generic class takes under the name they have there
+     * Whether the constructor names templates the class doesn't have: its own, or those of the other class or of the
+     * trait that declares it
+     */
+    private static function hasConstructorWithOtherTemplates(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+    ): bool {
+        $constructor_id = $codebase->methods->getDeclaringMethodId(
+            new MethodIdentifier($class_storage->name, '__construct'),
+        );
+
+        return $constructor_id !== null
+            && (strtolower($constructor_id->fq_class_name) !== strtolower($class_storage->name)
+                || $codebase->methods->getStorage($constructor_id)->template_types);
+    }
+
+    /**
+     * Binds the templates of the class of an object to its type arguments
      */
     private static function addBoundsOfObject(
         Codebase $codebase,
@@ -257,36 +272,10 @@ final class HighOrderFunctionArgHandler
             foreach ($class_template_types[$template_name] as $defining_class => $_) {
                 if (isset($object->type_params[$offset])) {
                     $template_result->lower_bounds[$template_name][$defining_class]
-                        ??= [new TemplateBound($object->type_params[$offset])];
+                        = [new TemplateBound($object->type_params[$offset])];
                 }
             }
         }
-    }
-
-    /**
-     * The templates the arguments of `new` bind: those of the class, and those its constructor names, which are those
-     * of another class when it is inherited
-     *
-     * @return array<string, array<string, Union>>
-     */
-    private static function getTemplateTypesOfNew(Codebase $codebase, ClassLikeStorage $class_storage): array
-    {
-        $constructor_id = $codebase->methods->getDeclaringMethodId(
-            new MethodIdentifier($class_storage->name, '__construct'),
-        );
-
-        return $constructor_id === null
-            ? $class_storage->template_types ?? []
-            : CallAnalyzer::getTemplateTypesForCall(
-                $codebase,
-                $codebase->methods->getClassLikeStorageForMethod($constructor_id),
-                $class_storage->name,
-                $class_storage,
-                array_replace_recursive(
-                    $class_storage->template_types ?? [],
-                    $codebase->methods->getStorage($constructor_id)->template_types ?? [],
-                ),
-            );
     }
 
     public static function getCallableArgInfo(
@@ -391,7 +380,8 @@ final class HighOrderFunctionArgHandler
                     new MethodIdentifier($class_storage->name, '__invoke'),
                     // `new static()` may be of a subclass
                     $input_arg_expr->class->toLowerString() !== 'static',
-                    self::getTemplateTypesOfNew($codebase, $class_storage),
+                    $class_storage->template_types ?? [],
+                    self::hasConstructorWithOtherTemplates($codebase, $class_storage),
                 );
             }
         } catch (UnexpectedValueException) {
@@ -513,7 +503,8 @@ final class HighOrderFunctionArgHandler
      *
      * @param HighOrderFunctionArgInfo::TYPE_* $type
      * @param bool $exact_static whether `static` is the class itself, not a subclass of it
-     * @param array<string, array<string, Union>> $class_template_types those the arguments of `new` bind
+     * @param array<string, non-empty-array<string, Union>> $class_template_types those the arguments of `new` bind
+     * @param bool $is_analysed_alone see HighOrderFunctionArgInfo::$is_analysed_alone
      */
     private static function fromMethod(
         StatementsAnalyzer $statements_analyzer,
@@ -521,6 +512,7 @@ final class HighOrderFunctionArgHandler
         MethodIdentifier $method_id,
         bool $exact_static,
         array $class_template_types = [],
+        bool $is_analysed_alone = false,
     ): ?HighOrderFunctionArgInfo {
         $codebase = $statements_analyzer->codebase;
         $storage = self::getMethodStorage($statements_analyzer, $method_id);
@@ -543,6 +535,7 @@ final class HighOrderFunctionArgHandler
             new Union([$callable]),
             array_replace_recursive($storage->template_types ?? [], $class_template_types),
             strtolower((string) ($codebase->methods->getDeclaringMethodId($method_id) ?? $method_id)),
+            $is_analysed_alone,
         );
     }
 
