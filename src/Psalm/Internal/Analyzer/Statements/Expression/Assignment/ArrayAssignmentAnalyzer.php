@@ -1873,6 +1873,7 @@ final class ArrayAssignmentAnalyzer
      * had null
      *
      * @param non-empty-list<TLiteralInt|TLiteralString> $key_values
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function addArrayOfTheWrittenOffsets(
         Codebase $codebase,
