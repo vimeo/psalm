@@ -282,10 +282,11 @@ final class IfAnalyzer
 
         // update the parent context as necessary, but only if we can safely reason about type negation.
         // We only update vars that changed both at the start of the if block and then again by an assignment
-        // in the if statement.
-        $vars_to_update = array_keys(
+        // in the if statement. A variable the condition defines is typed from what every branch leaves in it.
+        $vars_to_update = array_keys(array_diff_key(
             array_intersect_key($pre_assignment_else_redefined_vars, $if_scope->negated_types),
-        );
+            array_diff_key($if_conditional_scope->assigned_in_conditional_var_ids, $outer_context->vars_in_scope),
+        ));
 
         if ($vars_to_update) {
             // update() replaces the part of the type that enters the if, which is only known when the code skipping
