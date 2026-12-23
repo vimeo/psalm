@@ -1326,13 +1326,7 @@ final class AssertionFinder
             && $first_arg !== null
             && $source instanceof StatementsAnalyzer
         ) {
-            $string_var_id = self::getStringFormVarId($first_arg->value, $this_class_name, $source);
-
-            if ($string_var_id !== null) {
-                $if_types[$string_var_id] = [[
-                    new MatchesPattern(PatternCharacters::getTaintsRemoved(self::CTYPE_PATTERNS[$function_id])),
-                ]];
-            }
+            $if_types = self::getCtypeAssertions($first_arg->value, $function_id, $source, $this_class_name);
         } elseif (($function_id === 'is_a' || $function_id === 'is_subclass_of')
             && $source instanceof StatementsAnalyzer
         ) {
@@ -4956,6 +4950,27 @@ final class AssertionFinder
         $assertions = [...$assertions, ...$matches_assertions];
 
         return $assertions === [] ? [] : [$assertions];
+    }
+
+    /**
+     * @param key-of<self::CTYPE_PATTERNS> $function_id
+     * @return array<string, non-empty-list<non-empty-list<Assertion>>>
+     */
+    private static function getCtypeAssertions(
+        PhpParser\Node\Expr $argument,
+        string $function_id,
+        StatementsAnalyzer $source,
+        ?string $this_class_name,
+    ): array {
+        $var_id = self::getStringFormVarId($argument, $this_class_name, $source);
+
+        if ($var_id === null) {
+            return [];
+        }
+
+        $removed_taints = PatternCharacters::getTaintsRemoved(self::CTYPE_PATTERNS[$function_id]);
+
+        return [$var_id => [[new MatchesPattern($removed_taints)]]];
     }
 
     /**
