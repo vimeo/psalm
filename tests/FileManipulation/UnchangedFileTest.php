@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace Psalm\Tests\FileManipulation;
 
+use PHPUnit\Framework\Attributes\TestWith;
+use Psalm\Config;
+use Psalm\Context;
+use Psalm\Exception\CodeException;
 use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
@@ -45,5 +49,63 @@ final class UnchangedFileTest extends DeferredAnalyzerTestCase
 
         $this->assertSame(0, $codebase->analyzer->getChangedFilesCount());
         $this->assertSame($contents, $codebase->getFileContents($file_path));
+    }
+
+    #[TestWith([
+        'InvalidReturnType',
+        '<?php
+            interface HasId { public function id(): int; }
+            class A implements HasId { public function id(): int { return "a"; } }',
+    ])]
+    #[TestWith([
+        'InvalidReturnType',
+        '<?php
+            interface HasId { public function id(): int; }
+            class A { /** @return positive-int */ public function id(): int { echo 1; } }
+            class B extends A implements HasId {}',
+    ])]
+    #[TestWith([
+        'InvalidNullableReturnType',
+        '<?php
+            interface HasId { public function id(): string; }
+            class A implements HasId { public function id(): string { return rand(0, 1) ? "a" : null; } }',
+    ])]
+    #[TestWith([
+        'InvalidFalsableReturnType',
+        '<?php
+            interface HasId { public function id(): string; }
+            class A implements HasId { public function id(): string { return rand(0, 1) ? "a" : false; } }',
+    ])]
+    #[TestWith([
+        'MissingReturnType',
+        '<?php
+            interface HasId { public function id(string $s): int; }
+            class A { public function id(string $s) { return $s; } }
+            class B extends A implements HasId {}',
+    ])]
+    public function testIssueWhoseFixIsRefusedIsReported(string $issue, string $contents): void
+    {
+        $config = new TestConfig();
+
+        foreach (['InvalidReturnStatement', 'NullableReturnStatement', 'FalsableReturnStatement'] as $other_issue) {
+            $config->setCustomErrorLevel($other_issue, Config::REPORT_SUPPRESS);
+        }
+
+        $this->project_analyzer = new ProjectAnalyzer(
+            $config,
+            new Providers($this->file_provider, new FakeParserCacheProvider()),
+        );
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->project_analyzer->setIssuesToFix([$issue => true]);
+        $this->project_analyzer->alterCodeAfterCompletion(false, false);
+        $this->project_analyzer->getCodebase()->allow_backwards_incompatible_changes = true;
+        $this->project_analyzer->show_issues = true;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, $contents);
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage($issue . ' - ');
+        $this->analyzeFile($file_path, new Context());
     }
 }

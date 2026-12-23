@@ -181,6 +181,19 @@ final class ReturnTypeAnalyzer
         $method_id = strtolower($storage->defining_fqcln) . '::' . $method_name;
         $defining_class_storage = $codebase->classlike_storage_provider->get($storage->defining_fqcln);
 
+        // the same run may give the overrides any type that the current one contains
+        $contains_current_type = $type === null
+            || $storage->signature_return_type === null
+            || MethodComparator::isSignatureReturnTypeContainedBy(
+                $codebase,
+                $defining_class_storage,
+                $defining_class_storage,
+                $defining_class_storage,
+                $type,
+                $storage->signature_return_type,
+                $defining_class_storage->name,
+            );
+
         foreach ($codebase->classlike_storage_provider->getAll() as $class_storage) {
             $declaring_method_id = $class_storage->declaring_method_ids[$method_name] ?? null;
 
@@ -204,7 +217,7 @@ final class ReturnTypeAnalyzer
                     }
                 } elseif ($type !== null
                     && strtolower((string) $overridden_method_id) === $method_id
-                    && !MethodComparator::isSignatureReturnTypeContainedBy(
+                    && (!$contains_current_type || !MethodComparator::isSignatureReturnTypeContainedBy(
                         $codebase,
                         $defining_class_storage,
                         $codebase->classlike_storage_provider->get($declaring_method_id->fq_class_name),
@@ -212,7 +225,7 @@ final class ReturnTypeAnalyzer
                         $type,
                         $codebase->methods->getStorage($declaring_method_id)->signature_return_type,
                         $class_storage->name,
-                    )
+                    ))
                 ) {
                     return false;
                 }
@@ -573,12 +586,12 @@ final class ReturnTypeAnalyzer
                     return;
                 }
 
-                $write_return_type(
+                if ($write_return_type(
                     $inferred_return_type,
                     $compatible_method_ids !== [] || !$did_explicitly_return,
-                );
-
-                return;
+                )) {
+                    return;
+                }
             }
 
             IssueBuffer::maybeAdd(
@@ -654,16 +667,8 @@ final class ReturnTypeAnalyzer
 
             if ($codebase->shouldFixIssueType('InvalidReturnType', $source->getFilePath(), $suppressed_issues)
                 && self::containsOverrideReturnTypes($codebase, $function_like_storage, Type::getVoid())
+                && $write_return_type(Type::getVoid(), $compatible_method_ids !== [])
             ) {
-                self::addOrUpdateReturnType(
-                    $function,
-                    $project_analyzer,
-                    Type::getVoid(),
-                    $source,
-                    $compatible_method_ids
-                        || self::isDocblockOnlyFix($project_analyzer, $unsafe_return_type, $inferred_return_type),
-                );
-
                 return;
             }
 
@@ -739,9 +744,8 @@ final class ReturnTypeAnalyzer
                 && !self::isOverridable($codebase, $function_like_storage, $static_fq_class_name ?? $fq_class_name)
             ) {
                 if ($codebase->shouldFixIssueType('InvalidReturnType', $source->getFilePath(), $suppressed_issues)
+                    && $write_return_type(Type::getNever())
                 ) {
-                    $write_return_type(Type::getNever());
-
                     return;
                 }
 
