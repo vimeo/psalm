@@ -571,17 +571,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                             );
                         }
 
-                        $new_property_name = $codebase->properties_to_rename[$property_id] ?? null;
-
-                        if ($new_property_name !== null) {
-                            FileManipulationBuffer::add($this->getFilePath(), [
-                                new FileManipulation(
-                                    (int) $prop->name->getAttribute('startFilePos'),
-                                    (int) $prop->name->getAttribute('endFilePos') + 1,
-                                    '$' . $new_property_name,
-                                ),
-                            ]);
-                        }
+                        $this->renameProperty($codebase, $prop);
                     }
                 }
             } elseif ($stmt instanceof PhpParser\Node\Stmt\ClassConst) {

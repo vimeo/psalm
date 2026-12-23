@@ -655,10 +655,10 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
             }
 
             $list = $properties
-                ? TKeyedArray::make($properties, null, null, true, $array_type->from_docblock)
+                ? $array_type->withItems($properties, null)
                 : Type::getEmptyArrayAtomic();
             $narrowed_type->removeType('array');
-            $narrowed_type->addType($list instanceof TKeyedArray ? $list->keepFlagsOf($array_type) : $list);
+            $narrowed_type->addType($list);
         } elseif ($count === 1) {
             $narrowed_type->removeType('array');
             $narrowed_type->addType(Type::getEmptyArrayAtomic());
