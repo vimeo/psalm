@@ -1886,8 +1886,24 @@ final class AssignmentInConditionalTest extends TestCase
                         if (rand(0, 1) && ($d = rand(0, 9)) > 3) {
                         }
                     }
-                    $and = $d ?? null;',
+                    $and = $d ?? null;
+
+                    if ($c) {
+                    } elseif (rand(0, 1)) {
+                        while (true) {
+                            if (rand(0, 1)) {
+                                $e["k"] = "item";
+                                break;
+                            }
+                            if (rand(0, 1)) {
+                                break;
+                            }
+                        }
+                    } elseif (($e = rand(0, 9)) > 3) {
+                    }
+                    $item = $e ?? null;',
                 'assertions' => [
+                    '$item===' => "array{k: 'item'}|int<0, 9>|null",
                     '$loop===' => "'loop'|int<0, 9>|null",
                     '$switch===' => "'switch'|int<0, 9>|null",
                     '$and===' => 'int<0, 9>|null',

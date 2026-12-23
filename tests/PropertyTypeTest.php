@@ -30,6 +30,58 @@ final class PropertyTypeTest extends TestCase
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
 
+    public function testIssetTestedAgainByAnElseifIsReportedOnce(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class K {
+                    public ?string $a = null;
+                }
+
+                function failed(K $k): int {
+                    if (isset($k->a)) {
+                        return 1;
+                    } elseif (isset($k->a)) {
+                        return 2;
+                    }
+                    return 3;
+                }
+
+                function succeeded(K $k): int {
+                    if (!isset($k->a)) {
+                        return 1;
+                    } elseif (isset($k->a)) {
+                        return 2;
+                    }
+                    return 3;
+                }
+
+                function negated(K $k): int {
+                    if (isset($k->a)) {
+                        return 1;
+                    } elseif (!isset($k->a)) {
+                        return 2;
+                    }
+                    return 3;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            ['TypeDoesNotContainType:9', 'RedundantCondition:18', 'RedundantCondition:27'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testUndefinedStaticPropertyIsReportedOncePerWrite(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;

@@ -617,7 +617,7 @@ final class IfConditionalAnalyzer
      * or that an item or a property of unknown type is
      *
      * @param array<string, Union> $types
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function isIssetUnknownToTheType(Clause $clause, array $types): bool
     {
