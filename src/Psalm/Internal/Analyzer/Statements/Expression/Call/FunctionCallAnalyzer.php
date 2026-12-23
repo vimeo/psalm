@@ -1391,6 +1391,25 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     }
 
     /**
+     * The templates of the method a callable array or `Class::method` string names, which the arguments bind
+     *
+     * @return array<string, non-empty-array<string, Union>>
+     * @psalm-capabilities read-props
+     */
+    private static function getCallableMethodTemplateTypes(Codebase $codebase, TCallable|TClosure $callable): array
+    {
+        if ($callable->callable_id === null) {
+            return [];
+        }
+
+        $method_id = MethodIdentifier::wrap($callable->callable_id);
+
+        return $codebase->methods->hasStorage($method_id)
+            ? $codebase->methods->getStorage($method_id)->template_types ?? []
+            : [];
+    }
+
+    /**
      * What a callable the call may be returns is part of the type of the call, or all of it when it has none yet;
      * a callable whose return type is unknown (null) makes the call mixed
      */
@@ -1450,7 +1469,22 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     $real_stmt,
                     self::getCallableMethodReturnType($codebase, $callable),
                 );
-                $function_call_info->other_callees_params[] = $callable->params;
+
+                // which signature of an overloaded native method is called depends on the arguments
+                if ($function_call_info->has_callable
+                    || $callable->params === null
+                    || ($callable->callable_id !== null
+                        && count(InternalCallMapHandler::getCallablesFromCallMap($callable->callable_id) ?? []) > 1)
+                ) {
+                    $function_call_info->other_callees_params[] = $callable->params;
+                } else {
+                    $function_call_info->function_params = $callable->params;
+                    $function_call_info->has_callable = true;
+                    $function_call_info->callable_template_types = self::getCallableMethodTemplateTypes(
+                        $codebase,
+                        $callable,
+                    );
+                }
             } else {
                 self::addToTypeOfCall($statements_analyzer, $real_stmt, null);
                 $function_call_info->has_unknown_callee = true;
@@ -2890,7 +2924,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $stmt,
                 $context,
                 count($var_atomic_types),
-                array_any($var_atomic_types, UnionReceiverAssertions::hasSeveralBounds(...)),
+                array_any(
+                    $var_atomic_types,
+                    static fn(Atomic $type): bool => UnionReceiverAssertions::hasSeveralBounds($type)
+                        || ($type instanceof TKeyedArray && self::splitCallableArrayByMethodName($type) !== null),
+                ),
             );
 
             while ($var_atomic_types) {
