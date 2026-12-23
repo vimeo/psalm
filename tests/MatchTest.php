@@ -329,6 +329,145 @@ final class MatchTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'armOfAMatchWithoutDefaultAssignsTheSubject' => [
+                'code' => '<?php
+                    function assigned(int $x): int {
+                        echo match ($x) { 1 => $x = 3, 2 => 0 };
+                        return $x;
+                    }
+
+                    function incremented(int $x): int {
+                        echo match ($x) { 1 => ++$x, 5 => 0 };
+                        return $x;
+                    }
+
+                    final class Counter {
+                        public int $count = 0;
+
+                        public function set(int $count): int {
+                            return $this->count = $count;
+                        }
+
+                        public function assigned(): int {
+                            echo match ($this->count) { 1 => $this->count = 7, 2 => 0 };
+                            return $this->count;
+                        }
+
+                        public function assignedByACall(): int {
+                            echo match ($this->count) { 1 => $this->set(7), 2 => 0 };
+                            return $this->count;
+                        }
+                    }
+
+                    $x = random_int(0, 9);
+                    echo match ($x) { 1 => $x = 3, 2 => 0 };
+                    $y = random_int(0, 9);
+                    echo match ($y) { 1 => ++$y, 5 => 0 };',
+                'assertions' => [
+                    '$x===' => '2|3',
+                    '$y===' => '2|5',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'armOfAMatchWithoutDefaultUnsetsWhatAConditionReads' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $value = 1;
+                    }
+
+                    function f(int $x, ?Box $box): int {
+                        if ($box === null) {
+                            return 0;
+                        }
+
+                        return match ($x) {
+                            $box->value => ($box = null) === null ? 1 : 2,
+                            7 => 3,
+                        };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'matchSubjectIsWrittenOnce' => [
+                'code' => '<?php
+                    /** @return 1|2|3|4 */
+                    function number(): int {
+                        return random_int(1, 4);
+                    }
+
+                    /** @param 3|4 $x */
+                    function threeOrFour(int $x): int {
+                        return $x;
+                    }
+
+                    final class Counter {
+                        /** @var 1|2|3|4 */
+                        public int $count = 1;
+                    }
+
+                    function assigned(): int {
+                        return match ($x = number()) { 1, 2 => 0, default => threeOrFour($x) };
+                    }
+
+                    function assignedInTwoArms(): int {
+                        return match ($x = number()) { 1 => 0, 2 => 0, default => threeOrFour($x) };
+                    }
+
+                    function assignedToAProperty(Counter $counter): int {
+                        return match ($counter->count = number()) {
+                            1 => 0,
+                            2 => 0,
+                            default => threeOrFour($counter->count),
+                        };
+                    }
+
+                    function assignedIfNull(?int $x): int {
+                        return match ($x ??= number()) { 1 => 0, 2 => 0, default => $x };
+                    }
+
+                    /** @param array{int, int, int, int} $numbers */
+                    function shifted(array $numbers): void {
+                        echo match ($x = array_shift($numbers)) { 1 => 0, 2 => 0, default => $x };
+                        echo $numbers[2];
+                    }
+
+                    $i = random_int(1, 2);
+                    echo match ($i += 2) { 3 => "a", default => "b" };
+                    $j = number();
+                    echo match (++$j) { 2 => "a", 3 => "b", 4 => "c", default => "d" };',
+                'assertions' => [
+                    '$i===' => 'int<3, 4>',
+                    '$j===' => '2|3|4|5',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'matchSubjectAssignedWhereTheValueReadMayDiffer' => [
+                'code' => '<?php
+                    /** @property-write int $written */
+                    final class Magic {
+                        public function __set(string $name, mixed $value): void {}
+                    }
+
+                    /** @return 1|2 */
+                    function number(): int {
+                        return random_int(1, 2);
+                    }
+
+                    function magic(Magic $magic): int {
+                        return match ($magic->written = number()) { 1 => 0, 2 => 1 };
+                    }
+
+                    /** @param ArrayObject<string, int|string> $object */
+                    function offset(ArrayObject $object): int {
+                        return match ($object["a"] = number()) { 1 => 0, 2 => 1 };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'switchTruthy' => [
                 'code' => '<?php
                     class A {
@@ -410,6 +549,65 @@ final class MatchTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'matchWithRecursiveCountOfAProperty' => [
+                'code' => '<?php
+                    final class Lists {
+                        /** @var array{list<int>} */
+                        public array $lists = [[1]];
+                    }
+
+                    function f(Lists $lists): int {
+                        return match (count($lists->lists, COUNT_RECURSIVE)) { 1 => 1, 2 => 2, default => 3 };
+                    }
+
+                    /** @return array{list<int>} */
+                    function lists(): array {
+                        return [[1]];
+                    }
+
+                    function g(): int {
+                        return match (count(lists(), COUNT_RECURSIVE)) { 1 => 1, 2 => 2, default => 3 };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'matchOfTheTypeOfAPropertyOrAnOffsetNarrowsIt' => [
+                'code' => '<?php
+                    final class C { public function c(): int { return 1; } }
+                    final class D { public function d(): int { return 1; } }
+
+                    final class Holder {
+                        public function __construct(public int|string $value, public C|D $object) {}
+                    }
+
+                    function type(Holder $holder): string {
+                        return match (gettype($holder->value)) { "integer" => "", "string" => $holder->value };
+                    }
+
+                    function debugType(Holder $holder): string {
+                        return match (get_debug_type($holder->value)) { "int" => "", "string" => $holder->value };
+                    }
+
+                    function class_(Holder $holder): int {
+                        return match (get_class($holder->object)) {
+                            C::class => $holder->object->c(),
+                            D::class => $holder->object->d(),
+                        };
+                    }
+
+                    /** @param array{a: int|string} $array */
+                    function offset(array $array): string {
+                        return match (gettype($array["a"])) { "integer" => "", default => $array["a"] };
+                    }
+
+                    function assigned(Holder $holder): string {
+                        return match (GetType($value = $holder->value)) { "integer" => "", default => $value };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'multipleIdenticalChecksInOneArm' => [
                 'code' => '<?php
@@ -656,6 +854,34 @@ final class MatchTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'matchOverNullAndBooleansIsExhaustive' => [
+                'code' => '<?php
+                    /** @psalm-ignore-nullable-return */
+                    function rarelyNull(): ?bool {
+                        return random_int(0, 1) ? true : null;
+                    }
+
+                    /**
+                     * @return 1|false
+                     * @psalm-ignore-falsable-return
+                     */
+                    function rarelyFalse(): int|false {
+                        return random_int(0, 1) ? 1 : false;
+                    }
+
+                    function f(bool $a, ?bool $b, ?string $c, float|bool $d): void {
+                        echo match ($a) { true => 1, false => 2 };
+                        echo match ($a) { true, false => 1 };
+                        echo match ($b) { true => 1, false => 2, null => 3 };
+                        echo match ($c) { "a" => 1, "b" => 2 };
+                        echo match ($d) { true => 1, false => 2 };
+                        echo match (rarelyNull()) { true => 1, false => 2 };
+                        echo match (rarelyFalse()) { 1 => 1 };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'matchOfATestWithTrueAndFalseArmsNarrowsInEachArm' => [
                 'code' => '<?php
@@ -969,6 +1195,57 @@ final class MatchTest extends TestCase
                 'error_message' => 'UnhandledMatchCondition',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'enumMatchForgetsNull' => [
+                'code' => '<?php
+                    enum Suit { case Hearts; case Spades; }
+
+                    function f(?Suit $suit): int {
+                        return match ($suit) { Suit::Hearts => 1, Suit::Spades => 2 };
+                    }',
+                'error_message' => 'This match expression is not exhaustive - consider values null',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'boolMatchForgetsFalse' => [
+                'code' => '<?php
+                    function f(bool $a): int {
+                        return match ($a) { true => 1 };
+                    }',
+                'error_message' => 'This match expression is not exhaustive - consider values false',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullableBoolMatchForgetsNull' => [
+                'code' => '<?php
+                    function f(?bool $a): int {
+                        return match ($a) { true => 1, false => 2 };
+                    }',
+                'error_message' => 'This match expression is not exhaustive - consider values null',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'testMatchForgetsFalse' => [
+                'code' => '<?php
+                    function f(array $a): int {
+                        return match (empty($a)) { true => 1 };
+                    }',
+                'error_message' => 'This match expression is not exhaustive - consider values false',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'assignedSubjectForgetsAValue' => [
+                'code' => '<?php
+                    /** @return 1|2|3 */
+                    function number(): int {
+                        return random_int(1, 3);
+                    }
+
+                    echo match ($x = number()) { 1 => "a", 2 => "b" };
+                    echo $x;',
+                'error_message' => 'This match expression is not exhaustive - consider values 3',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'paradoxWithDuplicateValue' => [
                 'code' => '<?php
