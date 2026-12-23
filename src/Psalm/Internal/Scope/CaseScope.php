@@ -72,7 +72,14 @@ final class CaseScope
      */
     public function addBreak(Context $context): void
     {
-        $this->break_vars = LoopScope::addVarsAtJump($this->break_vars, $context->vars_in_scope);
+        // copied one by one: a slot of the context may be a PHP reference that is written through after the break
+        $vars_in_scope = [];
+
+        foreach ($context->vars_in_scope as $var_id => $type) {
+            $vars_in_scope[$var_id] = $type;
+        }
+
+        $this->break_vars = LoopScope::addVarsAtJump($this->break_vars, $vars_in_scope);
         $this->references_in_scope_at_breaks[] = $context->references_in_scope;
         $this->vars_possibly_in_scope_at_breaks += $context->vars_possibly_in_scope;
         $this->mixed_assignment_offsets_at_breaks = array_merge_recursive(

@@ -1214,14 +1214,6 @@ final class TryAnalyzer
         $break_context->possibly_assigned_var_ids = [];
         $break_context->clauses = [];
         $break_context->references_in_scope = $break_references;
-        $break_context->vars_in_scope = [];
-
-        // copied one by one: a slot of $break_vars may be a PHP reference the finally must not write through
-        $vars_in_scope = [];
-
-        foreach ($break_vars as $var_id => $type) {
-            $vars_in_scope[$var_id] = $type;
-        }
 
         // bind variables that were references to each other at the break so a write through one updates the other
         foreach ($break_references as $reference_id => $referenced_id) {
@@ -1232,12 +1224,12 @@ final class TryAnalyzer
                 $referenced_id = $break_references[$referenced_id];
             }
 
-            if (isset($vars_in_scope[$reference_id], $vars_in_scope[$referenced_id])) {
-                $vars_in_scope[$reference_id] = &$vars_in_scope[$referenced_id];
+            if (isset($break_vars[$reference_id], $break_vars[$referenced_id])) {
+                $break_vars[$reference_id] = &$break_vars[$referenced_id];
             }
         }
 
-        $break_context->vars_in_scope = $vars_in_scope;
+        $break_context->vars_in_scope = $break_vars;
 
         $statements_analyzer->node_data->startTrial();
         $edits_before = IssueBuffer::startDiscardedRecording();

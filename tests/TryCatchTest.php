@@ -3755,6 +3755,44 @@ final class TryCatchTest extends TestCase
                         echo $r;
                     }',
             ],
+            'referenceBoundInTryOnBreakOutOfASwitch' => [
+                'code' => '<?php
+                    function f(int $i): void {
+                        $a = "s";
+                        switch ($i) {
+                            default:
+                                try {
+                                    $r = &$a;
+                                    $r = "x";
+                                    break;
+                                } finally {
+                                    echo "f";
+                                }
+                        }
+
+                        /** @psalm-check-type-exact $a = "x" */;
+                        echo $a;
+                    }',
+            ],
+            'referenceBoundInTryAndUnsetInFinallyOnBreakOutOfASwitch' => [
+                'code' => '<?php
+                    function f(int $i): void {
+                        $a = "s";
+                        switch ($i) {
+                            default:
+                                try {
+                                    $r = &$a;
+                                    $r = "x";
+                                    break;
+                                } finally {
+                                    unset($r);
+                                }
+                        }
+
+                        /** @psalm-check-type-exact $a = "x" */;
+                        echo $a;
+                    }',
+            ],
         ];
     }
 
