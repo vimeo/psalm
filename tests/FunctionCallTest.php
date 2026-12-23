@@ -780,10 +780,12 @@ final class FunctionCallTest extends TestCase
                 'code' => '<?php
                     /**
                      * @template T of string
+                     * @template TInt of int
                      * @param T $template
                      * @param scalar $scalar
+                     * @param TInt $int_template
                      */
-                    function f(mixed $mixed, string $template, $scalar): void {
+                    function f(mixed $mixed, string $template, $scalar, int $int_template): void {
                         $with_mixed = filter_input(INPUT_GET, $mixed, FILTER_VALIDATE_INT);
                         /** @psalm-check-type-exact $with_mixed = mixed */
                         $with_scalar = filter_input(INPUT_GET, $scalar, FILTER_VALIDATE_INT);
@@ -792,6 +794,8 @@ final class FunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $with_template = false|int|null */
                         $with_int = filter_input(INPUT_GET, 1, FILTER_VALIDATE_INT);
                         /** @psalm-check-type-exact $with_int = null */
+                        $with_int_template = filter_input(INPUT_GET, $int_template, FILTER_VALIDATE_INT);
+                        /** @psalm-check-type-exact $with_int_template = null */
                     }',
                 'assertions' => [],
                 'ignored_issues' => [
@@ -11033,7 +11037,7 @@ final class FunctionCallTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
-            'filterInputReportsAFlagOfAnotherFilterWhateverTheTypeAndTheName' => [
+            'filterInputReportsAFlagOfAnotherFilterWhateverTheType' => [
                 'code' => <<<'PHP'
                     <?php
                     /** @param INPUT_GET|INPUT_POST $type */
@@ -11042,6 +11046,18 @@ final class FunctionCallTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'RedundantFlag - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:5 - Not all flags used are supported by the filter used',
+            ],
+            'filterInputReportsAFlagOfAnotherFilterWhateverTheName' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-suppress MixedArgument */
+                    function filter(mixed $name): void {
+                        filter_input(INPUT_GET, $name, FILTER_VALIDATE_INT, FILTER_FLAG_IPV4);
+                    }
+                    PHP,
+                'error_message' => 'RedundantFlag - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:5 - Not all flags used are supported by the filter used',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'filterInputOfAnArrayIsNever' => [
                 'code' => '<?php
