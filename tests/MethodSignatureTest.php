@@ -1818,6 +1818,37 @@ final class MethodSignatureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'constructorTakingTheDocblockOfTheParentAndNotTheAbstractOne' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @param non-empty-string $a */
+                        abstract public function __construct(string $a);
+                    }
+
+                    class B extends A {
+                        /** @param string $a */
+                        public function __construct(string $a) { echo $a; }
+                    }
+
+                    class C extends B {
+                        public function __construct(string $a, public int $n = 0) { parent::__construct($a); }
+                    }
+
+                    function create(string $s): C { return new C($s); }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'constructorFittingTheFirstAbstractOneOnly' => [
+                'code' => '<?php
+                    abstract class A { abstract public function __construct(int $a); }
+                    abstract class B extends A { abstract public function __construct(int $a, string $b = ""); }
+                    class C extends B { public function __construct(int $a, string $b = "") {} }
+                    class D extends C { public function __construct(int $a) {} }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'constructorOfTheClassInPlaceOfTheOneOfATraitTheParentUses' => [
                 'code' => '<?php
                     trait HasFinal { final public function __construct() {} }
@@ -4940,6 +4971,16 @@ final class MethodSignatureTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'abstractConstructorOfATraitTheGrandparentUses' => [
+                'code' => '<?php
+                    trait T { abstract public function __construct(int $a); }
+                    abstract class A { use T; }
+                    class B extends A { public function __construct(int $a) {} }
+                    class C extends B { public function __construct(string $a) {} }',
+                'error_message' => 'Argument 1 of C::__construct has wrong type \'string\', expecting \'int\' as defined by T::__construct',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'finalPrivateConstructor' => [
                 'code' => '<?php
                     abstract class A { final private function __construct() {} }
@@ -4963,6 +5004,15 @@ final class MethodSignatureTest extends TestCase
                     class A { use T; }
                     class B extends A { public function __construct() {} }',
                 'error_message' => 'Method T::__construct is declared final and cannot be overridden',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'finalConstructorThatIsTheAliasOfATraitMethod' => [
+                'code' => '<?php
+                    trait T { final public function init(): void {} }
+                    class A { use T { init as __construct; } }
+                    class B extends A { public function __construct() {} }',
+                'error_message' => 'Method T::init is declared final and cannot be overridden',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

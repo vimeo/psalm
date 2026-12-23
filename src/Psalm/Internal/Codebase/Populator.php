@@ -2802,20 +2802,6 @@ final class Populator
                     $storage->overridden_method_ids[$method_name_lc]
                         += $parent_storage->overridden_method_ids[$method_name_lc];
                 }
-            } elseif (!$parent_storage->is_trait) {
-                // an abstract constructor binds every constructor below it, not only the one implementing it
-                foreach ($parent_storage->overridden_method_ids[$method_name_lc] ?? [] as $overridden_method_id) {
-                    $overridden_class_storage = $this->classlike_storage_provider->get(
-                        $overridden_method_id->fq_class_name,
-                    );
-
-                    if (!$overridden_class_storage->is_trait
-                        && !empty($overridden_class_storage->methods[$method_name_lc]->abstract)
-                    ) {
-                        $storage->overridden_method_ids[$method_name_lc][$overridden_method_id->fq_class_name]
-                            = $overridden_method_id;
-                    }
-                }
             }
 
             $aliased_method_names = self::getTraitMethodNames($storage, $parent_storage, $method_name_lc);
