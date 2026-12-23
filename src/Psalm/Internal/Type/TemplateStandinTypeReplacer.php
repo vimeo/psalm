@@ -1025,8 +1025,16 @@ final class TemplateStandinTypeReplacer
     ): bool {
         return array_any(
             $container_atomic_types,
-            static fn(Atomic $atomic_type): bool
-                => AtomicTypeComparator::isContainedBy($codebase, $input_atomic_type, $atomic_type),
+            static function (Atomic $atomic_type) use ($codebase, $input_atomic_type): bool {
+                $comparison_result = new TypeComparisonResult();
+
+                return AtomicTypeComparator::isContainedBy(
+                    $codebase,
+                    $input_atomic_type,
+                    $atomic_type,
+                    atomic_comparison_result: $comparison_result,
+                ) && !$comparison_result->to_string_cast;
+            },
         );
     }
 
