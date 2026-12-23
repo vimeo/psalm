@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArrayFunctionArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\ArrayType;
 use Psalm\Internal\Type\TypeCombiner;
@@ -19,7 +20,6 @@ use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
-use function array_fill;
 use function array_reverse;
 use function array_values;
 use function count;
@@ -160,29 +160,17 @@ final class ArrayReverseReturnTypeProvider implements FunctionReturnTypeProvider
         [$key_type, $value_type] = $generic_array->type_params;
 
         if ($key_type->isInt(true)) {
-            if (!$generic_array instanceof TNonEmptyArray) {
-                return Type::getList($value_type);
-            }
-
-            $count = $generic_array->count;
-            if ($first_arg_array instanceof TKeyedArray
-                && $first_arg_array->getMinCount() === $first_arg_array->getMaxCount()
-            ) {
-                // a shape that is not a list fixes how many items there are, but not their order
+            if ($first_arg_array instanceof TKeyedArray && $generic_array instanceof TNonEmptyArray) {
                 $count = $first_arg_array->getMinCount();
+                if ($count > 0 && $count === $first_arg_array->getMaxCount()) {
+                    // a shape that is not a list fixes how many items there are, but not their order
+                    $generic_array = $generic_array->setCount($count);
+                }
             }
 
-            $known_count = $count ?? $generic_array->min_count;
-            if ($known_count === null || $known_count < 1 || $known_count > $max_list_length) {
-                return Type::getNonEmptyList($value_type);
-            }
-
-            return new Union([TKeyedArray::make(
-                array_fill(0, $known_count, $value_type),
-                null,
-                $count !== null ? null : [Type::getListKey(), $value_type],
-                true,
-            )]);
+            return new Union([
+                ArrayFunctionArgumentsAnalyzer::renumberIntKeys($generic_array, $max_list_length),
+            ]);
         }
 
         $new_key_atomics = [new TIntRange(0, null)];
@@ -210,15 +198,7 @@ final class ArrayReverseReturnTypeProvider implements FunctionReturnTypeProvider
 
         $new_key_type = TypeCombiner::combine($new_key_atomics);
 
-        if ($generic_array instanceof TNonEmptyArray) {
-            return new Union([new TNonEmptyArray(
-                [$new_key_type, $value_type],
-                $generic_array->count,
-                $generic_array->min_count,
-            )]);
-        }
-
-        return new Union([new TArray([$new_key_type, $value_type])]);
+        return new Union([$generic_array->setTypeParams([$new_key_type, $value_type])]);
     }
 
     private static function reverseWithPreservingKeys(
