@@ -1401,11 +1401,6 @@
       <code><![CDATA[string]]></code>
     </InvalidFalsableReturnType>
   </file>
-  <file src="src/Psalm/Internal/Provider/ReturnTypeProvider/ArrayColumnReturnTypeProvider.php">
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[!$key_column_name]]></code>
-    </RiskyTruthyFalsyComparison>
-  </file>
   <file src="src/Psalm/Internal/Provider/ReturnTypeProvider/ArrayFilterReturnTypeProvider.php">
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$callable_extended_var_id]]></code>
