@@ -9,6 +9,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PhpParser\Node\Expr\FuncCall;
 use PhpParser\Node\Name;
 use Psalm\Config;
+use Psalm\Context;
 use Psalm\Exception\CodeException;
 use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\IssueData;
@@ -22,12 +23,17 @@ use ReflectionProperty;
 use function array_combine;
 use function array_keys;
 use function array_map;
+use function define;
+use function dirname;
 use function getcwd;
 use function preg_quote;
 use function set_time_limit;
 use function sort;
 use function str_replace;
 use function strpos;
+use function sys_get_temp_dir;
+use function tempnam;
+use function unlink;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -218,6 +224,29 @@ final class IncludeTest extends TestCase
                 ],
                 'files_to_check' => [
                     (string) getcwd() . DIRECTORY_SEPARATOR . 'a' . DIRECTORY_SEPARATOR . 'script.php',
+                ],
+            ],
+            'requireOfARelativePathCheckedByFileExists' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php' => '<?php
+                        if (file_exists("optional.php")) {
+                            require "optional.php";
+                        }',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php',
+                ],
+            ],
+            'requireOfAPathCheckedThroughAVariable' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php' => '<?php
+                        $file = __DIR__ . "/optional.php";
+                        if (is_file($file)) {
+                            require __DIR__ . "/optional.php";
+                        }',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php',
                 ],
             ],
             'requireGuardedByIsFileWithDotSegments' => [
@@ -1379,6 +1408,19 @@ final class IncludeTest extends TestCase
                 ],
                 'files_to_check' => [
                     (string) getcwd() . DIRECTORY_SEPARATOR . 'a' . DIRECTORY_SEPARATOR . 'script.php',
+                ],
+                'error_message' => 'MissingFile',
+            ],
+            'requireOfAPathCheckedThroughAVariableAssignedAnotherPath' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php' => '<?php
+                        $file = __DIR__ . "/optional.php";
+                        if (is_file($file)) {
+                            require __DIR__ . "/other.php";
+                        }',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php',
                 ],
                 'error_message' => 'MissingFile',
             ],
@@ -2684,6 +2726,62 @@ final class IncludeTest extends TestCase
             'expected_issues' => [],
         ];
 
+        yield 'global used by a file whose value a function returns' => [
+            'includer' => '<?php
+                $db = "x";
+                function f(): int {
+                    return require __DIR__ . "/inc.php";
+                }',
+            'included' => '<?php
+                global $db;
+                return $db;',
+            'expected_issues' => ['main.php: InvalidReturnStatement@4', 'main.php: InvalidReturnType@3'],
+        ];
+
+        yield 'global used by a file a ternary includes in a function' => [
+            'includer' => '<?php
+                function f(bool $b): void {
+                    require $b ? __DIR__ . "/inc.php" : __DIR__ . "/inc.php";
+                }',
+            'included' => '<?php
+                global $g;
+                print_r($g);',
+            'expected_issues' => [],
+        ];
+
+        yield 'variable of a file with a method declared twice' => [
+            'includer' => '<?php
+                $rows = [];
+                require __DIR__ . "/inc.php";
+                print_r($x);
+                print_r($rows["a"]);',
+            'included' => '<?php
+                class A {
+                    public function m(): void {}
+                    public function m(): void {}
+                }
+                $x = 1;',
+            'expected_issues' => ['inc.php: DuplicateMethod@4'],
+        ];
+
+        yield 'function of a file named by a concatenated relative path' => [
+            'includer' => '<?php
+                require "inc" . ".php";
+                foo();',
+            'included' => '<?php
+                function foo(): void {}',
+            'expected_issues' => [],
+        ];
+
+        yield 'function of a file whose path is built with dirname() in another case' => [
+            'includer' => '<?php
+                require DirName(__FILE__, 1) . "/inc.php";
+                foo();',
+            'included' => '<?php
+                function foo(): void {}',
+            'expected_issues' => [],
+        ];
+
         yield 'parameter named like a global' => [
             'includer' => '<?php
                 function f(string $argv): int {
@@ -2714,6 +2812,159 @@ final class IncludeTest extends TestCase
                 print_r($argv);',
             'expected_issues' => ['inc.php: UndefinedVariable@2'],
         ];
+    }
+
+    /**
+     * Psalm knows neither what a file it doesn't analyse reads in the scope including it, nor what it writes there
+     *
+     * @param list<string> $expected_issues
+     */
+    #[DataProvider('providerIncludesOfCodeThatIsNotAnalysed')]
+    public function testCodeThatIsNotAnalysedMayUseTheScopeOfItsIncluder(
+        string $includer,
+        string $included,
+        array $expected_issues,
+        bool $ignore_include_side_effects = false,
+        bool $included_is_analysed = true,
+    ): void {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->reportUnusedVariables();
+        $codebase->config->ignore_include_side_effects = $ignore_include_side_effects;
+
+        $this->addFile((string) getcwd() . DIRECTORY_SEPARATOR . 'main.php', $includer);
+        $included_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'inc.php';
+        $this->addFile($included_path, $included);
+
+        if (!$included_is_analysed) {
+            $codebase->scanner->addFilesToShallowScan([$included_path => $included_path]);
+        }
+
+        $this->assertSame($expected_issues, $this->analyzeIncluder($included_is_analysed));
+    }
+
+    /**
+     * @return iterable<string, array{
+     *     includer: string,
+     *     included: string,
+     *     expected_issues: list<string>,
+     *     ignore_include_side_effects?: bool,
+     *     included_is_analysed?: bool,
+     * }>
+     * @psalm-pure
+     */
+    public static function providerIncludesOfCodeThatIsNotAnalysed(): iterable
+    {
+        yield 'ignored side effects' => [
+            'includer' => '<?php
+                function f(): void {
+                    $title = "a";
+                    $rows = [];
+                    require __DIR__ . "/inc.php";
+                    print_r($rows["a"]);
+                }',
+            'included' => '<?php
+                $rows["a"] = $title;',
+            'expected_issues' => [],
+            'ignore_include_side_effects' => true,
+        ];
+
+        yield 'file whose code was not scanned' => [
+            'includer' => '<?php
+                function f(): void {
+                    $dir = __DIR__;
+                    $title = "a";
+                    $rows = [];
+                    require $dir . "/inc.php";
+                    print_r($rows["a"]);
+                }',
+            'included' => '<?php
+                $rows["a"] = $title;',
+            'expected_issues' => [],
+            'ignore_include_side_effects' => false,
+            'included_is_analysed' => false,
+        ];
+
+        yield 'file Psalm runs itself' => [
+            'includer' => '<?php
+                function f(): void {
+                    $title = "a";
+                    $rows = [];
+                    require __DIR__ . "/vendor/autoload.php";
+                    print_r($rows["a"]);
+                }',
+            'included' => '<?php',
+            'expected_issues' => [],
+        ];
+
+        yield 'template including itself' => [
+            'includer' => '<?php
+                function f(int $depth): void {
+                    require __DIR__ . "/inc.php";
+                }',
+            'included' => '<?php
+                echo $depth;
+                if ($depth < 3) {
+                    $depth = $depth + 1;
+                    include __DIR__ . "/inc.php";
+                }',
+            'expected_issues' => [],
+        ];
+
+        yield 'file including itself once does not run again' => [
+            'includer' => '<?php
+                function f(int $depth): void {
+                    require __DIR__ . "/inc.php";
+                }',
+            'included' => '<?php
+                echo $depth;
+                if ($depth < 3) {
+                    $depth = $depth + 1;
+                    include_once __DIR__ . "/inc.php";
+                }',
+            'expected_issues' => ['inc.php: UnusedVariable@4'],
+        ];
+    }
+
+    public function testDirnameOfAFileOutsideOfTheProjectIsItsDirectory(): void
+    {
+        $file_path = (string) tempnam(sys_get_temp_dir(), 'psalm');
+        $this->addFile($file_path, '<?php
+            $directory = dirname(__FILE__);');
+
+        $context = new Context();
+
+        try {
+            $this->analyzeFile($file_path, $context);
+        } finally {
+            unlink($file_path);
+        }
+
+        $this->assertSame(dirname($file_path), $context->vars_in_scope['$directory']->getSingleStringLiteral()->value);
+    }
+
+    public function testUnusedCallInAFileATernaryIncludesIsReported(): void
+    {
+        $this->project_analyzer->getCodebase()->reportUnusedVariables();
+
+        $this->addFile((string) getcwd() . DIRECTORY_SEPARATOR . 'main.php', '<?php
+            require rand(0, 1) ? __DIR__ . "/inc.php" : __DIR__ . "/inc.php";');
+        $this->addFile((string) getcwd() . DIRECTORY_SEPARATOR . 'inc.php', '<?php
+            strlen("a");');
+
+        $this->assertSame(['inc.php: UnusedFunctionCall@2'], $this->analyzeIncluder());
+    }
+
+    public function testRequireOfAPathNamedByANamespacedConstantPsalmKnows(): void
+    {
+        define('Psalm\Tests\INCLUDED_DIRECTORY', (string) getcwd());
+
+        $this->addFile((string) getcwd() . DIRECTORY_SEPARATOR . 'main.php', '<?php
+            require \Psalm\Tests\INCLUDED_DIRECTORY . "/inc.php";
+            foo();');
+        $this->addFile((string) getcwd() . DIRECTORY_SEPARATOR . 'inc.php', '<?php
+            function foo(): void {}');
+
+        $this->assertSame(['main.php: UndefinedConstant@2'], $this->analyzeIncluder());
     }
 
     public function testTaintReturnedByAnIncludedNamespaceReachesTheIncluder(): void
@@ -2831,12 +3082,12 @@ final class IncludeTest extends TestCase
      *
      * @return list<string> the issues of the analysis, as "file: type@line"
      */
-    private function analyzeIncluder(): array
+    private function analyzeIncluder(bool $scan_included_file = true): array
     {
         $codebase = $this->project_analyzer->getCodebase();
         $codebase->config->throw_exception = false;
 
-        foreach (['main.php', 'inc.php'] as $file_name) {
+        foreach ($scan_included_file ? ['main.php', 'inc.php'] : ['main.php'] as $file_name) {
             $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . $file_name;
             $codebase->addFilesToAnalyze([$file_path => $file_path]);
         }
