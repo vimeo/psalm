@@ -55,6 +55,7 @@ use function array_slice;
 use function assert;
 use function count;
 use function end;
+use function explode;
 use function in_array;
 use function is_numeric;
 use function ltrim;
@@ -563,6 +564,49 @@ final class CallableTypeComparator
                 || isset($class_storage->pseudo_static_methods[$method_name])
                     ? $method_id
                     : null);
+    }
+
+    /**
+     * The signature of `"self::method"` or `["parent", "method"]`, called on the class the code is in
+     */
+    public static function getRelativeCallable(
+        Codebase $codebase,
+        Atomic $callback,
+        ?TCallable $container_type_part,
+        ?string $self_class,
+    ): ?TCallable {
+        if ($callback instanceof TLiteralString) {
+            $parts = explode('::', $callback->value);
+        } elseif ($callback instanceof TKeyedArray) {
+            $parts = [];
+
+            foreach ($callback->properties as $property) {
+                $parts[] = $property->isSingleStringLiteral() ? $property->getSingleStringLiteral()->value : '';
+            }
+        } else {
+            return null;
+        }
+
+        if ($self_class === null
+            || count($parts) !== 2
+            || !in_array(strtolower($parts[0]), ['self', 'static', 'parent'], true)
+        ) {
+            return null;
+        }
+
+        $class_name = CallableStringResolver::getClassInScope($codebase, $parts[0], $self_class);
+
+        if ($class_name === null) {
+            return null;
+        }
+
+        return self::getCallableFromMethodId(
+            $codebase,
+            new MethodIdentifier($class_name, strtolower($parts[1])),
+            $container_type_part,
+            new TNamedObject($self_class, true),
+            false,
+        );
     }
 
     /**
@@ -1239,10 +1283,7 @@ final class CallableTypeComparator
             }
         }
 
-        if ($class_name === 'self'
-            || $class_name === 'static'
-            || $class_name === 'parent'
-        ) {
+        if ($class_name !== null && in_array(strtolower($class_name), ['self', 'static', 'parent'], true)) {
             return null;
         }
 
