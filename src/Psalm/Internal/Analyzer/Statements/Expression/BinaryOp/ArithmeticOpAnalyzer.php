@@ -263,8 +263,9 @@ final class ArithmeticOpAnalyzer
                     $parts[] = $bound_part;
                 }
             } elseif ($part instanceof TArrayKey) {
+                // the array-key itself stands for its string
                 $parts[] = new TInt($part->from_docblock);
-                $parts[] = new TString($part->from_docblock);
+                $parts[] = $part;
             } else {
                 $parts[] = $part;
             }
@@ -690,6 +691,15 @@ final class ArithmeticOpAnalyzer
         ?bool &$computes_literal_pairs,
         ?Union &$result_type,
     ): bool {
+        $is_left_key = $left_type_part instanceof TArrayKey;
+        $is_right_key = $right_type_part instanceof TArrayKey;
+        if ($is_left_key) {
+            $left_type_part = new TString($left_type_part->from_docblock);
+        }
+        if ($is_right_key) {
+            $right_type_part = new TString($right_type_part->from_docblock);
+        }
+
         $are_bitwise_strings = $left_type_part instanceof TString
             && $right_type_part instanceof TString
             && self::isBitwiseOperator($parent);
@@ -1026,11 +1036,14 @@ final class ArithmeticOpAnalyzer
                     );
                 }
 
-                $new_result_type = match (true) {
-                    self::isIntegerOperator($parent) => Type::getInt(),
-                    $has_float => Type::getFloat(),
-                    default => new Union([new TInt(), new TFloat()]),
-                };
+                $new_result_type = self::getResultOfNumbers(
+                    $context,
+                    $left,
+                    $right,
+                    $parent,
+                    $left_type_part,
+                    $right_type_part,
+                );
             }
 
             $result_type = Type::combineUnionTypes($new_result_type, $result_type);
@@ -1038,31 +1051,31 @@ final class ArithmeticOpAnalyzer
             return false;
         }
 
+        // a string that may be numeric gives a number too. The string of an array-key is left out: PHP turns the
+        // integer-like keys into ints
+        if (!$is_left_key
+            && !$is_right_key
+            && ($left_type_part->isNumericType() || self::mayBeNumericString($left_type_part))
+            && ($right_type_part->isNumericType() || self::mayBeNumericString($right_type_part))
+        ) {
+            $result_type = Type::combineUnionTypes(
+                self::getResultOfNumbers(
+                    $context,
+                    $left,
+                    $right,
+                    $parent,
+                    $left_type_part,
+                    $right_type_part,
+                ),
+                $result_type,
+            );
+        }
+
         if (!$left_type_part->isNumericType() && !$right_type_part->isNumericType()) {
             $invalid_left_message ??= 'Cannot perform a numeric operation with non-numeric types ' . $left_type_part
                 . ' and ' . $right_type_part;
 
             return false;
-        }
-
-        // an operation on a number and a string that may be numeric gives a number
-        if (self::mayBeNumericString($left_type_part) || self::mayBeNumericString($right_type_part)) {
-            $result_type = Type::combineUnionTypes(
-                match (true) {
-                    self::isBitwiseOperator($parent) => Type::getInt(),
-                    self::isIntegerOperator($parent) => self::getResultOfInts(
-                        $context,
-                        $left,
-                        $right,
-                        $parent,
-                        $left_type_part instanceof TInt ? $left_type_part : new TInt(),
-                        $right_type_part instanceof TInt ? $right_type_part : new TInt(),
-                    ),
-                    $left_type_part instanceof TFloat || $right_type_part instanceof TFloat => Type::getFloat(),
-                    default => new Union([new TInt(), new TFloat()], ['from_calculation' => true]),
-                },
-                $result_type,
-            );
         }
 
         if ($right_type_part->isNumericType()) {
@@ -1203,6 +1216,32 @@ final class ArithmeticOpAnalyzer
             Type::combineUnionTypes($left[0], $right[0]),
             Type::combineUnionTypes($left[1], $right[1]),
         ];
+    }
+
+    /**
+     * The result for two numbers that are not both ints, a string that may be numeric being one of them
+     */
+    private static function getResultOfNumbers(
+        ?Context $context,
+        PhpParser\Node\Expr $left,
+        PhpParser\Node\Expr $right,
+        PhpParser\Node $parent,
+        Atomic $left_type_part,
+        Atomic $right_type_part,
+    ): Union {
+        return match (true) {
+            self::isBitwiseOperator($parent) => Type::getInt(),
+            self::isIntegerOperator($parent) => self::getResultOfInts(
+                $context,
+                $left,
+                $right,
+                $parent,
+                $left_type_part instanceof TInt ? $left_type_part : new TInt(),
+                $right_type_part instanceof TInt ? $right_type_part : new TInt(),
+            ),
+            $left_type_part instanceof TFloat || $right_type_part instanceof TFloat => Type::getFloat(),
+            default => new Union([new TInt(), new TFloat()]),
+        };
     }
 
     private static function getResultOfInts(

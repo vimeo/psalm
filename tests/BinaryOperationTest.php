@@ -1252,14 +1252,38 @@ final class BinaryOperationTest extends TestCase
                     $offset = ($page - 1) * 20;
                     $ratio = 1.5 * $page;
                     $modulo = $page % 5;
-                    if ($offset > 0) {
-                        echo "not the first page";
-                    }',
+                    /** @var numeric-string */
+                    $digits = $GLOBALS["digits"];
+                    $check = $digits % 97;
+
+                    /** @var float|string */
+                    $price = $GLOBALS["price"];
+                    /** @var string */
+                    $tax = $GLOBALS["tax"];
+                    $sum = $price + $tax;
+                    $product = $tax * $price;',
                 'assertions' => [
-                    '$offset===' => 'float|int<min, max>',
+                    '$offset===' => 'float|int',
+                    '$sum===' => 'float|int',
+                    '$product===' => 'float|int',
                     '$ratio===' => 'float',
                     '$modulo===' => 'int<-4, 4>',
+                    '$check===' => 'int<-96, 96>',
                 ],
+                'ignored_issues' => ['InvalidOperand', 'PossiblyInvalidOperand'],
+            ],
+            'arithmeticOnAnArrayKeyIsAnInt' => [
+                'code' => '<?php
+                    /** @param array<string> $items */
+                    function insertAfter(array $items): void {
+                        $key = array_search("x", $items, true);
+                        if ($key !== false) {
+                            /** @psalm-check-type-exact $next = int */
+                            $next = $key + 1;
+                            array_splice($items, $next, 0, ["y"]);
+                        }
+                    }',
+                'assertions' => [],
                 'ignored_issues' => ['PossiblyInvalidOperand'],
             ],
             'arithmeticOnUnionsOfLiteralsWithMoreResultsThanTheLiteralLimit' => [
