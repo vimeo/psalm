@@ -130,7 +130,7 @@ final class StaticPropertyAssignmentAnalyzer
 
         self::addAssignedTypeToAliases($statements_analyzer, $stmt, $context, $assignment_value_type, $is_rebound);
 
-        if ($assigned_properties === []) {
+        if ($stored_type === null || $assigned_properties === []) {
             return true;
         }
 
