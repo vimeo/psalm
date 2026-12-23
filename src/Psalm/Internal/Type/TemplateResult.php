@@ -182,7 +182,7 @@ final class TemplateResult
      * the replacement of a template that is intersected with (`Countable&T`) isn't replaced in turn
      *
      * @param array<string, array<string, Union>> $extended_params see ClassLikeStorage::$template_extended_params
-     * @psalm-pure
+     * @psalm-external-mutation-free
      */
     public static function fromExtendedParams(array $extended_params): self
     {
@@ -191,7 +191,7 @@ final class TemplateResult
         foreach ($extended_params as $template_class => $type_map) {
             foreach ($type_map as $template_name => $extended_type) {
                 $lower_bounds[$template_name][$template_class] = $extended_type->hasTemplate()
-                    ? new Union(Methods::getExtendedTemplatedTypes(
+                    ? TypeCombiner::combine(Methods::getExtendedTemplatedTypes(
                         new TTemplateParam($template_name, Type::getMixed(), $template_class),
                         $extended_params,
                     ))
@@ -401,6 +401,20 @@ final class TemplateResult
         $instance->star_input = $input;
 
         return $instance;
+    }
+
+    /**
+     * Adds the bounds of the templates that have none yet: templates of the same name, of a class and a method, are
+     * different ones
+     *
+     * @param array<string, array<string, non-empty-list<TemplateBound>>> $lower_bounds
+     * @psalm-capabilities read-props|write-this-props
+     */
+    public function addMissingLowerBounds(array $lower_bounds): void
+    {
+        foreach ($lower_bounds as $template_name => $bounds_by_class) {
+            $this->lower_bounds[$template_name] = ($this->lower_bounds[$template_name] ?? []) + $bounds_by_class;
+        }
     }
 
     /**

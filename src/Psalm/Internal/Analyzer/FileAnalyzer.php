@@ -152,6 +152,8 @@ class FileAnalyzer extends SourceAnalyzer
         }
 
         if ($file_storage->has_visitor_issues) {
+            $this->analysis_stopped = true;
+
             return;
         }
 
@@ -165,6 +167,7 @@ class FileAnalyzer extends SourceAnalyzer
 
         // an included file runs in the scope of the code including it, a function-like or the global scope
         if (!$this->parent_file_paths) {
+            NamespaceAnalyzer::startFile();
             $this->context->is_global = true;
             $this->context->defineGlobals();
             $this->context->collect_exceptions = $codebase->config->check_for_throws_in_global_scope;
@@ -468,11 +471,7 @@ class FileAnalyzer extends SourceAnalyzer
             } elseif ($stmt instanceof PhpParser\Node\Stmt\Namespace_) {
                 (new NamespaceAnalyzer($stmt, $this))->collectAnalyzableInformation($analyze_namespace_statements);
             } elseif ($stmt instanceof PhpParser\Node\Stmt\Use_ || $stmt instanceof PhpParser\Node\Stmt\GroupUse) {
-                if ($stmt instanceof PhpParser\Node\Stmt\Use_) {
-                    $this->visitUse($stmt);
-                } else {
-                    $this->visitGroupUse($stmt);
-                }
+                $this->visitUse($stmt, $stmts);
 
                 // the docblock before a `use` documents the file (`@var` of the variables it is included into)
                 if ($stmt->getDocComment() !== null) {
@@ -623,6 +622,8 @@ class FileAnalyzer extends SourceAnalyzer
         $call_context->vars_in_scope['$this'] = $this_context->vars_in_scope['$this'];
 
         $class_analyzer_to_examine->getMethodMutations($method_name, $call_context);
+
+        $this_context->has_returned = $this_context->has_returned || $call_context->has_returned;
 
         foreach ($call_context->vars_possibly_in_scope as $var => $_) {
             $this_context->vars_possibly_in_scope[$var] = true;

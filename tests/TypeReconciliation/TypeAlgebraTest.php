@@ -244,6 +244,53 @@ final class TypeAlgebraTest extends TestCase
         );
     }
 
+    public function testStoredConditionWithTooManyClausesAssertsNothing(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $params = '';
+        $ternary = 'false';
+
+        // each ternary doubles the clauses
+        for ($i = 0; $i < 11; $i++) {
+            $params .= ", ?int \$a{$i}, bool \$b{$i}";
+            $ternary = "(\$a{$i} === null ? \$b{$i} : $ternary)";
+        }
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function f(?string $x' . $params . '): string {
+                    $ok = $x !== null && ' . $ternary . ';
+                    if ($ok) {
+                        return $x;
+                    }
+
+                    return "";
+                }',
+        );
+
+        Collector::start(null, []);
+
+        try {
+            $this->analyzeFile($file_path, new Context(), false);
+
+            $result = Collector::finish(0, 0);
+        } finally {
+            Collector::reset();
+        }
+
+        self::assertSame(
+            ['NullableReturnStatement', 'InvalidNullableReturnType'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+        self::assertNotNull($result);
+        self::assertSame(1, array_column($result['caps'], 'count', 'name')['assignment.too_many_clauses'] ?? 0);
+    }
+
     /**
      * @psalm-pure
      */
@@ -2379,6 +2426,79 @@ final class TypeAlgebraTest extends TestCase
                             /** @psalm-check-type-exact $v = null|string */
                             echo 3;
                         }
+                    }',
+            ],
+            'aConditionTestedAgainOnANewValueInTheBodyNarrowsIt' => [
+                'code' => '<?php
+                    function g(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function inElseif(?string $a, bool $b, bool $c): int {
+                        if ($b) {
+                            return 1;
+                        } elseif ($a !== null && $c) {
+                            $a = g();
+                            if ($a !== null) {
+                                return strlen($a);
+                            }
+                        }
+                        return 2;
+                    }
+
+                    /** @return list{?string, int}|null */
+                    function inTernary(?string $a, bool $c): ?array {
+                        return $a !== null && $c ? [$a = g(), $a !== null ? strlen($a) : 0] : null;
+                    }',
+            ],
+            'aValueComparedWithAVariableAnElseifReassignsIsNoParadox' => [
+                'code' => '<?php
+                    function f(?string $a, string $b, string $d, bool $c): int {
+                        if ($a !== $b) {
+                            return 1;
+                        } elseif (($b = $d) === "x") {
+                            return 2;
+                        } elseif ($c && $a !== $b) {
+                            return 3;
+                        }
+                        return 4;
+                    }',
+            ],
+            'aValueComparedWithAPropertyAnElseifWritesThroughACallIsNoParadox' => [
+                'code' => '<?php
+                    final class C {
+                        public string $s = "";
+
+                        public function write(): bool {
+                            $this->s = rand(0, 1) ? "a" : "b";
+                            return $this->s === "a";
+                        }
+
+                        public function onThis(string $a, bool $c, bool $d): int {
+                            if ($c && $a !== $this->s) {
+                                return 1;
+                            } elseif ($d && $this->write()) {
+                                return 2;
+                            } elseif ($c && $a !== $this->s) {
+                                return 3;
+                            }
+                            return 4;
+                        }
+                    }
+
+                    function write(C $o): bool {
+                        return $o->write();
+                    }
+
+                    function byArgument(C $o, string $a, bool $c): int {
+                        if ($c && $a !== $o->s) {
+                            return 1;
+                        } elseif (write($o)) {
+                            return 2;
+                        } elseif ($c && $a !== $o->s) {
+                            return 3;
+                        }
+                        return 4;
                     }',
             ],
             'anElseifNarrowingAKeyTestsTheSameItem' => [
@@ -7108,7 +7228,7 @@ final class TypeAlgebraTest extends TestCase
 
                     function f(): string {
                         if (C::$s === null || (C::$s = null) === null) {
-                            return C::$s ?? "";
+                            return "a";
                         }
 
                         return "";
@@ -10394,6 +10514,20 @@ final class TypeAlgebraTest extends TestCase
                         return "c";
                     }',
                 'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:49',
+            ],
+            'conditionRepeatedInTheBodyOfAnElseIfIsRedundant' => [
+                'code' => '<?php
+                    function f(int $a, bool $b, bool $c): int {
+                        if ($b) {
+                            return 1;
+                        } elseif ($a > 5 && $c) {
+                            if ($a > 5) {
+                                return 2;
+                            }
+                        }
+                        return 3;
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:33',
             ],
             'deadOperandOfAnElseIfAssigningAnotherVariableIsParadoxical' => [
                 'code' => '<?php

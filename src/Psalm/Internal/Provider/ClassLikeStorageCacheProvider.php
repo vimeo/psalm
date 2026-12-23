@@ -25,7 +25,9 @@ final class ClassLikeStorageCacheProvider
         $this->cache = new Cache(
             $config,
             'classlike_cache',
-            FileStorageCacheProvider::getStorageCacheDependencies($config, $composerLock),
+            $mode === CacheMode::Memory
+                ? []
+                : FileStorageCacheProvider::getStorageCacheDependencies($config, $composerLock),
             $mode,
         );
     }

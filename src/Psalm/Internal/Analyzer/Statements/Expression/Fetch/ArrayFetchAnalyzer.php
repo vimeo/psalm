@@ -80,10 +80,12 @@ use Psalm\Type\Atomic\TCallableString;
 use Psalm\Type\Atomic\TClassConstant;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClassStringMap;
+use Psalm\Type\Atomic\TClosedResource;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
+use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralFloat;
@@ -97,8 +99,10 @@ use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumeric;
+use Psalm\Type\Atomic\TNumericString;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
+use Psalm\Type\Atomic\TResource;
 use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TSingleLetter;
 use Psalm\Type\Atomic\TString;
@@ -1847,8 +1851,8 @@ final class ArrayFetchAnalyzer
     }
 
     /**
-     * The key a write gives the array: PHP casts a float offset to an int and null to an empty string, and throws
-     * for an object or an array, so those are not keys the array can get
+     * The key a write gives the array: PHP casts a float or resource offset to an int and null to an empty string, and
+     * throws for an object or an array, so those are not keys the array can get
      *
      * @psalm-pure
      */
@@ -1864,8 +1868,15 @@ final class ArrayFetchAnalyzer
                     ? new TInt($atomic_type->from_docblock)
                     : new TLiteralInt($int, $atomic_type->from_docblock);
                 $changed = true;
-            } elseif ($atomic_type instanceof TFloat) {
+            } elseif ($atomic_type instanceof TFloat
+                || $atomic_type instanceof TResource
+                || $atomic_type instanceof TClosedResource
+            ) {
                 $atomic_type = new TInt($atomic_type->from_docblock);
+                $changed = true;
+            } elseif ($atomic_type instanceof TNumeric) {
+                $atomic_types['int'] ??= new TInt($atomic_type->from_docblock);
+                $atomic_type = new TNumericString($atomic_type->from_docblock);
                 $changed = true;
             } elseif ($atomic_type instanceof TNull) {
                 $atomic_type = TLiteralString::make('', $atomic_type->from_docblock);
@@ -1874,6 +1885,7 @@ final class ArrayFetchAnalyzer
                 || $atomic_type instanceof TNamedObject
                 || $atomic_type instanceof TArray
                 || $atomic_type instanceof TKeyedArray
+                || $atomic_type instanceof TIterable
             ) {
                 $changed = true;
                 continue;
@@ -2350,6 +2362,8 @@ final class ArrayFetchAnalyzer
             && !$hasMixed
             && !$in_assignment
             && !$context->inside_isset
+            // unsetting an offset an array doesn't have does nothing
+            && !$context->inside_unset
         ) {
             IssueBuffer::maybeAdd(
                 new EmptyArrayAccess(
@@ -2573,14 +2587,11 @@ final class ArrayFetchAnalyzer
         }
 
         if ($keeps_keys) {
-            $shape = TKeyedArray::make(
+            $shape = $type->setIsCallable(false)->withItems(
                 $properties,
-                $type->class_strings,
                 $type->fallback_params === null || $existing_keys !== null
                     ? $type->fallback_params
                     : [$type->fallback_params[0], Type::combineUnionTypes($type->fallback_params[1], $value_type)],
-                $type->is_list,
-                $type->from_docblock,
             );
 
             return $shape instanceof TKeyedArray ? $shape->setNonEmpty() : null;
