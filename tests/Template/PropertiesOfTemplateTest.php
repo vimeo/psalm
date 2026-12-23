@@ -175,6 +175,53 @@ final class PropertiesOfTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'keyOrValueOfPropertiesOfTemplateParamIsNarrowedInTheGenericFunction' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @param key-of<properties-of<T>> $name
+                     * @param value-of<properties-of<T>> $value
+                     */
+                    function check(object $object, string $name, mixed $value): void {
+                        if ($name === "id") {}
+                        switch ($name) {
+                            case "a":
+                                break;
+                        }
+                        if (in_array($name, ["a", "b"], true)) {}
+                        if (is_int($value)) {}
+                        if ($value !== null) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'valueOfPropertiesOfTemplateParamReturnedByAGenericCallIsNarrowed' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @return value-of<properties-of<T>>
+                     */
+                    function get(object $object): mixed {
+                        /** @var value-of<properties-of<T>> */
+                        return $object;
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     */
+                    function check(object $object): void {
+                        $v = get($object);
+                        if ($v === null) {}
+                        if (is_string($v)) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'propertiesOfTemplateParamWithTemplate' => [
                 'code' => '<?php
                     /**
