@@ -2941,6 +2941,105 @@ final class ClosureTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedArgument'],
             ],
+            'emptyArrayCapturedByRefThenGivenAnOffsetPassedByReference' => [
+                'code' => '<?php
+                    function f(string $s): void {
+                        $items = [];
+                        $show = function () use (&$items): void {
+                            if ($items !== []) {
+                                echo "filled";
+                            }
+                        };
+                        preg_match("/a/", $s, $items["match"]);
+                        $show();
+                    }',
+            ],
+            'emptyArrayCapturedByRefThenGivenAnOffsetAssignedByReference' => [
+                'code' => '<?php
+                    function f(string $s): void {
+                        $items = [];
+                        $show = function () use (&$items): void {
+                            if ($items !== []) {
+                                echo "filled";
+                            }
+                        };
+                        $last = &$items["last"];
+                        $last = $s;
+                        $show();
+                    }',
+            ],
+            'emptyArrayCapturedByRefThenGivenAnOffsetHeldByReference' => [
+                'code' => '<?php
+                    function f(string $s): void {
+                        $items = [];
+                        $show = function () use (&$items): void {
+                            if ($items !== []) {
+                                echo "filled";
+                            }
+                        };
+                        $holder = [&$items["last"]];
+                        $holder[0] = $s;
+                        $show();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ["EmptyArrayAccess"],
+            ],
+            'emptyArrayCapturedByRefThenGivenTheKeyOfAForeachAsAnOffset' => [
+                'code' => '<?php
+                    /** @param list<string> $list */
+                    function f(array $list): void {
+                        $items = [];
+                        $show = function () use (&$items): void {
+                            if ($items !== []) {
+                                echo "filled";
+                            }
+                        };
+                        foreach ($list as $items["key"] => $_) {
+                        }
+                        $show();
+                    }',
+            ],
+            'emptyArrayCapturedByRefThenDestructuredByReference' => [
+                'code' => '<?php
+                    function f(string $s): void {
+                        $items = [];
+                        $show = function () use (&$items): void {
+                            if ($items !== []) {
+                                echo "filled";
+                            }
+                        };
+                        [&$first] = $items;
+                        $show();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ["InvalidArrayOffset"],
+            ],
+            'nullCapturedByRefThenExtracted' => [
+                'code' => '<?php
+                    function f(string $s): void {
+                        $items = null;
+                        $show = function () use (&$items): void {
+                            if ($items !== null) {
+                                echo "filled";
+                            }
+                        };
+                        extract(["items" => $s]);
+                        $show();
+                    }',
+            ],
+            'nullCapturedByRefThenAssignedThroughAVariableVariable' => [
+                'code' => '<?php
+                    function f(string $s): void {
+                        $items = null;
+                        $show = function () use (&$items): void {
+                            if ($items !== null) {
+                                echo "filled";
+                            }
+                        };
+                        $$s = "a";
+                        $show();
+                    }',
+            ],
             'emptyArrayCapturedByRefThenWrittenThroughAnOffsetAlias' => [
                 'code' => '<?php
                     function f(): void {
@@ -7782,6 +7881,21 @@ final class ClosureTest extends TestCase
                             }
                         };
                         $get();
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'emptyArrayCapturedByRefWhoseOffsetIsOnlyCopied' => [
+                'code' => '<?php
+                    function f(string $s): void {
+                        $items = [];
+                        $show = function () use (&$items): void {
+                            if ($items !== []) {
+                                echo "filled";
+                            }
+                        };
+                        $copy = [$items["last"] ?? $s];
+                        echo $copy[0];
+                        $show();
                     }',
                 'error_message' => 'TypeDoesNotContainType',
             ],
