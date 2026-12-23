@@ -1977,6 +1977,7 @@ final class AssignmentAnalyzer
         ?PhpParser\Node\Expr $assign_value,
         Union $assign_value_type,
         Context $context,
+        bool $is_rebound = false,
     ): bool {
         // what a previous pass of a loop left is no longer the type of the value of the assignment
         $assign_var->setAttribute(InstancePropertyAssignmentAnalyzer::STORED_VALUE_TYPE, null);
@@ -1996,7 +1997,8 @@ final class AssignmentAnalyzer
             $assign_value,
             $assign_value_type,
             $context,
-        ) !== false;
+            $is_rebound,
+        );
     }
 
     /**
@@ -2022,6 +2024,7 @@ final class AssignmentAnalyzer
             null,
             Type::getMixed(),
             $context,
+            true,
         );
     }
 
@@ -3002,6 +3005,13 @@ final class AssignmentAnalyzer
                     );
                 }
             }
+
+            StaticPropertyAssignmentAnalyzer::addAssignedTypeToAliases(
+                $statements_analyzer,
+                $stmt,
+                $context,
+                $by_ref_out_type,
+            );
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\ArrayDimFetch) {
@@ -3025,10 +3035,6 @@ final class AssignmentAnalyzer
                     $by_ref_type,
                     declared_type: $declared_type,
                 );
-            }
-
-            if ($stmt instanceof PhpParser\Node\Expr\StaticPropertyFetch) {
-                StaticPropertyAssignmentAnalyzer::forgetAliasesOfStaticProperty($codebase, $context, $var_id);
             }
 
             if (!$context->hasVariable($var_id)) {

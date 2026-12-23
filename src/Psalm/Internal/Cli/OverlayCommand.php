@@ -337,8 +337,7 @@ final class OverlayCommand
             $not_checked[] = 'purity_suggestions';
         }
 
-        $not_modelled = $config->getPluginNames();
-        sort($not_modelled);
+        $not_modelled = $config->getPluginFileReads()->getNotModelled();
 
         if (getenv(Strategy::DEBUG_ENV) === '1') {
             $populated = 0;
