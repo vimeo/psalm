@@ -80,12 +80,7 @@ trait CanAlias
                     $use_path_lc = strtolower($use_path);
 
                     if ($codebase->store_node_types) {
-                        $codebase->analyzer->addOffsetReference(
-                            $this->getFilePath(),
-                            (int) $use->getAttribute('startFilePos'),
-                            (int) $use->getAttribute('endFilePos'),
-                            $use_path,
-                        );
+                        $codebase->analyzer->addNodeReference($this->getFilePath(), $use, $use_path);
                     }
                     if ($codebase->collect_locations) {
                         // register the path
