@@ -10124,6 +10124,105 @@ final class TaintTest extends TestCase
                         }
                     }',
             ],
+            'valueReturnedByTheGetterOfAClassWhoseMixinHasThePropertyIsNotTainted' => [
+                'code' => '<?php
+                    final class Data {
+                        public string $name = "";
+                    }
+
+                    /** @mixin Data */
+                    final class Proxy {
+                        public function __get(string $name): string {
+                            return "safe" . $name;
+                        }
+                    }
+
+                    function show(Proxy $proxy): void {
+                        echo $proxy->name;
+                    }',
+            ],
+            'escapedValueReturnedByTheGetterOfAClassWhoseMixinHasTheProperty' => [
+                'code' => '<?php
+                    final class Data {
+                        public string $name = "";
+                    }
+
+                    /** @mixin Data */
+                    final class Proxy {
+                        public function __get(string $name): string {
+                            return htmlspecialchars((string) $_GET[$name], ENT_QUOTES);
+                        }
+                    }
+
+                    function show(Proxy $proxy): void {
+                        echo $proxy->name;
+                    }',
+            ],
+            'propertyOfTheClassIsReadDirectlyNotThroughTheGetterItsMixinDocuments' => [
+                'code' => '<?php
+                    final class Data {
+                        public string $name = "";
+                    }
+
+                    /** @mixin Data */
+                    final class Proxy {
+                        public string $name = "";
+
+                        public function __get(string $name): string {
+                            return (string) $_GET[$name];
+                        }
+                    }
+
+                    function show(Proxy $proxy): void {
+                        echo $proxy->name;
+                    }',
+            ],
+            'propertyOfAMixinReadThroughAnImpureGetterIsNotReportedAsACall' => [
+                'code' => '<?php
+                    final class Data {
+                        public string $name = "";
+                    }
+
+                    /** @mixin Data */
+                    final class Proxy {
+                        /** @deprecated */
+                        public function __get(string $name): string {
+                            echo "read";
+                            return $name;
+                        }
+                    }
+
+                    /** @psalm-mutation-free */
+                    function name(Proxy $proxy): string {
+                        return $proxy->name;
+                    }',
+            ],
+            'propertyOfAMixinReadThroughTheGetterKeepsWhatIsKnownOfTheOthers' => [
+                'code' => '<?php
+                    final class Data {
+                        public ?string $title = null;
+                        public string $name = "";
+                    }
+
+                    /** @mixin Data */
+                    final class Proxy {
+                        /** @var array<string, string> */
+                        private array $read = [];
+
+                        public function __get(string $name): ?string {
+                            $this->read[$name] = $name;
+                            return $name;
+                        }
+                    }
+
+                    function show(Proxy $proxy): int {
+                        if ($proxy->title === null) {
+                            return 0;
+                        }
+                        $name = $proxy->name;
+                        return strlen($proxy->title) + strlen($name);
+                    }',
+            ],
             'taintFlowProxyKeepsCallSitesSeparate' => [
                 'code' => '<?php
                     /** @psalm-taint-specialize */
@@ -13151,6 +13250,86 @@ final class TaintTest extends TestCase
                         $statement->bind_result(...$row);
                         while ($statement->fetch()) {
                             echo (string) $row[0];
+                        }
+                    }',
+            ],
+            'otherColumnOfAStatementPreparedWithMysqliStmtPrepareHasNoTaint' => [
+                'code' => '<?php
+                    function store(mysqli $db): void {
+                        $db->query("INSERT INTO posts (title, body) VALUES (\'x\', \'" . $db->real_escape_string($_POST["body"]) . "\')");
+                    }
+
+                    function show(mysqli $db): void {
+                        $statement = $db->stmt_init();
+                        $statement->prepare("SELECT title, body FROM posts");
+                        $statement->execute();
+                        $result = $statement->get_result();
+                        if ($result) {
+                            echo (string) ($result->fetch_assoc() ?? [])["title"];
+                        }
+                    }',
+            ],
+            'statementPreparedAgainForgetsItsPreviousQuery' => [
+                'code' => '<?php
+                    function store(mysqli $db): void {
+                        $db->query("INSERT INTO posts (title, body) VALUES (\'x\', \'" . $db->real_escape_string($_POST["body"]) . "\')");
+                    }
+
+                    function show(mysqli $db): void {
+                        $statement = $db->prepare("SELECT body AS text FROM posts");
+                        $statement->prepare("SELECT title AS text FROM posts");
+                        $statement->execute();
+                        $result = $statement->get_result();
+                        if ($result) {
+                            echo (string) ($result->fetch_assoc() ?? [])["text"];
+                        }
+                    }',
+            ],
+            'escapedColumnOfAStatementPreparedWithMysqliStmtPrepareHasNoTaint' => [
+                'code' => '<?php
+                    function store(mysqli $db): void {
+                        $db->query("INSERT INTO posts (title, body) VALUES (\'x\', \'" . $db->real_escape_string($_POST["body"]) . "\')");
+                    }
+
+                    function show(mysqli $db): void {
+                        $statement = $db->stmt_init();
+                        $statement->prepare("SELECT title, body FROM posts");
+                        $statement->execute();
+                        $statement->bind_result($title, $body);
+                        $statement->fetch();
+                        echo htmlspecialchars((string) $body, ENT_QUOTES);
+                    }',
+            ],
+            'statementConstructedWithoutAQueryHasNoTaint' => [
+                'code' => '<?php
+                    function store(mysqli $db): void {
+                        $db->query("INSERT INTO posts (title, body) VALUES (\'x\', \'" . $db->real_escape_string($_POST["body"]) . "\')");
+                    }
+
+                    function show(mysqli $db): void {
+                        $statement = new mysqli_stmt($db, null);
+                        $statement->prepare("SELECT title, body FROM posts");
+                        $statement->execute();
+                        $result = $statement->get_result();
+                        if ($result) {
+                            echo (string) ($result->fetch_assoc() ?? [])["title"];
+                        }
+                    }',
+            ],
+            'valueBoundToAStatementPreparedWithMysqliStmtPrepareTaintsItsColumnOnly' => [
+                'code' => '<?php
+                    function store(mysqli $db): void {
+                        $statement = $db->stmt_init();
+                        $statement->prepare("INSERT INTO posts (title, body) VALUES (?, ?)");
+                        $title = "x";
+                        $statement->bind_param("ss", $title, $_POST["body"]);
+                        $statement->execute();
+                    }
+
+                    function show(mysqli $db): void {
+                        $result = $db->query("SELECT title, body FROM posts");
+                        if ($result instanceof mysqli_result) {
+                            echo (string) ($result->fetch_assoc() ?? [])["title"];
                         }
                     }',
             ],
@@ -16480,6 +16659,101 @@ final class TaintTest extends TestCase
 
                     echo build()["y"];
                     echo buildFromVariable()["y"];',
+            ],
+            'otherItemOfAPropertyThanTheOneAForeachByReferenceWritesHasNoTaint' => [
+                'code' => '<?php // --taint-analysis
+                    final class Rows {
+                        /** @var array<string, array<string, string>> */
+                        private array $rows = [];
+
+                        public function read(string $name): void {
+                            foreach ($this->rows["a"] as &$row) {
+                                $row = (string) $_GET["value"];
+                            }
+                            unset($row);
+                        }
+
+                        public function show(): void {
+                            echo $this->rows["b"]["key"] ?? "";
+                        }
+                    }',
+            ],
+            'otherItemOfAStaticPropertyThanTheOneAForeachByReferenceWritesHasNoTaint' => [
+                'code' => '<?php // --taint-analysis
+                    final class Rows {
+                        /** @var array<string, array<string, string>> */
+                        private static array $rows = [];
+
+                        public function read(string $name): void {
+                            foreach (self::$rows["a"] as &$row) {
+                                $row = (string) $_GET["value"];
+                            }
+                            unset($row);
+                        }
+
+                        public function show(): void {
+                            echo self::$rows["b"]["key"] ?? "";
+                        }
+                    }',
+            ],
+            'escapedValueWrittenIntoAStaticPropertyByAForeachByReferenceHasNoTaint' => [
+                'code' => '<?php // --taint-analysis
+                    final class Rows {
+                        /** @var array<string, string> */
+                        private static array $rows = ["key" => ""];
+
+                        public function read(string $name): void {
+                            foreach (self::$rows as &$row) {
+                                $row = htmlspecialchars((string) $_GET["value"], ENT_QUOTES);
+                            }
+                            unset($row);
+                        }
+
+                        public function show(): void {
+                            echo self::$rows["key"];
+                        }
+                    }',
+            ],
+            'itemOfAnObjectWrittenByAForeachByReferenceDoesNotTaintTheObject' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, array<string, string>> */
+                    final class Table implements ArrayAccess {
+                        /** @var array<string, array<string, string>> */
+                        public array $rows = [];
+
+                        public function offsetExists(mixed $offset): bool {
+                            return isset($this->rows[$offset]);
+                        }
+
+                        public function offsetGet(mixed $offset): array {
+                            return $this->rows[$offset] ?? [];
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function load(Table $table): void {
+                        foreach ($table["a"] as &$row) {
+                            $row = (string) $_GET["x"];
+                        }
+                        echo $table["a"]["b"] ?? "";
+                    }',
+            ],
+            'itemOfAnArrayItemOverwrittenByAForeachByReferenceHasNoTaint' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param array{a: array<string, string>, b: string} $rows */
+                    function show(array $rows, string $value): void {
+                        $rows["b"] = (string) $_GET["value"];
+                        foreach ($rows["a"] as &$row) {
+                            $row = htmlspecialchars($value, ENT_QUOTES);
+                        }
+                        unset($row);
+                        echo $rows["a"]["key"] ?? "";
+                    }
+
+                    show(["a" => [], "b" => ""], (string) $_GET["value"]);',
             ],
             'dontTaintArrayItemsOverwrittenByAForeachByReference' => [
                 'code' => '<?php // --taint-analysis
@@ -22367,6 +22641,51 @@ final class TaintTest extends TestCase
                     $skip = new Runner(function (string $_data): void {});
                     ($exec->run)("ls");
                     ($skip->run)((string) $_GET["x"]);',
+            ],
+            'dontTaintTheResultOfAnUnknownClosureNextToAKnownOneThatEscapes' => [
+                'code' => '<?php
+                    final class Factory {
+                        /** @return Closure(string): string */
+                        public static function make(): Closure {
+                            return fn(string $value): string => htmlspecialchars($value, ENT_QUOTES);
+                        }
+                    }
+
+                    $format = rand(0, 1)
+                        ? Factory::make()
+                        : fn(string $value): string => htmlspecialchars($value, ENT_QUOTES);
+                    echo $format((string) $_GET["x"]);',
+            ],
+            'dontTaintTheResultOfAMethodOfATaintedImmutableObjectNextToAnUnknownClosure' => [
+                'code' => '<?php
+                    /** @psalm-immutable */
+                    final class Page {
+                        public function __construct(private string $title) {}
+
+                        public function escape(string $value): string {
+                            return htmlspecialchars($value, ENT_QUOTES);
+                        }
+
+                        public function getTitle(): string {
+                            return $this->title;
+                        }
+                    }
+
+                    /** @param ?Closure(string): string $format */
+                    function show(Page $page, ?Closure $format = null): void {
+                        $format ??= $page->escape(...);
+                        echo $format("a");
+                    }
+
+                    show(new Page((string) $_GET["x"]));',
+                'php_version' => '8.1',
+            ],
+            'dontTaintTheResultOfTwoKnownClosures' => [
+                'code' => '<?php
+                    $escape = fn(string $value): string => htmlspecialchars($value, ENT_QUOTES);
+                    $number = fn(string $value): string => (string) (int) $value;
+                    $format = rand(0, 1) ? $escape : $number;
+                    echo $format((string) $_GET["x"]);',
             ],
             'dontTaintTheClosureAClosureCalledReturns' => [
                 'code' => '<?php
@@ -31104,6 +31423,32 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'rowsReadByAnAnnotatedConstructorAreReadBack' => [
+                'code' => '<?php
+                    final class Posts {
+                        /**
+                         * @psalm-database-query $sql
+                         */
+                        public function __construct(string $sql) {}
+
+                        /**
+                         * @return array<string, string>
+                         * @psalm-database-fetch
+                         */
+                        public function fetch(): array {
+                            return [];
+                        }
+                    }
+
+                    function store(mysqli $db): void {
+                        $db->query("INSERT INTO posts (title, body) VALUES (\'x\', \'" . $db->real_escape_string($_POST["body"]) . "\')");
+                    }
+
+                    function show(): void {
+                        echo (new Posts("SELECT title, body FROM posts"))->fetch()["body"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'columnBoundWithMysqliIsReadBack' => [
                 'code' => '<?php
                     function store(mysqli $db): void {
@@ -31167,6 +31512,137 @@ final class TaintTest extends TestCase
                         $statement->bind_result($title, ...$row);
                         while ($statement->fetch()) {
                             echo (string) $row[0];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'rowsOfAStatementPreparedWithMysqliStmtPrepareAreReadBack' => [
+                'code' => '<?php
+                    function store(mysqli $db): void {
+                        $db->query("INSERT INTO posts (title, body) VALUES (\'x\', \'" . $db->real_escape_string($_POST["body"]) . "\')");
+                    }
+
+                    function show(mysqli $db): void {
+                        $statement = $db->stmt_init();
+                        $statement->prepare("SELECT title, body FROM posts");
+                        $statement->execute();
+                        $result = $statement->get_result();
+                        if ($result) {
+                            echo (string) ($result->fetch_assoc() ?? [])["body"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'rowsOfAStatementPreparedInAConditionAreReadBack' => [
+                'code' => '<?php
+                    function store(mysqli $db): void {
+                        $db->query("INSERT INTO posts (title, body) VALUES (\'x\', \'" . $db->real_escape_string($_POST["body"]) . "\')");
+                    }
+
+                    function show(mysqli $db): void {
+                        $statement = $db->stmt_init();
+                        if (!$statement->prepare("SELECT title, body FROM posts")) {
+                            return;
+                        }
+                        $statement->execute();
+                        $result = $statement->get_result();
+                        if ($result) {
+                            echo (string) ($result->fetch_assoc() ?? [])["body"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'rowsOfAStatementPreparedInOneBranchAreReadBack' => [
+                'code' => '<?php
+                    function store(mysqli $db): void {
+                        $db->query("INSERT INTO posts (title, body) VALUES (\'x\', \'" . $db->real_escape_string($_POST["body"]) . "\')");
+                    }
+
+                    function show(mysqli $db): void {
+                        $statement = $db->stmt_init();
+                        if (rand(0, 1)) {
+                            $statement->prepare("SELECT title, body FROM posts");
+                        } else {
+                            $statement->prepare("SELECT title FROM posts");
+                        }
+                        $statement->execute();
+                        $result = $statement->get_result();
+                        if ($result) {
+                            echo (string) ($result->fetch_assoc() ?? [])["body"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'columnBoundToAStatementPreparedWithMysqliStmtPrepareIsReadBack' => [
+                'code' => '<?php
+                    function store(mysqli $db): void {
+                        $db->query("INSERT INTO posts (title, body) VALUES (\'x\', \'" . $db->real_escape_string($_POST["body"]) . "\')");
+                    }
+
+                    function show(mysqli $db): void {
+                        $statement = mysqli_stmt_init($db);
+                        mysqli_stmt_prepare($statement, "SELECT title, body FROM posts");
+                        mysqli_stmt_execute($statement);
+                        mysqli_stmt_bind_result($statement, $title, $body);
+                        mysqli_stmt_fetch($statement);
+                        echo (string) $body;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'rowsOfAStatementPreparedByItsConstructorAreReadBack' => [
+                'code' => '<?php
+                    function store(mysqli $db): void {
+                        $db->query("INSERT INTO posts (title, body) VALUES (\'x\', \'" . $db->real_escape_string($_POST["body"]) . "\')");
+                    }
+
+                    function show(mysqli $db): void {
+                        $statement = new mysqli_stmt($db, "SELECT title, body FROM posts");
+                        $statement->execute();
+                        $result = $statement->get_result();
+                        if ($result) {
+                            echo (string) ($result->fetch_assoc() ?? [])["body"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'rowsOfAStatementHeldInAPropertyAreReadBack' => [
+                'code' => '<?php
+                    function store(mysqli $db): void {
+                        $db->query("INSERT INTO posts (title, body) VALUES (\'x\', \'" . $db->real_escape_string($_POST["body"]) . "\')");
+                    }
+
+                    final class Posts {
+                        private mysqli_stmt $statement;
+
+                        public function __construct(mysqli $db) {
+                            $this->statement = $db->stmt_init();
+                            $this->statement->prepare("SELECT title, body FROM posts");
+                        }
+
+                        public function show(): void {
+                            $this->statement->execute();
+                            $result = $this->statement->get_result();
+                            if ($result) {
+                                echo (string) ($result->fetch_assoc() ?? [])["body"];
+                            }
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'valueBoundToAStatementPreparedWithMysqliStmtPrepareIsReadBack' => [
+                'code' => '<?php
+                    function store(mysqli $db): void {
+                        $statement = $db->stmt_init();
+                        $statement->prepare("INSERT INTO posts (title, body) VALUES (?, ?)");
+                        $title = "x";
+                        $statement->bind_param("ss", $title, $_POST["body"]);
+                        $statement->execute();
+                    }
+
+                    function show(mysqli $db): void {
+                        $result = $db->query("SELECT title, body FROM posts");
+                        if ($result instanceof mysqli_result) {
+                            echo (string) ($result->fetch_assoc() ?? [])["body"];
                         }
                     }',
                 'error_message' => 'TaintedHtml',
@@ -42640,6 +43116,190 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintStaticPropertyWrittenByAForeachByReferenceInATrait' => [
+                'code' => '<?php
+                    trait Loads {
+                        public static function load(): void {
+                            foreach (self::$rows as &$row) {
+                                $row = (string) $_GET["x"];
+                            }
+                        }
+                    }
+
+                    final class Table {
+                        use Loads;
+
+                        /** @var array<string, string> */
+                        public static array $rows = ["a" => ""];
+                    }
+
+                    Table::load();
+                    echo Table::$rows["a"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintMixedPropertyItemWrittenByAForeachByReference' => [
+                'code' => '<?php
+                    final class Table {
+                        /** @var array<string, mixed> */
+                        public array $rows = [];
+
+                        public function load(): void {
+                            /** @psalm-suppress MixedAssignment */
+                            foreach ($this->rows["a"] as &$row) {
+                                $row = (string) $_GET["x"];
+                            }
+                        }
+                    }
+
+                    $table = new Table();
+                    $table->load();
+                    /** @psalm-suppress MixedArrayAccess, MixedArgument */
+                    echo $table->rows["a"]["b"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintPropertyItemOfAComputedKeyWrittenByAForeachByReference' => [
+                'code' => '<?php
+                    final class Table {
+                        /** @var array<string, array<string, string>> */
+                        public array $rows = [];
+
+                        public function load(string $name): void {
+                            foreach ($this->rows[$name . "s"] as &$row) {
+                                $row = (string) $_GET["x"];
+                            }
+                        }
+                    }
+
+                    $table = new Table();
+                    $table->load("a");
+                    echo $table->rows["as"]["b"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintStaticPropertyItemWrittenByAForeachByReference' => [
+                'code' => '<?php // --taint-analysis
+                    final class Rows {
+                        /** @var array<string, string> */
+                        private static array $rows = ["key" => ""];
+
+                        public function read(string $name): void {
+                            foreach (self::$rows as &$row) {
+                                $row = (string) $_GET["value"];
+                            }
+                            unset($row);
+                        }
+
+                        public function show(): void {
+                            echo self::$rows["key"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintStaticPropertyItemWrittenThroughStaticByAForeachByReference' => [
+                'code' => '<?php // --taint-analysis
+                    final class Rows {
+                        /** @var array<string, string> */
+                        private static array $rows = ["key" => ""];
+
+                        public function read(string $name): void {
+                            foreach (static::$rows as &$row) {
+                                $row = (string) $_GET["value"];
+                            }
+                            unset($row);
+                        }
+
+                        public function show(): void {
+                            echo self::$rows["key"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintItemOfAPropertyItemWrittenByAForeachByReference' => [
+                'code' => '<?php // --taint-analysis
+                    final class Rows {
+                        /** @var array<string, array<string, string>> */
+                        private array $rows = [];
+
+                        public function read(string $name): void {
+                            foreach ($this->rows["a"] as &$row) {
+                                $row = (string) $_GET["value"];
+                            }
+                            unset($row);
+                        }
+
+                        public function show(): void {
+                            echo $this->rows["a"]["key"] ?? "";
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintItemOfAPropertyItemOfAnUnknownKeyWrittenByAForeachByReference' => [
+                'code' => '<?php // --taint-analysis
+                    final class Rows {
+                        /** @var array<string, array<string, string>> */
+                        private array $rows = [];
+
+                        public function read(string $name): void {
+                            foreach ($this->rows[$name] as &$row) {
+                                $row = (string) $_GET["value"];
+                            }
+                            unset($row);
+                        }
+
+                        public function show(): void {
+                            echo $this->rows["a"]["key"] ?? "";
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintItemOfAStaticPropertyItemWrittenByAForeachByReference' => [
+                'code' => '<?php // --taint-analysis
+                    final class Rows {
+                        /** @var array<string, array<string, string>> */
+                        private static array $rows = [];
+
+                        public function read(string $name): void {
+                            foreach (self::$rows["a"] as &$row) {
+                                $row = (string) $_GET["value"];
+                            }
+                            unset($row);
+                        }
+
+                        public function show(): void {
+                            echo self::$rows["a"]["key"] ?? "";
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintItemOfAnArrayItemWrittenByAForeachByReference' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param array<string, array<string, string>> $rows */
+                    function show(array $rows): void {
+                        foreach ($rows["a"] as &$row) {
+                            $row = (string) $_GET["value"];
+                        }
+                        unset($row);
+                        $all = $rows;
+                        echo $all["a"]["key"] ?? "";
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintItemOfAPropertyOfASpecializedClassWrittenByAForeachByReference' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-specialize */
+                    final class Rows {
+                        /** @var array<string, string> */
+                        public array $rows = ["key" => ""];
+                    }
+
+                    $object = new Rows();
+                    foreach ($object->rows as &$row) {
+                        $row = (string) $_GET["value"];
+                    }
+                    unset($row);
+                    $copy = $object;
+                    echo $copy->rows["key"];',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintPregMatchMatches' => [
                 'code' => '<?php // --taint-analysis
                     preg_match("/id=(\\w+)/", (string) $_GET["value"], $matches);
@@ -47263,6 +47923,84 @@ final class TaintTest extends TestCase
                         if ($proxy->name !== "") {
                             echo $proxy->name;
                         }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedInputReturnedByTheGetterOfAClassWhoseMixinHasTheProperty' => [
+                'code' => '<?php
+                    final class Data {
+                        public string $name = "";
+                    }
+
+                    /** @mixin Data */
+                    final class Proxy {
+                        public function __get(string $name): string {
+                            return (string) $_GET[$name];
+                        }
+                    }
+
+                    function show(Proxy $proxy): void {
+                        echo $proxy->name;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedInputReturnedByTheGetterOfAClassWhoseMixinDocumentsTheProperty' => [
+                'code' => '<?php
+                    /** @property string $name */
+                    final class Data {
+                        
+                    }
+
+                    /** @mixin Data */
+                    final class Proxy {
+                        public function __get(string $name): string {
+                            return (string) $_GET[$name];
+                        }
+                    }
+
+                    function show(Proxy $proxy): void {
+                        echo $proxy->name;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedInputReturnedByTheGetterOfAClassWhoseMixinHidesTheProperty' => [
+                'code' => '<?php
+                    final class Data {
+                        protected string $name = "";
+                    }
+
+                    /**
+                     * @mixin Data
+                     * @psalm-no-seal-properties
+                     */
+                    final class Proxy {
+                        public function __get(string $name): string {
+                            return (string) $_GET[$name];
+                        }
+                    }
+
+                    function show(Proxy $proxy): void {
+                        echo $proxy->name;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedInputReturnedByTheGetterForAnInaccessiblePropertyTheMixinHas' => [
+                'code' => '<?php
+                    final class Data {
+                        public string $name = "";
+                    }
+
+                    /** @mixin Data */
+                    final class Proxy {
+                        private string $name = "";
+
+                        public function __get(string $name): string {
+                            return $this->name . (string) $_GET[$name];
+                        }
+                    }
+
+                    function show(Proxy $proxy): void {
+                        echo $proxy->name;
                     }',
                 'error_message' => 'TaintedHtml',
             ],
@@ -51893,6 +52631,45 @@ final class TaintTest extends TestCase
                     $commands->register();
                     $commands->run((string) $_GET["x"], "run");',
                 'error_message' => 'TaintedShell',
+            ],
+            'taintReturnedByAnUnknownClosureNextToAKnownOne' => [
+                'code' => '<?php
+                    final class Factory {
+                        /** @return Closure(string): string */
+                        public static function make(): Closure {
+                            return fn(string $value): string => $value . (string) $_GET["x"];
+                        }
+                    }
+
+                    $format = rand(0, 1) ? Factory::make() : htmlspecialchars(...);
+                    echo $format("a");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintPassedToAnUnknownClosureNextToAKnownOne' => [
+                'code' => '<?php
+                    final class Factory {
+                        /** @return Closure(string): string */
+                        public static function make(): Closure {
+                            return fn(string $value): string => $value;
+                        }
+                    }
+
+                    $format = rand(0, 1)
+                        ? Factory::make()
+                        : fn(string $value): string => htmlspecialchars($value, ENT_QUOTES);
+                    echo $format((string) $_GET["x"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintReturnedByAClosureParamWithAKnownDefault' => [
+                'code' => '<?php
+                    /** @param ?Closure(string): string $format */
+                    function show(?Closure $format): void {
+                        $format ??= htmlspecialchars(...);
+                        echo $format("a");
+                    }
+
+                    show(fn(string $value): string => $value . (string) $_GET["x"]);',
+                'error_message' => 'TaintedHtml',
             ],
             'taintPassedToTheClosureKeptUnderOneOfTheKeysCalled' => [
                 'code' => '<?php

@@ -12,6 +12,7 @@ use Psalm\FileSource;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\MatchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeReceiverState;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -1800,8 +1801,8 @@ final class FormulaGenerator
     }
 
     /**
-     * `$a ? $b : $c` as `($a && $b) || (!$a && $c)`, or as `$a && $b` where `$c` is never true, and `$a ?: $b` as
-     * `$a || $b`
+     * `$a ? $b : $c` as `($a && $b) || (!$a && $c)`, or as `$a && $b` where `$c` is never true, `$a ? true : false`
+     * as `$a`, and `$a ?: $b` as `$a || $b`
      */
     private static function expandTernary(
         PhpParser\Node\Expr $conditional,
@@ -1843,6 +1844,10 @@ final class FormulaGenerator
         $negated_cond = new VirtualBooleanNot($ternary->cond, $ternary->cond->getAttributes());
         $if_result = self::getConstantResult($ternary->if);
         $else_result = self::getConstantResult($ternary->else);
+
+        if ($if_result !== null && $else_result !== null && $if_result !== $else_result) {
+            return $if_result ? $ternary->cond : $negated_cond;
+        }
 
         if ($if_result === null || $else_result === null) {
             if ($if_result !== null) {
@@ -2462,7 +2467,8 @@ final class FormulaGenerator
      * closure assigns its own variables: only what it uses by reference is the outer scope's. What a reference is taken
      * to counts as assigned, as it may be written through the reference, and so does what `global` and `static` bind.
      * With $node_data, the ids of the variables a closure that is called, or passed to a call, captures by reference
-     * are included too, and those of the properties the calls in the right operand of an `&&` may have written.
+     * are included too, and those of the properties the calls in the right operand of an `&&` or `||` or in a branch of
+     * a ternary may have written.
      *
      * @param array<PhpParser\Node> $nodes
      * @return list<PhpParser\Node\Expr|string>
@@ -2557,6 +2563,15 @@ final class FormulaGenerator
                     $targets[] = $var_id;
                 }
             }
+        }
+
+        // the ternary that stands for an arm of a `match (true)` has the attributes of the arm
+        if ($node_data !== null
+            && ($node instanceof PhpParser\Node\MatchArm || $node instanceof VirtualTernary)
+        ) {
+            /** @var array<string, true> $forgotten */
+            $forgotten = $node->getAttribute(MatchAnalyzer::FORGOTTEN_FROM_ARM, []);
+            $targets = [...$targets, ...array_keys($forgotten)];
         }
 
         if (ExpressionIdentifier::isVarWrite($node)) {

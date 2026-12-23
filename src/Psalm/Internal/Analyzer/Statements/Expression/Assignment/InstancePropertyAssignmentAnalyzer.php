@@ -1386,7 +1386,7 @@ final class InstancePropertyAssignmentAnalyzer
         }
     }
 
-    private static function taintProperty(
+    public static function taintProperty(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\PropertyFetch $stmt,
         string $property_id,

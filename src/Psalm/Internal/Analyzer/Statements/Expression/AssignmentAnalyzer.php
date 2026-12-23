@@ -49,6 +49,7 @@ use Psalm\Internal\Codebase\UrlHosts;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
+use Psalm\Internal\Perf;
 use Psalm\Internal\ReferenceConstraint;
 use Psalm\Internal\Scanner\VarDocblockComment;
 use Psalm\Internal\Type\AtomicParts;
@@ -136,6 +137,7 @@ use function array_pop;
 use function array_push;
 use function array_shift;
 use function array_values;
+use function count;
 use function end;
 use function implode;
 use function is_int;
@@ -145,7 +147,6 @@ use function reset;
 use function spl_object_id;
 use function str_contains;
 use function str_starts_with;
-use function strncasecmp;
 use function strpos;
 use function strtolower;
 use function substr;
@@ -3001,19 +3002,7 @@ final class AssignmentAnalyzer
         $codebase = $statements_analyzer->codebase;
 
         if ($stmt instanceof PhpParser\Node\Expr\StaticPropertyFetch) {
-            $property_id = ExpressionIdentifier::getVarId(
-                $stmt,
-                $context->self ?? $statements_analyzer->getFQCLN(),
-                $statements_analyzer,
-            );
-
-            // `static::$p` is a variable of its own, but the property it names is declared for the class the code is in
-            if ($property_id !== null
-                && strncasecmp($property_id, 'static::$', 9) === 0
-                && ($self_class = $context->self ?? $statements_analyzer->getFQCLN()) !== null
-            ) {
-                $property_id = $self_class . substr($property_id, 6);
-            }
+            $property_id = StaticPropertyAssignmentAnalyzer::getPropertyId($statements_analyzer, $stmt, $context);
 
             if ($property_id !== null
                 && $codebase->propertyExists($property_id, false)
@@ -3028,22 +3017,13 @@ final class AssignmentAnalyzer
                     true,
                 );
 
-                // the property holds what the call leaves in it (see StaticPropertyAssignmentAnalyzer)
-                if (($graph = $statements_analyzer->getTaintFlowGraphWithSuppressed())
-                    && ($declaring_class = $codebase->properties->getDeclaringClassForProperty($property_id, false))
-                        !== null
-                ) {
-                    InstancePropertyAssignmentAnalyzer::taintUnspecializedProperty(
-                        $statements_analyzer,
-                        $graph,
-                        $stmt,
-                        $property_id,
-                        $codebase->classlike_storage_provider->get($declaring_class),
-                        $by_ref_out_type,
-                        $context,
-                        null,
-                    );
-                }
+                // the property holds what the call leaves in it
+                StaticPropertyAssignmentAnalyzer::taintPropertyWrittenByRef(
+                    $statements_analyzer,
+                    $stmt,
+                    $by_ref_out_type,
+                    $context,
+                );
 
                 $property_storage = $codebase->properties->findStorage($property_id);
 
@@ -4430,6 +4410,8 @@ final class AssignmentAnalyzer
                 || $assigned_condition instanceof PhpParser\Node\Expr\StaticCall
                 || $assigned_condition instanceof PhpParser\Node\Expr\Isset_
                 || $assigned_condition instanceof PhpParser\Node\Expr\Empty_
+                || $assigned_condition instanceof PhpParser\Node\Expr\Ternary
+                || $assigned_condition instanceof PhpParser\Node\Expr\Match_
         ) {
             $cond_object_id = spl_object_id($assign_value);
 
@@ -4452,6 +4434,13 @@ final class AssignmentAnalyzer
                     $statements_analyzer,
                     $codebase,
                 );
+
+                // the clauses stay in the context, compared with one another at every condition
+                if (count($cond_clauses) > Algebra::MAX_FORMULA_CLAUSES) {
+                    Perf\Collector::cap('assignment.too_many_clauses');
+
+                    return;
+                }
 
                 $right_clauses = Context::filterClauses(
                     $var_id,
@@ -4487,7 +4476,9 @@ final class AssignmentAnalyzer
                         ),
                     );
 
-                    if ($negated_clauses !== []) {
+                    if (count($negated_clauses) > Algebra::MAX_FORMULA_CLAUSES) {
+                        Perf\Collector::cap('assignment.too_many_clauses');
+                    } elseif ($negated_clauses !== []) {
                         $truthy = new Truthy();
 
                         $assignment_clauses = [
