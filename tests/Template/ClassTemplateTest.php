@@ -10068,6 +10068,24 @@ final class ClassTemplateTest extends TestCase
                 'error_message' => 'InvalidArgument',
                 'error_levels' => ['InvalidTemplateParam'],
             ],
+            'objectWithAnArgumentWiderThanTheBoundDoesNotFitTheBound' => [
+                'code' => '<?php
+                    class Animal {}
+                    class Plant {}
+
+                    /** @template T of Animal */
+                    interface Cage {}
+
+                    /** @param Cage<Animal> $_cage */
+                    function takesAnimal(Cage $_cage): void {}
+
+                    /** @param Cage<Animal|Plant> $cage */
+                    function give(Cage $cage): void {
+                        takesAnimal($cage);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => ['InvalidTemplateParam'],
+            ],
             'narrowerKeyDoesNotFitAKeyArgumentWiderThanArrayKey' => [
                 'code' => '<?php
                     /** @param ArrayObject<mixed, mixed> $_object */
@@ -10139,6 +10157,31 @@ final class ClassTemplateTest extends TestCase
                     /** @param Box<Dog|false> $box */
                     function give(Box $box): void {
                         takesNull($box);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'literalDoesNotLetAnArgumentBeMixed' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Box {
+                        /** @var T */
+                        public $value;
+
+                        /** @param T $value */
+                        public function __construct($value) {
+                            $this->value = $value;
+                        }
+                    }
+
+                    /** @param Box<mixed> $_box */
+                    function takesMixed(Box $_box): void {}
+
+                    /** @param Box<Dog|false> $box */
+                    function give(Box $box): void {
+                        takesMixed($box);
                     }',
                 'error_message' => 'InvalidArgument',
             ],

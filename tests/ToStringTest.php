@@ -562,6 +562,29 @@ final class ToStringTest extends TestCase
                     }
                 ',
             ],
+            'intersectionWithAPartThatFitsWithoutToString' => [
+                'code' => '<?php
+                    /** @template-covariant T */
+                    interface Getter {}
+
+                    /** @extends Getter<string> */
+                    interface StringGetter extends Getter {}
+
+                    /** @param Getter<string> $_getter */
+                    function takesString(Getter $_getter): void {}
+
+                    /**
+                     * @param Getter<Stringable>&StringGetter $first
+                     * @param StringGetter&Getter<Stringable> $last
+                     */
+                    function give(Getter $first, Getter $last): void {
+                        takesString($first);
+                        takesString($last);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'toStringToImplode' => [
                 'code' => '<?php
                     class Bar {
@@ -704,6 +727,22 @@ final class ToStringTest extends TestCase
                     /** @param Getter<Stringable>&Countable $getter */
                     function give(Getter $getter): void {
                         takesString($getter);
+                    }',
+                'error_message' => 'ImplicitToStringCast',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'contravariantArgumentWithToString' => [
+                'code' => '<?php
+                    /** @template-contravariant T */
+                    interface Sink {}
+
+                    /** @param Sink<Stringable> $_sink */
+                    function takesStringable(Sink $_sink): void {}
+
+                    /** @param Sink<string> $sink */
+                    function give(Sink $sink): void {
+                        takesStringable($sink);
                     }',
                 'error_message' => 'ImplicitToStringCast',
                 'error_levels' => [],
