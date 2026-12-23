@@ -557,6 +557,16 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             );
         }
 
+        // `[$this, 'init']()` and `call_user_func([$this, 'init'])` call the method after their arguments, as
+        // `$this->init()` does
+        if ($context->collect_initializations
+            && !$is_first_class_callable
+            && ($method_name = self::getMethodOfThisCalled($function_name)) !== null
+            && ($source = $statements_analyzer->getSource()) instanceof FunctionLikeAnalyzer
+        ) {
+            CallAnalyzer::collectSpecialInformation($source, $method_name, $context);
+        }
+
         // after the arguments, which may themselves give back `$this`
         ReturnsThisAnalyzer::markFuncCallReturningThis(
             $codebase,
@@ -1127,6 +1137,30 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 '$this',
             );
         }
+    }
+
+    /**
+     * The method a callable array `[$this, 'method']` written out in the call names
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getMethodOfThisCalled(PhpParser\Node\Name|PhpParser\Node\Expr $function_name): ?string
+    {
+        if (!$function_name instanceof PhpParser\Node\Expr\Array_ || count($function_name->items) !== 2) {
+            return null;
+        }
+
+        [$object, $method] = $function_name->items;
+
+        return $object->key === null
+            && $method->key === null
+            && !$object->unpack
+            && !$method->unpack
+            && $object->value instanceof PhpParser\Node\Expr\Variable
+            && $object->value->name === 'this'
+            && $method->value instanceof PhpParser\Node\Scalar\String_
+                ? $method->value->value
+                : null;
     }
 
     /**
