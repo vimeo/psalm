@@ -972,6 +972,36 @@ final class SymbolLookupTest extends TestCase
         $this->assertSame('StreamWrapper', $reference->symbol);
     }
 
+    public function testGetSymbolPositionGroupUseStatement(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            <<<'PHP'
+                <?php
+                namespace A {
+                    final class Foo {}
+                    final class Bar {}
+                }
+                namespace B {
+                    use A\{Foo, Bar as Baz};
+                }
+                PHP,
+        );
+
+        $this->codebase->file_provider->openFile('somefile.php');
+        $this->codebase->scanFiles();
+        $this->analyzeFile('somefile.php', new Context());
+
+        foreach ([[12, 'A\Foo', 11, 13], [17, 'A\Bar', 16, 25], [23, 'A\Bar', 16, 25]] as [$character, $symbol, $start, $end]) {
+            $reference = $this->codebase->getReferenceAtPositionAsReference('somefile.php', new Position(6, $character));
+
+            $this->assertNotNull($reference);
+            $this->assertSame($symbol, $reference->symbol);
+            $this->assertSame($start, $reference->range->start->character);
+            $this->assertSame($end, $reference->range->end->character);
+        }
+    }
+
     public function testGetSymbolPositionRange(): void
     {
         $config = $this->codebase->config;
