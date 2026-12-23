@@ -15,6 +15,7 @@ use Symfony\Component\Process\Process;
 use function array_column;
 use function array_diff_key;
 use function array_filter;
+use function array_map;
 use function array_values;
 use function assert;
 use function basename;
@@ -32,6 +33,7 @@ use function json_encode;
 use function ltrim;
 use function microtime;
 use function mkdir;
+use function preg_match;
 use function preg_replace;
 use function proc_close;
 use function proc_get_status;
@@ -44,6 +46,7 @@ use function str_contains;
 use function str_repeat;
 use function str_replace;
 use function strlen;
+use function substr;
 use function substr_count;
 use function symlink;
 use function time;
@@ -56,6 +59,7 @@ use const DIRECTORY_SEPARATOR;
 use const JSON_THROW_ON_ERROR;
 use const PHP_BINARY;
 use const PHP_EOL;
+use const PREG_OFFSET_CAPTURE;
 
 /**
  * Tests some of the most important use cases of the psalm command,
@@ -367,37 +371,139 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
             $input .= 'Content-Length: ' . strlen($body) . "\r\n\r\n" . $body;
         }
 
-        // not newProcess(): the server stops at the end of its input, and Symfony may never write to a pipe on Windows
-        $output_file = self::$tmpDir . '/lsp-stdout.txt';
-        $error_file = self::$tmpDir . '/lsp-stderr.txt';
+        [$server, $server_input] = $this->startLanguageServer($root);
+        fwrite($server_input, $input);
+        $output = self::waitForLanguageServer(
+            $server,
+            static fn(string $output): bool => str_contains($output, '"diagnostics":'),
+        );
+        self::stopLanguageServer($server, $server_input);
+
+        $this->assertStringContainsString($expected, $output, self::languageServerErrors());
+    }
+
+    public function testTheLanguageServerKeepsADuplicateClassOfTheProjectScanForTheFileOpenedSecond(): void
+    {
+        $this->runPsalmInit(1);
+        $root = (string) realpath(self::$tmpDir);
+        $code = "<?php\nfinal class Foo {}\n";
+        file_put_contents($root . '/src/A.php', $code);
+        file_put_contents($root . '/src/B.php', $code);
+
+        $uri = 'file:///' . ltrim(str_replace('\\', '/', $root), '/');
+        [$server, $server_input] = $this->startLanguageServer($root);
+        $send = static function (array $message) use ($server_input): void {
+            $body = json_encode($message + ['jsonrpc' => '2.0'], JSON_THROW_ON_ERROR);
+            fwrite($server_input, 'Content-Length: ' . strlen($body) . "\r\n\r\n" . $body);
+        };
+        $open = static fn(string $file_name): array => ['method' => 'textDocument/didOpen', 'params' => [
+            'textDocument' => ['uri' => $uri . '/src/' . $file_name, 'languageId' => 'php', 'version' => 1, 'text' => $code],
+        ]];
+        $send(['id' => 1, 'method' => 'initialize', 'params' => [
+            'processId' => getmypid(),
+            'rootUri' => $uri,
+            'capabilities' => (object) [],
+        ]]);
+        $send(['method' => 'initialized', 'params' => (object) []]);
+        foreach (['A.php', 'B.php'] as $file_name) {
+            $send($open($file_name));
+            $output = self::waitForLanguageServer(
+                $server,
+                static fn(string $output): bool => isset(self::publishedIssueTypes($output)[$file_name]),
+            );
+        }
+        self::stopLanguageServer($server, $server_input);
+
+        $this->assertContains(
+            'DuplicateClass',
+            self::publishedIssueTypes($output)['B.php'] ?? [],
+            $output . self::languageServerErrors(),
+        );
+    }
+
+    /**
+     * Not newProcess(): the server stops at the end of its input, and Symfony may never write to a pipe on Windows
+     *
+     * @return array{resource, resource} the process and its input
+     */
+    private function startLanguageServer(string $root): array
+    {
         $server = proc_open(
             [PHP_BINARY, __DIR__ . '/../../psalm-language-server', '--root=' . $root],
-            [0 => ['pipe', 'r'], 1 => ['file', $output_file, 'w'], 2 => ['file', $error_file, 'w']],
+            [
+                0 => ['pipe', 'r'],
+                1 => ['file', self::$tmpDir . '/lsp-stdout.txt', 'w'],
+                2 => ['file', self::$tmpDir . '/lsp-stderr.txt', 'w'],
+            ],
             $pipes,
             $root,
             array_diff_key(getenv(), self::agentEnvVarsToUnset()),
         );
         $this->assertIsResource($server);
         /** @var array{resource} $pipes */
-        fwrite($pipes[0], $input);
+        return [$server, $pipes[0]];
+    }
 
+    /**
+     * @param resource $server
+     * @param callable(string): bool $done
+     * @return string the output of the server when $done holds of it, the server stopped or the timeout passed
+     */
+    private static function waitForLanguageServer($server, callable $done): string
+    {
         $give_up = microtime(true) + (float) self::PROCESS_TIMEOUT;
         do {
             usleep(20_000);
             $running = proc_get_status($server)['running'];
-            $done = str_contains((string) file_get_contents($output_file), '"diagnostics":');
-        } while (!$done && $running && microtime(true) < $give_up);
-        fclose($pipes[0]);
-        if (!$done) {
+            $output = (string) file_get_contents(self::$tmpDir . '/lsp-stdout.txt');
+        } while (!$done($output) && $running && microtime(true) < $give_up);
+
+        return $output;
+    }
+
+    /**
+     * @param resource $server
+     * @param resource $input
+     */
+    private static function stopLanguageServer($server, $input): void
+    {
+        fclose($input);
+        if (proc_get_status($server)['running']) {
             proc_terminate($server);
         }
         proc_close($server);
+    }
 
-        $this->assertStringContainsString(
-            $expected,
-            (string) file_get_contents($output_file),
-            (string) file_get_contents($error_file),
-        );
+    private static function languageServerErrors(): string
+    {
+        return (string) file_get_contents(self::$tmpDir . '/lsp-stderr.txt');
+    }
+
+    /**
+     * @return array<string, list<string>> the issue types last published for each file
+     * @psalm-pure
+     */
+    private static function publishedIssueTypes(string $output): array
+    {
+        $issue_types = [];
+        $offset = 0;
+        while (preg_match('/Content-Length: (\d+)\r\n\r\n/', $output, $matches, PREG_OFFSET_CAPTURE, $offset)) {
+            $start = $matches[0][1] + strlen($matches[0][0]);
+            $offset = $start + (int) $matches[1][0];
+            if (strlen($output) < $offset) {
+                break;
+            }
+            /** @var object{method?: string, params?: object{uri?: string, diagnostics?: list<object{data?: object{type?: string}}>}} $message */
+            $message = json_decode(substr($output, $start, $offset - $start), flags: JSON_THROW_ON_ERROR);
+            if (($message->method ?? null) === 'textDocument/publishDiagnostics' && isset($message->params)) {
+                $issue_types[basename($message->params->uri ?? '')] = array_map(
+                    static fn(object $diagnostic): string => $diagnostic->data->type ?? '',
+                    $message->params->diagnostics ?? [],
+                );
+            }
+        }
+
+        return $issue_types;
     }
 
     public function testExplainIgnoresTheProjectInTheCurrentDirectory(): void
