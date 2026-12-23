@@ -357,6 +357,252 @@ final class SwitchTypeTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['UnusedVariable'],
             ],
+            'switchTrueWhoseCasesLeaveNarrowsWhatTheyTestAfterIt' => [
+                'code' => '<?php
+                    /** @param array{k?: string} $offset */
+                    function leaving(?string $null, ?DateTime $object, array $offset, int|string|null $several): int {
+                        switch (true) {
+                            case $null === null:
+                                return 0;
+                            case !$object instanceof DateTime:
+                                throw new Exception();
+                            case !isset($offset["k"]):
+                                return 1;
+                            case $several === null:
+                            case is_int($several):
+                                return 2;
+                        }
+
+                        return strlen($null . $object->format("Y") . $offset["k"] . $several) + strlen($several);
+                    }
+
+                    /** @param list<?string> $strings */
+                    function inALoop(array $strings): void {
+                        foreach ($strings as $string) {
+                            switch (true) {
+                                case $string === null:
+                                    continue 2;
+                            }
+
+                            echo strlen($string);
+                        }
+                    }
+
+                    final class Holder {
+                        public ?string $property = null;
+
+                        public function length(): int {
+                            switch (true) {
+                                case $this->property === null:
+                                    return 0;
+                            }
+
+                            return strlen($this->property);
+                        }
+                    }
+
+                    function length(string $s): int {
+                        return strlen($s);
+                    }
+
+                    function byType(int|string|null $value): int {
+                        switch (gettype($value)) {
+                            case "NULL":
+                                return 0;
+                            case "integer":
+                                return 1;
+                        }
+
+                        return length($value);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'switchTrueWhoseCasesLeaveKeepsWhatRelatesItsVariablesAfterIt' => [
+                'code' => '<?php
+                    function f(?string $a, ?string $b): int {
+                        switch (true) {
+                            case $a === null && $b === null:
+                                return 0;
+                        }
+
+                        return $a === null ? strlen($b) : strlen($a);
+                    }',
+            ],
+            'switchWhoseCasesGoOnNarrowsOnlyWhatTheyAllReplace' => [
+                'code' => '<?php
+                    function getInt(): ?int { return rand(0, 1) ? 5 : null; }
+                    function getMixed(): mixed { return rand(0, 1) ? 5 : null; }
+                    final class Holder { public ?int $property = null; }
+
+                    $replaced = getInt();
+                    switch ($replaced) {
+                        case null:
+                            $replaced = "a";
+                            break;
+                    }
+
+                    $holder = new Holder();
+                    $holder->property = getInt();
+                    switch ($holder->property) {
+                        case null:
+                            $holder->property = 1;
+                            break;
+                    }
+                    $property = $holder->property;
+
+                    $kept = getInt();
+                    switch ($kept) {
+                        case null:
+                            echo "a";
+                            break;
+                    }
+
+                    $kept_by_one = getInt();
+                    switch (true) {
+                        case rand(0, 1) === 1:
+                            break;
+                        case $kept_by_one === null:
+                            $kept_by_one = "a";
+                            break;
+                    }
+
+                    $mixed = getMixed();
+                    switch ($mixed) {
+                        case null:
+                            break;
+                    }',
+                'assertions' => [
+                    '$replaced===' => "'a'|int",
+                    '$property===' => 'int',
+                    '$kept===' => 'int|null',
+                    '$kept_by_one===' => "'a'|int|null",
+                    '$mixed===' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'caseEndingWithACallThatNeverReturnsLeavesTheSwitch' => [
+                'code' => '<?php
+                    function fail(): never { throw new Exception(); }
+
+                    function byDefault(int $x): int {
+                        switch ($x) {
+                            case 1:
+                                $a = 1;
+                                break;
+                            case 2:
+                                $a = 2;
+                                break;
+                            default:
+                                fail();
+                        }
+
+                        return $a;
+                    }
+
+                    function forNull(?int $x): int {
+                        switch ($x) {
+                            case null:
+                                fail();
+                        }
+
+                        return $x;
+                    }
+
+                    function beforeABreak(?int $x): int {
+                        switch ($x) {
+                            case null:
+                                fail();
+                                break;
+                        }
+
+                        return $x;
+                    }
+
+                    function inEveryBranch(int $x, bool $b): int {
+                        switch ($x) {
+                            case 1:
+                                $a = 1;
+                                break;
+                            default:
+                                if ($b) {
+                                    fail();
+                                } else {
+                                    throw new Exception();
+                                }
+                        }
+
+                        return $a;
+                    }
+
+                    function impossibleDefault(bool $x): int {
+                        switch ($x) {
+                            case true:
+                                return 1;
+                            case false:
+                                return 2;
+                            default:
+                                fail();
+                        }
+                    }
+
+                    function afterANestedBreak(int $x, bool $b): int {
+                        switch ($x) {
+                            case 1:
+                                $a = 1;
+                                break;
+                            default:
+                                if ($b) {
+                                    $a = 2;
+                                    break;
+                                }
+                                fail();
+                        }
+
+                        return $a;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnevaluatedCode'],
+                'php_version' => '8.1',
+            ],
+            'switchTrueWhoseCasesLeaveDoesNotNarrowWhatItsConditionsChange' => [
+                'code' => '<?php
+                    function getInt(): ?int { return rand(0, 1) ? 5 : null; }
+
+                    final class Holder {
+                        public ?int $property = null;
+
+                        public function reset(): bool {
+                            $this->property = getInt();
+                            return false;
+                        }
+                    }
+
+                    $holder = new Holder();
+                    $holder->property = getInt();
+                    $s = getInt();
+                    $t = getInt();
+
+                    switch (true) {
+                        case $s === null:
+                        case $t === null:
+                            exit;
+                        case ($s = getInt()) === 1:
+                            exit;
+                        case $holder->property === null:
+                            exit;
+                        case $holder->reset():
+                            exit;
+                    }
+
+                    $property = $holder->property;',
+                'assertions' => [
+                    '$t===' => 'int',
+                    '$property===' => 'int|null',
+                ],
+            ],
             'classStringMapIsWrittenWithATemplateKeyAfterASwitchOnIt' => [
                 'code' => '<?php
                     interface MockObject {}
