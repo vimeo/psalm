@@ -22,13 +22,13 @@ use Psalm\Plugin\EventHandler\Event\FunctionParamsProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionParamsProviderInterface;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type;
-use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
-use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Union;
 
 use function array_all;
+use function array_any;
 use function array_keys;
 use function in_array;
 use function is_string;
@@ -313,20 +313,45 @@ final class ArrayMultisortParamsProvider implements FunctionParamsProviderInterf
                 continue;
             }
 
-            if (array_all(array_keys($atomic_type->properties), static fn(int|string $key): bool => is_string($key))) {
-                $sorted_types[] = $atomic_type;
-
-                continue;
-            }
-
-            $type_params = [
-                Type::combineUnionTypes($atomic_type->getGenericKeyType(), Type::getInt()),
-                $atomic_type->getGenericValueType(),
-            ];
-            $sorted_types[] = $atomic_type->isNonEmpty() ? new TNonEmptyArray($type_params) : new TArray($type_params);
+            $has_only_string_keys = array_all(
+                array_keys($atomic_type->properties),
+                static fn(int|string $key): bool => is_string($key),
+            );
+            $sorted_types[] = $has_only_string_keys
+                ? self::renumberFallbackKeys($atomic_type)
+                : ArrayFunctionArgumentsAnalyzer::renumberIntKeys(
+                    $atomic_type->getGenericArrayType(),
+                    $max_shaped_array_size,
+                );
         }
 
         return TypeCombiner::combine($sorted_types)->setParentNodes($type->parent_nodes);
+    }
+
+    /**
+     * A shape whose known keys are strings, once sorted: the integer keys are among the others
+     */
+    private static function renumberFallbackKeys(TKeyedArray $shape): Atomic
+    {
+        if ($shape->fallback_params === null
+            || !array_any(
+                $shape->fallback_params[0]->getAtomicTypes(),
+                static fn(Atomic $key): bool => $key instanceof TInt,
+            )
+        ) {
+            return $shape;
+        }
+
+        [$key_type, $value_type] = $shape->fallback_params;
+        $sorted_shape = TKeyedArray::make(
+            $shape->properties,
+            $shape->class_strings,
+            [Type::combineUnionTypes($key_type, Type::getListKey()), $value_type],
+            false,
+            $shape->from_docblock,
+        );
+
+        return $sorted_shape instanceof TKeyedArray ? $sorted_shape->keepFlagsOf($shape) : $sorted_shape;
     }
 
     private static function report(
