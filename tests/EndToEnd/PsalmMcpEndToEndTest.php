@@ -1728,6 +1728,8 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
 
     public function testTheLanguageServerDoesNotReportUnusedVariablesTurnedOffInTheConfig(): void
     {
+        $this->skipWithoutFork();
+
         $file = $this->initPsalmWithoutUnusedVariables();
 
         // checks that the file has no diagnostics
