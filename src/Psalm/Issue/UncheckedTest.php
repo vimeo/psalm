@@ -7,8 +7,8 @@ namespace Psalm\Issue;
 /**
  * @api
  */
-final class UnmetExpectation extends CodeIssue
+final class UncheckedTest extends CodeIssue
 {
     public const ERROR_LEVEL = -2;
-    public const SHORTCODE = 407;
+    public const SHORTCODE = 409;
 }

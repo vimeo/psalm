@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Psalm\Internal\Verify;
+namespace Psalm\Internal\Testing;
 
 use PhpParser\Node\Expr\FuncCall;
 use PhpParser\NodeFinder;
@@ -12,7 +12,9 @@ use Psalm\Codebase;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Json\Json;
 use Psalm\Internal\Provider\StatementsProvider;
-use Psalm\Issue\UnmetExpectation;
+use Psalm\Issue\AssertTypeMismatch;
+use Psalm\Issue\ErrorCommentMismatch;
+use Psalm\Issue\UncheckedTest;
 
 use function array_column;
 use function array_keys;
@@ -45,14 +47,14 @@ use const T_COMMENT;
 use const T_INLINE_HTML;
 
 /**
- * A `--verify` run: checks the `// error:` markers and the assertType() calls in fixtures/ and support/ next to the
+ * A `--test` run: checks the `// error:` markers and the assertType() calls in fixtures/ and support/ next to the
  * config against the issues and the witnesses of the analysis
  *
  * @internal
  * @psalm-type Marker = array{type: string, text: ?string, line: int, comment: PhpToken}
  * @psalm-type Seen = array{line: int, expected: ?string, actual: ?string, mismatch: ?string, bless: ?string}
  */
-final class Verification
+final class TestRun
 {
     /** An item of a marker: its text ends at the quote that a comma or the end follows */
     private const ITEM = '\s*([A-Za-z_]\w*)(?:\s+"((?:(?!"\s*(?:,|$)).)+)")?\s*';
@@ -91,7 +93,7 @@ final class Verification
      * @param array<string, list<IssueData>> $issues_data IssueBuffer::getAllIssuesData(), sorted
      * @return array<string, list<IssueData>>
      */
-    public function verify(array $issues_data): array
+    public function check(array $issues_data): array
     {
         foreach ($issues_data as $path => $file_issues) {
             foreach ($file_issues as $issue) {
@@ -113,7 +115,7 @@ final class Verification
         $files = array_unique([...$fixtures, ...$this->getFiles(dirname($config_path) . '/support')]);
 
         if ($fixtures === []) {
-            $this->report('There is no PHP file in fixtures/ next to the config', $config_path, is_checked: false);
+            $this->report(UncheckedTest::class, 'There is no PHP file in fixtures/ next to the config', $config_path);
         }
 
         foreach ($files as $path) {
@@ -124,7 +126,8 @@ final class Verification
             $this->checkCalls($path, $this->codebase->file_provider->getContents($path));
 
             if (!isset($this->analyzed[$path]) || $this->codebase->scanner->changedSinceScan($path)) {
-                $this->report('Psalm did not analyze all of this file, or it changed since', $path, is_checked: false);
+                $message = 'Psalm did not analyze all of this file, or it changed since';
+                $this->report(UncheckedTest::class, $message, $path);
             }
         }
 
@@ -147,7 +150,7 @@ final class Verification
                 'exit_code' => $exit_code,
                 'plugins' => array_column($this->codebase->config->getPluginClasses(), 'class'),
                 'analyzed' => array_keys($this->analyzed),
-                'calls' => $this->calls,
+                'calls' => (object) $this->calls,
                 'issues' => $this->issues,
                 'failed_policy' => $failed_policy,
             ]);
@@ -217,7 +220,8 @@ final class Verification
             $message = $line === 0
                 ? 'Expected `error: IssueType "text"`, or a list of such items, on or before a line of code'
                 : 'Line ' . $line . ' has no (other) error: ' . $type . ($text === null ? '' : ' "' . $text . '"');
-            $this->report($message, $path, $comment->pos, $comment->pos + strlen($comment->text) - 1);
+            $end = $comment->pos + strlen($comment->text) - 1;
+            $this->report(ErrorCommentMismatch::class, $message, $path, $comment->pos, $end);
         }
     }
 
@@ -293,23 +297,27 @@ final class Verification
 
         foreach ($calls + $ends as $from => $_) {
             $seen = $calls[$from] ?? [];
-            $problem = match (count($seen)) {
-                0 => 'Psalm did not analyze this call',
+            $message = match (count($seen)) {
+                0 => 'Psalm did not analyze this assertType() call',
                 1 => $seen[0]['mismatch'],
-                default => 'analyzed with different types, ' . implode(' and ', array_column($seen, 'actual')),
+                default => 'Analyzed with different types, ' . implode(' and ', array_column($seen, 'actual')),
             };
 
-            if ($problem !== null) {
-                $this->report('assertType(): ' . $problem, $path, $from, $ends[$from] ?? $from, $seen !== []);
+            if ($message !== null) {
+                $issue = $seen === [] ? UncheckedTest::class : AssertTypeMismatch::class;
+                $this->report($issue, $message, $path, $from, $ends[$from] ?? $from);
             }
         }
     }
 
-    private function report(string $message, string $path, int $from = 0, int $to = 0, bool $is_checked = true): void
+    /**
+     * @param class-string<AssertTypeMismatch|ErrorCommentMismatch|UncheckedTest> $issue
+     */
+    private function report(string $issue, string $message, string $path, int $from = 0, int $to = 0): void
     {
         $contents = $this->codebase->file_provider->getContents($path);
         $location = new Raw($contents, $path, $this->codebase->config->shortenFileName($path), $from, $to);
-        $this->result[$path][] = (new UnmetExpectation($message, $location))->toIssueData(IssueData::SEVERITY_ERROR);
-        $this->is_complete = $this->is_complete && $is_checked;
+        $this->result[$path][] = (new $issue($message, $location))->toIssueData(IssueData::SEVERITY_ERROR);
+        $this->is_complete = $this->is_complete && $issue !== UncheckedTest::class;
     }
 }

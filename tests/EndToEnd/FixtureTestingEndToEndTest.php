@@ -31,7 +31,7 @@ use const JSON_THROW_ON_ERROR;
 use const PHP_BINARY;
 
 /** @psalm-type Receipt = array{analyzed: list<string>, calls: array<string, array<int, mixed>>, issues: list<mixed>, failed_policy: ?string, ...} */
-final class VerifyEndToEndTest extends TestCase
+final class FixtureTestingEndToEndTest extends TestCase
 {
     use PsalmRunnerTrait;
 
@@ -44,7 +44,7 @@ final class VerifyEndToEndTest extends TestCase
     #[Override]
     public function setUp(): void
     {
-        $this->dir = TemporaryDirectory::create('PsalmVerify_');
+        $this->dir = TemporaryDirectory::create('PsalmTesting_');
         $autoload = var_export(dirname(__DIR__, 2) . '/vendor/autoload.php', true);
         $this->write([
             'vendor/autoload.php' => "<?php\n\$loader = require $autoload;\nrequire_once 'library.php';\nreturn \$loader;",
@@ -127,7 +127,7 @@ final class VerifyEndToEndTest extends TestCase
                 PHP,
         ]);
 
-        $this->assertRun(0, '', $this->verify(['--verify']));
+        $this->assertRun(0, '', $this->runTests(['--test']));
         $this->assertNotSame([], glob($this->dir . '/cache/*/file_cache'));
         $this->assertSame([], glob($this->dir . '/cache/*/file_reference'), 'Servers reuse the issues in this cache');
     }
@@ -143,7 +143,7 @@ final class VerifyEndToEndTest extends TestCase
             assertType('?', \$queue);
             assertType(ids(), 1);
             assertType('list{1}', ...[1]);
-            assertType('int', 1); // error: UnmetExpectation
+            assertType('int', 1); // error: AssertTypeMismatch
             assertType("'{$long}b'", '{$long}c');
             /**
              * @template T
@@ -186,36 +186,36 @@ final class VerifyEndToEndTest extends TestCase
         ]);
         $issues = <<<TXT
             ERROR Extra.php:4:1 UndefinedMethod: Method Library::nope does not exist
-            ERROR Extra.php:3:1 UnmetExpectation: assertType(): expected int, actual 1
-            ERROR fixtures/Loop.php:5:5 UnmetExpectation: assertType(): expected null, actual int|null
+            ERROR Extra.php:3:1 AssertTypeMismatch: Expected int, actual 1
+            ERROR fixtures/Loop.php:5:5 AssertTypeMismatch: Expected null, actual int|null
             ERROR fixtures/Markers.php:3:1 UndefinedMethod: Method Library::nope does not exist
             ERROR fixtures/Markers.php:9:1 UndefinedDocblockClass: Docblock-defined class, interface or enum named Missing does not exist
-            ERROR fixtures/Markers.php:2:8 UnmetExpectation: Line 2 has no (other) error: UndefinedMethod
-            ERROR fixtures/Markers.php:3:18 UnmetExpectation: Expected `error: IssueType "text"`, or a list of such items, on or before a line of code
-            ERROR fixtures/Markers.php:4:18 UnmetExpectation: Line 4 has no (other) error: UndefinedMethod
-            ERROR fixtures/Markers.php:6:18 UnmetExpectation: Line 6 has no (other) error: UndefinedMethod
-            ERROR fixtures/Markers.php:7:14 UnmetExpectation: Line 7 has no (other) error: UndefinedGlobalVariable
-            ERROR fixtures/Trait.php:3:39 UnmetExpectation: assertType(): analyzed with different types, float and int
+            ERROR fixtures/Markers.php:2:8 ErrorCommentMismatch: Line 2 has no (other) error: UndefinedMethod
+            ERROR fixtures/Markers.php:3:18 ErrorCommentMismatch: Expected `error: IssueType "text"`, or a list of such items, on or before a line of code
+            ERROR fixtures/Markers.php:4:18 ErrorCommentMismatch: Line 4 has no (other) error: UndefinedMethod
+            ERROR fixtures/Markers.php:6:18 ErrorCommentMismatch: Line 6 has no (other) error: UndefinedMethod
+            ERROR fixtures/Markers.php:7:14 ErrorCommentMismatch: Line 7 has no (other) error: UndefinedGlobalVariable
+            ERROR fixtures/Trait.php:3:39 AssertTypeMismatch: Analyzed with different types, float and int
             ERROR fixtures/Types.php:7:12 InvalidArgument: Argument 1 of psalm\\testing\\asserttype expects string, but list<int> provided
-            ERROR fixtures/Types.php:9:23 UnmetExpectation: Line 9 has no (other) error: UnmetExpectation
-            ERROR fixtures/Types.php:3:21 UnmetExpectation: assertType(): expected 1, actual 2
-            ERROR fixtures/Types.php:6:1 UnmetExpectation: assertType(): "?" is not a type (Unexpected token ?), actual SplQueue<1>
-            ERROR fixtures/Types.php:7:1 UnmetExpectation: assertType(): it takes a literal type string and a value Psalm infers a type for
-            ERROR fixtures/Types.php:8:1 UnmetExpectation: assertType(): it takes a literal type string and a value Psalm infers a type for
-            ERROR fixtures/Types.php:9:1 UnmetExpectation: assertType(): expected int, actual 1
-            ERROR fixtures/Types.php:10:1 UnmetExpectation: assertType(): expected '{$long}b', actual '{$long}...'
-            ERROR fixtures/Types.php:15:34 UnmetExpectation: assertType(): expected mixed, actual T:fn-generic as mixed
+            ERROR fixtures/Types.php:9:23 ErrorCommentMismatch: Line 9 has no (other) error: AssertTypeMismatch
+            ERROR fixtures/Types.php:3:21 AssertTypeMismatch: Expected 1, actual 2
+            ERROR fixtures/Types.php:6:1 AssertTypeMismatch: "?" is not a type (Unexpected token ?), actual SplQueue<1>
+            ERROR fixtures/Types.php:7:1 AssertTypeMismatch: assertType() takes a literal type string and a value Psalm infers a type for
+            ERROR fixtures/Types.php:8:1 AssertTypeMismatch: assertType() takes a literal type string and a value Psalm infers a type for
+            ERROR fixtures/Types.php:9:1 AssertTypeMismatch: Expected int, actual 1
+            ERROR fixtures/Types.php:10:1 AssertTypeMismatch: Expected '{$long}b', actual '{$long}...'
+            ERROR fixtures/Types.php:15:34 AssertTypeMismatch: Expected mixed, actual T:fn-generic as mixed
             ERROR support/functions.php:4:1 UndefinedMethod: Method Library::nope does not exist
 
             TXT;
         $cold = $this->dir . '/cold.json';
         $warm = $this->dir . '/warm.json';
 
-        $this->assertRun(2, $issues, $this->verify(['--threads=1', '--verify=' . $cold]));
+        $this->assertRun(2, $issues, $this->runTests(['--threads=1', '--test=' . $cold]));
         // a SARIF report makes an ordinary taint analysis in GitHub Actions successful
-        $this->assertRun(2, $issues, $this->verify(
-            ['--threads=4', '--verify=warm.json', '--report=report.sarif'],
-            env: ['GITHUB_WORKFLOW' => 'verify'],
+        $this->assertRun(2, $issues, $this->runTests(
+            ['--threads=4', '--test=warm.json', '--report=report.sarif'],
+            env: ['GITHUB_WORKFLOW' => 'test'],
         ));
         $this->assertFileEquals($cold, $warm);
 
@@ -236,7 +236,7 @@ final class VerifyEndToEndTest extends TestCase
             'bless' => 'SplQueue<1>',
         ]], $calls[strpos($types, "assertType('?'")] ?? null);
 
-        $process = $this->verify(['--verify=' . $cold]);
+        $process = $this->runTests(['--test=' . $cold]);
         $this->assertStringEndsWith('/cold.json already exists', trim($process->getErrorOutput()));
         $this->assertSame(1, $process->getExitCode());
     }
@@ -250,7 +250,7 @@ final class VerifyEndToEndTest extends TestCase
         $this->write($files);
 
         // workers would leave this process with the contents Changed.php had before
-        $this->assertRun(255, $issues, $this->verify(['--threads=1', '--verify']));
+        $this->assertRun(255, $issues, $this->runTests(['--threads=1', '--test']));
     }
 
     /**
@@ -270,10 +270,10 @@ final class VerifyEndToEndTest extends TestCase
                 'fixtures/B.php' => "<?php\nnamespace Psalm\\Testing;\nexit;\nassertType('1', 1); // error: UnevaluatedCode",
             ],
             <<<'TXT'
-                ERROR fixtures/A.php:3:1 UnmetExpectation: assertType(): expected int, actual 1
-                ERROR fixtures/A.php:4:14 UnmetExpectation: assertType(): Psalm did not analyze this call
-                ERROR fixtures/A.php:6:1 UnmetExpectation: assertType(): Psalm did not analyze this call
-                ERROR fixtures/B.php:4:1 UnmetExpectation: assertType(): Psalm did not analyze this call
+                ERROR fixtures/A.php:3:1 AssertTypeMismatch: Expected int, actual 1
+                ERROR fixtures/A.php:4:14 UncheckedTest: Psalm did not analyze this assertType() call
+                ERROR fixtures/A.php:6:1 UncheckedTest: Psalm did not analyze this assertType() call
+                ERROR fixtures/B.php:4:1 UncheckedTest: Psalm did not analyze this assertType() call
 
                 TXT,
         ];
@@ -287,16 +287,23 @@ final class VerifyEndToEndTest extends TestCase
             ],
             <<<'TXT'
                 ERROR fixtures/B.php:3:13 ParseError: Class name B clashes with a use statement alias
-                ERROR fixtures/B.php:3:18 UnmetExpectation: Line 3 has no (other) error: ParseError
-                ERROR fixtures/B.php:1:1 UnmetExpectation: Psalm did not analyze all of this file, or it changed since
-                ERROR fixtures/Changed.php:1:1 UnmetExpectation: Psalm did not analyze all of this file, or it changed since
-                ERROR fixtures/Ignored.php:1:1 UnmetExpectation: Psalm did not analyze all of this file, or it changed since
-                ERROR support/Included.php:1:1 UnmetExpectation: Psalm did not analyze all of this file, or it changed since
+                ERROR fixtures/B.php:3:18 ErrorCommentMismatch: Line 3 has no (other) error: ParseError
+                ERROR fixtures/B.php:1:1 UncheckedTest: Psalm did not analyze all of this file, or it changed since
+                ERROR fixtures/Changed.php:1:1 UncheckedTest: Psalm did not analyze all of this file, or it changed since
+                ERROR fixtures/Ignored.php:1:1 UncheckedTest: Psalm did not analyze all of this file, or it changed since
+                ERROR support/Included.php:1:1 UncheckedTest: Psalm did not analyze all of this file, or it changed since
 
                 TXT,
         ];
-        yield 'no fixtures' => [[], "ERROR psalm.xml:1:1 UnmetExpectation: There is no PHP file in fixtures/ next to the config\n"];
         yield 'an analysis that ends early' => [['fixtures/Exit.php' => "<?php\n"], ''];
+    }
+
+    public function testNoFixtures(): void
+    {
+        $issues = "ERROR psalm.xml:1:1 UncheckedTest: There is no PHP file in fixtures/ next to the config\n";
+
+        $this->assertRun(255, $issues, $this->runTests(['--test=receipt.json']));
+        $this->assertStringContainsString('"calls":{}', (string) file_get_contents($this->dir . '/receipt.json'));
     }
 
     public function testTypeCoverageBelowTheMinimum(): void
@@ -304,7 +311,7 @@ final class VerifyEndToEndTest extends TestCase
         $this->write(['fixtures/A.php' => self::USE . "assertType('1', 1);\n\$a = json_decode('1');\necho gettype(\$a);"]);
 
         $attributes = 'errorLevel="2" minTypeCoverage="100" throwExceptionOnError="true"';
-        $process = $this->verify(['--verify=receipt.json'], $attributes);
+        $process = $this->runTests(['--test=receipt.json'], $attributes);
 
         $this->assertRun(2, '', $process);
         $this->assertStringStartsWith(
@@ -319,7 +326,7 @@ final class VerifyEndToEndTest extends TestCase
     #[DataProvider('provideRefusedArguments')]
     public function testRefusedArguments(array $args, string $error): void
     {
-        $process = $this->verify($args);
+        $process = $this->runTests($args);
 
         $this->assertStringContainsString($error, $process->getErrorOutput());
         $this->assertSame(1, $process->getExitCode());
@@ -331,9 +338,9 @@ final class VerifyEndToEndTest extends TestCase
      */
     public static function provideRefusedArguments(): iterable
     {
-        yield 'an empty path' => [['--verify='], '--verify takes one path'];
-        yield 'files' => [['--verify', __FILE__], '--verify cannot be combined'];
-        yield 'a run that only clears the cache' => [['--verify', '--clear-cache'], '--verify cannot be combined'];
+        yield 'an empty path' => [['--test='], '--test takes one path'];
+        yield 'files' => [['--test', __FILE__], '--test cannot be combined'];
+        yield 'a run that only clears the cache' => [['--test', '--clear-cache'], '--test cannot be combined'];
     }
 
     /**
@@ -351,7 +358,7 @@ final class VerifyEndToEndTest extends TestCase
      * @param list<string> $args
      * @param array<string, string> $env
      */
-    private function verify(array $args, string $attributes = self::ATTRIBUTES, array $env = []): Process
+    private function runTests(array $args, string $attributes = self::ATTRIBUTES, array $env = []): Process
     {
         $this->write(['psalm.xml' => <<<XML
             <psalm $attributes allFunctionsGlobal="true" cacheDirectory="cache" errorBaseline="baseline.xml">

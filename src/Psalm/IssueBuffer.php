@@ -18,7 +18,7 @@ use Psalm\Internal\FileManipulation\UnusedSuppressionRemover;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Perf\DumpWriter;
 use Psalm\Internal\Provider\FileProvider;
-use Psalm\Internal\Verify\Witness;
+use Psalm\Internal\Testing\Witness;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\ConfigIssue;
 use Psalm\Issue\MixedIssue;
@@ -1198,7 +1198,7 @@ final class IssueBuffer
             self::maybeAdd($issue);
         }
 
-        if ($project_analyzer->verification !== null) {
+        if ($project_analyzer->test_run !== null) {
             self::$issues_data = self::getAllIssuesData();
         }
 
@@ -1245,8 +1245,8 @@ final class IssueBuffer
             }
         }
 
-        if ($project_analyzer->verification !== null) {
-            $issues_data = self::$issues_data = $project_analyzer->verification->verify($issues_data);
+        if ($project_analyzer->test_run !== null) {
+            $issues_data = self::$issues_data = $project_analyzer->test_run->check($issues_data);
         }
 
         Perf\Collector::step('output');
@@ -1381,7 +1381,7 @@ final class IssueBuffer
             );
         }
 
-        $project_analyzer->verification?->finish($error_count, $type_coverage_message);
+        $project_analyzer->test_run?->finish($error_count, $type_coverage_message);
 
         // a taint analysis run in GitHub Actions that writes a SARIF report exits successfully, so that a following
         // step can upload the report; every other combination exits with an error when issues were found or the

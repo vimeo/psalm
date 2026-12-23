@@ -369,7 +369,9 @@ final class DocumentationTest extends TestCase
                 case 'TraitMethodSignatureMismatch':
                 case 'UnanalyzedCode': // reported after the issue that stops the analysis: see AnalysisStopTest
                 case 'UncaughtThrowInGlobalScope':
-                case 'UnmetExpectation': // only reported by --verify: see VerifyEndToEndTest
+                case 'AssertTypeMismatch': // only reported by --test, as the next two: see FixtureTestingEndToEndTest
+                case 'ErrorCommentMismatch':
+                case 'UncheckedTest':
                 case UnusedBaselineEntry::getIssueType():
                 case UnusedIssueHandlerSuppression::getIssueType():
                     continue 2;

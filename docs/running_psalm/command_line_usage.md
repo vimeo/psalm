@@ -76,54 +76,87 @@ With `--overlay` or `--overlays-from` the exit statuses differ: `0` no new error
 
 ## Testing what Psalm reports
 
-`--verify` tests a plugin, stubs or a config against fixtures: PHP files in `fixtures/` next to the config that say what Psalm has to find in them. Declarations they share go to `support/`. Both directories have to be in `<projectFiles>`.
+`--test` tests a plugin, stubs or a config against fixtures: PHP files that say which types and errors Psalm has to find in them. Put them into `fixtures/` next to the config:
+
+```xml
+<!-- tests/psalm/psalm.xml -->
+<psalm errorLevel="1">
+    <projectFiles>
+        <directory name="fixtures"/>
+    </projectFiles>
+    <!-- your <plugins> or <stubs> -->
+</psalm>
+```
 
 ```php
 <?php // tests/psalm/fixtures/Example.php
 
 use function Psalm\Testing\assertType;
 
-$one = assertType('1', 1); // the exact type; returns the value
-assertType('int', $one);   // UnmetExpectation: assertType(): expected int, actual 1
-assertType('?', $one);     // UnmetExpectation: assertType(): "?" is not a type (Unexpected token ?), actual 1
+$json = file_get_contents('data.json');
 
+assertType('string|false', $json); // the type Psalm has to infer
+echo strlen($json);                // error: PossiblyFalseArgument
+```
+
+```bash
+./vendor/bin/psalm -c tests/psalm/psalm.xml --test
+```
+
+| Exit status | Meaning |
+|---|---|
+| `0` | Psalm checked all fixtures and found what they expect, and nothing else |
+| `2` | An expectation isn't met, there is another error, or the [type coverage](#minimum-type-coverage) is too low |
+| `255` | Something wasn't checked ([UncheckedTest](issues/UncheckedTest.md)), or Psalm crashed |
+
+### Expected errors
+
+An `// error:` or `# error:` comment lists the errors of its line. Alone on a line, it is about the next line of code:
+
+```php
 nope();         // error: UndefinedFunction
-nope();         // error: UndefinedFunction "Function nope does not exist"
+nope();         // error: UndefinedFunction "nope does not exist"
 outer(inner()); // error: UndefinedFunction "outer", UndefinedFunction "inner"
+
 // error: UndefinedFunction
 nope(
     1,
 );
 ```
 
-```bash
-./vendor/bin/psalm -c tests/psalm/psalm.xml --verify
+- Each item takes one error. The text in quotes is a part of its message.
+- An item without an error is an [ErrorCommentMismatch](issues/ErrorCommentMismatch.md). An error without an item fails the run too.
+- Suppressed issues and info issues don't count. A `ParseError` can't be expected.
+
+### Expected types
+
+`assertType($expected, $value)` compares the exact type and returns the value. It only exists with `--test`:
+
+```php
+$one = assertType('1', 1);
+assertType('int', $one); // AssertTypeMismatch: Expected int, actual 1
 ```
 
-- An `// error:` comment (or `# error:`) lists the errors of its line, or of the next line of code if it is alone on its line. Each item takes one error, and a text is a part of its message. The errors are those left after issue levels and suppressions; an info issue doesn't count. A `ParseError` can't be expected: the parser may drop code after it.
-- Any other error fails the run, as does an expectation that isn't met, reported as [UnmetExpectation](issues/UnmetExpectation.md). An error a comment expects becomes an info issue.
-- `assertType()` only exists with `--verify`. Its parameters are `$expected` and `$value`. Call it by its name, not through a variable or a string such as `array_map('Psalm\Testing\assertType', ...)`. It has to see the same type each time Psalm analyzes the call, such as in the classes using a trait. It doesn't know the `@psalm-type` aliases of the file.
-- The fixtures are the `*.php` files of the two directories. Comments only count there.
-- The baseline isn't used. The scan caches are; add `--no-cache` if a hook that runs during the scan is outside the directory of the plugin class. File paths, `--set-baseline`, `--update-baseline` and the options that clear or consolidate a cache are refused.
+- Call it by its name. Psalm may miss a call through a variable or a string without telling you.
+- `@psalm-type` aliases don't work in the expected type.
 
-| Instead of | Write |
+### Files and options
+
+- Declarations the fixtures share go into `support/` next to `fixtures/`. Add it to `<projectFiles>` too.
+- The baseline isn't used, the scan caches are. Add `--no-cache` if a hook that runs during the scan is outside the directory of the plugin class.
+- File paths and the options that write a baseline, or clear or consolidate the cache, are refused with exit status `1`.
+
+### JSON receipt
+
+`--test=PATH` also writes a receipt for test runners. `PATH` must not exist yet. A run that crashes leaves no receipt.
+
+| Key | Value |
 |---|---|
-| `/** @psalm-check-type-exact $x = list<int> */` | `assertType('list<int>', $x);` |
-
-| Exit status | |
-|---|---|
-| `0` | Psalm analyzed all fixtures and found what they expect, and nothing else |
-| `2` | An expectation isn't met, there is another error, or the [type coverage](#minimum-type-coverage) is too low |
-| `255` | Something wasn't checked: a fixture in `<ignoreFiles>` or that Psalm could not analyze to its end (some parse errors), an `assertType()` in dead code, a crash, no fixtures |
-
-`--verify=PATH` also creates a JSON receipt for test runners, as the last thing a run does. `PATH` must not exist. Its `version` is `1`; keys may be added.
-
-| Key | |
-|---|---|
+| `version` | `1`. New keys may be added to this version |
 | `psalm`, `exit_code`, `plugins` | The version, the exit status and the plugin classes of the run |
 | `analyzed` | The files Psalm analyzed to their end |
-| `calls` | By file and byte offset, what each analysis of an `assertType()` call saw: `line`, `expected`, `actual`, `mismatch` (`null` if there is none) and `bless`, the actual type as it can be written there |
-| `issues` | Every issue as in the JSON report, before the fixtures' expectations are applied |
+| `calls` | By file and byte offset, what each analysis of an `assertType()` call saw: `line`, `expected`, `actual`, `mismatch` (why they differ, or `null`) and `bless` (the actual type as you can write it there, or `null`) |
+| `issues` | Every issue as in the JSON report, before the expectations are applied |
 | `failed_policy` | Why the run fails without an issue, such as the type coverage, or `null` |
 
 ## Overlay analysis

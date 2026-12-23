@@ -27,7 +27,7 @@ use Psalm\Internal\Provider\ParserCacheProvider;
 use Psalm\Internal\Provider\ProjectCacheProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\Provider\StatementsProvider;
-use Psalm\Internal\Verify\Verification;
+use Psalm\Internal\Testing\TestRun;
 use Psalm\Issue\ClassMustBeFinal;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\InvalidFalsableReturnType;
@@ -140,7 +140,7 @@ final class ProjectAnalyzer
 
     public bool $show_diff = false;
 
-    public ?Verification $verification = null;
+    public ?TestRun $test_run = null;
 
     /**
      * Whether the run analysed every project file. A diff run and a run of some paths do not.

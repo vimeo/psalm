@@ -41,9 +41,9 @@ Run Psalm on the PHP version CI uses: a Psalm installed in a tool directory (`to
 
 ## Testing a plugin or stubs
 
-- `--verify` checks the files in `fixtures/` next to the config: `// error: IssueType "text"` comments for the
+- `--test` checks the files in `fixtures/` next to the config: `// error: IssueType "text"` comments for the
   errors of a line, `Psalm\Testing\assertType('T', $value)` for types. Exit `0` all hold, `2` one does not or there
-  is another error, `255` something was not analyzed. `--verify=PATH` also writes a JSON receipt.
+  is another error, `255` something was not analyzed. `--test=PATH` also writes a JSON receipt.
 
 ## Finding code
 

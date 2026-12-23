@@ -31,7 +31,7 @@ use Psalm\Internal\Provider\FileStorageCacheProvider;
 use Psalm\Internal\Provider\ParserCacheProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\Stubs\Generator\StubsGenerator;
-use Psalm\Internal\Verify\Verification;
+use Psalm\Internal\Testing\TestRun;
 use Psalm\Internal\VersionUtils;
 use Psalm\IssueBuffer;
 use Psalm\Progress\DebugProgress;
@@ -176,7 +176,7 @@ final class Psalm
         'update-baseline',
         'use-baseline:',
         'use-ini-defaults',
-        'verify::',
+        'test::',
         'version',
         'php-version:',
         'generate-json-map:',
@@ -387,7 +387,7 @@ final class Psalm
             );
         }
 
-        $receipt_path = self::initVerify($options, $args, $paths_to_check !== null, $overlay_cwd);
+        $receipt_path = self::initTest($options, $args, $paths_to_check !== null, $overlay_cwd);
 
         if ($paths_to_check !== null && isset($options['min-type-coverage'])) {
             fwrite(STDERR, 'Cannot check the minimum type coverage when checking specific files' . PHP_EOL);
@@ -503,8 +503,8 @@ final class Psalm
 
         $project_analyzer->record_references = isset($options['record-references']);
 
-        $project_analyzer->verification = isset($options['verify'])
-            ? new Verification($project_analyzer->getCodebase(), $receipt_path)
+        $project_analyzer->test_run = isset($options['test'])
+            ? new TestRun($project_analyzer->getCodebase(), $receipt_path)
             : null;
 
         $start_time = microtime(true);
@@ -749,12 +749,12 @@ final class Psalm
      * @param array<string, false|list<false|string>|string> $options
      * @param-out array<string, false|list<false|string>|string> $options
      * @param list<string> $args
-     * @return ?string the absolute path of the receipt that `--verify=PATH` asks for
+     * @return ?string the absolute path of the receipt that `--test=PATH` asks for
      */
-    private static function initVerify(array &$options, array $args, bool $has_paths, string $cwd): ?string
+    private static function initTest(array &$options, array $args, bool $has_paths, string $cwd): ?string
     {
         // the option parser drops an empty value: that run would check nothing
-        $receipt = in_array('--verify=', $args, true) ? '' : $options['verify'] ?? null;
+        $receipt = in_array('--test=', $args, true) ? '' : $options['test'] ?? null;
 
         if ($receipt === null) {
             return null;
@@ -762,12 +762,12 @@ final class Psalm
 
         $path = is_string($receipt) && $receipt !== '' ? Path::makeAbsolute($receipt, $cwd) : null;
         $error = match (true) {
-            $path === null && $receipt !== false => '--verify takes one path, that of the receipt to create',
+            $path === null && $receipt !== false => '--test takes one path, that of the receipt to create',
             $path !== null && file_exists($path) => $path . ' already exists',
             $has_paths || isset($options['set-baseline']) || isset($options['update-baseline'])
                 || isset($options['clear-cache']) || isset($options['clear-global-cache'])
                 || isset($options['consolidate-cache'])
-                => '--verify cannot be combined with file paths, --set-baseline, --update-baseline, --clear-cache,'
+                => '--test cannot be combined with file paths, --set-baseline, --update-baseline, --clear-cache,'
                     . ' --clear-global-cache or --consolidate-cache',
             default => null,
         };
@@ -1716,9 +1716,10 @@ final class Psalm
                 Add --include-php-versions to also include a list of PHP extension versions
 
         Testing:
-            --verify[=RECEIPT]
-                Check the `// error: IssueType "text"` comments and Psalm\Testing\assertType() calls in fixtures/ next
-                to the config. Exits with 0 if they hold, 2 if not, 255 if not all was analyzed. Writes RECEIPT (JSON)
+            --test[=RECEIPT]
+                Test a plugin or stubs: check the `// error: IssueType "text"` comments and the
+                Psalm\Testing\assertType() calls in fixtures/ next to the config.
+                Exits with 0 if they hold, 2 if not, 255 if not all was analyzed. Writes RECEIPT (JSON)
 
         Plugins:
             --plugin=PATH

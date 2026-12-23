@@ -2,17 +2,17 @@
 
 declare(strict_types=1);
 
-namespace Psalm\Tests\Internal\Verify;
+namespace Psalm\Tests\Internal\Testing;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psalm\Internal\Analyzer\IssueData;
-use Psalm\Internal\Verify\Verification;
+use Psalm\Internal\Testing\TestRun;
 
 use function array_map;
 use function ksort;
 
-final class VerificationTest extends TestCase
+final class TestRunTest extends TestCase
 {
     /**
      * @param list<array{int, string, ?string}> $markers line, type and text
@@ -22,7 +22,7 @@ final class VerificationTest extends TestCase
     {
         self::assertSame($markers, array_map(
             static fn(array $marker): array => [$marker['line'], $marker['type'], $marker['text']],
-            Verification::getMarkers("<?php\n" . $code),
+            TestRun::getMarkers("<?php\n" . $code),
         ));
     }
 
@@ -62,7 +62,7 @@ final class VerificationTest extends TestCase
     public function testMatches(string $marker, array $messages, array $matches): void
     {
         $issues = array_map(self::issue(...), $messages);
-        $actual = Verification::matchMarkers(Verification::getMarkers("<?php\nf(); // error: " . $marker), $issues);
+        $actual = TestRun::matchMarkers(TestRun::getMarkers("<?php\nf(); // error: " . $marker), $issues);
         ksort($actual);
 
         self::assertSame($matches, $actual);
@@ -84,10 +84,10 @@ final class VerificationTest extends TestCase
 
     public function testOnlyErrorsOfTheLineMatch(): void
     {
-        $markers = Verification::getMarkers("<?php\nf(); // error: A");
+        $markers = TestRun::getMarkers("<?php\nf(); // error: A");
 
-        self::assertSame([], Verification::matchMarkers($markers, [self::issue('b', 3)]));
-        self::assertSame([], Verification::matchMarkers($markers, [self::issue('b', 2, IssueData::SEVERITY_INFO)]));
+        self::assertSame([], TestRun::matchMarkers($markers, [self::issue('b', 3)]));
+        self::assertSame([], TestRun::matchMarkers($markers, [self::issue('b', 2, IssueData::SEVERITY_INFO)]));
     }
 
     /**

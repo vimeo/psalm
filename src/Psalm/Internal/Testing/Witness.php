@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Psalm\Internal\Verify;
+namespace Psalm\Internal\Testing;
 
 use Override;
 use Psalm\CodeLocation;
@@ -98,7 +98,7 @@ final class Witness extends CodeIssue implements AfterFileAnalysisInterface
     private static function getMismatch(StatementsSource $source, ?string $expected, ?Union $actual): ?string
     {
         if ($expected === null || $actual === null) {
-            return 'it takes a literal type string and a value Psalm infers a type for';
+            return 'assertType() takes a literal type string and a value Psalm infers a type for';
         }
 
         $codebase = $source->getCodebase();
@@ -121,6 +121,6 @@ final class Witness extends CodeIssue implements AfterFileAnalysisInterface
             && UnionTypeComparator::isContainedBy($codebase, $actual, $type, false, false, null, false, false)
             && UnionTypeComparator::isContainedBy($codebase, $type, $actual, false, false, null, false, false)
                 ? null
-                : 'expected ' . $expected . ', actual ' . $actual->getId();
+                : 'Expected ' . $expected . ', actual ' . $actual->getId();
     }
 }
