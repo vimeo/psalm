@@ -10,5 +10,5 @@ namespace Psalm\Issue;
 final class ErrorCommentMismatch extends CodeIssue
 {
     public const ERROR_LEVEL = -2;
-    public const SHORTCODE = 407;
+    public const SHORTCODE = 410;
 }
