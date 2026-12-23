@@ -418,7 +418,10 @@ final class MixinAnnotationTest extends TestCase
                         }
                     }
 
-                    /** @mixin Builder */
+                    /**
+                     * @mixin Builder
+                     * @psalm-no-seal-properties
+                     */
                     final class Car {
                         public function __get(string $name): int {
                             return strlen($name);
@@ -5910,6 +5913,23 @@ final class MixinAnnotationTest extends TestCase
                     $host = new Host();
                     $secret = $host->secret;',
                 'error_message' => 'InaccessibleProperty',
+            ],
+            'propertyThatCannotBeReadOnTheMixinIsNotDocumentedForTheGetter' => [
+                'code' => '<?php
+                    class Builder {
+                        protected string $from = "";
+                    }
+
+                    /** @mixin Builder */
+                    final class Car {
+                        public function __get(string $name): string {
+                            return $name;
+                        }
+                    }
+
+                    $car = new Car();
+                    echo $car->from;',
+                'error_message' => 'UndefinedMagicPropertyFetch',
             ],
             'undefinedMixinOfATrait' => [
                 'code' => '<?php
