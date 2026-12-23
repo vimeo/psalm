@@ -5210,6 +5210,57 @@ final class AssertAnnotationTest extends TestCase
                         echo count($a->getArray());
                     }',
             ],
+            'assertIfTrueOnAMethodCallGivenAParameter' => [
+                'code' => '<?php
+                    final class Translations {
+                        /** @param array<string, string> $translations */
+                        public function __construct(private array $translations) {}
+
+                        /** @psalm-capabilities read-props */
+                        public function get(string $locale): ?string {
+                            return $this->translations[$locale] ?? null;
+                        }
+
+                        /**
+                         * @psalm-capabilities read-props
+                         * @psalm-assert-if-true !null $this->get($locale)
+                         */
+                        public function has(string $locale): bool {
+                            return isset($this->translations[$locale]);
+                        }
+
+                        /**
+                         * @psalm-capabilities read-props
+                         * @psalm-assert-if-true !null $this->get("en")
+                         */
+                        public function hasEnglish(): bool {
+                            return isset($this->translations["en"]);
+                        }
+
+                        public function set(string $locale, string $text): void {
+                            $this->translations[$locale] = $text;
+                        }
+                    }
+
+                    function getLocale(): string {
+                        return "en";
+                    }
+
+                    $t = new Translations(["en" => "Hello"]);
+                    $locale = getLocale();
+                    $en = $t->has($locale) ? $t->get($locale) : "none";
+                    $de = $t->has($locale) ? $t->get("de") : "none";
+                    $fr = $t->has("fr") ? $t->get("fr") : "none";
+                    $english = $t->hasEnglish() ? $t->get("en") : "none";',
+                'assertions' => [
+                    '$en===' => 'string',
+                    '$de===' => 'null|string',
+                    '$fr===' => 'string',
+                    '$english===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'preventErrorWhenAssertingOnArrayUnion' => [
                 'code' => '<?php
                     /**
@@ -10437,6 +10488,128 @@ final class AssertAnnotationTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidScalarArgument',
+            ],
+            'assertIfTrueOnAMethodCallGivenAParameterIsAboutThatArgument' => [
+                'code' => '<?php
+                    final class Translations {
+                        /** @param array<string, string> $translations */
+                        public function __construct(private array $translations) {}
+
+                        /** @psalm-capabilities read-props */
+                        public function get(string $locale): ?string {
+                            return $this->translations[$locale] ?? null;
+                        }
+
+                        /**
+                         * @psalm-capabilities read-props
+                         * @psalm-assert-if-true !null $this->get($locale)
+                         */
+                        public function has(string $locale): bool {
+                            return isset($this->translations[$locale]);
+                        }
+
+                        public function set(string $locale, string $text): void {
+                            $this->translations[$locale] = $text;
+                        }
+                    }
+
+                    function f(Translations $t, string $locale): string {
+                        if ($t->has($locale)) {
+                            return $t->get("de");
+                        }
+                        return "none";
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'assertIfTrueOnAMethodCallGivenAParameterIsForgottenWhenTheArgumentChanges' => [
+                'code' => '<?php
+                    final class Translations {
+                        /** @param array<string, string> $translations */
+                        public function __construct(private array $translations) {}
+
+                        /** @psalm-capabilities read-props */
+                        public function get(string $locale): ?string {
+                            return $this->translations[$locale] ?? null;
+                        }
+
+                        /**
+                         * @psalm-capabilities read-props
+                         * @psalm-assert-if-true !null $this->get($locale)
+                         */
+                        public function has(string $locale): bool {
+                            return isset($this->translations[$locale]);
+                        }
+
+                        public function set(string $locale, string $text): void {
+                            $this->translations[$locale] = $text;
+                        }
+                    }
+
+                    function f(Translations $t, string $locale): string {
+                        if ($t->has($locale)) {
+                            $locale = "de";
+                            return $t->get($locale);
+                        }
+                        return "none";
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'assertIfTrueOnAMethodCallGivenAParameterIsForgottenWhenTheObjectChanges' => [
+                'code' => '<?php
+                    final class Translations {
+                        /** @param array<string, string> $translations */
+                        public function __construct(private array $translations) {}
+
+                        /** @psalm-capabilities read-props */
+                        public function get(string $locale): ?string {
+                            return $this->translations[$locale] ?? null;
+                        }
+
+                        /**
+                         * @psalm-capabilities read-props
+                         * @psalm-assert-if-true !null $this->get($locale)
+                         */
+                        public function has(string $locale): bool {
+                            return isset($this->translations[$locale]);
+                        }
+
+                        public function set(string $locale, string $text): void {
+                            $this->translations[$locale] = $text;
+                        }
+                    }
+
+                    function f(Translations $t, string $locale): string {
+                        if ($t->has($locale)) {
+                            $t->set("de", "Hallo");
+                            return $t->get($locale);
+                        }
+                        return "none";
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'assertOnAMethodCallGivenAnArgumentThatIsNotAParameter' => [
+                'code' => '<?php
+                    final class Translations {
+                        /** @psalm-capabilities read-props */
+                        public function get(string $locale): ?string {
+                            return $locale === "" ? null : $locale;
+                        }
+
+                        /**
+                         * @psalm-capabilities read-props
+                         * @psalm-assert-if-true !null $this->get($language)
+                         */
+                        public function has(string $locale): bool {
+                            return $locale !== "";
+                        }
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:25 - Assertion on $this->get($language) needs each argument to be a parameter or a literal',
             ],
             'assertIfStaticTrueMethodCall' => [
                 'code' => '<?php

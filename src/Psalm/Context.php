@@ -2081,7 +2081,7 @@ final class Context
 
             if ($member !== ''
                 && $member !== $property_name
-                && !str_ends_with($member, '()')
+                && !str_ends_with($member, ')')
                 && (($is_dynamic && $named === [])
                     || (str_starts_with($member, '{')
                         && $this->dynamicPropertyMayBeOneOf($member, $is_dynamic ? $named : [$property_name])))
@@ -2883,7 +2883,7 @@ final class Context
         $vars_to_remove = [];
 
         foreach ($this->vars_in_scope as $var_id => $type) {
-            if ((!$methods_only || str_contains($var_id, '()'))
+            if ((!$methods_only || ExpressionIdentifier::hasMethodCallResult($var_id))
                 && $type->has_mutations
                 && $may_change($var_id)
             ) {
@@ -2906,7 +2906,8 @@ final class Context
         }
 
         $this->forgetClausesAbout(
-            static fn(string $id): bool => (!$methods_only || str_contains($id, '()')) && $may_change($id),
+            static fn(string $id): bool => (!$methods_only || ExpressionIdentifier::hasMethodCallResult($id))
+                && $may_change($id),
         );
     }
 
@@ -2924,9 +2925,9 @@ final class Context
         while (($arrow = strpos($var_id, '->', $offset)) !== false) {
             $prefix = substr($var_id, 0, $arrow) . '->';
             $this->forgetMemoizedResults(
-                static fn(string $id): bool => str_contains($id, '()')
+                static fn(string $id): bool => str_contains($id, '(')
                     && str_starts_with($id, $prefix)
-                    && preg_match('/^[^\[\-]*\(\)/', substr($id, strlen($prefix))) === 1,
+                    && preg_match('/^\w+\(/', substr($id, strlen($prefix))) === 1,
             );
             $offset = $arrow + 2;
         }
@@ -2952,7 +2953,7 @@ final class Context
             $root_var_id = substr($written_var_id, 0, strcspn($written_var_id, '[-'));
             $this->forgetMemoizedResults(
                 static fn(string $id): bool => str_contains($id, $root_var_id)
-                    && ExpressionIdentifier::isFunctionCallId($id)
+                    && self::isCallWithArgumentsId($id)
                     && ExpressionIdentifier::dependsOnVar($id, $root_var_id),
             );
         }
@@ -2967,20 +2968,30 @@ final class Context
     private function hasFunctionCallResults(): bool
     {
         foreach ($this->vars_in_scope as $var_id => $_) {
-            if (str_contains($var_id, '(') && ExpressionIdentifier::isFunctionCallId($var_id)) {
+            if (self::isCallWithArgumentsId($var_id)) {
                 return true;
             }
         }
 
         foreach ($this->clauses as $clause) {
             foreach ($clause->possibilities as $key => $_) {
-                if (str_contains($key, '(') && ExpressionIdentifier::isFunctionCallId($key)) {
+                if (self::isCallWithArgumentsId($key)) {
                     return true;
                 }
             }
         }
 
         return false;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isCallWithArgumentsId(string $key): bool
+    {
+        return str_contains($key, '(')
+            && (ExpressionIdentifier::isFunctionCallId($key)
+                || ExpressionIdentifier::hasMethodCallWithArgumentsResult($key));
     }
 
     /**
