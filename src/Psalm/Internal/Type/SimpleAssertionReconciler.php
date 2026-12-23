@@ -3458,6 +3458,7 @@ final class SimpleAssertionReconciler extends Reconciler
     /**
      * @param Reconciler::RECONCILIATION_* $failed_reconciliation of the bound
      * @return list<TTemplateParam>
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function withNarrowedBound(
         TTemplateParam $template,
