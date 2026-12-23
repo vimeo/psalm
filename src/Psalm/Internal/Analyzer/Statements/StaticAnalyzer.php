@@ -93,13 +93,11 @@ final class StaticAnalyzer
                 continue;
             }
 
-            FunctionLikeAnalyzer::unbindByRefParam($codebase, $context, $var_id);
-            $context->forgetReferencesPossiblyBound($var_id);
+            $type = $comment_type
+                ?? self::getTypeOfUnwrittenStaticVariable($statements_analyzer, $var)
+                ?? Type::getMixed();
 
-            // the variable is bound to the static variable instead: what it was bound to by reference keeps its value
-            if (isset($context->references_in_scope[$var_id]) || ($context->referenced_counts[$var_id] ?? 0) > 0) {
-                $context->removePossibleReference($var_id);
-            }
+            AssignmentAnalyzer::releaseVariable($statements_analyzer, $context, $var_id, $type);
 
             if ($comment_type) {
                 $context->byref_constraints[$var_id] = new ReferenceConstraint(
@@ -114,9 +112,7 @@ final class StaticAnalyzer
                     $context,
                     $var,
                     $var_id,
-                    $comment_type
-                        ?: self::getTypeOfUnwrittenStaticVariable($statements_analyzer, $var)
-                        ?: Type::getMixed(),
+                    $type,
                 );
                 $context->vars_possibly_in_scope[$var_id] = true;
                 $context->assigned_var_ids[$var_id] = (int) $stmt->getAttribute('startFilePos');
