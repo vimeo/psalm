@@ -276,28 +276,9 @@ final class SimpleTypeInferer
                 $fq_classlike_name,
             );
 
-            if ($stmt_expr_type === null) {
-                return null;
-            }
-
-            $invalidTypes = $stmt_expr_type->getBuilder();
-            $invalidTypes->removeType('string');
-            $invalidTypes->removeType('int');
-            $invalidTypes->removeType('float');
-
-            if (!$invalidTypes->isUnionEmpty()) {
-                return null;
-            }
-
-            $types = [];
-            if ($stmt_expr_type->hasString()) {
-                $types[] = Type::getString();
-            }
-            if ($stmt_expr_type->hasInt() || $stmt_expr_type->hasFloat()) {
-                $types[] = Type::getInt();
-            }
-
-            return $types ? Type::combineUnionTypeArray($types, null) : null;
+            return $stmt_expr_type === null || $stmt_expr_type->hasMixed()
+                ? null
+                : BitwiseNotAnalyzer::getResultType($codebase, $stmt_expr_type);
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\BooleanNot) {
@@ -417,26 +398,8 @@ final class SimpleTypeInferer
             return $type;
         }
 
-        if ($stmt instanceof PhpParser\Node\Scalar\MagicConst\Dir
-            || $stmt instanceof PhpParser\Node\Scalar\MagicConst\File
-        ) {
-            return new Union([new TNonEmptyString()]);
-        }
-
-        if ($stmt instanceof PhpParser\Node\Scalar\MagicConst\Line) {
-            return Type::getIntRange(1, null);
-        }
-
-        if ($stmt instanceof PhpParser\Node\Scalar\MagicConst\Class_
-            || $stmt instanceof PhpParser\Node\Scalar\MagicConst\Method
-            || $stmt instanceof PhpParser\Node\Scalar\MagicConst\Trait_
-            || $stmt instanceof PhpParser\Node\Scalar\MagicConst\Function_
-        ) {
-            return Type::getString();
-        }
-
-        if ($stmt instanceof PhpParser\Node\Scalar\MagicConst\Namespace_) {
-            return Type::getString($aliases->namespace);
+        if ($stmt instanceof PhpParser\Node\Scalar\MagicConst) {
+            return self::getMagicConstType($stmt, $aliases);
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\ClassConstFetch) {
@@ -760,5 +723,19 @@ final class SimpleTypeInferer
         }
 
         return $parts === [] ? null : new Union($parts);
+    }
+
+    /**
+     * The type of a magic constant whatever the class or function it is in
+     */
+    public static function getMagicConstType(PhpParser\Node\Scalar\MagicConst $stmt, Aliases $aliases): Union
+    {
+        return match (true) {
+            $stmt instanceof PhpParser\Node\Scalar\MagicConst\Dir,
+            $stmt instanceof PhpParser\Node\Scalar\MagicConst\File => new Union([new TNonEmptyString()]),
+            $stmt instanceof PhpParser\Node\Scalar\MagicConst\Line => Type::getIntRange(1, null),
+            $stmt instanceof PhpParser\Node\Scalar\MagicConst\Namespace_ => Type::getString($aliases->namespace ?? ''),
+            default => Type::getString(),
+        };
     }
 }

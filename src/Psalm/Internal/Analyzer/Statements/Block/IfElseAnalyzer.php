@@ -98,6 +98,7 @@ final class IfElseAnalyzer
                 $stmt->stmts,
                 null,
                 [],
+                is_analysed: false,
             );
 
             $has_leaving_statements = ScopeAnalyzer::leavesScope($final_actions);
@@ -110,12 +111,13 @@ final class IfElseAnalyzer
         $pre_cond_reconciled_clauses = $context->reconciled_expression_clauses;
         $pre_cond_clauses = $context->clauses;
         $pre_cond_remove_vars = $context->parent_remove_vars;
+        $pre_cond_vars = $context->vars_in_scope;
+        $else_evaluates_operands = count(FormulaGenerator::getExprsEvaluatedWhere($stmt->cond, false)) > 1;
 
         // the else of an `||` is analysed again from where the condition started, not from where it ended
-        $pre_condition_context = !$if_scope->post_leaving_if_context
-            && count(FormulaGenerator::getExprsEvaluatedWhere($stmt->cond, false)) > 1
-                ? clone $context
-                : null;
+        $pre_condition_context = !$if_scope->post_leaving_if_context && $else_evaluates_operands
+            ? clone $context
+            : null;
 
         try {
             $branch_point = $context->branch_point ?: (int) $stmt->getAttribute('startFilePos');
@@ -137,6 +139,18 @@ final class IfElseAnalyzer
             $assigned_in_conditional_var_ids = $if_conditional_scope->assigned_in_conditional_var_ids;
         } catch (ScopeAnalysisException) {
             return false;
+        }
+
+        if ($else_evaluates_operands) {
+            // each branch defines what the operands assign: the body as they left it, the else as derived below
+            foreach (array_diff_key($assigned_in_conditional_var_ids, $pre_cond_vars) as $var_id => $_) {
+                if (isset($if_context->vars_in_scope[$var_id])
+                    && ($context->vars_in_scope[$var_id]->possibly_undefined ?? false)
+                    && ExpressionIdentifier::isPlainVarId($var_id)
+                ) {
+                    unset($context->vars_in_scope[$var_id], $post_if_context->vars_in_scope[$var_id]);
+                }
+            }
         }
 
         $reassigned_var_ids = FormulaGenerator::getVarsAssignedByOredRightSides(
@@ -167,7 +181,8 @@ final class IfElseAnalyzer
             $if_conditional_scope,
         );
 
-        $if_scope->reasonable_clauses = $if_context->clauses;
+        // without an else, they don't hold after the if
+        $if_scope->reasonable_clauses = $stmt->else || $stmt->elseifs ? $if_context->clauses : [];
         $if_negated_clauses = $if_scope->negated_clauses;
 
         $pre_assignment_else_redefined_vars = self::getVarsRedefinedByTheElse(
@@ -194,6 +209,7 @@ final class IfElseAnalyzer
         // this has to go on a separate line because the phar compactor messes with precedence
         $scope_to_clone = $if_scope->post_leaving_if_context ?? $post_if_context;
         $else_context = clone $scope_to_clone;
+        $else_context->phantom_functions += GuardedClasses::functionsWhenResult($stmt->cond, false);
 
         // the else runs when every operand of an `||` was evaluated and falsy, so what they assigned is known there
         $else_rederived_var_ids = array_fill_keys(array_keys($reassigned_var_ids), 1);
@@ -257,6 +273,7 @@ final class IfElseAnalyzer
 
         if ($conditional_blocks_leave && !$stmt->elseifs) {
             $context->clauses = $else_context->clauses;
+            $context->phantom_functions += $else_context->phantom_functions;
             foreach ($else_context->vars_in_scope as $var_id => $type) {
                 $context->vars_in_scope[$var_id] = $type;
             }
@@ -392,11 +409,12 @@ final class IfElseAnalyzer
                         $updated_type = $context->vars_in_scope[$var_id]->addParentNodes($type->parent_nodes);
 
                         // what a later branch writes (`elseif`, `else`) is not in the type the first branch's
-                        // update left
+                        // update left, nor that a branch unset the variable
                         if (!$type->failed_reconciliation
                             && !$type->hasMixed()
                             && isset($if_scope->possibly_assigned_var_ids[$var_id])
-                            && !UnionTypeComparator::isContainedBy($codebase, $type, $updated_type)
+                            && (($type->possibly_undefined && !$updated_type->possibly_undefined)
+                                || !UnionTypeComparator::isContainedBy($codebase, $type, $updated_type))
                         ) {
                             $updated_type = Type::combineUnionTypes($updated_type, $type, $codebase);
 
@@ -524,7 +542,7 @@ final class IfElseAnalyzer
      * @param array<string, bool> $vars_possibly_in_scope_before_if
      * @param array<string, int> $assigned_in_conditional_var_ids
      */
-    private static function addNewVars(
+    public static function addNewVars(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         IfScope $if_scope,
@@ -871,7 +889,7 @@ final class IfElseAnalyzer
      * @param list<Context> $end_contexts
      * @param list<Clause> $pre_cond_clauses
      */
-    private static function addClausesOfEveryBranch(
+    public static function addClausesOfEveryBranch(
         Context $context,
         array $end_contexts,
         array $pre_cond_clauses,
@@ -914,7 +932,7 @@ final class IfElseAnalyzer
      * @param list<Context> $end_contexts
      * @return list<Clause>
      */
-    private static function withoutClausesChangedInOtherBranches(
+    public static function withoutClausesChangedInOtherBranches(
         array $negated_clauses,
         Context $if_context,
         Context $post_if_context,
@@ -942,7 +960,7 @@ final class IfElseAnalyzer
      * @param list<Clause> $negated_clauses
      * @param array<string, Union> $pre_if_vars
      */
-    private static function addConditionallyDefinedVarClauses(
+    public static function addConditionallyDefinedVarClauses(
         Context $context,
         Context $if_context,
         array $negated_clauses,

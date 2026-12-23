@@ -7,6 +7,7 @@ namespace Psalm\Tests;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PhpParser;
 use Psalm\Context;
+use Psalm\Exception\ComplicatedExpressionException;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\FileAnalyzer;
@@ -34,6 +35,7 @@ use Psalm\Storage\Assertion\NestedAssertions;
 use Psalm\Storage\Assertion\NonEmpty;
 use Psalm\Storage\Assertion\NotNestedAssertions;
 use Psalm\Storage\Assertion\Truthy;
+use Psalm\Tests\fixtures\Algebra\CountingAssertion;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TClassString;
@@ -288,6 +290,115 @@ final class AlgebraTest extends TestCase
         );
     }
 
+    public function testNegateFormulaGivesUpBeforeNegatingEveryClause(): void
+    {
+        $clauses = [];
+
+        foreach (range(1, 20) as $i) {
+            $a = new CountingAssertion('a');
+            $b = new CountingAssertion('b');
+            $clauses[] = new Clause(['$v' . $i => ['a' => $a, 'b' => $b]], 1, $i);
+        }
+
+        CountingAssertion::resetNegations();
+
+        try {
+            Algebra::negateFormula($clauses);
+            $this->fail('2^20 combinations are too many');
+        } catch (ComplicatedExpressionException) {
+            // those of the last clause
+            $this->assertSame(2, CountingAssertion::getNegations());
+        }
+    }
+
+    public function testNegateFormulaCountsTheImpossibilitiesOfTheLastClause(): void
+    {
+        $literals = array_map(static fn(int $i): Assertion => new IsType(new TLiteralInt($i)), range(1, 100));
+        $many = self::clause(['$a' => $literals, '$b' => [new Truthy()]]);
+        // `$b === $string` can't be negated: 1 * 101 * 101 combinations, not 2 * 101 * 101
+        $half_negated = self::clause(['$b' => [new IsIdentical(new TString()), new Truthy()]]);
+
+        $negated = Algebra::negateFormula([$many, $many, $half_negated]);
+
+        $this->assertCount(2, $negated);
+        $this->assertSame('!$b', (string) $negated[0]);
+        $this->assertTrue($negated[1]->wedge);
+
+        $this->expectException(ComplicatedExpressionException::class);
+        Algebra::negateFormula([$half_negated, $many, $many]);
+    }
+
+    public function testNegateFormulaEndingWithAWedgeIsNeverTooComplicated(): void
+    {
+        $many = self::clause(['$a' => array_map(
+            static fn(int $i): Assertion => new IsType(new TLiteralInt($i)),
+            range(1, 200),
+        )]);
+
+        $negated = Algebra::negateFormula([$many, $many, $many, new Clause($many->possibilities, 1, 1, true)]);
+
+        $this->assertCount(1, $negated);
+        $this->assertTrue($negated[0]->wedge);
+    }
+
+    public function testExactNegationDoesNotCountTheClausesItLeavesOut(): void
+    {
+        $many = ['$a' => []];
+
+        foreach (range(1, 200) as $i) {
+            $assertion = new IsType(new TLiteralInt($i));
+            $many['$a'][(string) $assertion] = $assertion;
+        }
+
+        $formula = [
+            new Clause($many, 1, 1, false, false),
+            new Clause($many, 1, 2, false, false),
+            new Clause($many, 1, 3, false, false),
+            self::clause(['$b' => [new Truthy()]]),
+        ];
+
+        $this->assertSame(['!$b'], self::clauseStrings(Algebra::negateFormula($formula, true)));
+
+        $this->expectException(ComplicatedExpressionException::class);
+        Algebra::negateFormula($formula);
+    }
+
+    public function testClauseWithOnlyOtherIdsOrFlagsKeepsItsNegation(): void
+    {
+        $clause = (new Clause(['$a' => ['a' => new CountingAssertion('a')]], 1, 1))->calculateNegation();
+
+        CountingAssertion::resetNegations();
+
+        $this->assertNotNull($clause->withConditionalId(1, 2)->calculateNegation()->impossibilities);
+        $generated = $clause->asGenerated();
+        $this->assertTrue($generated->generated);
+        $this->assertFalse($clause->generated);
+        $this->assertSame($clause->hash, $generated->hash);
+        $this->assertNotNull($generated->calculateNegation()->impossibilities);
+        $this->assertSame(0, CountingAssertion::getNegations());
+    }
+
+    public function testClauseOfAnotherConditionalIsTheSameAsOneMadeForIt(): void
+    {
+        $possibilities = ['$b' => ['!falsy' => new Truthy()], '$a' => ['falsy' => new Falsy()]];
+
+        foreach ([[1, 1], [1, 3], [3, 1], [3, 3]] as [$conditional_id, $object_id]) {
+            foreach ([[false, true], [false, false], [true, true]] as [$wedge, $reconcilable]) {
+                $clause = new Clause($possibilities, $conditional_id, $object_id, $wedge, $reconcilable, true);
+                $expected = new Clause(
+                    $possibilities,
+                    $conditional_id === 1 ? 2 : 3,
+                    $object_id === 1 ? 2 : 3,
+                    $wedge,
+                    $reconcilable,
+                    true,
+                );
+
+                $this->assertEquals($expected, $clause->withConditionalId(1, 2));
+            }
+        }
+    }
+
     public function testDistinctSyntheticConditionsUseIdsOutsideTheObjectIdRange(): void
     {
         $first = Algebra::negateFormula([])[0];
@@ -449,6 +560,39 @@ final class AlgebraTest extends TestCase
             'simplifyCNF() took seconds on the formula of 65,536 clauses of https://psalm.dev/r/216f362ea6, and many'
                 . ' minutes with one more clause',
         );
+    }
+
+    public function testSimplifyCNFOnlyComparesTheDistinctPossibilitiesOfAVariable(): void
+    {
+        // `($v0 is a && $v0 is b) || ($v1 is a && $v1 is b) || …`: a clause for each choice of one side of every `&&`
+        $clauses = [];
+
+        for ($i = 0; $i < 128; $i++) {
+            $possibilities = [];
+
+            for ($var = 0; $var < 7; $var++) {
+                $assertion = new CountingAssertion((($i >> $var) & 1) === 1 ? 'a' : 'b');
+                $possibilities['$v' . $var] = [(string) $assertion => $assertion];
+            }
+
+            $clauses[] = new Clause($possibilities, 1, 1);
+        }
+
+        CountingAssertion::resetComparisons();
+
+        $this->assertCount(128, Algebra::simplifyCNF($clauses));
+        // each of the 14 possibilities with the two of its variable, for each pass that looks for opposite ones
+        $this->assertLessThanOrEqual(56, CountingAssertion::getComparisons());
+    }
+
+    public function testSimplifyCNFRemovesAnUnreconcilableClauseTheSameAsAnother(): void
+    {
+        $a = new Clause(['$a' => ['!falsy' => new Truthy()]], 1, 1);
+        $unreconcilable_a = new Clause(['$a' => ['!falsy' => new Truthy()]], 1, 2, false, false);
+        $b_or_c = new Clause(['$b' => ['!falsy' => new Truthy()], '$c' => ['!falsy' => new Truthy()]], 1, 3);
+
+        $this->assertSame([$a, $b_or_c], Algebra::simplifyCNF([$a, $unreconcilable_a, $b_or_c]));
+        $this->assertSame([$a, $b_or_c], Algebra::simplifyCNF([$unreconcilable_a, $a, $b_or_c]));
     }
 
     public function testElseifOfSixteenClassComparisonsReachesNoCap(): void

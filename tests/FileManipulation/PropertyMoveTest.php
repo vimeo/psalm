@@ -140,6 +140,33 @@ final class PropertyMoveTest extends DeferredAnalyzerTestCase
                     'Ns\A::$foo' => 'Ns\A::$fooBar',
                 ],
             ],
+            'renameInstancePropertyOfCloneWith' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        /** @var ?int */
+                        public $foo;
+                    }
+
+                    function foo(A $a): A {
+                        return clone($a, ["foo" => 10]);
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        /** @var ?int */
+                        public $fooBar;
+                    }
+
+                    function foo(A $a): A {
+                        return clone($a, [\'fooBar\' => 10]);
+                    }',
+                'migrations' => [
+                    'Ns\A::$foo' => 'Ns\A::$fooBar',
+                ],
+            ],
             'renameInstancePropertyReadTwiceAndOnThis' => [
                 'input' => '<?php
                     namespace Ns;
@@ -467,6 +494,35 @@ public static int $fooBar = 1;
                     function foo() {
                         A::$fooBar = 10;
                         echo A::$fooBar;
+                    }',
+                'migrations' => [
+                    'Ns\A::$foo' => 'Ns\A::$fooBar',
+                ],
+            ],
+            'renameStaticPropertyReadByALiteralName' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        /** @var ?int */
+                        public static $foo;
+                    }
+
+                    function foo(A $a): void {
+                        $name = "foo";
+                        echo A::${"foo"}, A::$$name, A::${$name}, $a::$foo;
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        /** @var ?int */
+                        public static $fooBar;
+                    }
+
+                    function foo(A $a): void {
+                        $name = "foo";
+                        echo A::${\'fooBar\'}, A::$fooBar, A::${\'fooBar\'}, $a::$fooBar;
                     }',
                 'migrations' => [
                     'Ns\A::$foo' => 'Ns\A::$fooBar',

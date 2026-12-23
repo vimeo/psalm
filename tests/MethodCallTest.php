@@ -1785,6 +1785,40 @@ final class MethodCallTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testOffsetAfterTwoNullsafeOperatorsOnMemoizedCalls(): void
+    {
+        Config::getInstance()->memoize_method_calls = true;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Row {
+                    /** @var array<string, Row> */
+                    public array $rows = [];
+                    private ?Row $next = null;
+
+                    public function next(): ?Row {
+                        return $this->next;
+                    }
+
+                    public function find(string $k): ?Row {
+                        return $this->rows[$k] ?? null;
+                    }
+                }
+
+                function offset(Row $row, string $k): ?Row {
+                    return $row->next()?->next()?->rows[strtolower($k)];
+                }
+
+                function argument(Row $row, string $k): ?Row {
+                    return $row->next()?->next()?->find(strtolower($k));
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testNullsafeOnReceiverCallingAMemoizableMethodKeepsWhatIsKnownOfIt(): void
     {
         $this->project_analyzer->setPhpVersion('8.0', 'tests');
@@ -3297,6 +3331,164 @@ final class MethodCallTest extends TestCase
                         if ($entry?->self()->date->format($entry->format) !== null) {
                             /** @psalm-check-type-exact $entry = Entry */;
                         }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetsAndNamesANullsafeOperatorShortCircuits' => [
+                'code' => '<?php
+                    final class Row {
+                        public string $key = "k";
+                        /** @var "row" */
+                        public string $name = "row";
+                        /** @var array<string, Row> */
+                        public array $rows = [];
+                        public Row $row;
+                        public ?Row $next = null;
+
+                        public function __construct() {
+                            $this->row = $this;
+                        }
+
+                        public static function size(string $s): int {
+                            return strlen($s);
+                        }
+                    }
+
+                    function offset(?Row $row): ?Row {
+                        return $row?->rows[$row->key];
+                    }
+
+                    function offsetOfALaterLink(?Row $row): ?string {
+                        return $row?->row->rows[strtolower($row->key)]->row->key;
+                    }
+
+                    function offsetAfterTwoOperators(?Row $row): ?string {
+                        return $row?->next?->rows[$row->next->key]->key;
+                    }
+
+                    function coalesced(?Row $row): string {
+                        return $row?->rows[$row->key]->key ?? "";
+                    }
+
+                    function propertyName(?Row $row): ?Row {
+                        return $row?->row->{$row->name};
+                    }
+
+                    function staticArgument(?Row $row): ?int {
+                        return $row?->row::size($row->key);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'conditionOnAChainWithAnOffsetANullsafeOperatorShortCircuits' => [
+                'code' => '<?php
+                    final class Row {
+                        public string $key = "k";
+                        /** @var array<string, ?Row> */
+                        public array $gaps = [];
+                    }
+
+                    function compared(?Row $row): string {
+                        return $row?->gaps[$row->key] !== null ? $row->key : "";
+                    }
+
+                    function isPresent(?Row $row): string {
+                        return isset($row?->gaps[$row->key]) ? $row->key : "";
+                    }
+
+                    function isNotEmpty(?Row $row): string {
+                        return !empty($row?->gaps[$row->key]) ? $row->key : "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'issetOfAChainWithArgumentsNarrowsTheReceiverOfItsNullsafeOperator' => [
+                'code' => '<?php
+                    final class Row {
+                        public string $key = "k";
+                        /** @var array<string, Row> */
+                        public array $rows = [];
+                        public Row $row;
+                        public ?Row $next = null;
+
+                        public function __construct() {
+                            $this->row = $this;
+                        }
+
+                        public function find(string $key): ?Row {
+                            return $this->rows[$key] ?? null;
+                        }
+                    }
+
+                    function keyOf(?Row $row): string {
+                        return isset($row?->row->find("a")->next) ? $row->key : "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'missingItemBeforeAChainWithAnOffsetANullsafeOperatorShortCircuits' => [
+                'code' => '<?php
+                    final class Row {
+                        /** @var array<string, Row> */
+                        public array $rows = [];
+                    }
+
+                    /** @param array<string, Row> $a */
+                    function coalesced(array $a, string $k): ?Row {
+                        return $a[$k]?->rows[strtolower($k)] ?? null;
+                    }
+
+                    /** @param array<string, Row> $a */
+                    function isPresent(array $a, string $k): bool {
+                        return isset($a["x"]?->rows[strtolower($k)]);
+                    }
+
+                    /** @param array{x?: Row} $a */
+                    function isEmpty(array $a, string $k): bool {
+                        return empty($a["x"]?->rows[strtolower($k)]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'assignmentBeforeAChainWithAnOffsetANullsafeOperatorShortCircuits' => [
+                'code' => '<?php
+                    final class Row {
+                        /** @var array<string, Row> */
+                        public array $rows = [];
+                    }
+
+                    function find(): ?Row {
+                        return rand(0, 1) ? new Row() : null;
+                    }
+
+                    function f(string $k): ?Row {
+                        return ($row = find())?->rows[strtolower($k)];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'assertionOfAStaticCallANullsafeOperatorShortCircuits' => [
+                'code' => '<?php
+                    final class Row {
+                        public function self(): self {
+                            return $this;
+                        }
+
+                        /** @psalm-assert-if-true string $value */
+                        public static function isString(mixed $value): bool {
+                            return is_string($value);
+                        }
+                    }
+
+                    function length(?Row $row, mixed $value): int {
+                        return $row?->self()::isString($value) ? strlen($value) : 0;
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -6811,6 +7003,393 @@ final class MethodCallTest extends TestCase
                         }
                     }',
             ],
+            'staticCallOnAnObjectAfterCheckingExistence' => [
+                'code' => '<?php
+                    class A {
+                        public function onThis(): void {
+                            if (method_exists($this, "bar")) {
+                                static::bar();
+                                $this::bar();
+                            }
+                        }
+                    }
+                    class B {}
+
+                    function inIf(A $a): void {
+                        if (method_exists($a, "bar")) {
+                            $a::BAR();
+                        }
+                    }
+
+                    function afterReturn(A $a): void {
+                        if (!method_exists($a, "Bar")) {
+                            return;
+                        }
+                        $a::bar();
+                    }
+
+                    function ofUnion(A|B $a): void {
+                        if (method_exists($a, "bar")) {
+                            $a::bar();
+                        }
+                    }
+
+                    function ofAnyObject(object $a): void {
+                        if (method_exists($a, "bar")) {
+                            $a::bar();
+                            $closure = $a::bar(...);
+                            /** @psalm-check-type-exact $closure = \Closure */;
+                        }
+                    }
+
+                    function ofClosure(A $a): void {
+                        if (method_exists($a, "bar")) {
+                            $closure = $a::bar(...);
+                            $closure();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'argumentsOfAStaticCallAfterCheckingExistenceAreAnalysedOnce' => [
+                'code' => '<?php
+                    class A {}
+
+                    function foo(A $a): void {
+                        $i = 0;
+                        if (method_exists($a, "bar")) {
+                            $a::bar($i++);
+                            /** @psalm-check-type-exact $i = 1 */;
+                        }
+                    }',
+            ],
+            'staticCallAfterCheckingExistenceOnAClassWithSealedMethods' => [
+                'code' => '<?php
+                    /** @psalm-seal-methods */
+                    class A {
+                        public static function __callStatic(string $name, array $args): int {
+                            return 1;
+                        }
+                    }
+
+                    function foo(A $a): void {
+                        if (method_exists($a, "bar")) {
+                            $a::bar();
+                        }
+                    }',
+            ],
+            'staticCallOnAClassStringAfterCheckingExistence' => [
+                'code' => '<?php
+                    class A {}
+                    class B {}
+
+                    /** @param class-string<A> $a */
+                    function inIf(string $a): void {
+                        if (method_exists($a, "bar")) {
+                            $a::BAR();
+                        }
+                        /** @psalm-check-type-exact $a = class-string<A> */;
+                    }
+
+                    /** @param class-string<A> $a */
+                    function afterReturn(string $a): void {
+                        if (!method_exists($a, "Bar")) {
+                            return;
+                        }
+                        if (method_exists($a, "baz")) {
+                            $a::baz();
+                        }
+                        $a::bar();
+                    }
+
+                    /** @param class-string<A>|class-string<B> $a */
+                    function ofUnion(string $a): void {
+                        if (method_exists($a, "bar")) {
+                            $a::bar();
+                        }
+                    }
+
+                    function ofGetClass(A $a): void {
+                        $class = get_class($a);
+                        if (method_exists($class, "bar")) {
+                            $class::bar();
+                        }
+                        if (method_exists($a, "baz")) {
+                            get_class($a)::baz();
+                        }
+                    }',
+            ],
+            'callOnATemplateAfterCheckingExistence' => [
+                'code' => '<?php
+                    class A {}
+                    class B {}
+
+                    /**
+                     * @template T of A
+                     * @param T $a
+                     * @param class-string<T> $class
+                     * @return T
+                     */
+                    function ofOneClass(A $a, string $class): A {
+                        if (method_exists($class, "bar")) {
+                            $class::bar();
+                        }
+                        if (method_exists($a, "bar")) {
+                            $a->bar();
+                            $a::bar();
+                            return $a;
+                        }
+                        return $a;
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param T $a
+                     * @param class-string<T> $class
+                     * @return class-string<T>
+                     */
+                    function ofTwoClasses(object $a, string $class): string {
+                        if (method_exists($a, "bar")) {
+                            $a->bar();
+                            $a::bar();
+                        }
+                        if (method_exists($class, "bar")) {
+                            $class::bar();
+                            return $class;
+                        }
+                        return $class;
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param T $a
+                     */
+                    function ofAnyObject(object $a): void {
+                        if (method_exists($a, "bar")) {
+                            $a->bar();
+                            $a::bar();
+                        }
+                    }',
+            ],
+            'narrowToASubclassAfterCheckingExistence' => [
+                'code' => '<?php
+                    class A {}
+                    class WithMethod extends A {
+                        public static function bar(): void {}
+                    }
+                    class WithoutMethod extends A {}
+
+                    function ofObject(A $a): void {
+                        if (!method_exists($a, "bar")) {
+                            return;
+                        }
+                        if ($a instanceof WithMethod) {
+                            $a->bar();
+                        }
+                        if ($a instanceof WithoutMethod) {
+                            $a->bar();
+                        }
+                    }
+
+                    /** @param class-string<A> $a */
+                    function ofClassString(string $a): void {
+                        if (!method_exists($a, "bar")) {
+                            return;
+                        }
+                        if (is_a($a, WithMethod::class, true)) {
+                            $a::bar();
+                        }
+                        if (is_a($a, WithoutMethod::class, true)) {
+                            $a::bar();
+                        }
+                        if ($a === WithMethod::class) {
+                            $a::bar();
+                        }
+                    }',
+            ],
+            'narrowATemplatedClassAfterCheckingExistence' => [
+                'code' => '<?php
+                    /** @template T */
+                    class G {
+                        /** @var list<T> */
+                        public array $list = [];
+                    }
+                    /** @extends G<int> */
+                    class GInt extends G {}
+
+                    /** @param G<int> $g */
+                    function ofObject(G $g): void {
+                        if (method_exists($g, "bar") && $g instanceof GInt) {
+                            $g->bar();
+                            $g::bar();
+                        }
+                    }
+
+                    /** @param class-string<G<int>> $g */
+                    function ofClassString(string $g): void {
+                        if (method_exists($g, "bar") && is_a($g, GInt::class, true)) {
+                            $g::bar();
+                        }
+                    }
+
+                    /**
+                     * @template T of G<int>
+                     * @param T $g
+                     */
+                    function ofTemplate(G $g): void {
+                        if (method_exists($g, "bar") && $g instanceof GInt) {
+                            $g->bar();
+                            $g::bar();
+                        }
+                    }',
+            ],
+            'narrowToAnInterfaceAfterCheckingExistence' => [
+                'code' => '<?php
+                    class A {}
+                    interface I {}
+
+                    function ofObject(A $a): void {
+                        if (method_exists($a, "bar") && $a instanceof I) {
+                            $a->bar();
+                            $a::bar();
+                        }
+                    }
+
+                    /** @param class-string<A> $a */
+                    function ofClassString(string $a): void {
+                        if (method_exists($a, "bar") && is_a($a, I::class, true)) {
+                            $a::bar();
+                        }
+                    }',
+            ],
+            'narrowAnyObjectAfterCheckingExistence' => [
+                'code' => '<?php
+                    class A {}
+
+                    function foo(object $a): void {
+                        if (method_exists($a, "bar") && $a instanceof A) {
+                            $a->bar();
+                            $a::bar();
+                        }
+                    }',
+            ],
+            'narrowATemplateOfAnyObjectAfterCheckingExistence' => [
+                'code' => '<?php
+                    class A {}
+
+                    /**
+                     * @template T of object
+                     * @param T $a
+                     */
+                    function foo(object $a): void {
+                        if (method_exists($a, "bar") && $a instanceof A) {
+                            $a->bar();
+                            $a::bar();
+                        }
+                    }',
+            ],
+            'excludeASubclassAfterCheckingExistence' => [
+                'code' => '<?php
+                    class A {}
+                    class WithoutMethod extends A {}
+
+                    function ofObject(A $a): void {
+                        if (method_exists($a, "bar") && !$a instanceof WithoutMethod) {
+                            $a->bar();
+                        }
+                    }
+
+                    /**
+                     * @template T of A
+                     * @param T $a
+                     */
+                    function ofTemplate(A $a): void {
+                        if (method_exists($a, "bar") && !$a instanceof WithoutMethod) {
+                            $a->bar();
+                        }
+                    }',
+            ],
+            'compareWithASubclassAfterCheckingExistence' => [
+                'code' => '<?php
+                    class A {}
+                    class WithoutMethod extends A {}
+
+                    function foo(A $a, WithoutMethod $b): void {
+                        if (method_exists($a, "bar") && $a === $b) {
+                            $a->bar();
+                            $b->bar();
+                        }
+                    }',
+            ],
+            'narrowToAFinalClassWithMagicStaticCallsAfterCheckingCallability' => [
+                'code' => '<?php
+                    class A {}
+                    final class Magic extends A {
+                        public static function __callStatic(string $name, array $arguments): void {}
+                    }
+
+                    function ofObject(A $a): void {
+                        if (is_callable([$a, "bar"]) && $a instanceof Magic) {
+                            $a::bar();
+                        }
+                    }
+
+                    /** @param class-string<A> $a */
+                    function ofClassString(string $a): void {
+                        if (is_callable([$a, "bar"]) && is_a($a, Magic::class, true)) {
+                            $a::bar();
+                        }
+                    }',
+            ],
+            'staticCallOnAClassStringOfNestedTemplatesAfterCheckingExistence' => [
+                'code' => '<?php
+                    class A {}
+
+                    /** @template T of A */
+                    class Box {
+                        /**
+                         * @template U of T
+                         * @param class-string<U> $a
+                         */
+                        public function foo(string $a): void {
+                            if (method_exists($a, "bar")) {
+                                $a::bar();
+                            }
+                        }
+                    }',
+            ],
+            'staticCallAfterCheckingExistenceOnAClassFinalByDocblock' => [
+                'code' => '<?php
+                    class A {}
+                    /** @final */
+                    class DocFinal extends A {}
+
+                    function ofObject(DocFinal $a): void {
+                        if (method_exists($a, "bar")) {
+                            $a::bar();
+                        }
+                    }
+
+                    /** @param class-string<A> $a */
+                    function narrowed(string $a): void {
+                        if (method_exists($a, "bar") && is_a($a, DocFinal::class, true)) {
+                            $a::bar();
+                        }
+                    }',
+            ],
+            'staticCallOnGetClassOfAnIntersection' => [
+                'code' => '<?php
+                    class A {}
+                    interface I {
+                        public static function bar(): int;
+                    }
+
+                    /** @param A&I $a */
+                    function foo(A $a): int {
+                        return get_class($a)::bar();
+                    }',
+            ],
             'preserveMethodExistsType' => [
                 'code' => '<?php
                     /**
@@ -8771,6 +9350,171 @@ final class MethodCallTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['PossiblyUndefinedMethod', 'MixedAssignment'],
             ],
+            'callOfAMethodMissingOnAFinalReceiverHasTheTypeOfTheOthers' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Text {
+                        public function id(): string { return ""; }
+                    }
+                    final class Blank {}
+
+                    function f(Text|Blank $t): void {
+                        $i = $t->id();
+                        /** @psalm-check-type-exact $i = string */
+                    }
+                PHP,
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyUndefinedMethod'],
+                'php_version' => '8.0',
+            ],
+            'callOfAMethodThatNeverReturnsMissingOnAFinalReceiverEndsTheFunction' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Failure {
+                        public function fail(): never { exit; }
+                    }
+                    final class Blank {}
+
+                    function f(Failure|Blank $t): never {
+                        $t->fail();
+                    }
+                PHP,
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyUndefinedMethod'],
+                'php_version' => '8.1',
+            ],
+            'receiverIsNotFalseAfterACall' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Text {
+                        public function id(): string { return ""; }
+                    }
+
+                    function f(Text|false $t): void {
+                        $t->id();
+                        /** @psalm-check-type-exact $t = Text */
+                    }
+                PHP,
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyFalseReference'],
+                'php_version' => '8.0',
+            ],
+            'templateReceiverIsNotNullAfterACall' => [
+                'code' => <<<'PHP'
+                    <?php
+                    interface Text {
+                        public function id(): string;
+                    }
+                    function needsText(Text $text): void { echo $text->id(); }
+
+                    /**
+                     * @template T of Text
+                     * @template U of Text|null
+                     * @param T|null $t
+                     * @param U $u
+                     * @return list{T, U}
+                     */
+                    function f(?Text $t, ?Text $u): array {
+                        $t->id();
+                        needsText($t);
+                        $u->id();
+                        needsText($u);
+                        return [$t, $u];
+                    }
+                PHP,
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullReference'],
+            ],
+            'callOnAnItemOfATemplateArray' => [
+                'code' => <<<'PHP'
+                    <?php
+                    interface Text {
+                        public function id(): string;
+                    }
+
+                    /**
+                     * @template T of array<string, Text>
+                     * @template K of key-of<T>
+                     * @param T $texts
+                     * @param T[K] $text
+                     * @return T[K]
+                     */
+                    function f(array $texts, Text $text): Text {
+                        $text->id();
+                        return $text;
+                    }
+                PHP,
+            ],
+            'magicGetterThatReturnsTheSameEachTimeIsMemoized' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Text {
+                        public function __construct(private ?int $size) {}
+                        /** @psalm-mutation-free */
+                        public function size(): ?int { return $this->size; }
+                    }
+                    /** @method ?int size() */
+                    final class PureMagic {
+                        /** @psalm-pure */
+                        public function __call(string $name, array $args): ?int { return strlen($name) > 3 ? 1 : null; }
+                    }
+
+                    function f(PureMagic $t): int {
+                        return $t->size() !== null ? $t->size() : 0;
+                    }
+                    function g(Text|PureMagic $t): int {
+                        return $t->size() !== null ? $t->size() : 0;
+                    }
+                PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'receiverTypesOfTheDocblockAreNotCertainAfterACallOneOfThemDoesNotHave' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Text {
+                        public function id(): string { return ""; }
+                    }
+                    final class Blank {}
+
+                    /** @param Text|Blank $t */
+                    function f($t): void {
+                        $t->id();
+                        if (!$t instanceof Text && !$t instanceof Blank) {
+                            throw new Exception();
+                        }
+                    }
+                PHP,
+                'assertions' => [],
+                'ignored_issues' => [
+                    'PossiblyUndefinedMethod',
+                    'DocblockTypeContradiction',
+                    'RedundantConditionGivenDocblockType',
+                ],
+            ],
+            'getterOfEachReceiverThatReturnsTheSameEachTimeIsMemoized' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Text {
+                        public function __construct(private ?int $size) {}
+                        /** @psalm-mutation-free */
+                        public function size(): ?int { return $this->size; }
+                    }
+                    final class Image {
+                        public function __construct(private ?int $size) {}
+                        /** @psalm-mutation-free */
+                        public function size(): ?int { return $this->size; }
+                    }
+
+                    function f(Text|Image $t): int {
+                        return $t->size() !== null ? $t->size() : 0;
+                    }
+                PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'instanceCallOfAMethodNamedForEachReceiver' => [
                 'code' => <<<'PHP'
                     <?php
@@ -9208,6 +9952,123 @@ final class MethodCallTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'staticCallOfAnotherMethodThanTheCheckedOne' => [
+                'code' => '<?php
+                    class A {}
+
+                    function f(A $a): void {
+                        if (method_exists($a, "bar")) {
+                            $a::baz();
+                        }
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:29',
+            ],
+            'staticCallOnAClassStringOfAnotherMethodThanTheCheckedOne' => [
+                'code' => '<?php
+                    class A {}
+
+                    /** @param class-string<A> $a */
+                    function f(string $a): void {
+                        if (method_exists($a, "bar")) {
+                            $a::baz();
+                        }
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29',
+            ],
+            'staticCallWhereTheMethodDoesNotExist' => [
+                'code' => '<?php
+                    class A {}
+
+                    function f(A $a): void {
+                        if (!method_exists($a, "bar")) {
+                            $a::bar();
+                        }
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:29',
+            ],
+            'staticCallAfterTheCheckOfTheMethod' => [
+                'code' => '<?php
+                    class A {}
+
+                    /** @param class-string<A> $a */
+                    function f(string $a): void {
+                        if (method_exists($a, "bar")) {
+                            $a::bar();
+                        }
+                        $a::bar();
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:25',
+            ],
+            'staticCallOfAMissingMethodOfAFinalClassAfterCheckingExistence' => [
+                'code' => '<?php
+                    final class A {}
+
+                    function f(A $a): void {
+                        if (method_exists($a, "bar")) {
+                            $a::bar();
+                        }
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:29',
+            ],
+            'staticCallOfAMissingMethodOfAnIntersectionWithAFinalClassAfterCheckingExistence' => [
+                'code' => '<?php
+                    interface I {}
+                    final class A {}
+
+                    /** @param I&A $a */
+                    function f(I $a): void {
+                        if (method_exists($a, "bar")) {
+                            $a::bar();
+                        }
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29',
+            ],
+            'instantiateAnImplementationAfterCheckingExistence' => [
+                'code' => '<?php
+                    interface I {}
+                    class A implements I {}
+
+                    /** @param class-string<I> $a */
+                    function f(string $a): void {
+                        if (method_exists($a, "bar") && is_a($a, A::class, true)) {
+                            new $a();
+                        }
+                    }',
+                'error_message' => 'UnsafeInstantiation - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29',
+            ],
+            'narrowAClassStringToAFinalClassWithoutTheCheckedMethod' => [
+                'code' => '<?php
+                    class A {}
+                    final class WithoutMethod extends A {}
+
+                    /** @param class-string<A> $a */
+                    function f(string $a): void {
+                        if (method_exists($a, "bar") && is_a($a, WithoutMethod::class, true)) {
+                            $a::bar();
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29',
+            ],
+            'argumentOfAStaticCallAfterCheckingExistenceIsAnalysed' => [
+                'code' => '<?php
+                    class A {}
+
+                    function f(A $a): void {
+                        if (method_exists($a, "bar")) {
+                            $a::bar(missing());
+                        }
+                    }',
+                'error_message' => 'UndefinedFunction - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:37',
+            ],
+            'staticCallOnAnyObjectOfAnotherMethodThanTheCheckedOne' => [
+                'code' => '<?php
+                    function f(object $a): void {
+                        if (method_exists($a, "bar")) {
+                            $a::baz();
+                        }
+                    }',
+                'error_message' => 'MixedMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
+            ],
             'pdoStatementLobStreamContentsCanBeFalse' => [
                 'code' => '<?php
                     function read(\PDOStatement $stmt): string {
@@ -9341,7 +10202,7 @@ final class MethodCallTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:36 - '
-                    . 'The inferred type \'I&static&B<I&static&P&static>&P&static\' does not match',
+                    . 'The inferred type \'I&B<I&P&static>&P&static\' does not match',
             ],
             'psalmOverloadOfAConstructorRejectsAMixOfTheSignatures' => [
                 'code' => '<?php
@@ -9482,6 +10343,38 @@ final class MethodCallTest extends TestCase
                         return $entry?->date->diff($other->date);
                     }',
                 'error_message' => 'PossiblyNullPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'variableAssignedInAnOffsetANullsafeOperatorShortCircuits' => [
+                'code' => '<?php
+                    final class Row {
+                        public string $key = "k";
+                        /** @var array<string, Row> */
+                        public array $rows = [];
+                    }
+
+                    function f(?Row $row): void {
+                        $row?->rows[$key = "a"];
+                        echo $key;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullItemAfterANullsafeOperatorThatShortCircuitsItsOffset' => [
+                'code' => '<?php
+                    final class Row {
+                        public string $key = "k";
+                        /** @var array<string, ?Row> */
+                        public array $gaps = [];
+                    }
+
+                    function f(?Row $row): ?string {
+                        return $row?->gaps[$row->key]->key;
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:9:32 - Cannot get property on possibly null variable $row?->gaps[$row->key] of type Row|null',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -11074,6 +11967,181 @@ final class MethodCallTest extends TestCase
                     /** @psalm-suppress UndefinedClass */
                     new Missing($class_arg);',
                 'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'getterThatChangesOnTheSecondReceiverIsNotMemoized' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Text {
+                        public function __construct(private ?int $size) {}
+                        /** @psalm-mutation-free */
+                        public function size(): ?int { return $this->size; }
+                    }
+                    final class Stream {
+                        public function size(): ?int { return random_int(0, 1) ?: null; }
+                    }
+
+                    
+                    function f(Text|Stream $t): int {
+                        return $t->size() !== null ? $t->size() : 0;
+                    }
+                PHP,
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'getterThatChangesOnTheFirstReceiverIsNotMemoized' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Text {
+                        public function __construct(private ?int $size) {}
+                        /** @psalm-mutation-free */
+                        public function size(): ?int { return $this->size; }
+                    }
+                    final class Stream {
+                        public function size(): ?int { return random_int(0, 1) ?: null; }
+                    }
+
+                    
+                    function f(Stream|Text $t): int {
+                        return $t->size() !== null ? $t->size() : 0;
+                    }
+                PHP,
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'getterThatChangesOnABoundOfATemplateIsNotMemoized' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Text {
+                        public function __construct(private ?int $size) {}
+                        /** @psalm-mutation-free */
+                        public function size(): ?int { return $this->size; }
+                    }
+                    final class Stream {
+                        public function size(): ?int { return random_int(0, 1) ?: null; }
+                    }
+
+                    /**
+                     * @template T of Text|Stream
+                     * @param T $t
+                     */
+                    function f(object $t): int {
+                        return $t->size() !== null ? $t->size() : 0;
+                    }
+                PHP,
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'getterThatIsMagicOnAReceiverIsNotMemoized' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Text {
+                        public function __construct(private ?int $size) {}
+                        /** @psalm-mutation-free */
+                        public function size(): ?int { return $this->size; }
+                    }
+                    /** @method ?int size() */
+                    final class Stream {
+                        public function __call(string $name, array $args): mixed { return random_int(0, 1) ?: null; }
+                    }
+
+                    
+                    function f(Text|Stream $t): int {
+                        return $t->size() !== null ? $t->size() : 0;
+                    }
+                PHP,
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'callOfAnUnknownMethodOnNull' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Text {
+                        public function id(int $i = 0): int { return $i; }
+                    }
+                    final class Blank {}
+
+                    function f(Text $t, string $name): void {
+                        $t = null;
+                        $t->$name();
+                    }
+                PHP,
+                'error_message' => 'NullReference',
+                'error_levels' => ['MixedMethodCall'],
+                'php_version' => '8.0',
+            ],
+            'callOfAnUnknownMethodOnAPossiblyNullReceiver' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Text {
+                        public function id(int $i = 0): int { return $i; }
+                    }
+                    final class Blank {}
+
+                    function f(Text|null $t, string $name): void {
+                        $t->$name();
+                    }
+                PHP,
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => ['MixedMethodCall'],
+                'php_version' => '8.0',
+            ],
+            'callOfAnUnknownMethodOnAPossiblyFalseReceiver' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Text {
+                        public function id(int $i = 0): int { return $i; }
+                    }
+                    final class Blank {}
+
+                    function f(Text|false $t, string $name): void {
+                        $t->$name();
+                    }
+                PHP,
+                'error_message' => 'PossiblyFalseReference',
+                'error_levels' => ['MixedMethodCall'],
+                'php_version' => '8.0',
+            ],
+            'tooManyArgumentsOfAMethodMissingOnAnotherReceiver' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Text {
+                        public function id(int $i = 0): int { return $i; }
+                    }
+                    final class Blank {}
+
+                    function f(Text|Blank $t, string $name): void {
+                        $t->id(1, 2);
+                    }
+                PHP,
+                'error_message' => 'TooManyArguments',
+                'error_levels' => ['PossiblyUndefinedMethod'],
+                'php_version' => '8.0',
+            ],
+            'getterThatChangesOnAnotherMemberOfAnIntersectionIsNotMemoized' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Text {
+                        public function __construct(private ?int $size) {}
+                        /** @psalm-mutation-free */
+                        public function size(): ?int { return $this->size; }
+                    }
+                    interface Named {}
+                    class Stream {
+                        public function size(): ?int { return random_int(0, 1) ?: null; }
+                    }
+
+                    /** @param Text|(Named&Stream) $t */
+                    function f(object $t): int {
+                        return $t->size() !== null ? $t->size() : 0;
+                    }
+                PHP,
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'unchainedInferredInferredMutationFreeMethodCallDontMemoize' => [
                 'code' => '<?php

@@ -67,7 +67,7 @@ final class InstancePropertyFetchAnalyzer
      */
     public static function getPropertyName(
         StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Expr\PropertyFetch $stmt,
+        PhpParser\Node\Expr\PropertyFetch|PhpParser\Node\Expr\StaticPropertyFetch $stmt,
     ): ?string {
         if ($stmt->name instanceof PhpParser\Node\Identifier) {
             return $stmt->name->name;
@@ -112,18 +112,22 @@ final class InstancePropertyFetchAnalyzer
         $context->inside_general_use = true;
 
         if (!$stmt->name instanceof PhpParser\Node\Identifier) {
-            // the name is read even in isset mode
+            // the name is read even in isset() and unset()
             $was_inside_isset = $context->inside_isset;
             $context->inside_isset = false;
+            $was_inside_unset = $context->inside_unset;
+            $context->inside_unset = false;
 
-            if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->name, $context) === false) {
+            $name_analyzed = ExpressionAnalyzer::analyze($statements_analyzer, $stmt->name, $context);
+
+            $context->inside_isset = $was_inside_isset;
+            $context->inside_unset = $was_inside_unset;
+
+            if ($name_analyzed === false) {
                 $context->inside_general_use = $was_inside_general_use;
-                $context->inside_isset = $was_inside_isset;
 
                 return false;
             }
-
-            $context->inside_isset = $was_inside_isset;
         }
 
         if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->var, $context) === false) {
@@ -503,7 +507,7 @@ final class InstancePropertyFetchAnalyzer
      * @return list<TNamedObject>
      * @psalm-pure
      */
-    private static function getObjects(Union $type): array
+    public static function getObjects(Union $type): array
     {
         $objects = [];
         $atomic_types = array_values($type->getAtomicTypes());

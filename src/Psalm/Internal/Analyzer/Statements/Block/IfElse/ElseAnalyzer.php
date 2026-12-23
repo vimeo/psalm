@@ -17,7 +17,6 @@ use Psalm\Storage\Assertion\ArrayKeyDoesNotExist;
 use Psalm\Storage\Assertion\IsNotIsset;
 use Psalm\Type\Reconciler;
 
-use function array_diff_key;
 use function array_intersect_key;
 use function array_merge;
 use function in_array;
@@ -129,7 +128,8 @@ final class ElseAnalyzer
             );
         }
 
-        $old_else_context = clone $else_context;
+        // what an implicit else starts with is what it ends with
+        $old_else_context = $else ? clone $else_context : $else_context;
 
         $pre_stmts_assigned_var_ids = $else_context->assigned_var_ids;
         $else_context->assigned_var_ids = [];
@@ -180,9 +180,6 @@ final class ElseAnalyzer
             );
         }
 
-        $has_break_statement = $final_actions === [ScopeAnalyzer::ACTION_BREAK];
-        $has_continue_statement = $final_actions === [ScopeAnalyzer::ACTION_CONTINUE];
-
         $if_scope->final_actions = array_merge($final_actions, $if_scope->final_actions);
 
         // the classes every block that falls through to the code after the if has proved to exist
@@ -224,8 +221,7 @@ final class ElseAnalyzer
                 $new_possibly_assigned_var_ids,
                 $if_scope->if_cond_changed_var_ids,
                 $if_scope->elseif_cond_assigned_var_ids,
-                branch_nodes: $else->stmts ?? [],
-                detach_references: false,
+                $else->stmts ?? [],
             );
         }
 
@@ -234,29 +230,7 @@ final class ElseAnalyzer
         }
 
         if (!$has_ending_statements) {
-            $vars_possibly_in_scope = array_diff_key(
-                $else_context->vars_possibly_in_scope,
-                $outer_context->vars_possibly_in_scope,
-            );
-
-            if ($has_leaving_statements) {
-                if ($else_context->loop_scope) {
-                    if (!$has_continue_statement && !$has_break_statement) {
-                        $if_scope->new_vars_possibly_in_scope = [
-                            ...$vars_possibly_in_scope,
-                            ...$if_scope->new_vars_possibly_in_scope,
-                        ];
-                    }
-
-                    $else_context->loop_scope->vars_possibly_in_scope += $vars_possibly_in_scope;
-                }
-            } else {
-                // updateIfScope() recorded what the else possibly assigned
-                $if_scope->new_vars_possibly_in_scope = [
-                    ...$vars_possibly_in_scope,
-                    ...$if_scope->new_vars_possibly_in_scope,
-                ];
-            }
+            $if_scope->recordVarsPossiblyInScope($else_context, $outer_context, $has_leaving_statements);
         }
 
         if (!$has_leaving_statements) {

@@ -2988,7 +2988,7 @@ abstract class CallAnalyzer
 
         // Attempt to identify invalid lower bounds
         foreach ($template_result->lower_bounds as $template_name => $lower_bounds_by_class) {
-            foreach ($lower_bounds_by_class as $lower_bounds) {
+            foreach ($lower_bounds_by_class as $defining_id => $lower_bounds) {
                 if (count($lower_bounds) > 1) {
                     $bounds_with_equality = array_filter(
                         $lower_bounds,
@@ -3022,6 +3022,8 @@ abstract class CallAnalyzer
                     );
 
                     if (!$are_compatible) {
+                        $template_result->conflicting_templates[$template_name][$defining_id] = true;
+
                         IssueBuffer::maybeAdd(
                             new InvalidArgument(
                                 'Incompatible types found for ' . $template_name . ' (must have only one of ' .
@@ -3046,6 +3048,8 @@ abstract class CallAnalyzer
                                     $bound_with_equality->type,
                                     union_comparison_result: $comparison_result,
                                 )) {
+                                    $template_result->conflicting_templates[$template_name][$defining_id] = true;
+
                                     IssueBuffer::maybeAdd(
                                         new InvalidArgument(
                                             'Incompatible types found for ' . $template_name . ' (' .

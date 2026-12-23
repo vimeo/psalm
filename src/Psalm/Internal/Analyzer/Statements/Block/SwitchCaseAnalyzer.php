@@ -413,7 +413,7 @@ final class SwitchCaseAnalyzer
         // but that leaves the switch through `break` statements contributes the variables of its `break`s
         $ends_unless_breaking = $case_context->has_returned
             && $case_scope->break_vars !== null
-            && ($case_scope->has_nested_switch_leaving_it
+            && ($case_scope->has_nested_statement_leaving_it
                 || ($case_actions !== [ScopeAnalyzer::ACTION_LEAVE_SWITCH]
                     && ($case_exit_type !== 'break' || array_intersect(
                         [ScopeAnalyzer::ACTION_END, ScopeAnalyzer::ACTION_BREAK, ScopeAnalyzer::ACTION_CONTINUE],
@@ -1221,7 +1221,7 @@ final class SwitchCaseAnalyzer
         );
 
         foreach ($original_context->vars_in_scope as $var_id => $_) {
-            if (!isset($case_scope->break_vars[$var_id]) && preg_match('/^\$\w+$/', $var_id) === 1) {
+            if (!isset($case_scope->break_vars[$var_id]) && ExpressionIdentifier::isPlainVarId($var_id)) {
                 self::addPossiblyRedefinedVars($switch_scope, [$var_id => self::getUnsetType()]);
             }
         }
@@ -1439,7 +1439,7 @@ final class SwitchCaseAnalyzer
 
             // a variable the case unset is possibly undefined afterwards
             foreach ($case_context->possibly_assigned_var_ids as $var_id => $_) {
-                if (preg_match('/^\$\w+$/', $var_id) === 1
+                if (ExpressionIdentifier::isPlainVarId($var_id)
                     && isset($original_context->vars_in_scope[$var_id])
                     && !isset($case_context->vars_in_scope[$var_id])
                 ) {

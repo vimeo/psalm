@@ -32,7 +32,6 @@ use Throwable;
 
 use function abs;
 use function array_fill_keys;
-use function array_intersect_key;
 use function array_map;
 use function array_merge;
 use function array_values;
@@ -225,6 +224,7 @@ final class StatementsProvider
         $existing_statements = null;
         $existing_file_contents = null;
         $existing_statements_copy = null;
+        $existing_errors = [];
         $file_changes = null;
         if ($do_diff) {
             $existing_file_contents = $this->parser_cache_provider->getHash($file_path);
@@ -235,7 +235,7 @@ final class StatementsProvider
                 $analysis_php_version_id,
             );
 
-            $existing_statements = $existing[0] ?? null;
+            [$existing_statements, $existing_errors] = $existing ?? [null, []];
 
             // Race condition, another thread wrote the same data we already have
             if ($existing_file_contents === $file_contents && $existing !== null) {
@@ -271,6 +271,7 @@ final class StatementsProvider
             $existing_file_contents,
             $existing_statements_copy,
             $file_changes,
+            $existing_errors,
         );
 
         if ($is_stub_file) {
@@ -315,9 +316,11 @@ final class StatementsProvider
 
             $changed_members = array_fill_keys($changed_members, true);
 
-            $this->unchanged_signature_members[$file_path] = isset($this->unchanged_signature_members[$file_path])
-                ? array_intersect_key($this->unchanged_signature_members[$file_path], $unchanged_signature_members)
-                : $unchanged_signature_members;
+            // the file can be parsed again before the analysis, which has to analyse what each diff found
+            $this->unchanged_signature_members[$file_path] = array_merge(
+                $this->unchanged_signature_members[$file_path] ?? [],
+                $unchanged_signature_members,
+            );
 
             $this->changed_members[$file_path] = array_merge(
                 $this->changed_members[$file_path] ?? [],
@@ -387,6 +390,8 @@ final class StatementsProvider
     }
 
     /**
+     * Keeps the diff of a file that was parsed since the last analysis, as its statements can be read several times
+     *
      * @psalm-external-mutation-free
      */
     public function setUnchangedFile(string $file_path): void
@@ -446,6 +451,7 @@ final class StatementsProvider
      * @param-out list<PhpParser\Error> $parse_errors
      * @param  list<Stmt> $existing_statements
      * @param  list<array{int, int, int, int, int}> $file_changes
+     * @param  list<PhpParser\Error> $existing_errors the parse errors of the existing contents
      * @return list<Stmt>
      */
     public static function parseStatements(
@@ -455,6 +461,7 @@ final class StatementsProvider
         ?string $existing_file_contents = null,
         ?array  $existing_statements = null,
         ?array  $file_changes = null,
+        array   $existing_errors = [],
     ): array {
         if (!isset(self::$parsers[$analysis_php_version_id])) {
             $major_version = Codebase::transformPhpVersionId($analysis_php_version_id, 10_000);
@@ -481,7 +488,10 @@ final class StatementsProvider
             $clashing_traverser->addVisitor($offset_analyzer);
             $clashing_traverser->traverse($existing_statements);
 
-            if (!$offset_analyzer->mustRescan()) {
+            if ($offset_analyzer->mustRescan()) {
+                // those of the methods parsed again until then, which the parser finds again
+                $error_handler->clearErrors();
+            } else {
                 $stmts = $existing_statements;
             }
         }
@@ -508,6 +518,11 @@ final class StatementsProvider
         $resolving_traverser->traverse($stmts);
 
         $parse_errors = array_values($error_handler->getErrors());
+
+        // the partial reparse can't tell which errors of the existing contents are still there
+        if ($used_cached_statements && $existing_errors !== []) {
+            self::parseStatements($file_contents, $analysis_php_version_id, $parse_errors);
+        }
 
         return $stmts;
     }
@@ -562,8 +577,7 @@ final class StatementsProvider
             $this->errors[$file_path] = true;
         }
 
-        $this->diff_map[$file_path] = [];
-        $this->deletion_ranges[$file_path] = [];
+        $this->setUnchangedFile($file_path);
 
         return $stmts;
     }

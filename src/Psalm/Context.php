@@ -48,7 +48,6 @@ use function array_any;
 use function array_diff_assoc;
 use function array_diff_key;
 use function array_filter;
-use function array_flip;
 use function array_intersect;
 use function array_intersect_key;
 use function array_keys;
@@ -365,6 +364,12 @@ final class Context
      * on to the operator it is part of
      */
     public bool $inside_logical_operand = false;
+
+    /**
+     * Whether this is the context of an operand of `&&` that is a `&&` itself: what it checks holds for the operands
+     * after it, unlike what a `&&` further down in an operand checks (`!($a && $b)`, `f($a && $b)`)
+     */
+    public bool $is_and_operand_of_and = false;
 
     /**
      * Classes checked in a negated condition (`!class_exists($c)`): where that condition holds the class is missing,
@@ -738,11 +743,11 @@ final class Context
         array &$updated_vars,
         ?Codebase $codebase = null,
     ): void {
-        $vars_to_update = array_flip($vars_to_update);
+        foreach ($vars_to_update as $var_id) {
+            $old_type = $start_context->vars_in_scope[$var_id] ?? null;
 
-        foreach ($start_context->vars_in_scope as $var_id => $old_type) {
             // this is only true if there was some sort of type negation
-            if (isset($vars_to_update[$var_id])) {
+            if ($old_type) {
                 // a block that stays in the scope and forgot the variable (a call that may change what a
                 // memoized call or a property holds, not an unset()): nothing is known of it after the block
                 // but what it was before
@@ -1199,9 +1204,12 @@ final class Context
     }
 
     /**
+     * Forgets what is known of the items and properties of the variable, except the ones bound by reference
+     *
+     * @internal
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    private function forgetDescendantsOf(string $var_id): void
+    public function forgetDescendantsOf(string $var_id): void
     {
         foreach ($this->vars_in_scope as $descendant_id => $_type) {
             if (BranchWrites::isItemOf($descendant_id, $var_id)
@@ -2107,10 +2115,11 @@ final class Context
     /**
      * The ids of the variables in scope and of those the clauses assert on
      *
+     * @internal
      * @return list<string>
      * @psalm-mutation-free
      */
-    private function getKnownVarIds(): array
+    public function getKnownVarIds(): array
     {
         $var_ids = array_keys($this->vars_in_scope);
 
@@ -2530,7 +2539,11 @@ final class Context
             }
 
             foreach ($this->vars_in_scope as $var_id => $type) {
-                if ($var_id !== $changed_var_id && !BranchWrites::isItemOf($var_id, $changed_var_id)) {
+                // a write to an item changes the array or object that holds it too
+                if ($var_id !== $changed_var_id
+                    && !BranchWrites::isItemOf($var_id, $changed_var_id)
+                    && !BranchWrites::isItemOf($changed_var_id, $var_id)
+                ) {
                     continue;
                 }
 
@@ -2560,7 +2573,7 @@ final class Context
         foreach ($branch->assigned_var_ids as $assigned_var_id => $_) {
             if (!isset($this->vars_in_scope[$assigned_var_id])
                 && isset($branch->vars_in_scope[$assigned_var_id])
-                && preg_match('/^\$\w+$/', $assigned_var_id) === 1
+                && ExpressionIdentifier::isPlainVarId($assigned_var_id)
             ) {
                 $this->vars_in_scope[$assigned_var_id] = $branch->vars_in_scope[$assigned_var_id]
                     ->setPossiblyUndefined(true);

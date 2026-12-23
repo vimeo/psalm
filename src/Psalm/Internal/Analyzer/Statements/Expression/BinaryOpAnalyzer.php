@@ -123,15 +123,8 @@ final class BinaryOpAnalyzer
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Concat) {
-            ConcatAnalyzer::analyze(
-                $statements_analyzer,
-                $stmt->left,
-                $stmt->right,
-                $context,
-                $result_type,
-            );
-
-            $stmt_type = $result_type ?? Type::getString();
+            $stmt_type = ConcatAnalyzer::analyze($statements_analyzer, $stmt->left, $stmt->right, $context)
+                ?? Type::getString();
 
             if ($graph = $statements_analyzer->getDataFlowGraphWithSuppressed()) {
                 $stmt_type = self::taintConcat($statements_analyzer, $graph, $stmt, $context, $stmt_type);
@@ -858,7 +851,7 @@ final class BinaryOpAnalyzer
             if ($offset === 1 && $left_context->getSinkTaints() !== 0) {
                 ConcatAnalyzer::addPositionSinks(
                     $statements_analyzer,
-                    $left_context,
+                    [$left_context],
                     $operand_parent_nodes,
                     $operand_type->getTaintsToRemove($statements_analyzer->codebase->getInputTaints()),
                     new CodeLocation($statements_analyzer, $operand),

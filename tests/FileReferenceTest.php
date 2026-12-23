@@ -649,6 +649,34 @@ final class FileReferenceTest extends TestCase
         self::assertSame([$host_path], $provider->getFilesInheritingFromFile($mid_path));
     }
 
+    public function testFileOfAnInterfaceInheritsFromTheMixinsOfTheInterfacesItExtends(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $mixin_path = self::$src_dir_path . 'mixin.php';
+        $host_path = self::$src_dir_path . 'host.php';
+        $this->file_provider->registerFile($mixin_path, '<?php final class Forwarded {}');
+        $this->file_provider->registerFile(
+            $host_path,
+            '<?php /** @mixin Forwarded */ interface Base {} interface Middle extends Base {}',
+        );
+        $child_path = self::$src_dir_path . 'child.php';
+        $this->file_provider->registerFile($child_path, '<?php interface Child extends Middle {}');
+        $codebase->addFilesToAnalyze([
+            $mixin_path => $mixin_path,
+            $host_path => $host_path,
+            $child_path => $child_path,
+        ]);
+        $codebase->scanFiles();
+
+        $provider = $codebase->file_reference_provider;
+        $provider->updateReferenceCache($codebase, [$mixin_path => true]);
+
+        self::assertEqualsCanonicalizing(
+            [$host_path, $child_path],
+            $provider->getFilesInheritingFromFile($mixin_path),
+        );
+    }
+
     public function testFileOfTheClassUsingATraitReferencesWhatTheTraitMethodsUse(): void
     {
         $files = $this->analyzeProject([
@@ -778,6 +806,7 @@ final class FileReferenceTest extends TestCase
             'a.php' => '<?php class A { public function foo(): void {} }',
             'b.php' => '<?php final class B extends A {}',
             'c.php' => '<?php final class C { public function f(A $a): void { $a->foo(); } }',
+            'd.php' => '<?php namespace App; function helper(): void {}',
         ]);
         $codebase = $this->project_analyzer->getCodebase();
 
@@ -786,6 +815,7 @@ final class FileReferenceTest extends TestCase
         self::assertSame([$files['b.php']], $index->files[$files['a.php']]['i']);
         self::assertContains($files['c.php'], $index->files[$files['a.php']]['a']);
         self::assertSame([$files['c.php']], $index->members[CodeUseGraph::functionLikeNode('a::foo')]);
+        self::assertContains('app\helper', $index->functions);
 
         $cache = new FileReferenceCacheProvider($codebase->config, '', CacheMode::Memory);
         $index->save($cache);

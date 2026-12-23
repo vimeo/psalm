@@ -1256,17 +1256,14 @@ final class Scanner
             return true;
         }
 
-        foreach ($this->config->eventDispatcher->file_path_provider_interface as $provider) {
-            /** @psalm-suppress ArgumentTypeCoercion */
-            $file_path = $provider::getClassFilePath($fq_class_name);
+        $provided_file_path = $this->config->eventDispatcher->dispatchClassFilePath($fq_class_name);
 
-            if ($file_path !== null && file_exists($file_path)) {
-                $this->progress->debug('Using custom file path provider to locate file for ' . $fq_class_name . "\n");
+        if ($provided_file_path !== null) {
+            $this->progress->debug('Using custom file path provider to locate file for ' . $fq_class_name . "\n");
 
-                $this->setClassLikeFilePath($fq_class_name_lc, self::getRealPath($file_path));
+            $this->setClassLikeFilePath($fq_class_name_lc, self::getRealPath($provided_file_path));
 
-                return true;
-            }
+            return true;
         }
 
         $reflected_class = ErrorHandler::runWithExceptionsSuppressed(

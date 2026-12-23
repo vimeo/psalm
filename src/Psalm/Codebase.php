@@ -2282,6 +2282,7 @@ final class Codebase
     private function removeInformationForFile(string $file_path): void
     {
         $this->scanner->removeFile($file_path);
+        NamespaceAnalyzer::forgetFile($file_path);
 
         try {
             $file_storage = $this->file_storage_provider->get($file_path);
@@ -3028,11 +3029,7 @@ final class Codebase
                             $member_keys[$completion_item->kind . ' ' . $completion_item->label] = true;
                         }
 
-                        foreach (MixinLookup::getScopes(
-                            $this->classlike_storage_provider,
-                            $this->classlikes,
-                            $class_storage,
-                        ) as $scope) {
+                        foreach (MixinLookup::getScopes($this->classlikes, $class_storage) as $scope) {
                             foreach ($scope->getMixins() as $mixin) {
                                 if (!$mixin instanceof TNamedObject
                                     || in_array($mixin->value, $ignore_fq_class_names, true)
@@ -4077,15 +4074,13 @@ final class Codebase
 
     /**
      * Whether a native class-like stubbed with a newer `@since` than the analysed PHP version is
-     * provided by a polyfill the project's composer autoloader can load (e.g. `Stringable` from
+     * provided by a polyfill a Composer class loader of the project can load (e.g. `Stringable` from
      * symfony/polyfill-php80). Such polyfills are usually never scanned, since the stub already
      * defines the class, so the autoloader is asked directly. The polyfills Psalm itself requires don't count.
      */
     public function isClassLikePolyfilled(string $fq_classlike_name): bool
     {
-        $file_path = $this->config->getComposerFilePathForClassLike($fq_classlike_name);
-
-        return $file_path !== false && !$this->config->isInUnrequiredPackage($file_path);
+        return $this->config->isClassLikeInProjectAutoloaders($fq_classlike_name);
     }
 
     /**

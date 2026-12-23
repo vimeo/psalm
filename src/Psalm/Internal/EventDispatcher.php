@@ -51,7 +51,7 @@ use Psalm\Plugin\EventHandler\StringInterpreterInterface;
 use Psalm\Type\Atomic\TLiteralString;
 use Throwable;
 
-use function count;
+use function file_exists;
 use function is_bool;
 use function is_subclass_of;
 
@@ -118,7 +118,7 @@ final class EventDispatcher
     public array $after_statement_checks = [];
 
     /**
-     * Static methods to be called after method checks have completed
+     * Static methods to be called to get the type of a literal string
      *
      * @var list<class-string<StringInterpreterInterface>>
      */
@@ -136,7 +136,7 @@ final class EventDispatcher
      *
      * @var list<class-string<AfterClassLikeAnalysisInterface>>
      */
-    public array $after_classlike_checks = [];
+    private array $after_classlike_checks = [];
 
     /**
      * Static methods to be called after classlikes have been scanned
@@ -158,7 +158,7 @@ final class EventDispatcher
     private array $before_add_issue = [];
 
     /**
-     * Static methods to be called after codebase has been populated
+     * Static methods to be called after the analysis has completed
      *
      * @var list<class-string<AfterAnalysisInterface>>
      */
@@ -179,34 +179,34 @@ final class EventDispatcher
     public array $before_file_checks = [];
 
     /**
-     * Static methods to be called to determine the file path a of a class
+     * Static methods to be called to determine the file path of a class
      * not autoloadable using composer, but autoloadable through another autoloader
      * (to avoid actually autoloading and parsing the class).
      *
      * @var list<class-string<ClassFilePathProviderInterface>>
      */
-    public array $file_path_provider_interface = [];
+    private array $file_path_provider_interface = [];
 
     /**
      * Static methods to be called after functionlike checks have completed
      *
      * @var list<class-string<AfterFunctionLikeAnalysisInterface>>
      */
-    public array $after_functionlike_checks = [];
+    private array $after_functionlike_checks = [];
 
     /**
      * Static methods to be called to see if taints should be added
      *
      * @var list<class-string<AddTaintsInterface>>
      */
-    public array $add_taints_checks = [];
+    private array $add_taints_checks = [];
 
     /**
      * Static methods to be called to see if taints should be removed
      *
      * @var list<class-string<RemoveTaintsInterface>>
      */
-    public array $remove_taints_checks = [];
+    private array $remove_taints_checks = [];
 
     /**
      * Whether $add_taints_checks or $remove_taints_checks has the handler of a plugin: those Psalm registers only
@@ -219,14 +219,14 @@ final class EventDispatcher
      *
      * @var list<class-string<AddCallTaintsInterface>>
      */
-    public array $add_call_taints_checks = [];
+    private array $add_call_taints_checks = [];
 
     /**
      * Static methods to be called to see what taints the values going into and coming out of a call lose
      *
      * @var list<class-string<RemoveCallTaintsInterface>>
      */
-    public array $remove_call_taints_checks = [];
+    private array $remove_call_taints_checks = [];
 
     /**
      * @param class-string $class
@@ -346,7 +346,7 @@ final class EventDispatcher
      */
     public function hasAfterMethodCallAnalysisHandlers(): bool
     {
-        return count($this->after_method_checks) > 0;
+        return $this->after_method_checks !== [];
     }
 
     public function dispatchAfterMethodCallAnalysis(AfterMethodCallAnalysisEvent $event): void
@@ -676,6 +676,30 @@ final class EventDispatcher
                 throw $e;
             }
         }
+    }
+
+    /**
+     * The first existing file a handler gives for a class
+     */
+    public function dispatchClassFilePath(string $class): ?string
+    {
+        foreach ($this->file_path_provider_interface as $handler) {
+            try {
+                /** @psalm-suppress ArgumentTypeCoercion */
+                $file_path = Perf\Collector::$enabled
+                    ? Perf\Collector::timed([$handler, 'getClassFilePath'], $class, $handler, 'ClassFilePathProvider')
+                    : $handler::getClassFilePath($class);
+            } catch (Throwable $e) {
+                CrashContext::recordHook($e, ClassFilePathProviderInterface::class, $handler);
+                throw $e;
+            }
+
+            if ($file_path !== null && file_exists($file_path)) {
+                return $file_path;
+            }
+        }
+
+        return null;
     }
 
     public function dispatchAfterFunctionLikeAnalysis(AfterFunctionLikeAnalysisEvent $event): ?false

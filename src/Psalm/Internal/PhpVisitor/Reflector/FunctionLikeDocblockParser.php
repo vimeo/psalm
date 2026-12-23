@@ -340,14 +340,16 @@ final class FunctionLikeDocblockParser
     }
 
     /**
+     * @param string|null $cased_function_id the function whose docblock it is, or null for another docblock
      * @psalm-pure
      */
     public static function getDocblockIssue(
         DocblockParseException $e,
-        string $cased_function_id,
+        ?string $cased_function_id,
         CodeLocation $location,
     ): InvalidDocblock|MissingDocblockType {
-        $message = $e->getMessage() . ' in docblock for ' . $cased_function_id;
+        $message = $e->getMessage()
+            . ($cased_function_id !== null ? ' in docblock for ' . $cased_function_id : '');
 
         return $e instanceof IncorrectDocblockException
             ? new MissingDocblockType($message, $location)

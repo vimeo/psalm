@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PhpParser\Node\Expr\BinaryOp;
 use PhpParser\Node\Expr\BooleanNot;
 use PhpParser\Node\Expr\Variable;
@@ -523,6 +524,102 @@ final class BinaryOperationTest extends TestCase
         $this->expectExceptionMessage('InvalidOperand');
 
         $this->analyzeFile('somefile.php', new Context());
+    }
+
+    /**
+     * @param list<array{int, string}> $expected_issues
+     */
+    #[DataProvider('providerConcatenationWithAnOperandValidForSomeTypes')]
+    public function testConcatenationWithAnOperandValidForSomeTypes(bool $strict, array $expected_issues): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->testConfig->strict_binary_operands = $strict;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Cart {}
+                final class Name {
+                    /** @psalm-mutation-free */
+                    public function __toString(): string {
+                        return "name";
+                    }
+                }
+
+                /**
+                 * @param int|list<int> $int_or_list
+                 * @param int|Cart $int_or_object
+                 * @param list<int>|Cart $list_or_object
+                 * @param array-key|list<int> $key_or_list
+                 * @param int|float $number
+                 * @param bool|list<int> $bool_or_list
+                 * @param int|Name $int_or_name
+                 * @param float|bool $float_or_bool
+                 */
+                function test(
+                    $int_or_list,
+                    $int_or_object,
+                    $list_or_object,
+                    $key_or_list,
+                    $number,
+                    $bool_or_list,
+                    $int_or_name,
+                    $float_or_bool
+                ): void {
+                    echo "a: " . $int_or_list;
+                    echo "b: " . $int_or_object;
+                    echo "c: " . $list_or_object;
+                    echo "d: " . $key_or_list;
+                    echo "e: " . $number;
+                    echo "f: " . $bool_or_list;
+                    echo "g: " . $int_or_name;
+                    echo "h: " . $float_or_bool;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            $expected_issues,
+            array_map(
+                static fn(IssueData $issue): array => [$issue->line_from, $issue->type],
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    /**
+     * @return array<string, array{bool, list<array{int, string}>}>
+     * @psalm-pure
+     */
+    public static function providerConcatenationWithAnOperandValidForSomeTypes(): array
+    {
+        return [
+            'strict' => [
+                true,
+                [
+                    [30, 'PossiblyInvalidOperand'],
+                    [31, 'PossiblyInvalidOperand'],
+                    [32, 'InvalidOperand'],
+                    [33, 'PossiblyInvalidOperand'],
+                    [34, 'PossiblyInvalidOperand'],
+                    [35, 'InvalidOperand'],
+                    [36, 'ImplicitToStringCast'],
+                    [37, 'InvalidOperand'],
+                ],
+            ],
+            'notStrict' => [
+                false,
+                [
+                    [30, 'PossiblyInvalidOperand'],
+                    [31, 'PossiblyInvalidOperand'],
+                    [32, 'InvalidOperand'],
+                    [33, 'PossiblyInvalidOperand'],
+                    [35, 'PossiblyInvalidOperand'],
+                ],
+            ],
+        ];
     }
 
     public function testConcatenationWithIgnoredNullOrFalseInStrictMode(): void
@@ -1825,9 +1922,21 @@ final class BinaryOperationTest extends TestCase
                         }
                         $foo = $a->getFoo();
                         /** @psalm-check-type-exact $foo = int */;
+                    }
+
+                    function g(A $a, bool $c): void {
+                        if ($a->getFoo() === null) {
+                            return;
+                        }
                         $ok = $c || $a->abort();
                         $foo = $a->getFoo();
                         /** @psalm-check-type-exact $foo = int */;
+                    }
+
+                    function h(A $a, bool $c): void {
+                        if ($a->getFoo() === null) {
+                            return;
+                        }
                         if ($c || $a->abort()) {
                             echo "a";
                         }
@@ -4817,6 +4926,180 @@ final class BinaryOperationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'ternaryWithAThrowingBranchKeepsWhatItsConditionRulesOut' => [
+                'code' => '<?php
+                    function elseThrows(?string $a, ?string $b): int {
+                        ($a !== null || $b !== null) ? 1 : throw new RuntimeException();
+
+                        return $a === null ? strlen($b) : 1;
+                    }
+
+                    function ifThrows(?string $a, ?string $b): int {
+                        ($a === null && $b === null) ? throw new RuntimeException() : 1;
+
+                        return $a === null ? strlen($b) : 1;
+                    }
+
+                    function armOfAMatch(?string $a, ?string $b): int {
+                        $x = match (true) {
+                            $a !== null, $b !== null => 1,
+                            default => throw new RuntimeException(),
+                        };
+
+                        return $a === null ? strlen($b) : $x;
+                    }
+
+                    function inBothBranches(bool $c, ?string $a, ?string $b): int {
+                        $c
+                            ? ($a === null && $b === null ? throw new RuntimeException() : 1)
+                            : ($a === null && $b === null ? throw new LogicException() : 2);
+
+                        return $a === null ? strlen($b) : 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'matchAndCoalesceThatThrowAreCheckedAgainInALoop' => [
+                'code' => '<?php
+                    function maybe(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    while (rand(0, 1)) {
+                        echo match (maybe()) {
+                            "a", "b" => 1,
+                            default => throw new RuntimeException(),
+                        };
+                        echo maybe() ?? throw new RuntimeException();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'ternaryThatThrowsInAConditionThatReassignsItsVariable' => [
+                'code' => '<?php
+                    function maybe(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function f(?string $a, ?string $b): int {
+                        if (strlen(($a !== null || $b !== null) ? "a" : throw new RuntimeException()) > rand(0, 1)
+                            && ($a = maybe()) === null
+                        ) {
+                            return $b === null ? 1 : 2;
+                        }
+
+                        return 3;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'ternaryBranchThatAssignsKeepsWhatStillHoldsOfTheAssignedVariable' => [
+                'code' => '<?php
+                    function f(?string $a, ?string $b): int {
+                        if ($a === null && $b === null) {
+                            return 0;
+                        }
+
+                        rand(0, 1) ? ($a = "a") : 1;
+
+                        return $a === null ? strlen($b) : 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'variableABranchOfATernaryDefinesIsDefinedUnderTheSameCondition' => [
+                'code' => '<?php
+                    function f(bool $c): int {
+                        $c ? ($x = 1) : 2;
+
+                        return $c ? $x : 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'whatBothBranchesOfATernaryKnowIsKnownAfterIt' => [
+                'code' => '<?php
+                    final class O {
+                        public ?string $s = null;
+                    }
+
+                    /** @psalm-assert !null $x */
+                    function notNull(?string $x): void {
+                        if ($x === null) {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    function maybe(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function asserted(O $o): int {
+                        rand(0, 1) ? notNull($o->s) : notNull($o->s);
+
+                        return strlen($o->s);
+                    }
+
+                    function assertedOrAssigned(O $o): int {
+                        rand(0, 1) ? notNull($o->s) : ($o->s = "a");
+
+                        return strlen($o->s);
+                    }
+
+                    /** @param array<string, ?string> $a */
+                    function item(array $a, string $k): int {
+                        isset($a[$k]) ? 1 : ($a[$k] = "a");
+
+                        return strlen($a[$k]);
+                    }
+
+                    function assignedByTheCondition(): int {
+                        (rand(0, 1) || ($x = maybe()) === null) ? ($x = "a") : 1;
+
+                        return strlen($x);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'variableANestedTernaryPossiblyDefinesKeepsItsType' => [
+                'code' => '<?php
+                    function inOneBranch(): void {
+                        rand(0, 1) ? (rand(0, 1) ? ($x = 1) : 2) : 3;
+
+                        /** @psalm-check-type-exact $x? = 1 */;
+                    }
+
+                    function inBothBranches(): void {
+                        rand(0, 1) ? (rand(0, 1) ? ($y = 1) : 2) : ($y = 3);
+
+                        /** @psalm-check-type-exact $y? = 1|3 */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedVariable'],
+                'php_version' => '8.0',
+            ],
+            'mixedVariableABranchOfATernaryAssignsKeepsTheAssignedType' => [
+                'code' => '<?php
+                    /** @var mixed */
+                    $m = $GLOBALS["m"];
+                    rand(0, 1) ? ($m = 1) : 2;
+
+                    /** @var array<string, mixed> */
+                    $a = $GLOBALS["a"];
+                    isset($a["k"]) ? 1 : ($a["k"] = 1);
+                    $v = $a["k"];',
+                'assertions' => [
+                    '$m===' => '1|mixed',
+                    '$v===' => '1|mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
             'coalesceWithThrowNarrowsAnArrayOffsetAndACallArgument' => [
                 'code' => '<?php
                     /** @var array{k?: string} $arr */
@@ -6255,6 +6538,78 @@ final class BinaryOperationTest extends TestCase
                         $a = $n / $z;
                     }',
                 'error_message' => 'NoValue',
+            ],
+            'variableABranchOfATernaryReassignsIsNoLongerRuledOutByItsCondition' => [
+                'code' => '<?php
+                    function maybe(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function f(?string $a, ?string $b): int {
+                        ($a !== null || $b !== null) ? ($a = maybe()) : throw new RuntimeException();
+
+                        return $a === null ? strlen($b) : 1;
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'whatOneBranchOfATernaryKnowsIsNotKnownAfterIt' => [
+                'code' => '<?php
+                    final class O {
+                        public ?string $s = null;
+                    }
+
+                    /** @psalm-assert !null $x */
+                    function notNull(?string $x): void {
+                        if ($x === null) {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    function f(O $o): int {
+                        rand(0, 1) ? notNull($o->s) : 1;
+
+                        return strlen($o->s);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'variableABranchOfATernaryDefinesIsPossiblyUndefinedOnceTheConditionChanged' => [
+                'code' => '<?php
+                    function f(bool $c): int {
+                        $c ? ($x = 1) : 2;
+                        $c = (bool) rand(0, 1);
+
+                        return $c ? $x : 0;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'variableTheOtherBranchOfATernaryReassignsTheConditionOfIsPossiblyUndefined' => [
+                'code' => '<?php
+                    function f(bool $c): int {
+                        $c ? ($x = 1) : ($c = (bool) rand(0, 1));
+
+                        return $c ? $x : 0;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetOnlyCheckedByATernaryIsStillPossiblyUndefined' => [
+                'code' => '<?php
+                    /** @param array{k: array{l?: int|string}} $a */
+                    function f(array $a): void {
+                        is_int($a["k"]["l"] ?? null) ? 1 : 2;
+
+                        echo $a["k"]["l"];
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'divisionByAUnionOfZerosIsNever' => [
                 'code' => '<?php

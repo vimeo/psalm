@@ -450,7 +450,7 @@ final class CastAnalyzer
      * @return list<Atomic>|null
      * @psalm-pure
      */
-    private static function splitByIntersectedTemplate(Atomic $atomic_type): ?array
+    public static function splitByIntersectedTemplate(Atomic $atomic_type): ?array
     {
         if (!$atomic_type instanceof TNamedObject
             && !$atomic_type instanceof TObjectWithProperties

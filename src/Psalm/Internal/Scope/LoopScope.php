@@ -34,6 +34,11 @@ final class LoopScope
     public bool $iterations_are_closure_calls = false;
 
     /**
+     * Whether there is only one iteration (`do { ... } while (false)`)
+     */
+    public bool $runs_once = false;
+
+    /**
      * The variables the closure whose calls are the iterations captures by reference
      *
      * @var array<string, true>
@@ -251,6 +256,7 @@ final class LoopScope
     private function addJump(Context $context): void
     {
         $this->jumps_skip_variable_checks = $this->jumps_skip_variable_checks || !$context->check_variables;
+        $this->vars_possibly_in_scope += $context->vars_possibly_in_scope;
         $this->null_array_offsets_read_at_jumps = $this->null_array_offsets_read_at_jumps === null
             ? $context->null_array_offsets_read
             : array_intersect_key($this->null_array_offsets_read_at_jumps, $context->null_array_offsets_read);
