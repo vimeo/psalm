@@ -267,6 +267,21 @@ final class KeyOfTemplateTest extends TestCase
                         return $t[$k];
                     }',
             ],
+            'keyOfATemplateNoArgumentBindsIsAKeyOfItsBound' => [
+                'code' => '<?php
+                    /**
+                     * @template A of array<string, mixed>
+                     * @template P of A
+                     * @param A $arr
+                     * @param key-of<P> $key
+                     */
+                    function pick(array $arr, string $key): void {}
+
+                    pick(["x" => 1], "x");',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'assertionOfKeyOfAnArrayTemplateWithSeveralKeyTypesNarrowsTheirUnion' => [
                 'code' => '<?php
                     /** @template T of array<int|string, mixed> */
