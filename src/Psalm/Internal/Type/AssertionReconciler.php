@@ -29,6 +29,7 @@ use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\DoesNotHaveExactCount;
 use Psalm\Storage\Assertion\Falsy;
 use Psalm\Storage\Assertion\HasArrayValue;
+use Psalm\Storage\Assertion\HasMethod;
 use Psalm\Storage\Assertion\InArray;
 use Psalm\Storage\Assertion\IsAClass;
 use Psalm\Storage\Assertion\IsClassEqual;
@@ -108,6 +109,7 @@ use function array_filter;
 use function array_intersect_key;
 use function array_key_exists;
 use function array_keys;
+use function array_map;
 use function array_merge;
 use function array_pop;
 use function array_search;
@@ -129,6 +131,7 @@ use function rtrim;
 use function str_starts_with;
 use function strtolower;
 
+use const ARRAY_FILTER_USE_KEY;
 use const PHP_INT_MAX;
 use const PHP_INT_MIN;
 
@@ -798,7 +801,9 @@ final class AssertionReconciler extends Reconciler
             $simply_reconciled_type = SimpleAssertionReconciler::reconcile(
                 $assertion,
                 $codebase,
-                $existing_var_type,
+                $assertion instanceof HasMethod
+                    ? self::withEveryTemplateBoundClass($existing_var_type, $template_type_map)
+                    : $existing_var_type,
                 $key,
                 $negated,
                 $code_location,
@@ -2683,14 +2688,16 @@ final class AssertionReconciler extends Reconciler
 
         $storage = $codebase->classlike_storage_provider->get($object->value);
 
-        // a final class has the public members it declares, unless it takes others through __call(), __get() or
-        // dynamic properties
-        if ($storage->final) {
+        // a final class has the public members it declares, unless it takes others through __call(), __callStatic(),
+        // __get() or dynamic properties
+        if ($storage->final && !$storage->final_from_docblock) {
             $missing_methods = array_diff_key($shape->methods, $storage->declaring_method_ids);
 
             // PHP never calls __toString() through __call()
             if (isset($missing_methods['__tostring'])
-                || ($missing_methods && !isset($storage->declaring_method_ids['__call']))
+                || ($missing_methods
+                    && !isset($storage->declaring_method_ids['__call'])
+                    && !isset($storage->declaring_method_ids['__callstatic']))
             ) {
                 return null;
             }
@@ -2813,6 +2820,24 @@ final class AssertionReconciler extends Reconciler
         Atomic $existing_var_type_part,
         TNamedObject $new_type_part,
     ): array {
+        $checked_methods = $existing_var_type_part instanceof TNamedObject
+            ? self::getCheckedMethods($existing_var_type_part)
+            : null;
+
+        if ($existing_var_type_part instanceof TNamedObject && $checked_methods !== null) {
+            $object = self::withoutCheckedMethods($existing_var_type_part);
+            $parts = AtomicTypeComparator::isContainedBy($codebase, $new_type_part, $object)
+                ? [$new_type_part]
+                : self::getAcceptableParts($codebase, $object, $new_type_part);
+
+            return array_values(array_filter(array_map(
+                static fn(Atomic $part): ?Atomic => $part instanceof TNamedObject
+                    ? self::addCheckedMethods($codebase, $part, $checked_methods)
+                    : $part,
+                $parts,
+            )));
+        }
+
         $contained_part = self::getPartWithin($codebase, $existing_var_type_part, $new_type_part);
 
         if ($contained_part !== null) {
@@ -3285,13 +3310,23 @@ final class AssertionReconciler extends Reconciler
     ): ?Atomic {
         $type_1_is_static = $type_1_atomic instanceof TNamedObject && $type_1_atomic->is_static;
 
-        $narrowed = self::narrowAtomicWithAnother(
+        $narrowed = self::narrowTypeWithCheckedMethods(
             $type_1_atomic,
             $type_2_atomic,
             $codebase,
             $any_scalar_type_match_found,
             $is_loose_equality,
         );
+
+        if ($narrowed === false) {
+            $narrowed = self::narrowAtomicWithAnother(
+                $type_1_atomic,
+                $type_2_atomic,
+                $codebase,
+                $any_scalar_type_match_found,
+                $is_loose_equality,
+            );
+        }
 
         if (!$type_1_is_static) {
             return $narrowed;
@@ -3310,6 +3345,139 @@ final class AssertionReconciler extends Reconciler
         }
 
         return $narrowed->setIsStatic(true, true);
+    }
+
+    /**
+     * An object with methods `method_exists()` found (`A&object{foo()}`), or the class-string of one, narrowed to a
+     * class: `A` is narrowed as without them, and the class it becomes, or a child of it, has them.
+     * Returns false when there are no such methods, and null when no object has both types.
+     */
+    private static function narrowTypeWithCheckedMethods(
+        Atomic $type_1_atomic,
+        Atomic $type_2_atomic,
+        Codebase $codebase,
+        bool &$any_scalar_type_match_found,
+        bool $is_loose_equality,
+    ): Atomic|false|null {
+        if ($type_1_atomic::class === TClassString::class && $type_2_atomic::class === TClassString::class) {
+            if ($type_1_atomic->as_type === null
+                || $type_2_atomic->as_type === null
+                || self::getCheckedMethods($type_1_atomic->as_type) === null
+            ) {
+                return false;
+            }
+
+            $class = self::filterAtomicWithAnother(
+                $type_1_atomic->as_type,
+                $type_2_atomic->as_type,
+                $codebase,
+                $any_scalar_type_match_found,
+                $is_loose_equality,
+            );
+
+            return $class instanceof TNamedObject ? $type_2_atomic->setAs($class->value, $class) : null;
+        }
+
+        $checked_methods = self::getCheckedMethods($type_1_atomic);
+
+        if ($checked_methods === null
+            && $type_1_atomic instanceof TNamedObject
+            && $type_2_atomic instanceof TNamedObject
+        ) {
+            // `===` with an object that has the methods
+            $checked_methods = self::getCheckedMethods($type_2_atomic);
+            $type_2_atomic = self::withoutCheckedMethods($type_2_atomic);
+        }
+
+        if ($checked_methods === null || !$type_2_atomic instanceof TNamedObject) {
+            return false;
+        }
+
+        $object = $type_1_atomic instanceof TNamedObject
+            ? self::filterAtomicWithAnother(
+                self::withoutCheckedMethods($type_1_atomic),
+                $type_2_atomic,
+                $codebase,
+                $any_scalar_type_match_found,
+                $is_loose_equality,
+            )
+            : $type_2_atomic;
+
+        return $object instanceof TNamedObject
+            ? self::addCheckedMethods($codebase, $object, $checked_methods)
+            : $object;
+    }
+
+    /**
+     * The shape of the methods `method_exists()` found on an object, null if there are none
+     *
+     * @psalm-pure
+     */
+    public static function getCheckedMethods(Atomic $type): ?TObjectWithProperties
+    {
+        $shape = $type instanceof TNamedObject ? $type->extra_types['object'] ?? null : $type;
+
+        return $shape instanceof TObjectWithProperties
+            && $shape->methods !== []
+            && $shape->properties === []
+            && $shape->extra_types === []
+                ? $shape
+                : null;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    public static function withoutCheckedMethods(TNamedObject $object): TNamedObject
+    {
+        if (self::getCheckedMethods($object) === null) {
+            return $object;
+        }
+
+        $extra_types = $object->extra_types;
+        unset($extra_types['object']);
+
+        return $object->setIntersectionTypes($extra_types);
+    }
+
+    /**
+     * The object with the methods its classes don't declare, or null if one of these is final
+     */
+    private static function addCheckedMethods(
+        Codebase $codebase,
+        TNamedObject $object,
+        TObjectWithProperties $checked_methods,
+    ): ?Atomic {
+        $classes = array_filter(
+            [$object, ...$object->extra_types],
+            static fn(Atomic $type): bool => $type instanceof TNamedObject
+                && $codebase->classlike_storage_provider->has($type->value),
+        );
+        $missing_methods = array_filter(
+            $checked_methods->methods,
+            /** @param lowercase-string $method_name */
+            static fn(string $method_name): bool => !array_any(
+                $classes,
+                static fn(TNamedObject $class): bool => $codebase->methodExists(
+                    new MethodIdentifier($class->value, $method_name),
+                ),
+            ),
+            ARRAY_FILTER_USE_KEY,
+        );
+
+        if ($missing_methods === []) {
+            return $object;
+        }
+
+        $shape = $checked_methods->setMethods($missing_methods);
+
+        foreach ($classes as $class) {
+            if (self::getShapedObject($codebase, $shape, $class) === null) {
+                return null;
+            }
+        }
+
+        return self::addIntersectionPart($codebase, $object, $shape);
     }
 
     /**
@@ -4618,6 +4786,9 @@ final class AssertionReconciler extends Reconciler
         $narrowed_bounds = [];
 
         foreach ($bound_classes ?? [$class_string->as_type] as $bound) {
+            $checked_methods = $bound !== null ? self::getCheckedMethods($bound) : null;
+            $bound = $bound !== null ? self::withoutCheckedMethods($bound) : null;
+
             if ($bound === null || AtomicTypeComparator::isContainedBy($codebase, $assertion_type, $bound)) {
                 $narrowed_bound = $assertion_type;
             } elseif (AtomicTypeComparator::isContainedBy($codebase, $bound, $assertion_type)) {
@@ -4628,6 +4799,14 @@ final class AssertionReconciler extends Reconciler
                 $narrowed_bound = $bound->addIntersectionType($assertion_type);
             } else {
                 continue;
+            }
+
+            if ($checked_methods !== null) {
+                $narrowed_bound = self::addCheckedMethods($codebase, $narrowed_bound, $checked_methods);
+
+                if (!$narrowed_bound instanceof TNamedObject) {
+                    continue;
+                }
             }
 
             $narrowed_bounds[$narrowed_bound->getId()] = $narrowed_bound;
