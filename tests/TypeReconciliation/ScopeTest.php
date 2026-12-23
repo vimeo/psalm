@@ -544,25 +544,35 @@ final class ScopeTest extends TestCase
                         $g();
                     }',
             ],
-            'globalKeepsTheLiteralsAVarTagOfTheFileDeclares' => [
+            'globalMayHoldAnotherValueThanTheOneTheFileNarrowedItTo' => [
                 'code' => '<?php
-                    /** @var "asc"|"desc" $order */
-                    $order = getenv("ORDER");
-                    /** @var array{dir: "asc"|"desc"} $config */
-                    $config = json_decode("{}", true);
+                    /** @return "a"|"b" */
+                    function letter(): string { return rand(0, 1) ? "a" : "b"; }
 
-                    function printOrder(): void {
-                        global $order;
-                        echo $order;
+                    $letter = letter();
+                    if ($letter === "b") {
+                        exit(1);
                     }
 
-                    function f(): void {
-                        global $order, $config;
-                        /** @psalm-check-type-exact $order = "asc"|"desc" */;
-                        /** @psalm-check-type-exact $config = array{dir: "asc"|"desc"} */;
-                        printOrder();
-                        /** @psalm-check-type-exact $order = "asc"|"desc" */;
-                    }',
+                    function write(): void {
+                        global $letter;
+                        $letter = "b";
+                    }
+
+                    function atStart(): void {
+                        global $letter;
+                        if ($letter === "b") { echo "b"; }
+                    }
+
+                    function afterCall(): void {
+                        global $letter;
+                        write();
+                        if ($letter === "b") { echo "b"; }
+                    }
+
+                    write();
+                    atStart();
+                    afterCall();',
             ],
             'globalInAClosureCapturingItByReference' => [
                 'code' => '<?php

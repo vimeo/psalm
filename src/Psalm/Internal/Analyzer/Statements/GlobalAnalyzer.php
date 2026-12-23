@@ -265,18 +265,16 @@ final class GlobalAnalyzer
     /**
      * What a function may find in a global without a declared type, when it starts or after a call: a value of the
      * type the file scope holds, $held_type. null, false and an empty array only are what the global is initialized
-     * to, and the literals of a docblock are all the values it may hold.
+     * to.
      */
     private static function getTypeWritableByCalls(
         Codebase $codebase,
         string $var_id,
         Union $held_type,
     ): Union {
-        if ($held_type->isNull() || $held_type->isFalse() || $held_type->isEmptyArray()) {
-            return VariableFetchAnalyzer::getGlobalType($var_id, $codebase->analysis_php_version_id);
-        }
-
-        return $held_type->from_docblock ? $held_type : ClosureAnalyzer::widenLiterals($held_type);
+        return $held_type->isNull() || $held_type->isFalse() || $held_type->isEmptyArray()
+            ? VariableFetchAnalyzer::getGlobalType($var_id, $codebase->analysis_php_version_id)
+            : ClosureAnalyzer::widenLiterals($held_type);
     }
 
     /**
