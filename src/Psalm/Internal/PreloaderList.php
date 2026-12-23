@@ -1214,6 +1214,7 @@ final class PreloaderList {
         \Psalm\Internal\TypeVisitor\ContainsDisjointShapesVisitor::class,
         \Psalm\Internal\TypeVisitor\ContainsFromTypeVariableVisitor::class,
         \Psalm\Internal\TypeVisitor\ContainsLiteralVisitor::class,
+        \Psalm\Internal\TypeVisitor\ContainsObjectShapeVisitor::class,
         \Psalm\Internal\TypeVisitor\ContainsParentNodesVisitor::class,
         \Psalm\Internal\TypeVisitor\ContainsStaticVisitor::class,
         \Psalm\Internal\TypeVisitor\ContainsTemplateExpressionVisitor::class,
