@@ -60,7 +60,8 @@ vendor/bin/psalm --no-progress --output-format=compact src/Foo.php src/Bar.php
   `PossiblyUnusedMethod`, …) and taint paths that cross files.
   `--no-taint-analysis` speeds up these runs; the final run goes without it.
 - Exit code `0`: no issues. `2`: issues found. `1`: Psalm itself failed (bad config, crash): read the
-  message, it says nothing about the code. Judge a run by its exit code, read straight after the command:
+  message, it says nothing about the code. `124`: the run stopped at its `--timeout`, and only the files it
+  analysed were checked. Judge a run by its exit code, read straight after the command:
   `count` prints nothing on success, `compact` prints nothing too unless Psalm detects an AI agent (then it
   prints `0 issues`), both print nothing when PHP crashes, and a pipe such as `| tail` reports its own exit
   code instead.
