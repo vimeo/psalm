@@ -160,6 +160,28 @@ final class NamespaceMoveTest extends DeferredAnalyzerTestCase
         $this->analyzeFile($file_path, new Context());
     }
 
+    #[TestWith(['<?php namespace { class Br {} }'])]
+    #[TestWith(['<?php namespace Foo { class Other {} } namespace { class Br {} }'])]
+    public function testAClassOfABracedGlobalNamespaceIsNotMovedIntoANamespace(string $input): void
+    {
+        $this->project_analyzer = new ProjectAnalyzer(
+            new TestConfig(),
+            new Providers(
+                $this->file_provider,
+                new FakeParserCacheProvider(),
+            ),
+        );
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, $input);
+        $this->project_analyzer->refactorCodeAfterCompletion(['Br' => 'Lib\Br']);
+
+        $this->expectException(RefactorException::class);
+        $this->expectExceptionMessage('Cannot rename Br into Lib\Br: it is in the global namespace');
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
     #[TestWith(['Ns\Tr', 'Ns\Other'])]
     #[TestWith(['Ns\*', 'Lib\*'])]
     public function testATraitIsNotRenamed(string $source, string $destination): void
