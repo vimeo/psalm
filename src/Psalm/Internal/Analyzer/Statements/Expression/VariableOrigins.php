@@ -27,14 +27,13 @@ final class VariableOrigins
     private const PASSED_ATTRIBUTE = 'passedVariables';
 
     /**
-     * The variables that hold the same kind of object all along: true for those the function-like only assigns objects
-     * it creates to (and `$this` in a constructor), false for its parameters and the variables a closure captures when
-     * it never assigns them (and `$this`). Something else may hold the objects too.
+     * Whether the function-like creates the objects the variable holds: true when it only assigns objects it creates to
+     * it (and for `$this` in a constructor), false for a parameter or a variable a closure captures that it never
+     * assigns (and `$this`), null when that isn't known. Something else may hold the objects too.
      *
      * @param NodeDataProvider $node_data tells which arguments the calls analysed so far took by reference
-     * @return array<string, bool>
      */
-    public static function get(FunctionLike $function, NodeDataProvider $node_data): array
+    public static function isCreated(FunctionLike $function, string $var_id, NodeDataProvider $node_data): ?bool
     {
         /** @var array<string, bool>|null $origins */
         $origins = $function->getAttribute(self::ATTRIBUTE);
@@ -46,13 +45,10 @@ final class VariableOrigins
         /** @var array<string, non-empty-list<Variable>> $passed */
         $passed = $function->getAttribute(self::PASSED_ATTRIBUTE, []);
 
-        foreach ($passed as $id => $variables) {
-            if (isset($origins[$id]) && array_any($variables, $node_data->isWrittenByReference(...))) {
-                unset($origins[$id]);
-            }
-        }
-
-        return $origins;
+        return isset($origins[$var_id])
+            && !array_any($passed[$var_id] ?? [], $node_data->isWrittenByReference(...))
+                ? $origins[$var_id]
+                : null;
     }
 
     /**
