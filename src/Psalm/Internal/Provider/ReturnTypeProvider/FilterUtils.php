@@ -169,7 +169,7 @@ final class FilterUtils
      * @param array<int, Arg> $args
      * @param list<string> $param_names
      * @return array<string, Arg>|null
-     * @psalm-pure
+     * @psalm-capabilities read-props
      */
     public static function getArgsByName(array $args, array $param_names): ?array
     {
