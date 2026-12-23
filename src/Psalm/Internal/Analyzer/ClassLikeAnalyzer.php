@@ -216,8 +216,11 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             && strtolower($called_method_id->fq_class_name) === strtolower($this->fq_class_name);
 
         if ($called_method_id === null || $is_own_method) {
-            $this->getFunctionLikeAnalyzer($actual_method_name)
-                ?->analyze($context, new NodeDataProvider(), null, true);
+            $method_analyzer = $this->getFunctionLikeAnalyzer($actual_method_name);
+
+            if ($method_analyzer !== null) {
+                self::analyzeCalledMethod($method_analyzer, $context);
+            }
         }
 
         if (!$is_own_method) {
@@ -235,6 +238,18 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         }
 
         $context->strict_types = $strict_types;
+    }
+
+    /**
+     * Analyses the body of a method in the context of the code calling it, which goes on after a `return` of the method
+     */
+    private static function analyzeCalledMethod(MethodAnalyzer $method_analyzer, Context $context): void
+    {
+        $method_analyzer->analyze($context, new NodeDataProvider(), null, true);
+
+        if ($method_analyzer->mayReturn()) {
+            $context->has_returned = false;
+        }
     }
 
     /**
@@ -315,12 +330,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                         $trait_stmt->getEndFilePos(),
                     );
 
-                    $method_analyzer->analyze(
-                        $context,
-                        new NodeDataProvider(),
-                        null,
-                        true,
-                    );
+                    self::analyzeCalledMethod($method_analyzer, $context);
                 }
             }
 
