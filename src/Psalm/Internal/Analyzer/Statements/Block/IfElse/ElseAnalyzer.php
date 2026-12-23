@@ -57,12 +57,12 @@ final class ElseAnalyzer
         $else_types = Algebra::getTruthsFromFormula($else_context->clauses);
 
         $original_context = clone $else_context;
+        $changed_var_ids = [];
 
         if ($else_types) {
             $reconciliation = $if_scope->negated_types_reconciliation;
 
-            if (!$else
-                && $reconciliation !== null
+            if ($reconciliation !== null
                 && $reconciliation[0] === $else_types
                 && $reconciliation[1] === $else_context->vars_in_scope
                 && $reconciliation[2] === $else_context->references_in_scope
@@ -72,8 +72,6 @@ final class ElseAnalyzer
                 [, , , , , $else_context->vars_in_scope, $else_context->references_in_scope, $changed_var_ids] =
                     $reconciliation;
             } else {
-                $changed_var_ids = [];
-
                 [$else_context->vars_in_scope, $else_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
                     $else_types,
                     [],
@@ -84,21 +82,14 @@ final class ElseAnalyzer
                     $statements_analyzer,
                     $statements_analyzer->getTemplateTypeMap() ?: [],
                     $else_context->inside_loop,
-                    match (true) {
-                        $else !== null => new CodeLocation(
+                    $else || $outer_context->check_variables
+                        ? new CodeLocation(
                             $statements_analyzer,
-                            $else,
+                            // no else: the code after the if where its condition is false, like the else
+                            // IfElseAnalyzer reconciles first
+                            $else ?? ($if_cond instanceof PhpParser\Node\Expr\BooleanNot ? $if_cond->expr : $if_cond),
                             $outer_context->include_location,
-                        ),
-                        // no else: the code after the if where its condition is false, like the else
-                        // IfElseAnalyzer reconciles first
-                        $outer_context->check_variables => new CodeLocation(
-                            $statements_analyzer,
-                            $if_cond instanceof PhpParser\Node\Expr\BooleanNot ? $if_cond->expr : $if_cond,
-                            $outer_context->include_location,
-                        ),
-                        default => null,
-                    },
+                        ) : null,
                 );
             }
 
@@ -141,14 +132,8 @@ final class ElseAnalyzer
         $pre_possibly_assigned_var_ids = $else_context->possibly_assigned_var_ids;
         $else_context->possibly_assigned_var_ids = [];
 
-        if ($else) {
-            if ($statements_analyzer->analyze(
-                $else->stmts,
-                $else_context,
-            ) === false
-            ) {
-                return false;
-            }
+        if ($else && $statements_analyzer->analyze($else->stmts, $else_context) === false) {
+            return false;
         }
 
         $outer_context->removeClausesOfVarsChangedIn($else_context, $statements_analyzer);
@@ -182,12 +167,8 @@ final class ElseAnalyzer
                 $else,
                 $has_ending_statements,
             );
-        }
 
-        $if_scope->final_actions = array_merge($final_actions, $if_scope->final_actions);
-
-        // the classes every block that falls through to the code after the if has proved to exist
-        if ($else) {
+            // the classes every block that falls through to the code after the if has proved to exist
             $phantom_classes_of_blocks = $if_scope->phantom_classes_of_blocks;
 
             if (in_array(ScopeAnalyzer::ACTION_NONE, $final_actions, true)) {
@@ -198,6 +179,8 @@ final class ElseAnalyzer
                 $outer_context->phantom_classes = array_intersect_key(...$phantom_classes_of_blocks);
             }
         }
+
+        $if_scope->final_actions = array_merge($final_actions, $if_scope->final_actions);
 
         // if it doesn't end in a return (an implicit else that no value reaches assigns nothing either)
         if (!$has_leaving_statements && !$if_scope->implicit_else_is_impossible) {
@@ -223,14 +206,10 @@ final class ElseAnalyzer
                 $original_context,
                 $new_assigned_var_ids + $if_scope->elseif_cond_assigned_var_ids,
                 $new_possibly_assigned_var_ids,
-                $if_scope->if_cond_changed_var_ids,
+                $changed_var_ids,
                 $if_scope->elseif_cond_assigned_var_ids,
                 $else->stmts ?? [],
             );
-        }
-
-        if (!$has_leaving_statements) {
-            $if_scope->reasonable_clauses = [];
         }
 
         if (!$has_ending_statements) {
@@ -238,6 +217,7 @@ final class ElseAnalyzer
         }
 
         if (!$has_leaving_statements) {
+            $if_scope->reasonable_clauses = [];
             $outer_context->mergeVariableChecks($else_context);
         }
 

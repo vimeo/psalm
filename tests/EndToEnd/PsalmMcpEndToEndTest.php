@@ -1031,6 +1031,149 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringContainsString('InvalidReturnType - src/FileWithErrors.php:5:', $output);
     }
 
+    public function testTheScanIssuesOfALanguageServerAreReportedThroughItsSession(): void
+    {
+        $this->skipWithoutFork();
+
+        $this->initPsalm();
+        $class = "<?php\nnamespace Acme\\SampleProject;\n\nfinal class Copy {}\n";
+        file_put_contents(self::$tmpDir . '/src/Copy.php', $class);
+        file_put_contents(self::$tmpDir . '/src/CopyAgain.php', $class);
+        // before any file is opened
+        [$language_server, $pipes] = $this->startLanguageServer(null, '');
+
+        try {
+            $this->startServer();
+
+            $this->assertStringContainsString('DuplicateClass', $this->callTool('psalm_check', ['paths' => ['src']]));
+        } finally {
+            proc_terminate($language_server);
+            fclose($pipes[0]);
+            fclose($pipes[1]);
+            proc_close($language_server);
+        }
+    }
+
+    public function testAScanIssueOfALanguageServerResolvedOnDiskIsNoLongerReportedThroughItsSession(): void
+    {
+        $this->skipWithoutFork();
+
+        $this->initPsalm();
+        $class = "<?php\nnamespace Acme\\SampleProject;\n\nfinal class Copy {}\n";
+        file_put_contents(self::$tmpDir . '/src/Copy.php', $class);
+        file_put_contents(self::$tmpDir . '/src/CopyAgain.php', $class);
+        [$language_server, $pipes] = $this->startLanguageServer(null, '');
+
+        try {
+            $this->startServer();
+
+            $output = $this->callTool('psalm_check', ['paths' => ['src']]);
+            $this->assertMatchesRegularExpression('/DuplicateClass - src.(Copy|CopyAgain)\.php/', $output);
+            // scanned again with another file that changed, it still has the issue
+            file_put_contents(self::$tmpDir . '/src/Other.php', "<?php\nnamespace Acme\\SampleProject;\n");
+            $this->assertStringContainsString('DuplicateClass', $this->callTool('psalm_check', ['paths' => ['src']]));
+            // the other file, so that the one with the issue is still checked
+            unlink(self::$tmpDir . (str_contains($output, 'DuplicateClass - src' . DIRECTORY_SEPARATOR . 'Copy.php')
+                ? '/src/CopyAgain.php'
+                : '/src/Copy.php'));
+
+            $this->assertStringNotContainsString(
+                'DuplicateClass',
+                $this->callTool('psalm_check', ['paths' => ['src']]),
+            );
+        } finally {
+            proc_terminate($language_server);
+            fclose($pipes[0]);
+            fclose($pipes[1]);
+            proc_close($language_server);
+        }
+    }
+
+    public function testTheFilesInheritingFromAFileWithScanIssuesKeepTheirParentInALanguageServer(): void
+    {
+        $this->skipWithoutFork();
+
+        $this->initPsalm();
+        $root = (string) realpath(self::$tmpDir);
+        $a = "<?php\nfinal class Foo {}\n";
+        $b = "<?php\nfinal class Foo {}\nclass Base {\n    private ?string \$name = 'a';\n"
+            . "    public function getName(): ?string { return \$this->name; }\n}\n";
+        file_put_contents($root . '/src/A.php', $a);
+        file_put_contents($root . '/src/B.php', $b);
+        file_put_contents(
+            $root . '/src/C.php',
+            "<?php\nfinal class Child extends Base {\n    #[Override]\n"
+                . "    public function getName(): ?string { return rand(0, 1) ? 'b' : null; }\n}\n",
+        );
+        file_put_contents(
+            $root . '/src/D.php',
+            "<?php\n/** @psalm-mutation-free */\n"
+                . "function pureUse(Base \$b): ?string { return \$b->getName(); }\n",
+        );
+        [$language_server, $pipes] = $this->startLanguageServer($root . '/src/A.php', $a);
+
+        try {
+            $this->sendToLanguageServer($pipes[0], ['method' => 'textDocument/didOpen', 'params' => ['textDocument' => [
+                'uri' => 'file://' . $root . '/src/B.php',
+                'languageId' => 'php',
+                'version' => 1,
+                'text' => $b,
+            ]]]);
+            $this->assertStringContainsString('DuplicateClass', $this->readDiagnostics($pipes[1]));
+            $this->startServer();
+
+            $this->assertStringContainsString(
+                'ImpureMethodCall',
+                $this->callTool('psalm_check', ['paths' => ['src/D.php']]),
+            );
+        } finally {
+            proc_terminate($language_server);
+            fclose($pipes[0]);
+            fclose($pipes[1]);
+            proc_close($language_server);
+        }
+    }
+
+    public function testTheFilesInheritingFromAFileWithScanIssuesKeepTheirParentWhenAnotherFileIsOpen(): void
+    {
+        $this->skipWithoutFork();
+
+        $this->initPsalm();
+        $root = (string) realpath(self::$tmpDir);
+        $a = "<?php\nfinal class Foo {}\n";
+        file_put_contents($root . '/src/A.php', $a);
+        file_put_contents(
+            $root . '/src/B.php',
+            "<?php\nfinal class Foo {}\nclass Base {\n    private ?string \$name = 'a';\n"
+                . "    public function getName(): ?string { return \$this->name; }\n}\n",
+        );
+        file_put_contents(
+            $root . '/src/C.php',
+            "<?php\nfinal class Child extends Base {\n    #[Override]\n"
+                . "    public function getName(): ?string { return rand(0, 1) ? 'b' : null; }\n}\n",
+        );
+        file_put_contents(
+            $root . '/src/D.php',
+            "<?php\n/** @psalm-mutation-free */\n"
+                . "function pureUse(Base \$b): ?string { return \$b->getName(); }\n",
+        );
+        [$language_server, $pipes] = $this->startLanguageServer($root . '/src/A.php', $a);
+
+        try {
+            $this->startServer();
+
+            $this->assertStringContainsString(
+                'ImpureMethodCall',
+                $this->callTool('psalm_check', ['paths' => ['src/D.php']]),
+            );
+        } finally {
+            proc_terminate($language_server);
+            fclose($pipes[0]);
+            fclose($pipes[1]);
+            proc_close($language_server);
+        }
+    }
+
     public function testABaselineChangedWhileTheLanguageServerRunsIsLoadedAgain(): void
     {
         $this->skipWithoutFork();
@@ -1573,6 +1716,46 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         }
     }
 
+    public function testUnusedVariablesTurnedOffInTheConfigAreNotReported(): void
+    {
+        $this->initPsalmWithoutUnusedVariables();
+        $this->startServer();
+
+        $output = $this->callTool('psalm_check', []);
+        $this->assertStringContainsString('UnusedClass - src/FileWithErrors.php:3:', $output);
+        $this->assertStringContainsString('1 issue found', $output);
+    }
+
+    public function testTheLanguageServerDoesNotReportUnusedVariablesTurnedOffInTheConfig(): void
+    {
+        $file = $this->initPsalmWithoutUnusedVariables();
+
+        // checks that the file has no diagnostics
+        [$language_server, $pipes] = $this->startLanguageServer($file, (string) file_get_contents($file));
+
+        proc_terminate($language_server);
+        fclose($pipes[0]);
+        fclose($pipes[1]);
+        proc_close($language_server);
+    }
+
+    private function initPsalmWithoutUnusedVariables(): string
+    {
+        $file = self::$tmpDir . '/src/FileWithErrors.php';
+        file_put_contents(
+            $file,
+            "<?php\nfunction f(int \$a): int { \$unused = 5; return \$a; }\nfinal class Unused {}\n",
+        );
+        $this->initPsalm();
+        $config = (string) file_get_contents(self::$tmpDir . '/psalm.xml');
+        file_put_contents(
+            self::$tmpDir . '/psalm.xml',
+            str_replace('<psalm', '<psalm findUnusedVariablesAndParams="false"', $config),
+        );
+
+        return $file;
+    }
+
     /**
      * @param resource $input
      * @param array<string, mixed> $message
@@ -1633,11 +1816,11 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
     }
 
     /**
-     * A language server whose editor has the file open with this text
+     * A language server whose editor has the file open with this text, or no file when it is null
      *
      * @return array{resource, array{resource, resource}} the process, and its pipes, since it stops when they close
      */
-    private function startLanguageServer(string $file, string $text): array
+    private function startLanguageServer(?string $file, string $text): array
     {
         $root = (string) realpath(self::$tmpDir);
         $process = proc_open(
@@ -1659,13 +1842,16 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
                 'capabilities' => (object) [],
             ]],
             ['method' => 'initialized', 'params' => (object) []],
-            ['method' => 'textDocument/didOpen', 'params' => ['textDocument' => [
+        ];
+
+        if ($file !== null) {
+            $messages[] = ['method' => 'textDocument/didOpen', 'params' => ['textDocument' => [
                 'uri' => 'file://' . $root . '/src/' . basename($file),
                 'languageId' => 'php',
                 'version' => 1,
                 'text' => $text,
-            ]]],
-        ];
+            ]]];
+        }
 
         foreach ($messages as $message) {
             $this->sendToLanguageServer($pipes[0], $message);
@@ -1673,7 +1859,13 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
 
         // a message doesn't end with a line break
         stream_set_blocking($pipes[1], false);
-        $this->assertStringContainsString('"diagnostics":[]', $this->readDiagnostics($pipes[1]));
+
+        if ($file === null) {
+            // the server answers once it has scanned the project
+            $this->readFromLanguageServer($pipes[1], '"id":1', 60);
+        } else {
+            $this->assertStringContainsString('"diagnostics":[]', $this->readDiagnostics($pipes[1]));
+        }
 
         return [$process, [$pipes[0], $pipes[1]]];
     }

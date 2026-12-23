@@ -209,7 +209,6 @@
       <code><![CDATA[$cased_method_id]]></code>
       <code><![CDATA[$cased_method_id]]></code>
       <code><![CDATA[$context->self]]></code>
-      <code><![CDATA[$context->self]]></code>
       <code><![CDATA[$context_self]]></code>
       <code><![CDATA[$hash]]></code>
       <code><![CDATA[$namespace]]></code>
@@ -1338,11 +1337,6 @@
       <code><![CDATA[$statements_source->getTemplateTypeMap()]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
-  <file src="src/Psalm/Internal/Provider/ReturnTypeProvider/PdoStatementReturnTypeProvider.php">
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$fetch_class_name]]></code>
-    </RiskyTruthyFalsyComparison>
-  </file>
   <file src="src/Psalm/Internal/Provider/ReturnTypeProvider/PdoStatementSetFetchMode.php">
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$call_args]]></code>
@@ -1373,11 +1367,6 @@
       <code><![CDATA[self::$shouldAddNewLineBetweenAnnotations]]></code>
       <code><![CDATA[self::$shouldAddNewLineBetweenAnnotations]]></code>
     </ImpureStaticProperty>
-  </file>
-  <file src="src/Psalm/Internal/Scanner/PhpStormMetaScanner.php">
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[!$resolved_name]]></code>
-    </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Stubs/Generator/ClassLikeStubGenerator.php">
     <RiskyTruthyFalsyComparison>

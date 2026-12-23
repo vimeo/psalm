@@ -471,11 +471,7 @@ class FileAnalyzer extends SourceAnalyzer
             } elseif ($stmt instanceof PhpParser\Node\Stmt\Namespace_) {
                 (new NamespaceAnalyzer($stmt, $this))->collectAnalyzableInformation($analyze_namespace_statements);
             } elseif ($stmt instanceof PhpParser\Node\Stmt\Use_ || $stmt instanceof PhpParser\Node\Stmt\GroupUse) {
-                if ($stmt instanceof PhpParser\Node\Stmt\Use_) {
-                    $this->visitUse($stmt);
-                } else {
-                    $this->visitGroupUse($stmt);
-                }
+                $this->visitUse($stmt, $stmts);
 
                 // the docblock before a `use` documents the file (`@var` of the variables it is included into)
                 if ($stmt->getDocComment() !== null) {
