@@ -145,7 +145,6 @@ use function reset;
 use function spl_object_id;
 use function str_contains;
 use function str_starts_with;
-use function strncasecmp;
 use function strpos;
 use function strtolower;
 use function substr;
@@ -3001,19 +3000,7 @@ final class AssignmentAnalyzer
         $codebase = $statements_analyzer->codebase;
 
         if ($stmt instanceof PhpParser\Node\Expr\StaticPropertyFetch) {
-            $property_id = ExpressionIdentifier::getVarId(
-                $stmt,
-                $context->self ?? $statements_analyzer->getFQCLN(),
-                $statements_analyzer,
-            );
-
-            // `static::$p` is a variable of its own, but the property it names is declared for the class the code is in
-            if ($property_id !== null
-                && strncasecmp($property_id, 'static::$', 9) === 0
-                && ($self_class = $context->self ?? $statements_analyzer->getFQCLN()) !== null
-            ) {
-                $property_id = $self_class . substr($property_id, 6);
-            }
+            $property_id = StaticPropertyAssignmentAnalyzer::getPropertyId($statements_analyzer, $stmt, $context);
 
             if ($property_id !== null
                 && $codebase->propertyExists($property_id, false)
@@ -3028,22 +3015,13 @@ final class AssignmentAnalyzer
                     true,
                 );
 
-                // the property holds what the call leaves in it (see StaticPropertyAssignmentAnalyzer)
-                if (($graph = $statements_analyzer->getTaintFlowGraphWithSuppressed())
-                    && ($declaring_class = $codebase->properties->getDeclaringClassForProperty($property_id, false))
-                        !== null
-                ) {
-                    InstancePropertyAssignmentAnalyzer::taintUnspecializedProperty(
-                        $statements_analyzer,
-                        $graph,
-                        $stmt,
-                        $property_id,
-                        $codebase->classlike_storage_provider->get($declaring_class),
-                        $by_ref_out_type,
-                        $context,
-                        null,
-                    );
-                }
+                // the property holds what the call leaves in it
+                StaticPropertyAssignmentAnalyzer::taintPropertyWrittenByRef(
+                    $statements_analyzer,
+                    $stmt,
+                    $by_ref_out_type,
+                    $context,
+                );
 
                 $property_storage = $codebase->properties->findStorage($property_id);
 
