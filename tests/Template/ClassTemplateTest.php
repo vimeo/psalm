@@ -9036,6 +9036,56 @@ final class ClassTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'templateBoundedByItselfInTheTypesOfTheMembersOfItsClass' => [
+                'code' => '<?php
+                    /** @template T of Model<T> */
+                    abstract class Model {}
+
+                    /** @template M of Model<M> */
+                    interface Finder {
+                        /**
+                         * @param class-string<M> $class
+                         * @return list<M>
+                         */
+                        public function find(string $class): array;
+                    }
+
+                    /** @template M of Model<M> */
+                    final class Repository {
+                        /** @var array<int, M> */
+                        private array $models = [];
+
+                        /** @param M $model */
+                        public function add(int $id, Model $model): void {
+                            $this->models[$id] = $model;
+                        }
+
+                        /** @return ?M */
+                        public function get(int $id): ?Model {
+                            return $this->models[$id] ?? null;
+                        }
+                    }',
+            ],
+            'templateIntersectedInItsOwnBound' => [
+                'code' => '<?php
+                    /** @template T of Countable */
+                    interface Box {}
+
+                    /** @template M of Box<M&Countable> */
+                    interface Repository {
+                        /** @param M $box */
+                        public function add(Box $box): void;
+
+                        /** @param class-string<M> $class */
+                        public function find(string $class): void;
+                    }
+
+                    /**
+                     * @template Q of Box<Q&Countable>
+                     * @param Q $box
+                     */
+                    function add(Box $box): void {}',
+            ],
             'templateBoundedByItselfIsInferredFromALaterCallOfANewObject' => [
                 'code' => '<?php
                     /** @template T */
@@ -11764,6 +11814,45 @@ final class ClassTemplateTest extends TestCase
                 'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:32',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'templateBoundedByAClassWhoseTemplateHasAnotherSelfBound' => [
+                'code' => '<?php
+                    /** @template T of Model<T> */
+                    abstract class Model {}
+
+                    /** @template T of Model<T> */
+                    abstract class Other {}
+
+                    /** @template M of Other<M> */
+                    final class Repository {
+                        /** @param M $model */
+                        public function add(Other $model): void {}
+                    }',
+                'error_message' => 'type M:Repository as Other<M:Repository as mixed> given',
+            ],
+            'classTemplateIntersectedOutsideItsOwnBoundIsNotInside' => [
+                'code' => '<?php
+                    /** @template T of Countable */
+                    interface Box {}
+
+                    /** @template M of Box<M> */
+                    interface Repository {
+                        /** @param M&Countable $box */
+                        public function add(Box $box): void;
+                    }',
+                'error_message' => 'InvalidTemplateParam',
+            ],
+            'functionTemplateIntersectedOutsideItsOwnBoundIsNotInside' => [
+                'code' => '<?php
+                    /** @template T of Countable */
+                    interface Box {}
+
+                    /**
+                     * @template Q of Box<Q>
+                     * @param Q&Countable $box
+                     */
+                    function add(Box $box): void {}',
+                'error_message' => 'InvalidTemplateParam',
             ],
             'templateBoundedByItselfRejectsAnArgumentOutsideItsOwnBound' => [
                 'code' => '<?php
