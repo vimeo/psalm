@@ -1925,8 +1925,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     /**
      * The types a part of the type of a callee is called as, before and after the other parts: those a template
      * stands for, the arrays of each method a callable array may name, the generic callable of an object of that
-     * type, which infers its templates, the `callable-object` an object shape or an iterable is intersected with. Null
-     * if it is called as it is.
+     * type, which infers its templates, the member an object shape or an iterable is called as. Null if it is
+     * called as it is.
      *
      * @return array{list<Atomic>, list<Atomic>}|null
      */
@@ -1943,9 +1943,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         if ($type instanceof TObjectWithProperties || $type instanceof TIterable) {
-            $callable = $type->getCallableMember();
+            $member = CallableTypeComparator::getCalledMember($statements_analyzer->codebase, $type);
 
-            return $callable === null ? null : [[$callable], []];
+            return $member === null ? null : [[$member], []];
         }
 
         $callable = $type instanceof TClosure || $type instanceof TCallable ? null : self::getGenericCallableOf($type);
