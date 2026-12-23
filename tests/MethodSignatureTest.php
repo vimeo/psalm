@@ -2630,6 +2630,29 @@ final class MethodSignatureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'selfInAnOverrideReturningWhatTheTraitMethodOfTheParentDoes' => [
+                'code' => '<?php
+                    trait T {
+                        public function f(): self { return $this; }
+
+                        /** @return list<self> */
+                        public function documented(): array { return []; }
+                    }
+
+                    class P { use T; }
+
+                    class C extends P {
+                        use T;
+
+                        public function f(): P { return $this; }
+
+                        /** @return list<P> */
+                        public function documented(): array { return []; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'methodAnnotationOfATraitMethodTheParentUsesToo' => [
                 'code' => '<?php
                     trait T {
@@ -4174,6 +4197,23 @@ final class MethodSignatureTest extends TestCase
                 'error_message' => 'Argument 1 of C::f has wrong type \'C\', expecting \'P\' as defined by T::f',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'documentedSelfInAnOverrideOfAMethodOfATraitTheParentUsesToo' => [
+                'code' => '<?php
+                    trait T {
+                        /** @param list<self> $x */
+                        public function f(array $x): void {}
+                    }
+
+                    class P { use T; }
+
+                    class C extends P {
+                        use T;
+
+                        /** @param list<self> $x */
+                        public function f(array $x): void {}
+                    }',
+                'error_message' => 'Argument 1 of C::f has the more specific type \'list<C>\', expecting \'list<P>\' as defined by T::f',
             ],
             'parentInAMethodOfATraitTheParentUsesToo' => [
                 'code' => '<?php
