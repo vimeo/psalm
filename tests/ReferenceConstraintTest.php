@@ -328,7 +328,14 @@ final class ReferenceConstraintTest extends TestCase
                         } else {
                             $foo = $t * 2;
                         }
-                    }',
+                    }
+
+                    f(null, $null);
+                    f(2, $int);',
+                'assertions' => [
+                    '$null===' => 'null',
+                    '$int===' => 'int',
+                ],
             ],
             'byRefParamLeftNullOrAppendedToWithAConditionalParamOutOnItsTemplate' => [
                 'code' => '<?php
@@ -341,7 +348,16 @@ final class ReferenceConstraintTest extends TestCase
                         if ($arg !== null) {
                             $arg .= "bar";
                         }
-                    }',
+                    }
+
+                    $s = "a";
+                    maybeAppendSomething($s);
+                    $n = null;
+                    maybeAppendSomething($n);',
+                'assertions' => [
+                    '$s===' => 'non-empty-string',
+                    '$n===' => 'null',
+                ],
             ],
             'byRefParamOfATemplateThatALaterArgumentBindsToo' => [
                 'code' => '<?php
