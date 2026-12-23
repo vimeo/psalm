@@ -529,6 +529,51 @@ final class ScopeTest extends TestCase
                         return $g();
                     }',
             ],
+            'globalInAClosureKeepsTheLiteralsTheFunctionAroundItDeclares' => [
+                'code' => '<?php
+                    /** @global false $flag */
+                    function f(): void {
+                        global $flag;
+                        /** @var "asc"|"desc" $order */
+                        global $order;
+                        $g = function (): void {
+                            global $flag, $order;
+                            /** @psalm-check-type-exact $flag = false */;
+                            /** @psalm-check-type-exact $order = "asc"|"desc" */;
+                        };
+                        $g();
+                    }',
+            ],
+            'globalMayHoldAnotherValueThanTheOneTheFileNarrowedItTo' => [
+                'code' => '<?php
+                    /** @return "a"|"b" */
+                    function letter(): string { return rand(0, 1) ? "a" : "b"; }
+
+                    $letter = letter();
+                    if ($letter === "b") {
+                        exit(1);
+                    }
+
+                    function write(): void {
+                        global $letter;
+                        $letter = "b";
+                    }
+
+                    function atStart(): void {
+                        global $letter;
+                        if ($letter === "b") { echo "b"; }
+                    }
+
+                    function afterCall(): void {
+                        global $letter;
+                        write();
+                        if ($letter === "b") { echo "b"; }
+                    }
+
+                    write();
+                    atStart();
+                    afterCall();',
+            ],
             'globalInAClosureCapturingItByReference' => [
                 'code' => '<?php
                     function f(): void {
