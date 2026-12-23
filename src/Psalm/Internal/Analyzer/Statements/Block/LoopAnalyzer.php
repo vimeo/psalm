@@ -1661,6 +1661,9 @@ final class LoopAnalyzer
         array $pre_conditions,
         array $post_expressions,
     ): void {
+        // read by ScopeAnalyzer::getControlActions()
+        $stmt->setAttribute('alwaysEntered', false);
+
         // the variables the condition is first evaluated with
         $entry_vars_in_scope = $context->vars_in_scope;
         $vars_possibly_in_scope_before_loop = $context->vars_possibly_in_scope;
@@ -1719,6 +1722,8 @@ final class LoopAnalyzer
                 $entry_vars_in_scope,
                 $vars_possibly_in_scope_before_loop,
             );
+
+        $stmt->setAttribute('alwaysEntered', $always_enters_loop);
 
         if ($always_enters_loop) {
             self::keepReferencesReleasedOnEveryPath(
