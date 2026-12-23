@@ -4,10 +4,8 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Provider;
 
-use Closure;
 use Psalm\CodeLocation;
 use Psalm\Context;
-use Psalm\Internal\Perf;
 use Psalm\Plugin\EventHandler\Event\MethodVisibilityProviderEvent;
 use Psalm\Plugin\EventHandler\MethodVisibilityProviderInterface;
 use Psalm\StatementsSource;
@@ -20,21 +18,8 @@ use function strtolower;
  */
 final class MethodVisibilityProvider
 {
-    /**
-     * @var array<
-     *   lowercase-string,
-     *   array<Closure(MethodVisibilityProviderEvent): ?bool>
-     * >
-     */
-    private static array $handlers = [];
-
-    /**
-     * @psalm-mutation-free
-     */
-    public function __construct()
-    {
-        self::$handlers = [];
-    }
+    /** @use HookHandlersTrait<MethodVisibilityProviderEvent, ?bool> */
+    use HookHandlersTrait;
 
     /**
      * @param class-string<MethodVisibilityProviderInterface> $class
@@ -42,28 +27,8 @@ final class MethodVisibilityProvider
     public function registerClass(string $class): void
     {
         if (is_subclass_of($class, MethodVisibilityProviderInterface::class, true)) {
-            $callable = $class::isMethodVisible(...);
-
-            foreach ($class::getClassLikeNames() as $fq_classlike_name) {
-                $this->registerClosure($fq_classlike_name, $callable);
-            }
+            $this->registerHandler($class::getClassLikeNames(), $class::isMethodVisible(...));
         }
-    }
-
-    /**
-     * @param Closure(MethodVisibilityProviderEvent): ?bool $c
-     */
-    public function registerClosure(string $fq_classlike_name, Closure $c): void
-    {
-        self::$handlers[strtolower($fq_classlike_name)][] = Perf\Collector::wrap($c, 'MethodVisibility');
-    }
-
-    /**
-     * @psalm-external-mutation-free
-     */
-    public function has(string $fq_classlike_name): bool
-    {
-        return isset(self::$handlers[strtolower($fq_classlike_name)]);
     }
 
     public function isMethodVisible(
@@ -73,7 +38,7 @@ final class MethodVisibilityProvider
         Context $context,
         ?CodeLocation $code_location = null,
     ): ?bool {
-        foreach (self::$handlers[strtolower($fq_classlike_name)] ?? [] as $method_handler) {
+        foreach ($this->handlers[strtolower($fq_classlike_name)] ?? [] as $method_handler) {
             $event = new MethodVisibilityProviderEvent(
                 $source,
                 $fq_classlike_name,
