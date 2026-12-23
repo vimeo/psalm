@@ -630,6 +630,89 @@ final class CastTest extends TestCase
                 '$a===' => 'array{a: int, b: string, ...<array-key, mixed>}',
             ],
         ];
+        yield 'arrayCastOfAnObjectHasAKeyForEachOfItsProperties' => [
+            'code' => <<<'PHP'
+                <?php
+                final class IssueData {
+                    public static int $count = 0;
+                    public int $a = 1;
+                    protected ?string $b = "two";
+                    private float $c = 3.0;
+                }
+
+                /**
+                 * @return array{a: int, "\0*\0b": string|null, "\0IssueData\0c": float}
+                 */
+                function f(): array {
+                    $a = (array) (new IssueData);
+                    /** @psalm-check-type-exact $a = array{a: int, "\0*\0b": string|null, "\0IssueData\0c": float} */
+
+                    return $a;
+                }
+                PHP,
+        ];
+        yield 'arrayCastOfAnObjectHasThePrivatePropertiesOfItsParentsAndTraits' => [
+            'code' => <<<'PHP'
+                <?php
+                trait T {
+                    private string $t = "";
+                    public int $u = 0;
+                }
+
+                class P {
+                    private int $x = 1;
+                    protected string $y = "";
+                }
+
+                final class C extends P {
+                    use T;
+
+                    private float $x = 1.0;
+
+                    public function __construct(public readonly bool $p) {}
+                }
+
+                function f(C $c, P $p): void {
+                    $a = (array) $c;
+                    /** @psalm-check-type-exact $a = array{"\0*\0y": string, "\0C\0t": string, "\0C\0x": float, "\0P\0x": int, p: bool, u: int} */
+                    $b = (array) $p;
+                    /** @psalm-check-type-exact $b = array{"\0*\0y": string, "\0P\0x": int, ...<array-key, mixed>} */
+                }
+                PHP,
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.1',
+        ];
+        yield 'arrayCastOfAnObjectOfAGenericClassEnumOrBuiltInClass' => [
+            'code' => <<<'PHP'
+                <?php
+                /** @template T */
+                abstract class Base {
+                    /** @param T $item */
+                    public function __construct(private $item) {}
+                }
+
+                /** @extends Base<int> */
+                final class IntBox extends Base {}
+
+                enum E: string {
+                    case A = "a";
+                }
+
+                /** @param ArrayObject<int, string> $o */
+                function f(IntBox $b, ArrayObject $o): void {
+                    $box = (array) $b;
+                    /** @psalm-check-type-exact $box = array{"\0Base\0item": int} */
+                    $case = (array) E::A;
+                    /** @psalm-check-type-exact $case = array{name: 'A', value: 'a'} */
+                    $array_object = (array) $o;
+                    /** @psalm-check-type-exact $array_object = array<array-key, mixed> */
+                }
+                PHP,
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.1',
+        ];
         yield 'castIntRangeToString' => [
             'code' => '<?php
                 /** @var int<-5, 3> */
