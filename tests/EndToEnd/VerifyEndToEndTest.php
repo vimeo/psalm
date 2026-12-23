@@ -366,7 +366,7 @@ final class VerifyEndToEndTest extends TestCase
             </psalm>
             XML]);
         $process = self::newProcess(
-            [PHP_BINARY, $this->psalm, '--output-format=compact', '--no-progress', ...$args],
+            [PHP_BINARY, $this->psalm, '--output-format=compact', '--monochrome', '--no-progress', ...$args],
             $this->dir,
             $env + self::agentEnvVarsToUnset(),
         );
