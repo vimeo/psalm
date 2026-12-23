@@ -1957,6 +1957,46 @@ final class MagicPropertyTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'magicGetReturnForANameWrittenIntoAnOffsetOrChangedByReferenceIsNotChecked' => [
+                'code' => '<?php
+                    /**
+                     * @property string $alias
+                     * @property int $id
+                     */
+                    final class Magic {
+                        private function normalise(string &$name): void {
+                            $name = $name === "alias" ? "id" : "alias";
+                        }
+
+                        public function __get(string $name): mixed {
+                            $this->normalise($name);
+
+                            if ($name === "id") {
+                                return "text";
+                            }
+
+                            return null;
+                        }
+                    }
+
+                    /**
+                     * @property int $id
+                     */
+                    final class Offset {
+                        public function __get(string $name): mixed {
+                            $name[0] = "i";
+
+                            if ($name === "id") {
+                                return "text";
+                            }
+
+                            return null;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'magicGetNameKeepsItsClassStringType' => [
                 'code' => '<?php
                     interface MakeMe {
@@ -3296,6 +3336,29 @@ final class MagicPropertyTest extends TestCase
                         }
                     }',
                 'error_message' => 'MagicReturnTypeMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:40 - The type \'false\' returned by Test::__get for $test does not match the type \'string\' its @property declares',
+            ],
+            'magicGetReturningAnotherTypeForANameUsedAsAnOffsetIsReported' => [
+                'code' => '<?php
+                    /**
+                     * @property int $id
+                     */
+                    final class Magic {
+                        /** @var array<string, int> */
+                        private array $reads = [];
+
+                        public function __get(string $name): mixed {
+                            $this->reads[$name] = 1;
+
+                            if ($name === "id") {
+                                return "text";
+                            }
+
+                            return null;
+                        }
+                    }',
+                'error_message' => 'MagicReturnTypeMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:40',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'magicGetReturningAnotherTypeForAReadOnlyPropertyInASwitchIsReported' => [
                 'code' => '<?php
