@@ -12,6 +12,7 @@ use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\BranchWrites;
 use Psalm\Internal\Analyzer\Statements\Block\IfConditionalAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Block\IfElse\IfAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElseAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
@@ -89,6 +90,9 @@ final class AndAnalyzer
 
         /** @var list<string> $left_context->reconciled_expression_clauses */
         $left_context->reconciled_expression_clauses = [];
+
+        // the right side of `!($a || $b) && ...` is analysed from where the left one started: both operands ran
+        $pre_left_context = IfConditionalAnalyzer::isTrueOnlyAfterANegatedOr($stmt->left) ? clone $context : null;
 
         if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->left, $left_context) === false) {
             return false;
@@ -204,6 +208,31 @@ final class AndAnalyzer
             $right_context = clone $context;
             // what the left side guards (function_exists(), class_exists(), defined()...) holds for the right one
             self::mergeSymbolAndFileChecks($right_context, $left_context);
+        } else {
+            $right_context = clone $left_context;
+
+            foreach ($vars_assigned_in_left as $var_id => $type) {
+                $right_context->vars_in_scope[$var_id] = $type;
+            }
+        }
+
+        if ($pre_left_context !== null) {
+            IfAnalyzer::addConditionallyAssignedVarsToContext(
+                $statements_analyzer,
+                $stmt->left,
+                $pre_left_context,
+                $right_context,
+                array_fill_keys(array_keys(FormulaGenerator::getAssignedVarIds(
+                    $stmt->left,
+                    $context->self,
+                    $statements_analyzer->node_data,
+                )), 1),
+                true,
+                true,
+            );
+        }
+
+        if ($left_type_assertions) {
             // while in an and, we allow scope to boil over to support
             // statements of the form if ($x && $x->foo())
             [$right_context->vars_in_scope, $right_context->references_in_scope] =
@@ -225,12 +254,6 @@ final class AndAnalyzer
                     new CodeLocation($statements_analyzer->getSource(), $stmt->left),
                     $context->inside_negation,
                 );
-        } else {
-            $right_context = clone $left_context;
-
-            foreach ($vars_assigned_in_left as $var_id => $type) {
-                $right_context->vars_in_scope[$var_id] = $type;
-            }
         }
 
         $right_context->inside_logical_operand = true;
