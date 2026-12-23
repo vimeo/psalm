@@ -11,6 +11,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnaly
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallableString;
 use Psalm\Type\Atomic\TClassString;
@@ -19,6 +20,7 @@ use Psalm\Type\Atomic\TDependentGetDebugType;
 use Psalm\Type\Atomic\TDependentGetType;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
+use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralInt;
@@ -27,6 +29,7 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonDecimalIntString;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TString;
+use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTraitString;
 use Psalm\Type\Union;
 
@@ -895,7 +898,7 @@ final class KeyedArrayComparator
      */
     public static function isContainedByObjectWithProperties(
         Codebase $codebase,
-        TNamedObject|TObjectWithProperties $input_type_part,
+        TNamedObject|TObjectWithProperties|TTemplateParam|TIterable $input_type_part,
         TObjectWithProperties $container_type_part,
         bool $allow_interface_equality,
         ?TypeComparisonResult $atomic_comparison_result,
@@ -904,7 +907,7 @@ final class KeyedArrayComparator
         // the value has the properties of every class and object shape of an intersection
         $input_property_types = [];
 
-        foreach ([$input_type_part, ...$input_type_part->extra_types] as $input_member) {
+        foreach (self::getObjectMembers($input_type_part) as $input_member) {
             if ($input_member instanceof TObjectWithProperties) {
                 $member_properties = $input_member->properties;
             } elseif ($input_member instanceof TNamedObject) {
@@ -950,6 +953,33 @@ final class KeyedArrayComparator
         }
 
         return $all_types_contain;
+    }
+
+    /**
+     * The types an object has: those of its intersection, a template being all those of its bound
+     *
+     * @return list<Atomic>
+     * @psalm-pure
+     */
+    private static function getObjectMembers(Atomic $type): array
+    {
+        if (!$type instanceof TNamedObject
+            && !$type instanceof TObjectWithProperties
+            && !$type instanceof TTemplateParam
+            && !$type instanceof TIterable
+        ) {
+            return [];
+        }
+
+        $members = $type instanceof TTemplateParam
+            ? ($type->as->isSingleAtomic() ? self::getObjectMembers($type->as->getSingleAtomic()) : [])
+            : [$type];
+
+        foreach ($type->extra_types as $extra_type) {
+            $members = [...$members, ...self::getObjectMembers($extra_type)];
+        }
+
+        return $members;
     }
 
     /**
