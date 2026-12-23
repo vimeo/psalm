@@ -2113,6 +2113,25 @@ final class IncludeTest extends TestCase
         yield 'reading file first' => [['reader.php', 'constants.php']];
     }
 
+    public function testNamespaceConstantThatOnlyTheAnalysisOfAnotherFileFindsStaysKnown(): void
+    {
+        $this->addFile((string) getcwd() . DIRECTORY_SEPARATOR . 'constants.php', '<?php
+            namespace Settings;
+
+            $name = "Settings\\\\LIMIT";
+            define($name, 10);
+        ');
+        $this->addFile((string) getcwd() . DIRECTORY_SEPARATOR . 'reader.php', '<?php
+            namespace App;
+
+            function getLimit(): int {
+                return \Settings\LIMIT;
+            }
+        ');
+
+        $this->assertSame([], $this->analyzeFilesInOrder(['constants.php', 'reader.php']));
+    }
+
     /**
      * A method with a parameter whose type names an unknown class is not analyzed, and it must not be the first
      * analysis of it only: a class analyzed again (when another file includes it) has to be skipped the same way, or

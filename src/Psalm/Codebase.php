@@ -2282,6 +2282,7 @@ final class Codebase
     private function removeInformationForFile(string $file_path): void
     {
         $this->scanner->removeFile($file_path);
+        NamespaceAnalyzer::forgetFile($file_path);
 
         try {
             $file_storage = $this->file_storage_provider->get($file_path);

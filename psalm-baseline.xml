@@ -247,8 +247,6 @@
       <code><![CDATA[self::$public_namespace_constants]]></code>
       <code><![CDATA[self::$public_namespace_constants]]></code>
       <code><![CDATA[self::$public_namespace_constants]]></code>
-      <code><![CDATA[self::$public_namespace_constants]]></code>
-      <code><![CDATA[self::$public_namespace_constants]]></code>
     </ImpureStaticProperty>
     <NonInvariantDocblockPropertyType>
       <code><![CDATA[$source]]></code>
