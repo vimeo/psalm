@@ -2352,7 +2352,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $constructor_analyzer->getFunctionLikeNode(),
                 $uninitialized_property_names,
                 $storage,
-                $fq_class_name,
             )
         ) {
             if (!IssueBuffer::isRecording()) {
@@ -2695,36 +2694,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         PhpParser\Node\FunctionLike $constructor,
         array $unassigned,
         ClassLikeStorage $storage,
-        string $fq_class_name,
     ): bool {
-        $fq_class_name_lc = strtolower($fq_class_name);
-
         $stmts = $constructor->getStmts() ?? [];
 
-        $reaches_this = static function (PhpParser\Node $node) use ($storage, $fq_class_name_lc): bool {
-            if ($node instanceof PhpParser\Node\Expr\Variable) {
-                return !is_string($node->name) || $node->name === 'this';
-            }
-
-            if (!$node instanceof PhpParser\Node\Expr\StaticCall) {
-                return false;
-            }
-
-            // a non-static method of the class or of an ancestor called statically gets `$this`
-            $class_name = $node->class instanceof PhpParser\Node\Name
-                ? $node->class->getAttribute('resolvedName')
-                : null;
-
-            if (!is_string($class_name)) {
-                return true;
-            }
-
-            $class_name_lc = strtolower($class_name);
-
-            return in_array($class_name_lc, ['self', 'static', 'parent'], true)
-                || $class_name_lc === $fq_class_name_lc
-                || isset($storage->parent_classes[$class_name_lc]);
-        };
+        $reaches_this = static fn(PhpParser\Node $node): bool => self::reachesThis($node, $storage);
 
         $node_finder = new NodeFinder();
 
@@ -2755,6 +2728,37 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     || $node instanceof PhpParser\Node\Expr\Include_
                     || $node instanceof PhpParser\Node\Expr\Eval_,
             ) === null;
+    }
+
+    /**
+     * Whether the node, in the code of the class of $storage, is `$this`, may be it or calls a method that gets it
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function reachesThis(PhpParser\Node $node, ClassLikeStorage $storage): bool
+    {
+        if ($node instanceof PhpParser\Node\Expr\Variable) {
+            return !is_string($node->name) || $node->name === 'this';
+        }
+
+        if (!$node instanceof PhpParser\Node\Expr\StaticCall) {
+            return false;
+        }
+
+        // a non-static method of the class or of an ancestor called statically gets `$this`
+        $class_name = $node->class instanceof PhpParser\Node\Name
+            ? $node->class->getAttribute('resolvedName')
+            : null;
+
+        if (!is_string($class_name)) {
+            return true;
+        }
+
+        $class_name_lc = strtolower($class_name);
+
+        return in_array($class_name_lc, ['self', 'static', 'parent'], true)
+            || $class_name_lc === strtolower($storage->name)
+            || isset($storage->parent_classes[$class_name_lc]);
     }
 
     /**

@@ -216,8 +216,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             && strtolower($called_method_id->fq_class_name) === strtolower($this->fq_class_name);
 
         if ($called_method_id === null || $is_own_method) {
-            $this->getFunctionLikeAnalyzer($actual_method_name)
-                ?->analyze($context, new NodeDataProvider(), null, true);
+            $this->getFunctionLikeAnalyzer($actual_method_name)?->collectInitializations($context);
         }
 
         if (!$is_own_method) {
@@ -308,19 +307,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                         continue;
                     }
 
-                    ClosureAnalyzer::resetInferredParamTypesInRange(
-                        $codebase,
-                        $trait_analyzer->getFilePath(),
-                        $trait_stmt->getStartFilePos(),
-                        $trait_stmt->getEndFilePos(),
-                    );
-
-                    $method_analyzer->analyze(
-                        $context,
-                        new NodeDataProvider(),
-                        null,
-                        true,
-                    );
+                    $method_analyzer->collectInitializations($context);
                 }
             }
 

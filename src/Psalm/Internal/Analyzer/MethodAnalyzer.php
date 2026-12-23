@@ -6,6 +6,7 @@ namespace Psalm\Internal\Analyzer;
 
 use LogicException;
 use PhpParser;
+use PhpParser\NodeFinder;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
@@ -14,6 +15,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodVisibilityAn
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Issue\DeprecatedSyntax;
 use Psalm\Issue\InvalidDocblock;
 use Psalm\Issue\InvalidEnumMethod;
@@ -96,6 +98,56 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
         }
 
         parent::__construct($function, $source, $storage);
+    }
+
+    /**
+     * Analyses the method as called on `$this` by the constructor whose initialisations $context collects. A body that
+     * can't reach `$this` initialises nothing: it is analysed once, for what else the pass takes from it.
+     */
+    public function collectInitializations(Context $context): void
+    {
+        $self = $context->self ?? (string) $this->getFQCLN();
+
+        // the code of a trait reaches the ancestors of the class using it
+        $body_id = $self . ' ' . (string) $this->getMethodId();
+
+        $reaches_this = self::$bodies_reaching_this[$body_id] ??= $this->mayReachThis(
+            $this->codebase->classlike_storage_provider->get($self),
+        );
+
+        if (isset(self::$followed_bodies[$body_id])) {
+            $context->has_returned = $context->has_returned || self::$followed_bodies[$body_id];
+
+            return;
+        }
+
+        if ($this->source instanceof TraitAnalyzer) {
+            ClosureAnalyzer::resetInferredParamTypesInRange(
+                $this->codebase,
+                $this->getFilePath(),
+                $this->function->getStartFilePos(),
+                $this->function->getEndFilePos(),
+            );
+        }
+
+        $had_returned = $context->has_returned;
+
+        $this->analyze($context, new NodeDataProvider(), null, true);
+
+        // issues being recorded may be dropped
+        if (!$reaches_this && !$had_returned && !$this->analysis_stopped && !IssueBuffer::isRecording()) {
+            self::$followed_bodies[$body_id] = $context->has_returned;
+        }
+    }
+
+    private function mayReachThis(ClassLikeStorage $storage): bool
+    {
+        return (new NodeFinder())->findFirst(
+            $this->function->getStmts() ?? [],
+            static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\Include_
+                || $node instanceof PhpParser\Node\Expr\Eval_
+                || ClassAnalyzer::reachesThis($node, $storage),
+        ) !== null;
     }
 
     /**

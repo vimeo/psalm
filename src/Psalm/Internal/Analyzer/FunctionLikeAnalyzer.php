@@ -201,6 +201,22 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
      */
     protected static array $no_effects_hashes = [];
 
+    /**
+     * Whether the body of a method may reach `$this`, by class and method: see
+     * MethodAnalyzer::collectInitializations()
+     *
+     * @var array<string, bool>
+     */
+    protected static array $bodies_reaching_this = [];
+
+    /**
+     * The bodies that can't reach `$this` and were analysed to collect initialisations, and whether nothing runs after
+     * them
+     *
+     * @var array<string, bool>
+     */
+    protected static array $followed_bodies = [];
+
     public bool $track_mutations = false;
 
     /** @var CapabilitySet */
@@ -4431,6 +4447,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     public static function clearCache(): void
     {
         self::$no_effects_hashes = [];
+        self::$bodies_reaching_this = [];
+        self::$followed_bodies = [];
     }
 
     public function getLocalReturnType(Union $storage_return_type, bool $final = false, ?string $self = null): Union

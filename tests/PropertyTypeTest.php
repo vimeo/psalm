@@ -12,6 +12,7 @@ use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
 use Psalm\Internal\Analyzer\IssueData;
+use Psalm\Internal\Perf\Collector;
 use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
@@ -19,6 +20,8 @@ use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 use function array_column;
 use function array_filter;
 use function array_map;
+use function array_values;
+use function ksort;
 use function sort;
 use function str_starts_with;
 
@@ -1308,6 +1311,78 @@ final class PropertyTypeTest extends TestCase
      * The regular analysis skips the body of a method with a parameter type naming a missing class: only the pass that
      * collects the properties the constructor initialises reports the issues of a closure in it.
      */
+    public function testMethodThatCannotReachThisIsFollowedOnceFromTheConstructorOfSeveralSubclasses(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                abstract class A {
+                    protected int $a;
+                    protected int $notSet;
+
+                    public function __construct() {
+                        $this->init();
+                        $this->log(static::class);
+                    }
+
+                    private function init(): void {
+                        $this->a = 1;
+                    }
+
+                    private function log(string $class): void {
+                        echo $class;
+                    }
+                }
+
+                final class B extends A {}
+                final class C extends A {}
+                final class D extends A {}',
+        );
+
+        Config::getInstance()->throw_exception = false;
+
+        // each reading of the clock is 10 ms after the previous one, so that every pass is long enough to be listed
+        $now_ns = 0;
+        Collector::setClock(static function () use (&$now_ns): int {
+            return $now_ns += 10_000_000;
+        });
+        Collector::start(null, []);
+
+        try {
+            $this->analyzeFile('somefile.php', new Context());
+
+            $result = Collector::finish(0, 0);
+        } finally {
+            Collector::reset();
+            Collector::setClock(null);
+        }
+
+        $this->assertNotNull($result);
+
+        $passes = [];
+        foreach ($result['hot']['functions'] as $function) {
+            if ($function['pass'] === 'initializations' && str_starts_with($function['id'], 'A::')) {
+                $passes[$function['id']] = $function['passes'];
+            }
+        }
+
+        ksort($passes);
+
+        $this->assertSame(['A::__construct' => 4, 'A::init' => 4, 'A::log' => 1], $passes);
+
+        // the property that no method sets is still reported for each class
+        $this->assertSame(
+            ['$notSet', 'B', 'C', 'D'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->selected_text,
+                array_values(array_filter(
+                    IssueBuffer::getIssuesDataForFile('somefile.php'),
+                    static fn(IssueData $issue): bool => $issue->type === 'PropertyNotSetInConstructor',
+                )),
+            ),
+        );
+    }
+
     public function testClosureInASkippedBodyThatTheConstructorReachesIsAnalysed(): void
     {
         $this->testConfig->throw_exception = false;
@@ -11193,6 +11268,169 @@ final class PropertyTypeTest extends TestCase
                     }
 
                     final class Cl extends B {}',
+            ],
+            'setByAMethodThatEachWayOfReachingThisLeadsToInSeveralSubclasses' => [
+                'code' => '<?php
+                    abstract class Base {
+                        protected int $byParent;
+                        protected int $byName;
+
+                        final protected function setByParent(): void {
+                            $this->byParent = 1;
+                        }
+
+                        final protected function setByName(): void {
+                            $this->byName = 1;
+                        }
+                    }
+
+                    abstract class A extends Base {
+                        protected int $bySelf;
+                        protected int $byStatic;
+                        protected int $byDynamicClass;
+
+                        public function __construct() {
+                            $this->viaParent();
+                            $this->viaName();
+                            $this->viaSelf();
+                            $this->viaStatic();
+                            $this->viaDynamicClass();
+                        }
+
+                        private function viaParent(): void {
+                            parent::setByParent();
+                        }
+
+                        private function viaName(): void {
+                            Base::setByName();
+                        }
+
+                        private function viaSelf(): void {
+                            self::setBySelf();
+                        }
+
+                        private function viaStatic(): void {
+                            static::setByStatic();
+                        }
+
+                        private function viaDynamicClass(): void {
+                            $class = self::class;
+                            $class::setByDynamicClass();
+                        }
+
+                        private function setBySelf(): void {
+                            $this->bySelf = 1;
+                        }
+
+                        final protected function setByStatic(): void {
+                            $this->byStatic = 1;
+                        }
+
+                        private function setByDynamicClass(): void {
+                            $this->byDynamicClass = 1;
+                        }
+                    }
+
+                    final class B extends A {}
+                    final class C extends A {}',
+            ],
+            'setByTheTraitMethodOfAnAncestorOfOnlyOneOfTheClassesUsingTheTrait' => [
+                'code' => '<?php
+                    trait T {
+                        private function viaName(): void {
+                            /** @psalm-suppress InvalidStaticInvocation */
+                            Base::init();
+                        }
+                    }
+
+                    abstract class Base {
+                        protected int $a;
+
+                        final public function init(): void {
+                            $this->a = 1;
+                        }
+                    }
+
+                    final class Unrelated {
+                        use T;
+
+                        private int $b;
+
+                        public function __construct(bool $c) {
+                            $this->viaName();
+                            $this->b = $c ? 1 : 2;
+                        }
+
+                        public function get(): int {
+                            return $this->b;
+                        }
+                    }
+
+                    final class Child extends Base {
+                        use T;
+
+                        public function __construct() {
+                            $this->viaName();
+                        }
+                    }',
+            ],
+            'setByThePromotedParameterOfAParentConstructorWithoutABodyInSeveralSubclasses' => [
+                'code' => '<?php
+                    abstract class A {
+                        public function __construct(protected int $a) {}
+                    }
+
+                    final class B extends A {
+                        public function __construct() {
+                            parent::__construct(1);
+                        }
+                    }
+
+                    final class C extends A {
+                        public function __construct() {
+                            parent::__construct(2);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'notSetWhereTheConstructorCallsAMethodWithoutThisThatAlwaysThrowsAfterASubclassCalledIt' => [
+                'code' => '<?php
+                    final class B extends A {
+                        private int $b;
+
+                        public function __construct() {
+                            parent::__construct(true);
+                            $this->b = 1;
+                        }
+
+                        public function getB(): int {
+                            return $this->b;
+                        }
+                    }
+
+                    class A {
+                        private int $a;
+
+                        public function __construct(bool $b) {
+                            if ($b) {
+                                $this->a = 1;
+
+                                return;
+                            }
+
+                            $this->fail();
+                        }
+
+                        public function getA(): int {
+                            return $this->a;
+                        }
+
+                        private function fail(): void {
+                            throw new Exception();
+                        }
+                    }',
             ],
             'setByATraitMethodCalledByItsAliasWhileTheClassOverridesTheName' => [
                 'code' => '<?php
