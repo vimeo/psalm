@@ -195,9 +195,6 @@
       <code><![CDATA[$real_method_id]]></code>
       <code><![CDATA[$this->function->name]]></code>
     </ImplicitToStringCast>
-    <ImpureStaticProperty>
-      <code><![CDATA[self::$no_effects_hashes]]></code>
-    </ImpureStaticProperty>
     <PossiblyNullArgument>
       <code><![CDATA[$storage->location]]></code>
     </PossiblyNullArgument>

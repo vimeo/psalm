@@ -202,20 +202,12 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     protected static array $no_effects_hashes = [];
 
     /**
-     * Whether the body of a method may reach `$this`, by class and method: see
+     * Whether the body of a method depends on nothing of `$this`, by class and method: see
      * MethodAnalyzer::collectInitializations()
      *
      * @var array<string, bool>
      */
-    protected static array $bodies_reaching_this = [];
-
-    /**
-     * The bodies that can't reach `$this` and were analysed to collect initialisations, and whether nothing runs after
-     * them
-     *
-     * @var array<string, bool>
-     */
-    protected static array $followed_bodies = [];
+    protected static array $bodies_without_this = [];
 
     public bool $track_mutations = false;
 
@@ -1211,17 +1203,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 ...$this->return_vars_possibly_in_scope,
             ];
 
-            foreach ($context->vars_in_scope as $var => $_) {
-                if (!str_starts_with($var, '$this->') && $var !== '$this') {
-                    $context->removePossibleReference($var);
-                }
-            }
-
-            foreach ($context->vars_possibly_in_scope as $var => $_) {
-                if (!str_starts_with($var, '$this->') && $var !== '$this') {
-                    unset($context->vars_possibly_in_scope[$var]);
-                }
-            }
+            self::forgetLocalVariables($context);
 
             if ($hash
                 && $real_method_id
@@ -1267,6 +1249,24 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         );
 
         return null;
+    }
+
+    /**
+     * @psalm-external-mutation-free
+     */
+    protected static function forgetLocalVariables(Context $context): void
+    {
+        foreach ($context->vars_in_scope as $var => $_) {
+            if (!str_starts_with($var, '$this->') && $var !== '$this') {
+                $context->removePossibleReference($var);
+            }
+        }
+
+        foreach ($context->vars_possibly_in_scope as $var => $_) {
+            if (!str_starts_with($var, '$this->') && $var !== '$this') {
+                unset($context->vars_possibly_in_scope[$var]);
+            }
+        }
     }
 
     /**
@@ -4442,13 +4442,12 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities write-globals
      */
     public static function clearCache(): void
     {
         self::$no_effects_hashes = [];
-        self::$bodies_reaching_this = [];
-        self::$followed_bodies = [];
+        self::$bodies_without_this = [];
     }
 
     public function getLocalReturnType(Union $storage_return_type, bool $final = false, ?string $self = null): Union

@@ -31,6 +31,7 @@ use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
 use UnexpectedValueException;
 
 use function in_array;
+use function is_string;
 use function strtolower;
 
 /**
@@ -102,21 +103,17 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
 
     /**
      * Analyses the method as called on `$this` by the constructor whose initialisations $context collects. A body that
-     * can't reach `$this` initialises nothing: it is analysed once, for what else the pass takes from it.
+     * depends on nothing of `$this` initialises nothing, and has the same issues whatever the class of the object is:
+     * it is analysed once.
      */
     public function collectInitializations(Context $context): void
     {
         $self = $context->self ?? (string) $this->getFQCLN();
-
-        // the code of a trait reaches the ancestors of the class using it
         $body_id = $self . ' ' . (string) $this->getMethodId();
 
-        $reaches_this = self::$bodies_reaching_this[$body_id] ??= $this->mayReachThis(
-            $this->codebase->classlike_storage_provider->get($self),
-        );
-
-        if (isset(self::$followed_bodies[$body_id])) {
-            $context->has_returned = $context->has_returned || self::$followed_bodies[$body_id];
+        // where the constructor returns depends on whether the method does
+        if ($context->constructor_exits === null && (self::$bodies_without_this[$body_id] ?? false)) {
+            self::forgetLocalVariables($context);
 
             return;
         }
@@ -130,24 +127,30 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
             );
         }
 
-        $had_returned = $context->has_returned;
-
         $this->analyze($context, new NodeDataProvider(), null, true);
 
         // issues being recorded may be dropped
-        if (!$reaches_this && !$had_returned && !$this->analysis_stopped && !IssueBuffer::isRecording()) {
-            self::$followed_bodies[$body_id] = $context->has_returned;
+        if (!IssueBuffer::isRecording()) {
+            self::$bodies_without_this[$body_id] ??= !$this->mayDependOnThis(
+                $this->codebase->classlike_storage_provider->get($self),
+            );
         }
     }
 
-    private function mayReachThis(ClassLikeStorage $storage): bool
+    private function mayDependOnThis(ClassLikeStorage $class_storage): bool
     {
-        return (new NodeFinder())->findFirst(
-            $this->function->getStmts() ?? [],
-            static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\Include_
-                || $node instanceof PhpParser\Node\Expr\Eval_
-                || ClassAnalyzer::reachesThis($node, $storage),
-        ) !== null;
+        // the templates and `static` of the docblock of a param, which can be inherited, are those of the object
+        return !$this->storage instanceof MethodStorage
+            || $this->storage->has_docblock_param_types
+            || ($class_storage->overridden_method_ids[strtolower($this->function->name->name)] ?? []) !== []
+            || (new NodeFinder())->findFirst(
+                $this->function->getStmts() ?? [],
+                static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\StaticCall
+                    || $node instanceof PhpParser\Node\Expr\Include_
+                    || $node instanceof PhpParser\Node\Expr\Eval_
+                    || ($node instanceof PhpParser\Node\Expr\Variable
+                        && (!is_string($node->name) || $node->name === 'this')),
+            ) !== null;
     }
 
     /**

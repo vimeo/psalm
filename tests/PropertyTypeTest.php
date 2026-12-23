@@ -1307,10 +1307,6 @@ final class PropertyTypeTest extends TestCase
         self::assertSame(['InvalidScalarArgument:11', 'UnanalyzedCode:10', 'UndefinedClass:9'], $issues);
     }
 
-    /**
-     * The regular analysis skips the body of a method with a parameter type naming a missing class: only the pass that
-     * collects the properties the constructor initialises reports the issues of a closure in it.
-     */
     public function testMethodThatCannotReachThisIsFollowedOnceFromTheConstructorOfSeveralSubclasses(): void
     {
         $this->addFile(
@@ -1383,6 +1379,129 @@ final class PropertyTypeTest extends TestCase
         );
     }
 
+    public function testMethodWhoseParamTypesDependOnTheSubclassIsFollowedFromEachSubclass(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @template T */
+                abstract class Generic {
+                    protected int $a;
+
+                    /** @param T $t */
+                    public function __construct($t) {
+                        $this->log($t);
+                        $this->a = 1;
+                    }
+
+                    /** @param T $t */
+                    private function log($t): void {
+                        echo strlen($t);
+                    }
+                }
+
+                /** @extends Generic<string> */
+                final class OfString extends Generic {}
+                /** @extends Generic<int> */
+                final class OfInt extends Generic {}
+
+                abstract class Base {
+                    /** @param static|null $o */
+                    abstract protected function inheritDocblock(?Base $o): void;
+                }
+
+                abstract class A extends Base {
+                    protected int $a;
+
+                    public function __construct() {
+                        $this->log(null);
+                        $this->inheritDocblock(null);
+                        $this->a = 1;
+                    }
+
+                    /** @param static|null $o */
+                    private function log(?self $o): void {
+                        if ($o !== null) {
+                            takesB($o);
+                        }
+                    }
+
+                    final protected function inheritDocblock(?Base $o): void {
+                        if ($o !== null) {
+                            takesB($o);
+                        }
+                    }
+                }
+
+                final class B extends A {}
+                final class C extends A {}
+
+                function takesB(B $b): void {
+                    echo get_class($b);
+                }',
+        );
+
+        Config::getInstance()->throw_exception = false;
+        $this->analyzeFile('somefile.php', new Context());
+
+        $issues = [];
+        foreach (IssueBuffer::getIssuesDataForFile('somefile.php') as $issue) {
+            if (str_starts_with($issue->type, 'Invalid')) {
+                $issues[] = $issue->type . ':' . $issue->line_from;
+            }
+        }
+
+        sort($issues);
+
+        $this->assertSame(['InvalidArgument:40', 'InvalidArgument:46', 'InvalidScalarArgument:14'], $issues);
+    }
+
+    public function testConstructorWithAReferenceInitialisesTheSameInEachSubclass(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                class A {
+                    protected int $a;
+
+                    public function __construct() {
+                        $v = null;
+                        $r = &$v;
+                        $this->log();
+                        $r = 1;
+
+                        if ($v !== null) {
+                            $this->a = 1;
+                        }
+                    }
+
+                    private function log(): void {
+                        echo 1;
+                    }
+                }
+
+                final class B extends A {}
+                final class C extends A {}',
+        );
+
+        Config::getInstance()->throw_exception = false;
+        $this->analyzeFile('somefile.php', new Context());
+
+        $reported = [];
+        foreach (IssueBuffer::getIssuesDataForFile('somefile.php') as $issue) {
+            if ($issue->type === 'PropertyNotSetInConstructor') {
+                $reported[$issue->selected_text] = true;
+            }
+        }
+
+        $this->assertSame(isset($reported['$a']), isset($reported['B']));
+        $this->assertSame(isset($reported['B']), isset($reported['C']));
+    }
+
+    /**
+     * The regular analysis skips the body of a method with a parameter type naming a missing class: only the pass that
+     * collects the properties the constructor initialises reports the issues of a closure in it.
+     */
     public function testClosureInASkippedBodyThatTheConstructorReachesIsAnalysed(): void
     {
         $this->testConfig->throw_exception = false;
