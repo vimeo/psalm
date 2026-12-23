@@ -2495,7 +2495,6 @@
   </file>
   <file src="src/Psalm/Type/MutableUnion.php">
     <PropertyTypeCoercion>
-      <code><![CDATA[$this->types[$literal_key]]]></code>
       <code><![CDATA[$this->types[$type_string]]]></code>
     </PropertyTypeCoercion>
   </file>
