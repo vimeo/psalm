@@ -1525,6 +1525,9 @@ final class StatementsAnalyzer extends SourceAnalyzer
             fwrite(STDERR, $this->getFilePath() . ':' . $stmt->getLine() . "\n");
         }
 
+        // the clauses an earlier statement's expression reconciled are established after it like the others
+        $context->reconciled_expression_clauses = [];
+
         $ignored_variable_property = $context->ignore_variable_property;
         $ignored_variable_method = $context->ignore_variable_method;
         $new_issues = [];
