@@ -100,6 +100,36 @@ final class FileDiffTest extends TestCase
         $this->assertSame([[], [], ['foo\foo', 'foo\foo'], [], [[54, 123]]], $diff);
     }
 
+    public function testAddingAnAttributeChangesTheSignatureOfAProperty(): void
+    {
+        $a = '<?php class A { public int $p = 1; }';
+        $b = '<?php class A { #[Foo] public int $p = 1; }';
+
+        $diff = FileStatementsDiffer::diff(
+            StatementsProvider::parseStatements($a, 8_00_00),
+            StatementsProvider::parseStatements($b, 8_00_00),
+            $a,
+            $b,
+        );
+
+        $this->assertSame([[], [], ['a::$p', 'a::$p'], [], [[16, 33]]], $diff);
+    }
+
+    public function testAFirstClassCallableOfDefineDeclaresNoConstant(): void
+    {
+        $a = '<?php $f = define(...);';
+        $b = '<?php $f = define(...); echo 1;';
+
+        $diff = FileStatementsDiffer::diff(
+            StatementsProvider::parseStatements($a, 8_01_00),
+            StatementsProvider::parseStatements($b, 8_01_00),
+            $a,
+            $b,
+        );
+
+        $this->assertSame([[], [], [], [], [[6, 22]]], $diff);
+    }
+
     public function testChangingAHookChangesThePropertyItPromotesWithoutAVisibility(): void
     {
         $a = '<?php
@@ -165,7 +195,6 @@ final class FileDiffTest extends TestCase
         $b_stmts = StatementsProvider::parseStatements(
             $b,
             7_04_00,
-            existing_file_contents: $a,
             existing_statements: $a_stmts_copy,
             file_changes: $file_changes,
         );
@@ -989,6 +1018,38 @@ final class FileDiffTest extends TestCase
                     [299, 555],
                 ],
             ],
+            'addLineBeforeTheFirstStatementOfAMethod' => [
+                '<?php
+                namespace Foo;
+
+                class A {
+                    public function foo() : void {
+                        $a = 1;
+                    }
+                    public function bar() : void {
+                        $b = 1;
+                    }
+                }',
+                '<?php
+                namespace Foo;
+
+                class A {
+                    public function foo() : void {
+
+                        $a = 1;
+                    }
+                    public function bar() : void {
+                        $b = 1;
+                    }
+                }',
+                ['foo\a::bar'],
+                ['foo\a::foo'],
+                [],
+                [[1, 1]],
+                [
+                    [84, 167],
+                ],
+            ],
             'removeSpaceInFunction' => [
                 '<?php
                 namespace Foo;
@@ -1794,8 +1855,8 @@ final class FileDiffTest extends TestCase
                             throw new Exception();
                         }
                     }',
-                ['foo\a::foo'],
                 [],
+                ['foo\a::foo'],
                 ['use:Exception'],
                 [[-36, -2]],
                 [],
@@ -1902,6 +1963,41 @@ final class FileDiffTest extends TestCase
                 ['c\a::foo', 'c\a::bar', 'c\a::zap', 'c\a::top', 'c\a::rot', 'c\a::bar'],
                 [],
                 [[124, 405], [432, 711], [738, 1_016], [1_043, 1_284]],
+            ],
+            'changedImportUsedInABody' => [
+                '<?php
+                    use function X\b;
+
+                    class A {
+                        public function foo() : int {
+                            return b();
+                        }
+                        public function bar() : int {
+                            return $this->foo();
+                        }
+                        public function baz(A $a) : int {
+                            return $a->b() + A::B;
+                        }
+                    }',
+                '<?php
+                    use function Y\b;
+
+                    class A {
+                        public function foo() : int {
+                            return b();
+                        }
+                        public function bar() : int {
+                            return $this->foo();
+                        }
+                        public function baz(A $a) : int {
+                            return $a->b() + A::B;
+                        }
+                    }',
+                ['a::bar', 'a::baz'],
+                ['a::foo'],
+                ['use:b', 'use:b'],
+                [[0, 0], [0, 0], [0, 0]],
+                [],
             ],
             'noUseChange' => [
                 '<?php
@@ -2208,6 +2304,26 @@ final class FileDiffTest extends TestCase
                 [],
                 [[1, 0]],
                 [[54, 122], [141, 209]],
+            ],
+            'addLineBeforeTheFirstStatementOfAFunction' => [
+                '<?php
+                namespace Foo;
+
+                function foo() : void {
+                    $a = 1;
+                }',
+                '<?php
+                namespace Foo;
+
+                function foo() : void {
+
+                    $a = 1;
+                }',
+                [],
+                ['foo\foo'],
+                [],
+                [],
+                [[54, 122]],
             ],
             'functionSignatureChange' => [
                 '<?php

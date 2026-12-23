@@ -29,7 +29,6 @@ use function is_array;
 use function is_int;
 use function is_string;
 use function ksort;
-use function strtolower;
 
 /**
  * The arguments of the calls of builtin functions by the position of their parameters: what is known of the builtins
@@ -85,18 +84,10 @@ final class BuiltinCallArguments
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Name $function_name,
     ): ?string {
-        $function_id = strtolower($function_name->toString());
-
-        if (!$function_name instanceof PhpParser\Node\Name\FullyQualified) {
-            $functions = $statements_analyzer->codebase->functions;
-            $qualified_id = strtolower(
-                $functions->getFullyQualifiedFunctionNameFromString($function_name->toString(), $statements_analyzer),
-            );
-
-            if ($functions->functionExists($statements_analyzer, $qualified_id)) {
-                $function_id = $qualified_id;
-            }
-        }
+        $function_id = $statements_analyzer->codebase->functions->getCalledFunctionId(
+            $function_name,
+            $statements_analyzer,
+        );
 
         // clone() has a syntax of its own
         return $function_id !== 'clone' && InternalCallMapHandler::inCallMap($function_id) ? $function_id : null;
@@ -137,10 +128,7 @@ final class BuiltinCallArguments
             return self::takeReferencesToLiterals($function_id, $unpacked_args) ? null : $unpacked_args;
         }
 
-        if ($statements_analyzer->codebase->analysis_php_version_id < 8_00_00
-            // the arguments are analysed, and evaluated, in their order
-            || self::dependOnTheirOrder($statements_analyzer, $unpacked_args)
-        ) {
+        if ($statements_analyzer->codebase->analysis_php_version_id < 8_00_00) {
             return null;
         }
 
@@ -163,6 +151,18 @@ final class BuiltinCallArguments
 
             if ($position === null || isset($positional_args[$position])) {
                 return null;
+            }
+
+            // the arguments are analysed, and evaluated, in their order, but array_map() has its arrays analysed before
+            // its callback, whichever comes first
+            if ($function_id !== 'array_map') {
+                foreach ($positional_args as $previous_position => $previous_arg) {
+                    if ($previous_position > $position
+                        && self::dependOnTheirOrder($statements_analyzer, [$previous_arg, $arg])
+                    ) {
+                        return null;
+                    }
+                }
             }
 
             $positional_args[$position] = $arg->name === null

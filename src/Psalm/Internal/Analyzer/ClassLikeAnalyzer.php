@@ -8,6 +8,7 @@ use Closure;
 use InvalidArgumentException;
 use Override;
 use PhpParser;
+use PhpParser\NodeFinder;
 use Psalm\Aliases;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
@@ -66,8 +67,11 @@ use function count;
 use function end;
 use function explode;
 use function gettype;
+use function implode;
 use function in_array;
+use function preg_match;
 use function str_starts_with;
+use function strlen;
 use function strtolower;
 use function substr;
 
@@ -216,8 +220,15 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             && strtolower($called_method_id->fq_class_name) === strtolower($this->fq_class_name);
 
         if ($called_method_id === null || $is_own_method) {
-            $this->getFunctionLikeAnalyzer($actual_method_name)
-                ?->analyze($context, new NodeDataProvider(), null, true);
+            $method_analyzer = $this->getFunctionLikeAnalyzer($actual_method_name);
+
+            // nothing is reported in an ignored file: only what the method initialises matters
+            if ($method_analyzer !== null
+                && !($codebase->config->mustBeIgnored($this->getFilePath())
+                    && self::returnsWithoutReachingThis($method_analyzer->getFunctionLikeNode()))
+            ) {
+                self::analyzeCalledMethod($method_analyzer, $context);
+            }
         }
 
         if (!$is_own_method) {
@@ -235,6 +246,36 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         }
 
         $context->strict_types = $strict_types;
+    }
+
+    /**
+     * Whether the method initialises no property of the object it is called on and the code calling it goes on
+     */
+    private static function returnsWithoutReachingThis(PhpParser\Node\FunctionLike $method): bool
+    {
+        $stmts = $method->getStmts() ?? [];
+
+        // the constructor may end at the call of a method that only throws
+        return ScopeAnalyzer::getControlActions($stmts, null, [], false) !== [ScopeAnalyzer::ACTION_END]
+            && (new NodeFinder())->findFirst(
+                $stmts,
+                // a method called statically gets `$this` if it is not static
+                static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\StaticCall
+                    || $node instanceof PhpParser\Node\Expr\Include_
+                    || ($node instanceof PhpParser\Node\Expr\Variable && $node->name === 'this'),
+            ) === null;
+    }
+
+    /**
+     * Analyses the body of a method in the context of the code calling it, which goes on after a `return` of the method
+     */
+    private static function analyzeCalledMethod(MethodAnalyzer $method_analyzer, Context $context): void
+    {
+        $method_analyzer->analyze($context, new NodeDataProvider(), null, true);
+
+        if ($method_analyzer->mayReturn()) {
+            $context->has_returned = false;
+        }
     }
 
     /**
@@ -315,12 +356,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                         $trait_stmt->getEndFilePos(),
                     );
 
-                    $method_analyzer->analyze(
-                        $context,
-                        new NodeDataProvider(),
-                        null,
-                        true,
-                    );
+                    self::analyzeCalledMethod($method_analyzer, $context);
                 }
             }
 
@@ -1125,7 +1161,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
      *
      * @psalm-mutation-free
      */
-    private static function isProtectedPropertyVisible(
+    public static function isProtectedPropertyVisible(
         Codebase $codebase,
         string $appearing_class,
         string $property_name,
@@ -1242,7 +1278,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         }
 
         if (!$storage->is_trait && !$storage->is_interface) {
-            $scopes = MixinLookup::getScopes($codebase->classlike_storage_provider, $codebase->classlikes, $storage);
+            $scopes = MixinLookup::getScopes($codebase->classlikes, $storage);
 
             foreach ($scopes as $scope) {
                 if ($scope === $storage) {
@@ -1359,6 +1395,113 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                     ),
                 ],
             );
+        }
+    }
+
+    /**
+     * Renames the class-like where it is declared, and its namespace
+     */
+    protected function migrateDeclaration(Codebase $codebase): void
+    {
+        if (!$codebase->alter_code || $this->class->name === null || !$codebase->classes_to_move) {
+            return;
+        }
+
+        $destination_class = $codebase->classes_to_move[strtolower($this->fq_class_name)] ?? null;
+
+        if ($destination_class !== null) {
+            $source_ns = implode('\\', explode('\\', $this->fq_class_name, -1));
+            $destination_ns = implode('\\', explode('\\', $destination_class, -1));
+
+            if (strtolower($source_ns) !== strtolower($destination_ns)) {
+                if ($this->storage->namespace_name_location) {
+                    $bounds = $this->storage->namespace_name_location->getSelectionBounds();
+
+                    FileManipulationBuffer::add(
+                        $this->getFilePath(),
+                        [$this->getNamespaceMoveManipulation($bounds, $destination_ns)],
+                    );
+                } elseif (!$source_ns) {
+                    $first_statement_pos = $this->getFileAnalyzer()->getFirstStatementOffset();
+
+                    if ($first_statement_pos === -1) {
+                        $first_statement_pos = (int) $this->class->getAttribute('startFilePos');
+                    }
+
+                    FileManipulationBuffer::add($this->getFilePath(), [
+                        new FileManipulation(
+                            $first_statement_pos,
+                            $first_statement_pos,
+                            'namespace ' . $destination_ns . ';' . "\n\n",
+                            true,
+                        ),
+                    ]);
+                }
+            }
+        }
+
+        $codebase->classlikes->handleClassLikeReferenceInMigration(
+            $codebase,
+            $this,
+            $this->class->name,
+            $this->fq_class_name,
+            null,
+        );
+    }
+
+    /**
+     * @param array{0: int, 1: int} $bounds
+     */
+    private function getNamespaceMoveManipulation(array $bounds, string $destination_ns): FileManipulation
+    {
+        if ($destination_ns === '') {
+            $file_path = $this->getFilePath();
+            $codebase = $this->getCodebase();
+
+            foreach ($codebase->getStatementsForFile($file_path) as $stmt) {
+                if (!$stmt instanceof PhpParser\Node\Stmt\Namespace_
+                    || !$stmt->name
+                    || $stmt->name->getStartFilePos() !== $bounds[0]
+                ) {
+                    continue;
+                }
+
+                // the global namespace has no "namespace X;" statement
+                if ($stmt->getAttribute('kind') === PhpParser\Node\Stmt\Namespace_::KIND_SEMICOLON
+                    && preg_match(
+                        '/\G(?:\s|\/\*.*?\*\/|(?:\/\/|#)[^\n]*\n)*;/s',
+                        $codebase->getFileContents($file_path),
+                        $semicolon,
+                        0,
+                        $bounds[1],
+                    ) === 1
+                    && isset($semicolon[0])
+                ) {
+                    return new FileManipulation(
+                        $stmt->getStartFilePos(),
+                        $bounds[1] + strlen($semicolon[0]),
+                        '',
+                    );
+                }
+            }
+        }
+
+        return new FileManipulation($bounds[0], $bounds[1], $destination_ns);
+    }
+
+    protected function renameProperty(Codebase $codebase, PhpParser\Node\PropertyItem $prop): void
+    {
+        $property_id = strtolower($this->fq_class_name) . '::$' . $prop->name->name;
+        $new_property_name = $codebase->properties_to_rename[$property_id] ?? null;
+
+        if ($new_property_name !== null) {
+            FileManipulationBuffer::add($this->getFilePath(), [
+                new FileManipulation(
+                    (int) $prop->name->getAttribute('startFilePos'),
+                    (int) $prop->name->getAttribute('endFilePos') + 1,
+                    '$' . $new_property_name,
+                ),
+            ]);
         }
     }
 

@@ -5039,6 +5039,79 @@ final class ConstantTest extends TestCase
                     '$b' => 'string',
                 ],
             ],
+            'bitwiseNotClassConstantHasTheValueTheAnalysisGives' => [
+                'code' => '<?php
+                    final class X {
+                        public const A = ~5;
+                        public const B = ~4.0;
+                        public const C = ~PHP_VERSION_ID;
+                        public const D = [Later::FIVE, ~Later::FIVE, ~Later::VERSION, ~Later::DIR];
+                        public const E = [Later::FIVE, ~null];
+                    }
+                    final class Later {
+                        public const FIVE = 5;
+                        public const VERSION = PHP_VERSION_ID;
+                        public const DIR = __DIR__;
+                    }
+
+                    $a = X::A;
+                    $b = X::B;
+                    $c = X::C;
+                    $d = X::D;
+                    $e = X::E;',
+                'assertions' => [
+                    '$a===' => '-6',
+                    '$b===' => '-5',
+                    '$c===' => 'int<min, -2>',
+                    '$d===' => 'list{5, -6, int<min, -2>, non-empty-string}',
+                    '$e===' => 'list{5, mixed}',
+                ],
+                'ignored_issues' => ['InvalidOperand', 'MixedAssignment'],
+            ],
+            'classConstantArrayOffsetOfAUnionType' => [
+                'code' => '<?php
+                    final class X {
+                        public const VALUE = Later::MAP[PHP_OS_FAMILY === "Windows" ? "w" : "u"];
+                        public const OF_EITHER = Later::EITHER["k"];
+                        public const NOT_ALWAYS_THERE = Later::OTHER["k"];
+                    }
+                    final class Later {
+                        public const MAP = ["w" => 1, "u" => "x"];
+                        public const EITHER = PHP_OS_FAMILY === "Windows" ? ["k" => 1] : ["k" => 2];
+                        public const OTHER = PHP_OS_FAMILY === "Windows" ? ["k" => 1] : null;
+                    }
+
+                    $value = X::VALUE;
+                    $of_either = X::OF_EITHER;
+                    $not_always_there = X::NOT_ALWAYS_THERE;',
+                'assertions' => [
+                    '$value===' => "'x'|1",
+                    '$of_either===' => '1|2',
+                    '$not_always_there===' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment', 'PossiblyNullArrayAccess'],
+            ],
+            'defaultReadingALaterConstantKeepsItsUnion' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $x
+                     * @return T
+                     */
+                    function f($x = Later::HALF) {
+                        return $x;
+                    }
+                    final class Later {
+                        public const HALF = PHP_OS_FAMILY === "Windows" ? 1 : null;
+                    }
+
+                    $half = f();',
+                'assertions' => [
+                    '$half===' => '1|null',
+                ],
+                // a default is no T of every call
+                'ignored_issues' => ['InvalidParamDefault'],
+            ],
             'booleanNotClassConstant' => [
                 'code' => '<?php
                     class X {
@@ -5483,7 +5556,7 @@ final class ConstantTest extends TestCase
                     '$product===' => 'list{non-empty-string, int<2, max>, int<min, -1>}',
                     '$quotient===' => 'list{non-empty-string, float|int}',
                     '$pow===' => 'list{non-empty-string, int<1, max>}',
-                    '$bits===' => 'list{non-empty-string, string, int}',
+                    '$bits===' => "list{non-empty-string, '\x9e', int<min, -2>}",
                     '$not===' => 'list{non-empty-string, false}',
                 ],
                 'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainType'],

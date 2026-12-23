@@ -21,12 +21,16 @@ use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
 use Psalm\Internal\Codebase\VariableUseGraph;
+use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Scope\IfConditionalScope;
 use Psalm\Internal\Scope\IfScope;
+use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Issue\ConflictingReferenceConstraint;
 use Psalm\IssueBuffer;
 use Psalm\Storage\Assertion\ArrayKeyExists;
+use Psalm\Storage\Assertion\NestedAssertions;
+use Psalm\Storage\Assertion\NotNestedAssertions;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
@@ -88,6 +92,7 @@ final class IfElseAnalyzer
         $if_scope = new IfScope();
 
         $pre_if_vars = $context->vars_in_scope;
+        $pre_if_assigned_var_ids = $context->assigned_var_ids;
 
         // We need to clone the original context for later use if we're exiting in this if conditional
         if ($stmt->cond instanceof PhpParser\Node\Expr\BinaryOp
@@ -98,6 +103,7 @@ final class IfElseAnalyzer
                 $stmt->stmts,
                 null,
                 [],
+                is_analysed: false,
             );
 
             $has_leaving_statements = ScopeAnalyzer::leavesScope($final_actions);
@@ -110,12 +116,13 @@ final class IfElseAnalyzer
         $pre_cond_reconciled_clauses = $context->reconciled_expression_clauses;
         $pre_cond_clauses = $context->clauses;
         $pre_cond_remove_vars = $context->parent_remove_vars;
+        $pre_cond_vars = $context->vars_in_scope;
+        $else_evaluates_operands = count(FormulaGenerator::getExprsEvaluatedWhere($stmt->cond, false)) > 1;
 
         // the else of an `||` is analysed again from where the condition started, not from where it ended
-        $pre_condition_context = !$if_scope->post_leaving_if_context
-            && count(FormulaGenerator::getExprsEvaluatedWhere($stmt->cond, false)) > 1
-                ? clone $context
-                : null;
+        $pre_condition_context = !$if_scope->post_leaving_if_context && $else_evaluates_operands
+            ? clone $context
+            : null;
 
         try {
             $branch_point = $context->branch_point ?: (int) $stmt->getAttribute('startFilePos');
@@ -137,6 +144,18 @@ final class IfElseAnalyzer
             $assigned_in_conditional_var_ids = $if_conditional_scope->assigned_in_conditional_var_ids;
         } catch (ScopeAnalysisException) {
             return false;
+        }
+
+        if ($else_evaluates_operands) {
+            // each branch defines what the operands assign: the body as they left it, the else as derived below
+            foreach (array_diff_key($assigned_in_conditional_var_ids, $pre_cond_vars) as $var_id => $_) {
+                if (isset($if_context->vars_in_scope[$var_id])
+                    && ($context->vars_in_scope[$var_id]->possibly_undefined ?? false)
+                    && ExpressionIdentifier::isPlainVarId($var_id)
+                ) {
+                    unset($context->vars_in_scope[$var_id], $post_if_context->vars_in_scope[$var_id]);
+                }
+            }
         }
 
         $reassigned_var_ids = FormulaGenerator::getVarsAssignedByOredRightSides(
@@ -195,6 +214,12 @@ final class IfElseAnalyzer
         // this has to go on a separate line because the phar compactor messes with precedence
         $scope_to_clone = $if_scope->post_leaving_if_context ?? $post_if_context;
         $else_context = clone $scope_to_clone;
+        $else_context->phantom_functions += GuardedClasses::functionsWhenResult(
+            $statements_analyzer,
+            $stmt->cond,
+            false,
+        );
+        IfConditionalAnalyzer::narrowVarsWhereFalse($statements_analyzer, $if_conditional_scope, $else_context);
 
         // the else runs when every operand of an `||` was evaluated and falsy, so what they assigned is known there
         $else_rederived_var_ids = array_fill_keys(array_keys($reassigned_var_ids), 1);
@@ -221,6 +246,7 @@ final class IfElseAnalyzer
             if ($i > 0) {
                 // the condition of the previous elseif is false here, like that of the if
                 $else_context->clauses = $if_scope->addNegatedClauses($else_context->clauses);
+                $if_scope->negated_types = Algebra::getTruthsFromFormula($else_context->clauses);
             }
 
             if (ElseIfAnalyzer::analyze(
@@ -258,6 +284,7 @@ final class IfElseAnalyzer
 
         if ($conditional_blocks_leave && !$stmt->elseifs) {
             $context->clauses = $else_context->clauses;
+            $context->phantom_functions += $else_context->phantom_functions;
             foreach ($else_context->vars_in_scope as $var_id => $type) {
                 $context->vars_in_scope[$var_id] = $type;
             }
@@ -415,6 +442,10 @@ final class IfElseAnalyzer
             }
         }
 
+        if ($statements_analyzer->taint_flow_graph) {
+            self::keepTaintsNarrowedInTheBranches($context, $if_scope);
+        }
+
         self::keepWhatTheBranchesLeave(
             $context,
             $vars_before_redefinitions,
@@ -426,7 +457,13 @@ final class IfElseAnalyzer
 
         self::addBranchAssignmentOffsets($context, $if_scope);
 
-        self::addClausesOfEveryBranch($context, $if_scope->end_contexts, $pre_cond_clauses);
+        self::addClausesOfEveryBranch(
+            $context,
+            $if_scope->end_contexts,
+            $pre_cond_clauses,
+            $statements_analyzer,
+            $pre_if_assigned_var_ids,
+        );
 
         if (in_array($if_context, $if_scope->end_contexts, true)) {
             self::addConditionallyDefinedVarClauses(
@@ -526,7 +563,7 @@ final class IfElseAnalyzer
      * @param array<string, bool> $vars_possibly_in_scope_before_if
      * @param array<string, int> $assigned_in_conditional_var_ids
      */
-    private static function addNewVars(
+    public static function addNewVars(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         IfScope $if_scope,
@@ -640,6 +677,49 @@ final class IfElseAnalyzer
         }
 
         $context->vars_in_scope[$var_id] = $combined_type;
+    }
+
+    /**
+     * After `if (!preg_match('/^[a-z]+$/D', $x)) { $x = ''; }`, no branch leaves in `$x` what it held before the if
+     * with all its taints. As the check doesn't change the type, only the data flow of the branches tells it.
+     */
+    private static function keepTaintsNarrowedInTheBranches(Context $context, IfScope $if_scope): void
+    {
+        // those a branch changed, and those the condition tests: only narrowed, they are not redefined
+        $var_ids = $if_scope->possibly_redefined_vars + $if_scope->negated_types;
+
+        foreach ($var_ids as $var_id => $_) {
+            if (!isset($context->vars_in_scope[$var_id])) {
+                continue;
+            }
+
+            $parent_nodes = [];
+
+            foreach ($if_scope->end_contexts as $end_context) {
+                if (!isset($end_context->vars_in_scope[$var_id])) {
+                    continue 2;
+                }
+
+                $parent_nodes = DataFlowNode::combineParentNodes(
+                    $parent_nodes,
+                    $end_context->vars_in_scope[$var_id]->parent_nodes,
+                );
+            }
+
+            foreach ($parent_nodes as $parent_node) {
+                $narrowed_node_id = $parent_node->getNarrowedNodeId();
+
+                // every branch narrowed the value from before the if or replaced it
+                if ($narrowed_node_id !== null
+                    && !isset($parent_nodes[$narrowed_node_id])
+                    && isset($context->vars_in_scope[$var_id]->parent_nodes[$narrowed_node_id])
+                ) {
+                    $context->vars_in_scope[$var_id] = $context->vars_in_scope[$var_id]
+                        ->setParentNodes($parent_nodes);
+                    break;
+                }
+            }
+        }
     }
 
     /**
@@ -868,45 +948,130 @@ final class IfElseAnalyzer
 
     /**
      * What the branches reaching the end of the if all learnt is known after it. A clause from before the if that the
-     * context no longer has was about a value the condition or a branch changed.
+     * context no longer has was about a value the condition or a branch changed. A branch without a clause learnt by
+     * another still has it when the type of one of its variables there makes it true, e.g. a branch that assigns an
+     * object to a variable the others know is not null.
      *
      * @param list<Context> $end_contexts
      * @param list<Clause> $pre_cond_clauses
+     * @param array<string, int> $pre_if_assigned_var_ids
      */
-    private static function addClausesOfEveryBranch(
+    public static function addClausesOfEveryBranch(
         Context $context,
         array $end_contexts,
         array $pre_cond_clauses,
+        ?StatementsAnalyzer $statements_analyzer = null,
+        array $pre_if_assigned_var_ids = [],
     ): void {
-        $common_clauses = null;
-
-        foreach ($end_contexts as $end_context) {
-            $branch_clauses = [];
-
-            foreach ($end_context->clauses as $clause) {
-                if (!$clause->wedge && ($common_clauses === null || isset($common_clauses[$clause->hash]))) {
-                    $branch_clauses[$clause->hash] = $clause;
-                }
-            }
-
-            if ($branch_clauses === []) {
-                return;
-            }
-
-            $common_clauses = $branch_clauses;
-        }
-
-        if ($common_clauses === null) {
+        if ($end_contexts === []) {
             return;
         }
 
+        $candidate_clauses = [];
+        foreach ($end_contexts as $end_context) {
+            foreach ($end_context->clauses as $clause) {
+                if (!$clause->wedge) {
+                    $candidate_clauses[$clause->hash] = $clause;
+                }
+            }
+        }
+
         foreach ([...$context->clauses, ...$pre_cond_clauses] as $clause) {
-            unset($common_clauses[$clause->hash]);
+            unset($candidate_clauses[$clause->hash]);
+        }
+
+        $common_clauses = [];
+        foreach ($candidate_clauses as $hash => $clause) {
+            foreach ($end_contexts as $end_context) {
+                if (!self::branchHasClause($end_context, $clause)
+                    && ($statements_analyzer === null
+                        || !self::branchTypesSatisfyClause(
+                            $statements_analyzer,
+                            $end_context,
+                            $clause,
+                            $pre_if_assigned_var_ids,
+                        ))
+                ) {
+                    continue 2;
+                }
+            }
+
+            $common_clauses[$hash] = $clause;
         }
 
         if ($common_clauses !== []) {
             $context->clauses = Algebra::simplifyCNF([...$context->clauses, ...array_values($common_clauses)]);
         }
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private static function branchHasClause(Context $end_context, Clause $clause): bool
+    {
+        foreach ($end_context->clauses as $branch_clause) {
+            if ($branch_clause->hash === $clause->hash) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether the type the branch assigned to a variable of the clause makes one of its assertions always true
+     *
+     * @param array<string, int> $pre_if_assigned_var_ids
+     */
+    private static function branchTypesSatisfyClause(
+        StatementsAnalyzer $statements_analyzer,
+        Context $end_context,
+        Clause $clause,
+        array $pre_if_assigned_var_ids,
+    ): bool {
+        if (!$clause->reconcilable) {
+            return false;
+        }
+
+        foreach ($clause->possibilities as $var_id => $assertions) {
+            // only what the if assigned: the type of anything else may have been widened back to what its
+            // declaration says, which doesn't say e.g. that a property is not set yet
+            $var_type = isset($end_context->assigned_var_ids[$var_id])
+                && $end_context->assigned_var_ids[$var_id] !== ($pre_if_assigned_var_ids[$var_id] ?? null)
+                    ? $end_context->vars_in_scope[$var_id] ?? null
+                    : null;
+
+            if ($var_type === null || $var_type->possibly_undefined || $var_type->hasMixed()) {
+                continue;
+            }
+
+            foreach ($assertions as $assertion) {
+                // about the types of other variables
+                if ($assertion instanceof NestedAssertions || $assertion instanceof NotNestedAssertions) {
+                    continue;
+                }
+
+                $failed_reconciliation = Reconciler::RECONCILIATION_OK;
+
+                $negated_type = AssertionReconciler::reconcile(
+                    $assertion->getNegation(),
+                    $var_type,
+                    $var_id,
+                    $statements_analyzer,
+                    false,
+                    [],
+                    null,
+                    [],
+                    $failed_reconciliation,
+                );
+
+                if ($negated_type->isNever()) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -916,7 +1081,7 @@ final class IfElseAnalyzer
      * @param list<Context> $end_contexts
      * @return list<Clause>
      */
-    private static function withoutClausesChangedInOtherBranches(
+    public static function withoutClausesChangedInOtherBranches(
         array $negated_clauses,
         Context $if_context,
         Context $post_if_context,
@@ -944,7 +1109,7 @@ final class IfElseAnalyzer
      * @param list<Clause> $negated_clauses
      * @param array<string, Union> $pre_if_vars
      */
-    private static function addConditionallyDefinedVarClauses(
+    public static function addConditionallyDefinedVarClauses(
         Context $context,
         Context $if_context,
         array $negated_clauses,
@@ -1196,7 +1361,7 @@ final class IfElseAnalyzer
 
         $context->phantom_classes = [
             ...$phantom_classes_before_cond,
-            ...GuardedClasses::unknownWhenResult($stmt->cond, false, $codebase),
+            ...GuardedClasses::unknownWhenResult($statements_analyzer, $stmt->cond, false),
         ];
 
         // the elseifs and the else run where the condition is false too

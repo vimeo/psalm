@@ -4,11 +4,9 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Provider;
 
-use Closure;
 use PhpParser\Node\Arg;
 use Psalm\CodeLocation;
 use Psalm\Context;
-use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\ParamsProvider\FfiPreferRefParamsProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\PdoStatementSetFetchMode;
 use Psalm\Plugin\EventHandler\Event\MethodParamsProviderEvent;
@@ -25,18 +23,11 @@ use function strtolower;
  */
 final class MethodParamsProvider
 {
-    /**
-     * @var array<
-     *   lowercase-string,
-     *   array<Closure(MethodParamsProviderEvent): ?array<int, FunctionLikeParameter>>
-     * >
-     */
-    private static array $handlers = [];
+    /** @use HookHandlersTrait<MethodParamsProviderEvent, ?array<int, FunctionLikeParameter>> */
+    use HookHandlersTrait;
 
     public function __construct()
     {
-        self::$handlers = [];
-
         $this->registerClass(PdoStatementSetFetchMode::class);
         $this->registerClass(FfiPreferRefParamsProvider::class);
     }
@@ -47,28 +38,8 @@ final class MethodParamsProvider
     public function registerClass(string $class): void
     {
         if (is_subclass_of($class, MethodParamsProviderInterface::class, true)) {
-            $callable = $class::getMethodParams(...);
-
-            foreach ($class::getClassLikeNames() as $fq_classlike_name) {
-                $this->registerClosure($fq_classlike_name, $callable);
-            }
+            $this->registerHandler($class::getClassLikeNames(), $class::getMethodParams(...));
         }
-    }
-
-    /**
-     * @param Closure(MethodParamsProviderEvent): ?array<int, FunctionLikeParameter> $c
-     */
-    public function registerClosure(string $fq_classlike_name, Closure $c): void
-    {
-        self::$handlers[strtolower($fq_classlike_name)][] = Perf\Collector::wrap($c, 'MethodParams');
-    }
-
-    /**
-     * @psalm-external-mutation-free
-     */
-    public function has(string $fq_classlike_name): bool
-    {
-        return isset(self::$handlers[strtolower($fq_classlike_name)]);
     }
 
     /**
@@ -83,7 +54,7 @@ final class MethodParamsProvider
         ?Context $context = null,
         ?CodeLocation $code_location = null,
     ): ?array {
-        foreach (self::$handlers[strtolower($fq_classlike_name)] ?? [] as $class_handler) {
+        foreach ($this->handlers[strtolower($fq_classlike_name)] ?? [] as $class_handler) {
             $event = new MethodParamsProviderEvent(
                 $fq_classlike_name,
                 $method_name_lowercase,
