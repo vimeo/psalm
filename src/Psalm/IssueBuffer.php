@@ -18,6 +18,7 @@ use Psalm\Internal\FileManipulation\UnusedSuppressionRemover;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Perf\DumpWriter;
 use Psalm\Internal\Provider\FileProvider;
+use Psalm\Internal\Verify\Witness;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\ConfigIssue;
 use Psalm\Issue\MixedIssue;
@@ -489,7 +490,10 @@ final class IssueBuffer
      */
     public static function add(CodeIssue $e, bool $is_fixable = false): bool
     {
-        return self::addAtLevel($e, Config::getInstance()->getReportingLevelForIssue($e), $is_fixable);
+        // no setting is about a witness, which addIssueData() keeps out of the reported issues
+        $level = $e instanceof Witness ? Config::REPORT_INFO : Config::getInstance()->getReportingLevelForIssue($e);
+
+        return self::addAtLevel($e, $level, $is_fixable);
     }
 
     /**
@@ -606,6 +610,12 @@ final class IssueBuffer
             self::$issues_data[$file_path][] = $issue;
 
             return true;
+        }
+
+        if ($issue->group_key === Witness::class) {
+            self::$held_back_issues[$file_path][] = $issue;
+
+            return false;
         }
 
         $group = $issue->type . ' ' . $issue->group_key . ' ' . $issue->message;
@@ -1188,6 +1198,10 @@ final class IssueBuffer
             self::maybeAdd($issue);
         }
 
+        if ($project_analyzer->verification !== null) {
+            self::$issues_data = self::getAllIssuesData();
+        }
+
         $issues_data = [];
 
         if (self::$issues_data) {
@@ -1229,6 +1243,10 @@ final class IssueBuffer
             foreach (self::getUnusedIssueHandlerSuppressions($codebase->config) as $issue_data) {
                 $issues_data['config'][] = $issue_data;
             }
+        }
+
+        if ($project_analyzer->verification !== null) {
+            $issues_data = self::$issues_data = $project_analyzer->verification->verify($issues_data);
         }
 
         Perf\Collector::step('output');
@@ -1362,6 +1380,8 @@ final class IssueBuffer
                 !$prints_to_console && !$report_options->agent_output,
             );
         }
+
+        $project_analyzer->verification?->finish($error_count, $type_coverage_message);
 
         // a taint analysis run in GitHub Actions that writes a SARIF report exits successfully, so that a following
         // step can upload the report; every other combination exits with an error when issues were found or the

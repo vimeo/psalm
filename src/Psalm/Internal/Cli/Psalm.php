@@ -31,6 +31,7 @@ use Psalm\Internal\Provider\FileStorageCacheProvider;
 use Psalm\Internal\Provider\ParserCacheProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\Stubs\Generator\StubsGenerator;
+use Psalm\Internal\Verify\Verification;
 use Psalm\Internal\VersionUtils;
 use Psalm\IssueBuffer;
 use Psalm\Progress\DebugProgress;
@@ -175,6 +176,7 @@ final class Psalm
         'update-baseline',
         'use-baseline:',
         'use-ini-defaults',
+        'verify::',
         'version',
         'php-version:',
         'generate-json-map:',
@@ -385,6 +387,8 @@ final class Psalm
             );
         }
 
+        $receipt_path = self::initVerify($options, $args, $paths_to_check !== null, $overlay_cwd);
+
         if ($paths_to_check !== null && isset($options['min-type-coverage'])) {
             fwrite(STDERR, 'Cannot check the minimum type coverage when checking specific files' . PHP_EOL);
             exit(1);
@@ -498,6 +502,10 @@ final class Psalm
         );
 
         $project_analyzer->record_references = isset($options['record-references']);
+
+        $project_analyzer->verification = isset($options['verify'])
+            ? new Verification($project_analyzer->getCodebase(), $receipt_path)
+            : null;
 
         $start_time = microtime(true);
 
@@ -735,6 +743,45 @@ final class Psalm
 
         fwrite(STDERR, '--min-type-coverage expects a percentage from 0 to 100 with at most two decimals' . PHP_EOL);
         exit(1);
+    }
+
+    /**
+     * @param array<string, false|list<false|string>|string> $options
+     * @param-out array<string, false|list<false|string>|string> $options
+     * @param list<string> $args
+     * @return ?string the absolute path of the receipt that `--verify=PATH` asks for
+     */
+    private static function initVerify(array &$options, array $args, bool $has_paths, string $cwd): ?string
+    {
+        // the option parser drops an empty value: that run would check nothing
+        $receipt = in_array('--verify=', $args, true) ? '' : $options['verify'] ?? null;
+
+        if ($receipt === null) {
+            return null;
+        }
+
+        $path = is_string($receipt) && $receipt !== '' ? Path::makeAbsolute($receipt, $cwd) : null;
+        $error = match (true) {
+            $path === null && $receipt !== false => '--verify takes one path, that of the receipt to create',
+            $path !== null && file_exists($path) => $path . ' already exists',
+            $has_paths || isset($options['set-baseline']) || isset($options['update-baseline'])
+                || isset($options['clear-cache']) || isset($options['clear-global-cache'])
+                || isset($options['consolidate-cache'])
+                => '--verify cannot be combined with file paths, --set-baseline, --update-baseline, --clear-cache,'
+                    . ' --clear-global-cache or --consolidate-cache',
+            default => null,
+        };
+
+        if ($error !== null) {
+            fwrite(STDERR, $error . PHP_EOL);
+            exit(1);
+        }
+
+        // the baseline hides errors, and a server must not reuse the issues of this run, which hold its witnesses
+        $options['ignore-baseline'] = false;
+        $options['no-reference-cache'] = false;
+
+        return $path;
     }
 
     /**
@@ -1667,6 +1714,11 @@ final class Psalm
                 Update the baseline by removing fixed issues. This will not add new issues to the baseline
 
                 Add --include-php-versions to also include a list of PHP extension versions
+
+        Testing:
+            --verify[=RECEIPT]
+                Check the `// error: IssueType "text"` comments and Psalm\Testing\assertType() calls in fixtures/ next
+                to the config. Exits with 0 if they hold, 2 if not, 255 if not all was analyzed. Writes RECEIPT (JSON)
 
         Plugins:
             --plugin=PATH

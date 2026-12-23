@@ -39,6 +39,12 @@ Run Psalm on the PHP version CI uses: a Psalm installed in a tool directory (`to
   (exit `2`) when the share of the whole project drops below 95 %.
 - `--php-version=8.3` analyses for another PHP version than the one in `composer.json`.
 
+## Testing a plugin or stubs
+
+- `--verify` checks the files in `fixtures/` next to the config: `// error: IssueType "text"` comments for the
+  errors of a line, `Psalm\Testing\assertType('T', $value)` for types. Exit `0` all hold, `2` one does not or there
+  is another error, `255` something was not analyzed. `--verify=PATH` also writes a JSON receipt.
+
 ## Finding code
 
 - `--find-references-to=` lists where a class (`App\Foo`), method (`App\Foo::bar`), property

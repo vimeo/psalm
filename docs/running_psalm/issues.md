@@ -328,6 +328,7 @@
  - [UnimplementedAbstractMethod](issues/UnimplementedAbstractMethod.md)
  - [UnimplementedInterfaceMethod](issues/UnimplementedInterfaceMethod.md)
  - [UninitializedProperty](issues/UninitializedProperty.md)
+ - [UnmetExpectation](issues/UnmetExpectation.md)
  - [UnnecessaryVarAnnotation](issues/UnnecessaryVarAnnotation.md)
  - [UnrecognizedExpression](issues/UnrecognizedExpression.md)
  - [UnrecognizedStatement](issues/UnrecognizedStatement.md)
