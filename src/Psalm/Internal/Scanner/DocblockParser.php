@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Scanner;
 
+use Closure;
 use PhpParser\Comment\Doc;
 use Psalm\DocComment;
 use Psalm\Exception\DocblockParseException;
@@ -201,6 +202,36 @@ final class DocblockParser
         if ($inheritors !== null) {
             $docblock->combined_tags['psalm-inheritors'] = $inheritors;
         }
+    }
+
+    /**
+     * What $read makes of each of the $tags. One it can't read goes to $report, and the others still count.
+     *
+     * @template T
+     * @param array<int, string> $tags
+     * @param Closure(string, int): ?T $read
+     * @param Closure(DocblockParseException): void $report
+     * @return list<T>
+     */
+    public static function readTags(array $tags, Closure $read, Closure $report): array
+    {
+        $read_tags = [];
+
+        foreach ($tags as $offset => $tag) {
+            try {
+                $read_tag = $read($tag, $offset);
+            } catch (DocblockParseException $e) {
+                $report($e);
+
+                continue;
+            }
+
+            if ($read_tag !== null) {
+                $read_tags[] = $read_tag;
+            }
+        }
+
+        return $read_tags;
     }
 
     /**
