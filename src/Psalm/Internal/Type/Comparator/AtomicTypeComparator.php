@@ -63,6 +63,7 @@ use function array_all;
 use function array_any;
 use function array_diff_key;
 use function array_filter;
+use function array_find;
 use function array_intersect_key;
 use function array_map;
 use function array_shift;
@@ -435,7 +436,20 @@ final class AtomicTypeComparator
         if ($input_type_part instanceof TObject &&
             $container_type_part instanceof TCallable
         ) {
-            return true;
+            $callable_object = $input_type_part instanceof TObjectWithProperties
+                ? array_find(
+                    $input_type_part->extra_types,
+                    static fn(Atomic $extra_type): bool => $extra_type instanceof TCallableObject,
+                )
+                : null;
+
+            return $callable_object === null
+                || CallableTypeComparator::isContainedBy(
+                    $codebase,
+                    $callable_object,
+                    $container_type_part,
+                    $atomic_comparison_result,
+                );
         }
 
         // a string may name a function, which is never numeric
@@ -551,13 +565,14 @@ final class AtomicTypeComparator
             return false;
         }
 
-        // an object with properties that is also an instance of a class is contained by that class
+        // an object with properties that is also an instance of a class is contained by that class, and by a callable
+        // object if it is also one
         if ($input_type_part instanceof TObjectWithProperties
             && $input_type_part->extra_types
-            && $container_type_part instanceof TNamedObject
+            && ($container_type_part instanceof TNamedObject || $container_type_part instanceof TCallableObject)
         ) {
             foreach ($input_type_part->extra_types as $extra_type) {
-                if ($extra_type instanceof TNamedObject
+                if (($extra_type instanceof TNamedObject || $extra_type instanceof TCallableObject)
                     && self::isContainedBy(
                         $codebase,
                         $extra_type,
@@ -1799,28 +1814,31 @@ final class AtomicTypeComparator
 
     /**
      * Whether a $callable (`callable`, `callable-object`) may be an $object: a child of its class, or an implementation
-     * of its interface, may declare __invoke()
+     * of its interface, may declare __invoke(), as may an object of a shape
      *
-     * @psalm-assert-if-true TNamedObject $object
+     * @psalm-assert-if-true TNamedObject|TObjectWithProperties $object
      * @psalm-capabilities read-props
      */
     public static function mayBeTheSameCallableObject(Codebase $codebase, Atomic $callable, Atomic $object): bool
     {
         return ($callable instanceof TCallableObject || $callable::class === TCallable::class)
-            && $object instanceof TNamedObject
-            && $codebase->classlike_storage_provider->has($object->value)
-            && !$codebase->classlike_storage_provider->get($object->value)->final;
+            && ($object instanceof TObjectWithProperties
+                || ($object instanceof TNamedObject
+                    && $codebase->classlike_storage_provider->has($object->value)
+                    && !$codebase->classlike_storage_provider->get($object->value)->final));
     }
 
     /**
-     * @psalm-capabilities read-props
+     * Whether an object of a shape may be an $object: a child of its class may declare the properties, and a final
+     * class may have them through __get()
      */
     private static function mayBeTheSameShapedObject(Codebase $codebase, Atomic $shape, Atomic $object): bool
     {
         return $shape instanceof TObjectWithProperties
             && $object instanceof TNamedObject
             && $codebase->classlike_storage_provider->has($object->value)
-            && !$codebase->classlike_storage_provider->get($object->value)->final;
+            && (!$codebase->classlike_storage_provider->get($object->value)->final
+                || AssertionReconciler::getShapedObject($codebase, $shape, $object) !== null);
     }
 
     /**

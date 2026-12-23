@@ -2591,6 +2591,114 @@ final class CallableTest extends TestCase
                 ],
                 'ignored_issues' => ['MixedAssignment'],
             ],
+            'isCallableOfAnObjectShapeKeepsItsProperties' => [
+                'code' => '<?php
+                    /** @param callable-object $c */
+                    function takesCallableObject(object $c): void {}
+
+                    /** @param object{a: int} $o */
+                    function f(object $o): int {
+                        if (!is_callable($o)) {
+                            return $o->a;
+                        }
+
+                        $o();
+                        takesCallableObject($o);
+                        /** @psalm-check-type-exact $o = object{a: int}&callable-object */;
+
+                        return $o->a;
+                    }
+
+                    /**
+                     * @template T of object{a: int}
+                     * @param T $o
+                     */
+                    function g(object $o): int {
+                        if (is_callable($o)) {
+                            $o();
+
+                            return $o->a;
+                        }
+
+                        return 0;
+                    }',
+            ],
+            'callableObjectFoundTraversableOrCountableStaysCallable' => [
+                'code' => '<?php
+                    /** @param callable-object $o */
+                    function f(object $o): void {
+                        if ($o instanceof Traversable) {
+                            $o();
+                        }
+
+                        if (is_iterable($o)) {
+                            $o();
+                        }
+
+                        if (is_countable($o)) {
+                            $o();
+                            echo count($o);
+                        }
+                    }
+
+                    /** @param callable-object(int): string $o */
+                    function g(object $o): string {
+                        return $o instanceof Countable ? $o(count($o)) : "";
+                    }',
+            ],
+            'callableObjectCanBeIdenticalToAnObjectShape' => [
+                'code' => '<?php
+                    /**
+                     * @param callable-object $c
+                     * @param object{a: int} $o
+                     */
+                    function f(object $c, object $o): int {
+                        if ($c === $o) {
+                            $c();
+
+                            return $c->a;
+                        }
+
+                        if ($o === $c) {
+                            $o();
+
+                            return $o->a;
+                        }
+
+                        return 0;
+                    }',
+            ],
+            'callableObjectShapeIsCalledAndAcceptedForACallable' => [
+                'code' => '<?php
+                    function takesCallable(callable $c): void {}
+
+                    /** @param callable-object $c */
+                    function takesCallableObject(object $c): void {}
+
+                    /** @param object{a: int}&callable-object $o */
+                    function f(object $o): int {
+                        $o();
+                        takesCallable($o);
+                        takesCallableObject($o);
+
+                        return $o->a;
+                    }
+
+                    /** @param object{a: int}&Countable&callable-object(int): string $o */
+                    function g(object $o): string {
+                        return $o(1);
+                    }
+
+                    /** @param object{a: int}&Closure(int): string $o */
+                    function h(object $o): string {
+                        return $o(1);
+                    }
+
+                    /** @param iterable<int, int>&callable-object $o */
+                    function i(iterable $o): void {
+                        $o();
+                    }',
+            ],
             'callableArrayNamingAMagicMethodMatchesATypedCallable' => [
                 'code' => '<?php
                     /**
@@ -9840,6 +9948,28 @@ final class CallableTest extends TestCase
                     }
 
                     callCountable(new CountedString());',
+                'error_message' => 'InvalidArgument',
+            ],
+            'callableObjectShapeForAPureCallable' => [
+                'code' => '<?php
+                    /** @param pure-callable $c */
+                    function takesPure(callable $c): void {}
+
+                    /** @param object{a: int}&callable-object $o */
+                    function f(object $o): void {
+                        takesPure($o);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'callableObjectShapeOfAnotherSignature' => [
+                'code' => '<?php
+                    /** @param callable(int): string $c */
+                    function takesIntToString(callable $c): void {}
+
+                    /** @param object{a: int}&callable-object(string): string $o */
+                    function f(object $o): void {
+                        takesIntToString($o);
+                    }',
                 'error_message' => 'InvalidArgument',
             ],
             'impureCallableObjectForAPureOne' => [
