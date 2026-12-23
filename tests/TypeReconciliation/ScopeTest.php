@@ -1158,6 +1158,218 @@ final class ScopeTest extends TestCase
                     '$d===' => '1|non-falsy-string',
                 ],
             ],
+            'elseifConditionAssignmentIsKeptAfterTheIf' => [
+                'code' => '<?php
+                    function maybe(): ?int {
+                        return rand(0, 1) ? 1 : null;
+                    }
+
+                    function withElse(?int $a): void {
+                        if ($a === null) {
+                            return;
+                        } elseif (($a = maybe()) !== null) {
+                            echo 1;
+                        } else {
+                            echo 2;
+                        }
+                        /** @psalm-check-type-exact $a = int|null */
+                        echo 3;
+                    }
+
+                    function withoutElse(?int $a): void {
+                        if ($a === null) {
+                            return;
+                        } elseif (($a = maybe()) !== null) {
+                            echo 1;
+                        }
+                        /** @psalm-check-type-exact $a = int|null */
+                        echo 3;
+                    }
+
+                    function afterAnotherElseif(?int $a, bool $b): void {
+                        if ($a === null) {
+                            return;
+                        } elseif ($b) {
+                            echo 1;
+                        } elseif (($a = maybe()) === 4) {
+                            echo 2;
+                        }
+                        /** @psalm-check-type-exact $a = int|null */
+                        echo 3;
+                    }
+
+                    function beforeAnotherElseif(?int $a, bool $b): void {
+                        if ($a === null) {
+                            return;
+                        } elseif (($a = maybe()) !== null) {
+                            echo 1;
+                        } elseif ($b) {
+                            echo 2;
+                        } else {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $a = int|null */
+                        echo 3;
+                    }
+
+                    function inTheElseOfAnotherIf(?int $a, bool $b): void {
+                        if ($a === null) {
+                            $a = 1;
+                        } else {
+                            if ($b) {
+                                echo 1;
+                            } elseif (($a = maybe()) !== null) {
+                                echo 2;
+                            }
+                        }
+                        /** @psalm-check-type-exact $a = int|null */
+                        echo 3;
+                    }
+
+                    /** @param-out ?int $a */
+                    function out(?int &$a): bool {
+                        $a = maybe();
+                        return $a === 1;
+                    }
+
+                    function leavingElseif(?int $a, bool $b): void {
+                        if ($a === null) {
+                            return;
+                        } elseif ($b) {
+                            echo 1;
+                        } elseif (out($a)) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $a = int|null */
+                        echo 3;
+                    }
+
+                    function byReference(?int $a): void {
+                        if ($a === null) {
+                            return;
+                        } elseif (out($a) && $a !== null) {
+                            echo 1;
+                        } else {
+                            echo 2;
+                        }
+                        /** @psalm-check-type-exact $a = int|null */
+                        echo 3;
+                    }
+
+                    final class P {
+                        public ?int $p = null;
+
+                        public function property(): void {
+                            if ($this->p === null) {
+                                return;
+                            } elseif (($this->p = maybe()) !== null) {
+                                echo 1;
+                            }
+                            /** @psalm-check-type-exact $this->p = int|null */
+                            echo 3;
+                        }
+                    }
+
+                    function branchesLeavingTheNull(?int $a): void {
+                        if ($a === null) {
+                            return;
+                        } elseif (($a = maybe()) === null) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $a = int */
+                        echo 3;
+                    }
+
+                    function elseAssigningAgain(?int $a): void {
+                        if ($a === null) {
+                            return;
+                        } elseif (($a = maybe()) !== null) {
+                            echo 1;
+                        } else {
+                            $a = 4;
+                        }
+                        /** @psalm-check-type-exact $a = int */
+                        echo 3;
+                    }',
+            ],
+            'elseNarrowingAVariableKeepsItsTypeAfterTheIf' => [
+                'code' => '<?php
+                    class Foo {
+                        public ?string $p = null;
+                    }
+                    final class Baz extends Foo {}
+                    interface Bar {}
+
+                    function ifElse(Foo $a): void {
+                        if (!$a instanceof Bar) {
+                            echo 1;
+                        } else {
+                            echo 2;
+                        }
+                        /** @psalm-check-type-exact $a = Foo */
+                        echo 3;
+                    }
+
+                    function elseifElse(Foo $a, bool $b): void {
+                        if ($b) {
+                            echo 1;
+                        } elseif (!$a instanceof Bar) {
+                            echo 2;
+                        } else {
+                            echo 3;
+                        }
+                        /** @psalm-check-type-exact $a = Foo */
+                        echo 4;
+                    }
+
+                    function implicitElse(Foo $a, bool $b): void {
+                        if ($b) {
+                            echo 1;
+                        } elseif (!$a instanceof Bar) {
+                            echo 2;
+                        }
+                        /** @psalm-check-type-exact $a = Foo */
+                        echo 4;
+                    }
+
+                    /**
+                     * @template T of Foo
+                     * @param T $a
+                     */
+                    function keepsProperties(Foo $a): int {
+                        if ($a->p === null) {
+                            return 0;
+                        }
+                        if (!$a instanceof Bar) {
+                            echo 1;
+                        } else {
+                            echo 2;
+                        }
+                        return strlen($a->p);
+                    }
+
+                    function ifAssigning(Foo $a, bool $b): void {
+                        if (!$a instanceof Bar) {
+                            $a = new Baz();
+                        } elseif ($b) {
+                            $a = new Baz();
+                        } else {
+                            echo 1;
+                        }
+                        /** @psalm-check-type-exact $a = Baz|Foo&Bar */
+                        echo 2;
+                    }
+
+                    function onlyTheElseReachesTheEnd(Foo $a): void {
+                        if (!$a instanceof Bar) {
+                            return;
+                        } else {
+                            echo 1;
+                        }
+                        /** @psalm-check-type-exact $a = Foo&Bar */
+                        echo 2;
+                    }',
+            ],
             'propertyUnsetInABranchKeepsItsDeclaredType' => [
                 'code' => '<?php
                     final class A {
