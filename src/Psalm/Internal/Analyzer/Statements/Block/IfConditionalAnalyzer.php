@@ -478,28 +478,7 @@ final class IfConditionalAnalyzer
 
         $context->removeClausesOfVarsChangedSince($pre_cond_remove_vars);
 
-        $if_context->clauses = $body_entry_clauses
-            ? Algebra::simplifyCNF([...$body_entry_clauses, ...$simplified_if_clauses])
-            : $simplified_if_clauses;
-
-        if ($if_context->reconciled_expression_clauses) {
-            $reconciled_expression_clauses = $if_context->reconciled_expression_clauses;
-
-            $if_context->clauses = array_values(
-                array_filter(
-                    $if_context->clauses,
-                    static fn(Clause $c): bool => !in_array($c->hash, $reconciled_expression_clauses, true),
-                ),
-            );
-
-            if (count($if_context->clauses) === 1
-                && $if_context->clauses[0]->wedge
-                && !$if_context->clauses[0]->possibilities
-            ) {
-                $if_context->clauses = [];
-                $if_context->reconciled_expression_clauses = [];
-            }
-        }
+        self::setBodyClauses($if_context, $body_entry_clauses, $simplified_if_clauses);
 
         try {
             $if_scope->negated_clauses = $get_negated_clauses();
@@ -517,6 +496,38 @@ final class IfConditionalAnalyzer
             $negated_referenced_var_ids,
             $if_scope->active_negated_types,
         );
+    }
+
+    /**
+     * Gives the body the clauses that held before the condition and those of the condition, without the ones the
+     * operands of the condition reconciled
+     *
+     * @param list<Clause> $entry_clauses
+     * @param list<Clause> $cond_clauses
+     */
+    public static function setBodyClauses(Context $body_context, array $entry_clauses, array $cond_clauses): void
+    {
+        $clauses = $entry_clauses
+            ? Algebra::simplifyCNF([...$entry_clauses, ...$cond_clauses])
+            : $cond_clauses;
+
+        $reconciled_expression_clauses = $body_context->reconciled_expression_clauses;
+
+        if ($reconciled_expression_clauses) {
+            $clauses = array_values(array_filter(
+                $clauses,
+                static fn(Clause $c): bool => !in_array($c->hash, $reconciled_expression_clauses, true),
+            ));
+
+            if (count($clauses) === 1 && $clauses[0]->wedge && !$clauses[0]->possibilities) {
+                $clauses = [];
+            }
+
+            // the body may test a new value of the variable in the same way
+            $body_context->reconciled_expression_clauses = [];
+        }
+
+        $body_context->clauses = $clauses;
     }
 
     /**
