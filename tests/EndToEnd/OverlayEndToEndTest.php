@@ -9,6 +9,7 @@ use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
+use Psalm\Tests\Config\Plugin\FactsPlugin;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use SplFileInfo;
@@ -980,6 +981,31 @@ final class OverlayEndToEndTest extends TestCase
         [$code, $envelope, $stderr] = $this->overlay($signature, $debug, false, $options);
         $this->assertStringContainsString('"strategy":"S3-fresh"', $stderr);
         $this->assertSame([0, $plugins], [$code, $envelope['not_modelled'] ?? null]);
+    }
+
+    public function testAFileAPluginReadsCannotBeOverlaidAndItsChangeOutdatesTheRecording(): void
+    {
+        $facts = $this->project . '/facts/deprecated.txt';
+        $this->writeFiles(['A.php' => self::A, 'B.php' => self::B]);
+        mkdir($this->project . '/facts');
+        file_put_contents($facts, '');
+        $plugins = '<plugins>' . FactsPlugin::DECLARATION . '</plugins></psalm>';
+        file_put_contents($this->project . '/psalm.xml', str_replace('</psalm>', $plugins, self::CONFIG));
+        // the recording has a key of its own
+        $options = ['--no-reflection-cache'];
+        $this->recordReferences($options);
+
+        $this->assertSame(
+            ['unsupported', (string) realpath($facts)
+                . ' is read by the plugin FactsPlugin: its overlay is not supported yet'],
+            $this->failure(['--overlay=facts/deprecated.txt=facts/deprecated.txt', ...$options]),
+        );
+
+        file_put_contents($facts, 'App\A');
+        $this->assertSame(
+            'references_not_recorded',
+            $this->failure(['--overlay=src/A.php=src/A.php', ...$options])[0],
+        );
     }
 
     public function testAnAnswerThatCannotBeWrittenExits255(): void
