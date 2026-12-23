@@ -426,6 +426,23 @@ final class NestedTemplateTest extends TestCase
                     }',
                 'error_message' => 'InvalidReturnStatement',
             ],
+            'intersectedTemplateIsNotATemplateOfAUnionItIsBoundTo' => [
+                'code' => '<?php
+                    interface Marker {}
+
+                    /**
+                     * @template U of Countable
+                     * @template T of U|Iterator
+                     */
+                    abstract class Mapper {
+                        /**
+                         * @param T&Marker $t
+                         * @return U
+                         */
+                        public function map(object $t): object { return $t; }
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
             'nestedTemplateExtendsInvalid' => [
                 'code' => '<?php
                     namespace Foo;

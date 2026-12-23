@@ -66,10 +66,14 @@ final class TypeComparatorTest extends TestCase
 
     /**
      * @param array<string, TNamedObject|TObjectWithProperties> $input_extra_types
+     * @param array<lowercase-string, string> $methods
      */
     #[DataProvider('checkedMethodsCases')]
-    public function testCheckedMethodsOfAnIntersection(array $input_extra_types, bool $is_contained): void
-    {
+    public function testCheckedMethodsOfAnIntersection(
+        array $input_extra_types,
+        bool $is_contained,
+        array $methods = ['run' => 'object::run'],
+    ): void {
         $this->addFile('somefile.php', '<?php interface A {} interface B { public function run(): void; } interface C {}');
         $this->analyzeFile('somefile.php', new Context());
 
@@ -77,13 +81,14 @@ final class TypeComparatorTest extends TestCase
             $this->project_analyzer->getCodebase(),
             new Union([new TNamedObject('A', false, false, $input_extra_types)]),
             new Union([new TNamedObject('A', false, false, [
-                'object' => new TObjectWithProperties([], ['run' => 'object::run']),
+                'object' => new TObjectWithProperties([], $methods),
             ])]),
         ));
     }
 
     /**
-     * @return iterable<string, array{array<string, TNamedObject|TObjectWithProperties>, bool}>
+     * @return iterable<string, array{0: array<string, TNamedObject|TObjectWithProperties>, 1: bool, 2?: array<lowercase-string, string>}>
+     * @psalm-pure
      */
     public static function checkedMethodsCases(): iterable
     {
@@ -92,6 +97,10 @@ final class TypeComparatorTest extends TestCase
         yield 'checked too' => [[
             'object' => new TObjectWithProperties([], ['run' => 'object::run', 'foo' => 'object::foo']),
         ], true];
+        yield 'declared and checked' => [[
+            'B' => new TNamedObject('B'),
+            'object' => new TObjectWithProperties([], ['foo' => 'object::foo']),
+        ], true, ['run' => 'object::run', 'foo' => 'object::foo']];
         yield 'another one checked' => [[
             'object' => new TObjectWithProperties([], ['foo' => 'object::foo']),
         ], false];

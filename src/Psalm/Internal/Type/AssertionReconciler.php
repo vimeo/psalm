@@ -2811,6 +2811,39 @@ final class AssertionReconciler extends Reconciler
     }
 
     /**
+     * Two objects without their shapes, and the shape an object of both has: `Box&object{a: int}` narrowed to
+     * `Box&object{b: string}` has both properties. That shape is null if no object has both.
+     *
+     * @return array{TNamedObject, TNamedObject, ?TObjectWithProperties}|null null if one of the types has no shape
+     */
+    private static function extractSharedShape(Codebase $codebase, Atomic $type_1, Atomic $type_2): ?array
+    {
+        if (!$type_1 instanceof TNamedObject || !$type_2 instanceof TNamedObject) {
+            return null;
+        }
+
+        $extra_types_1 = $type_1->extra_types;
+        $extra_types_2 = $type_2->extra_types;
+        $shape_1 = $extra_types_1['object'] ?? null;
+        $shape_2 = $extra_types_2['object'] ?? null;
+
+        if (!$shape_1 instanceof TObjectWithProperties || !$shape_2 instanceof TObjectWithProperties) {
+            return null;
+        }
+
+        unset($extra_types_1['object'], $extra_types_2['object']);
+
+        $shape = Type::intersectUnionTypes(new Union([$shape_1]), new Union([$shape_2]), $codebase);
+        $shape = $shape !== null && $shape->isSingleAtomic() ? $shape->getSingleAtomic() : null;
+
+        return [
+            $type_1->setIntersectionTypes($extra_types_1),
+            $type_2->setIntersectionTypes($extra_types_2),
+            $shape instanceof TObjectWithProperties ? $shape : null,
+        ];
+    }
+
+    /**
      * The parts of the existing type that an assertion of an object type with an interface on either side keeps
      *
      * @return list<Atomic>
@@ -2836,6 +2869,21 @@ final class AssertionReconciler extends Reconciler
                     : $part,
                 $parts,
             )));
+        }
+
+        $shaped_objects = self::extractSharedShape($codebase, $existing_var_type_part, $new_type_part);
+
+        if ($shaped_objects !== null) {
+            [$object, $new_object, $shape] = $shaped_objects;
+            $parts = [];
+
+            foreach ($shape === null ? [] : self::getAcceptableParts($codebase, $object, $new_object) as $part) {
+                if ($part instanceof TNamedObject) {
+                    $parts[] = $part->setIntersectionTypes([...$part->extra_types, 'object' => $shape]);
+                }
+            }
+
+            return $parts;
         }
 
         $contained_part = self::getPartWithin($codebase, $existing_var_type_part, $new_type_part);
@@ -3571,6 +3619,23 @@ final class AssertionReconciler extends Reconciler
             $type_1_atomic = $type_1_atomic->setIsStatic(false);
         }
 
+        $shaped_objects = self::extractSharedShape($codebase, $type_1_atomic, $type_2_atomic);
+
+        if ($shaped_objects !== null) {
+            [$object_1, $object_2, $shape] = $shaped_objects;
+            $object = $shape === null ? null : self::narrowAtomicWithAnother(
+                $object_1,
+                $object_2,
+                $codebase,
+                $any_scalar_type_match_found,
+                $is_loose_equality,
+            );
+
+            return $object instanceof TNamedObject && $shape !== null
+                ? $object->setIntersectionTypes([...$object->extra_types, 'object' => $shape])
+                : null;
+        }
+
         $static_generic_object = self::getStaticOfGenericObject($type_1_atomic, $type_2_atomic);
         if ($static_generic_object !== null) {
             return $static_generic_object;
@@ -3875,23 +3940,6 @@ final class AssertionReconciler extends Reconciler
             // `Pair<int, T>` narrowed to `Pair` is still a `Pair<int, T>` (with the intersection asserted next to it)
             if (strtolower($type_2_atomic->value) === strtolower($type_1_atomic->value)) {
                 $extra_types = [...$type_1_atomic->extra_types, ...$type_2_atomic->extra_types];
-                $shape_1 = $type_1_atomic->extra_types['object'] ?? null;
-                $shape_2 = $type_2_atomic->extra_types['object'] ?? null;
-
-                // both shapes hold: `Box&object{a: int}` narrowed to `Box&object{b: string}` has both properties
-                if ($shape_1 instanceof TObjectWithProperties && $shape_2 instanceof TObjectWithProperties) {
-                    $shape = Type::intersectUnionTypes(new Union([$shape_1]), new Union([$shape_2]), $codebase);
-
-                    if ($shape === null
-                        || !$shape->isSingleAtomic()
-                        || !($merged_shape = $shape->getSingleAtomic()) instanceof TObjectWithProperties
-                    ) {
-                        return null;
-                    }
-
-                    $extra_types['object'] = $merged_shape;
-                }
-
                 return $type_1_atomic->setIntersectionTypes($extra_types)->setIsStatic($type_2_atomic->is_static);
             }
 
@@ -3941,20 +3989,6 @@ final class AssertionReconciler extends Reconciler
             return $type_2_as === null || $type_2_as->getId() === $type_2_atomic->as->getId()
                 ? $type_2_atomic
                 : $type_2_atomic->replaceAs($type_2_as);
-        } elseif ($type_1_atomic instanceof TNamedObject
-            && $type_2_atomic instanceof TNamedObject
-            && strtolower($type_1_atomic->value) === strtolower($type_2_atomic->value)
-            && ($type_1_atomic->extra_types['object'] ?? null) instanceof TObjectWithProperties
-            && ($type_2_atomic->extra_types['object'] ?? null) instanceof TObjectWithProperties
-        ) {
-            // contained by the other's class, but each has properties the other doesn't
-            $intersection = Type::intersectUnionTypes(
-                new Union([$type_1_atomic]),
-                new Union([$type_2_atomic]),
-                $codebase,
-            );
-
-            return $intersection !== null && $intersection->isSingleAtomic() ? $intersection->getSingleAtomic() : null;
         } else {
             return $type_2_atomic;
         }

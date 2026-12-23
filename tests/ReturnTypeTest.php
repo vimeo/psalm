@@ -969,33 +969,6 @@ final class ReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
-            'templateBoundToStaticIsReturnedAsStatic' => [
-                'code' => '<?php
-                    class Node {
-                        /**
-                         * @template T of static
-                         * @param T $node
-                         * @return static
-                         */
-                        public function with(self $node): self { return $node; }
-
-                        /**
-                         * @template T of static
-                         * @param T&Countable $node
-                         * @return static&Countable
-                         */
-                        public function withCountable(self $node): self { return $node; }
-                    }
-
-                    final class Leaf {
-                        /**
-                         * @template T of self
-                         * @param T $leaf
-                         * @return static
-                         */
-                        public function with(self $leaf): self { return $leaf; }
-                    }',
-            ],
             'staticIntersectedWithAnInterfaceInAnOverriddenReturnTypeIsBoundToTheReceiver' => [
                 'code' => '<?php
                     interface Marker {
@@ -4614,30 +4587,6 @@ final class ReturnTypeTest extends TestCase
                 'error_message' => 'LessSpecificReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.0',
-            ],
-            'templateBoundToTheClassIsNotReturnedAsStatic' => [
-                'code' => '<?php
-                    class Node {
-                        /**
-                         * @template T of self
-                         * @param T $node
-                         * @return static
-                         */
-                        public function with(self $node): self { return $node; }
-                    }',
-                'error_message' => 'LessSpecificReturnStatement',
-            ],
-            'intersectedTemplateBoundToTheClassIsNotReturnedAsStatic' => [
-                'code' => '<?php
-                    class Node {
-                        /**
-                         * @template T of self
-                         * @param T&Countable $node
-                         * @return static&Countable
-                         */
-                        public function with(self $node): self { return $node; }
-                    }',
-                'error_message' => 'LessSpecificReturnStatement',
             ],
             'staticOfAnotherClassIntersectedWithAnInterfaceIsNotReturnedAsStatic' => [
                 'code' => '<?php

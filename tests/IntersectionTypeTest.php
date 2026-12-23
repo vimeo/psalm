@@ -101,6 +101,27 @@ final class IntersectionTypeTest extends TestCase
                         return $card->last4 . $card->brand;
                     }',
             ],
+            'objectShapesOfAnInterfaceIntersectedByAnAssertionAreMerged' => [
+                'code' => '<?php
+                    interface Card {}
+                    interface Paid {}
+
+                    /** @psalm-assert Card&object{brand: string} $c */
+                    function assertBrand(object $c): void {}
+                    /** @psalm-assert-if-true Paid&object{brand: string} $c */
+                    function isPaid(object $c): bool { return $c instanceof Paid; }
+
+                    /** @param Card&object{last4: string} $card */
+                    function sameInterface(object $card): string {
+                        assertBrand($card);
+                        return $card->last4 . $card->brand;
+                    }
+
+                    /** @param Card&object{last4: string} $card */
+                    function otherInterface(object $card): string {
+                        return isPaid($card) ? $card->last4 . $card->brand : "";
+                    }',
+            ],
             'objectShapeAssertedOnABareShapeIsMergedIntoIt' => [
                 'code' => '<?php
                     /** @psalm-assert object{id: int, b: string} $c */
@@ -1458,6 +1479,31 @@ final class IntersectionTypeTest extends TestCase
                         takesCallableObject($callable);
                         takesAnyCallableObject($callable);
                         takesClosure($closure);
+                    }',
+            ],
+            'propertiesOfAShapeAreGivenByTheBoundOfATemplateAndAnotherShape' => [
+                'code' => '<?php
+                    interface Marker {}
+                    class Row { public string $name = ""; }
+
+                    /** @param Row&object{id: int, name: string} $o */
+                    function takesRow(object $o): void {}
+                    /** @param Marker&object{id: int, name: string} $o */
+                    function takesMarker(object $o): void {}
+
+                    /**
+                     * @template T of Row
+                     * @template S of object{id: int}
+                     * @param T&object{id: int} $row
+                     * @param Marker&T&object{id: int} $marked_row
+                     * @param Marker&S&object{name: string} $marked_shape
+                     * @return T&object{id: int, name: string}
+                     */
+                    function pass(object $row, object $marked_row, object $marked_shape): object {
+                        takesRow($row);
+                        takesMarker($marked_row);
+                        takesMarker($marked_shape);
+                        return $row;
                     }',
             ],
             'staticIsTheClassOfTheObjectInWhatAShapeIsIntersectedWith' => [

@@ -20,7 +20,6 @@ use Psalm\Type\Union;
 
 use function array_all;
 use function array_any;
-use function array_diff_key;
 use function array_keys;
 use function count;
 use function in_array;
@@ -79,13 +78,15 @@ final class ObjectComparator
             }
         }
 
-        $intersection_input_types = self::getIntersectionTypes($input_type_part, true);
-        $intersection_container_types = self::getIntersectionTypes($container_type_part, false);
+        $intersection_input_types = self::getIntersectionTypesWithBounds($input_type_part);
+        $intersection_container_types = self::getIntersectionTypes($container_type_part);
 
         foreach ($intersection_container_types as $intersection_container_type) {
             $container_was_static = $intersection_container_type instanceof TNamedObject
                 && $intersection_container_type->is_static;
-            $intersection_container_type_lower = self::getComparedNameLc($codebase, $intersection_container_type);
+            $intersection_container_type_lower = $intersection_container_type instanceof TTemplateParam
+                ? null
+                : self::getComparedNameLc($codebase, $intersection_container_type);
 
             $any_inputs_contained = false;
             $lacks_static = false;
@@ -117,38 +118,13 @@ final class ObjectComparator
                 }
             }
 
-            // a class that declares the methods method_exists() found
-            if (!$any_inputs_contained
-                && $intersection_container_type instanceof TObjectWithProperties
-                && $input_type_part instanceof TNamedObject
-                && $intersection_container_type->properties === []
-                && $intersection_container_type->methods !== []
-            ) {
-                $any_inputs_contained = array_all(
-                    array_keys($intersection_container_type->methods),
-                    static fn(string $method_name): bool => array_any(
-                        $intersection_input_types,
-                        static fn(Atomic $input_type): bool => $input_type instanceof TNamedObject
-                            && $codebase->methodExists(new MethodIdentifier($input_type->value, $method_name)),
-                    ),
-                );
-            }
-
-            // a class with the properties of the shape, or the __toString() of a stringable-object, as when the
-            // shape is alone
-            if (!$any_inputs_contained
-                && $intersection_container_type instanceof TObjectWithProperties
-                && $input_type_part instanceof TNamedObject
-                && $input_type_part->value !== 'stdClass'
-                && ($intersection_container_type->methods === []
-                    || $intersection_container_type->is_stringable_object_only)
-            ) {
-                $any_inputs_contained = AtomicTypeComparator::isContainedBy(
+            if (!$any_inputs_contained && $intersection_container_type instanceof TObjectWithProperties) {
+                $any_inputs_contained = self::hasMembersOfShape(
                     $codebase,
                     $input_type_part,
+                    $intersection_input_types,
                     $intersection_container_type,
                     $allow_interface_equality,
-                    true,
                     $atomic_comparison_result?->stopRecordingReasons(),
                 );
             }
@@ -166,56 +142,113 @@ final class ObjectComparator
     }
 
     /**
-     * @param TNamedObject|TTemplateParam|TIterable  $type_part
-     * @param bool $with_bounds whether T1 as T2 as object becomes (T1 as object) & (T2 as object)
-     * @return array<string, TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject>
-     * @psalm-mutation-free
+     * Whether an object has the methods and the properties of a shape, each given by any type of its intersection
+     *
+     * @param TNamedObject|TTemplateParam|TIterable $input_type_part
+     * @param array<string, TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject> $input_types
      */
-    private static function getIntersectionTypes(Atomic $type_part, bool $with_bounds): array
-    {
-        if ($type_part->extra_types) {
-            $intersection_types = [];
-
-            foreach ($type_part->extra_types as $key => $extra_type) {
-                if ($extra_type instanceof TTemplateParam) {
-                    $intersection_types += self::getIntersectionTypes($extra_type, $with_bounds);
-                } else {
-                    $intersection_types[$key] = $extra_type;
-                }
-            }
-
-            return $intersection_types
-                + self::getIntersectionTypes($type_part->setIntersectionTypes([]), $with_bounds);
+    private static function hasMembersOfShape(
+        Codebase $codebase,
+        Atomic $input_type_part,
+        array $input_types,
+        TObjectWithProperties $shape,
+        bool $allow_interface_equality,
+        ?TypeComparisonResult $atomic_comparison_result,
+    ): bool {
+        if ($shape->is_stringable_object_only) {
+            return AtomicTypeComparator::isContainedBy(
+                $codebase,
+                $input_type_part,
+                $shape,
+                $allow_interface_equality,
+                true,
+                $atomic_comparison_result,
+            );
         }
 
-        if ($with_bounds && $type_part instanceof TTemplateParam) {
-            foreach ($type_part->as->getAtomicTypes() as $as_atomic_type) {
-                if ($as_atomic_type instanceof TTemplateParam) {
-                    $type_part = $type_part->replaceAs($as_atomic_type->as);
+        $has_methods = array_all(
+            array_keys($shape->methods),
+            static fn(string $method_name): bool => array_any(
+                $input_types,
+                static fn(Atomic $input_type): bool => $input_type instanceof TObjectWithProperties
+                    ? isset($input_type->methods[$method_name])
+                    : $input_type instanceof TNamedObject
+                        && $codebase->methodExists(new MethodIdentifier($input_type->value, $method_name)),
+            ),
+        );
 
-                    return self::getIntersectionTypes($as_atomic_type, true) + [$type_part->getKey() => $type_part];
-                }
-            }
-        }
-
-        return [$type_part->getKey() => $type_part];
+        return $has_methods && KeyedArrayComparator::isContainedByObjectWithProperties(
+            $codebase,
+            $input_type_part,
+            $shape,
+            $allow_interface_equality,
+            $atomic_comparison_result,
+            true,
+        );
     }
 
     /**
-     * The name a type of an intersection is compared by, null for a template
+     * @param TNamedObject|TTemplateParam|TIterable  $type_part
+     * @return non-empty-array<string, TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject>
+     * @psalm-mutation-free
+     */
+    private static function getIntersectionTypes(Atomic $type_part): array
+    {
+        if (!$type_part->extra_types) {
+            return [$type_part->getKey() => $type_part];
+        }
+
+        $intersection_types = $type_part->extra_types;
+        $type_part = $type_part->setIntersectionTypes([]);
+        $intersection_types[$type_part->getKey()] = $type_part;
+
+        return $intersection_types;
+    }
+
+    /**
+     * The types of an intersection, where T1 as T2 as object is (T1 as object) & (T2 as object)
+     *
+     * @param TNamedObject|TTemplateParam|TIterable  $type_part
+     * @return non-empty-array<string, TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject>
+     * @psalm-mutation-free
+     */
+    private static function getIntersectionTypesWithBounds(Atomic $type_part): array
+    {
+        $intersection_types = self::getIntersectionTypes($type_part);
+
+        foreach ($intersection_types as $key => $type) {
+            // in an intersection, a template that is only a part of the bound is not one of its types
+            if (!$type instanceof TTemplateParam || ($type_part->extra_types && !$type->as->isSingleAtomic())) {
+                continue;
+            }
+
+            foreach ($type->as->getAtomicTypes() as $as_atomic_type) {
+                if ($as_atomic_type instanceof TTemplateParam) {
+                    $intersection_types[$key] = $type->replaceAs($as_atomic_type->as);
+                    $intersection_types += self::getIntersectionTypesWithBounds($as_atomic_type);
+
+                    break;
+                }
+            }
+        }
+
+        return $intersection_types;
+    }
+
+    /**
+     * The name a type of an intersection that is no template is compared by
      *
      * @psalm-mutation-free
      */
     private static function getComparedNameLc(
         Codebase $codebase,
-        TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject $type,
-    ): ?string {
+        TNamedObject|TIterable|TObjectWithProperties|TCallableObject $type,
+    ): string {
         return match (true) {
             $type instanceof TNamedObject => $codebase->classlikes->getUnAliasedNameLc($type->value),
             $type instanceof TIterable => 'iterable',
             $type instanceof TObjectWithProperties => 'object',
             $type instanceof TCallableObject => 'callable-object',
-            $type instanceof TTemplateParam => null,
         };
     }
 
@@ -279,6 +312,16 @@ final class ObjectComparator
         }
 
         if ($intersection_input_type instanceof TTemplateParam) {
+            if ($intersection_container_type instanceof TNamedObject && $intersection_container_type->is_static) {
+                // a template is accepted for the static of its bound
+                $intersection_container_type = new TNamedObject(
+                    $intersection_container_type->value,
+                    false,
+                    $intersection_container_type->definite_class,
+                    $intersection_container_type->extra_types,
+                );
+            }
+
             return UnionTypeComparator::isContainedBy(
                 $codebase,
                 $intersection_input_type->as,
@@ -307,14 +350,17 @@ final class ObjectComparator
         }
 
         if ($intersection_container_type_lower === $intersection_input_type_lower) {
-            // two object shapes, callable objects or closures have the same name whatever they hold
-            if (!$allow_interface_equality
-                && ($intersection_container_type instanceof TObjectWithProperties
-                    || $intersection_container_type instanceof TCallableObject
-                    || $intersection_container_type instanceof TClosure)
-            ) {
-                return self::hasMethodsOf($intersection_input_type, $intersection_container_type)
-                    && AtomicTypeComparator::isContainedBy(
+            if (!$allow_interface_equality) {
+                // two object shapes have the same name whatever they hold: see hasMembersOfShape()
+                if ($intersection_container_type instanceof TObjectWithProperties) {
+                    return false;
+                }
+
+                // and so have two callable objects or closures
+                if ($intersection_container_type instanceof TCallableObject
+                    || $intersection_container_type instanceof TClosure
+                ) {
+                    return AtomicTypeComparator::isContainedBy(
                         $codebase,
                         $intersection_input_type,
                         $intersection_container_type,
@@ -322,6 +368,7 @@ final class ObjectComparator
                         true,
                         $atomic_comparison_result?->stopRecordingReasons(),
                     );
+                }
             }
 
             return true;
@@ -371,18 +418,6 @@ final class ObjectComparator
         }
 
         return $is_child || ExpressionAnalyzer::isMock($intersection_input_type_lower);
-    }
-
-    /**
-     * Whether an object shape has the methods of the other: comparing two shapes only reads their properties
-     *
-     * @psalm-mutation-free
-     */
-    private static function hasMethodsOf(Atomic $input, Atomic $container): bool
-    {
-        return !$container instanceof TObjectWithProperties
-            || !$input instanceof TObjectWithProperties
-            || array_diff_key($container->methods, $input->methods) === [];
     }
 
     /** @psalm-pure */
