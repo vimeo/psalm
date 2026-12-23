@@ -1033,6 +1033,30 @@ final class RedundantConditionTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['RedundantCondition', 'RedundantConditionGivenDocblockType'],
             ],
+            'redundantCheckOfAnItemSaysThatTheArrayHasIt' => [
+                'code' => '<?php
+                    /** @param array{k: string, ...} $x */
+                    function needsK(array $x): void { echo $x["k"]; }
+
+                    /** @param array<string, string> $a */
+                    function notNull(array $a): void {
+                        if ($a["k"] !== null) { needsK($a); }
+                    }
+
+                    /** @param array<string, string> $a */
+                    function isString(array $a): void {
+                        if (is_string($a["k"])) { needsK($a); }
+                    }
+
+                    /** @param list<string> $l */
+                    function firstItem(array $l): void {
+                        if ($l[0] !== null) {
+                            /** @psalm-check-type-exact $l = non-empty-list<string> */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantCondition', 'RedundantConditionGivenDocblockType'],
+            ],
             'comparisonThatNarrowsNothingKeepsWhatIsKnownOfTheObject' => [
                 'code' => '<?php
                     /** @psalm-immutable */
