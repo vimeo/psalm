@@ -16280,6 +16280,42 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:35 - $b->zz is not isset has already been asserted',
             ],
+            'issetOfAnUndeclaredPropertyThatSucceededIsRedundantWhenItSucceedsAgain' => [
+                'code' => '<?php
+                    class B {
+                        public string $a = "";
+                    }
+
+                    function f(B $b, B $c): int {
+                        if (!isset($b->zz) && isset($c->zz)) {
+                            return 1;
+                        } elseif (!isset($b->zz) && !isset($c->zz)) {
+                            return 2;
+                        } elseif (isset($b->zz) && isset($c->zz)) {
+                            return 3;
+                        }
+
+                        return 0;
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:35 - $b->zz is isset has already been asserted',
+            ],
+            'issetOfAPropertyThatFailedIsRedundantWhenTheElseifNegatesIt' => [
+                'code' => '<?php
+                    class B {
+                        public ?string $a = null;
+                    }
+
+                    function f(B $b): int {
+                        if (isset($b->a)) {
+                            return 1;
+                        } elseif (!isset($b->a)) {
+                            return 2;
+                        }
+
+                        return 0;
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:35 - $b->a is not isset has already been asserted',
+            ],
             'issetDoesNotGuardTheAssignmentOnceThePropertyIsUnsetInABranch' => [
                 'code' => '<?php
                     class B {
