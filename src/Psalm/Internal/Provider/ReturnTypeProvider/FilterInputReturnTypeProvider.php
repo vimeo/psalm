@@ -15,14 +15,9 @@ use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
-use function array_flip;
 use function in_array;
 use function is_array;
-use function is_int;
 
-use const FILTER_CALLBACK;
-use const FILTER_DEFAULT;
-use const FILTER_FLAG_NONE;
 use const FILTER_REQUIRE_ARRAY;
 use const FILTER_VALIDATE_REGEXP;
 use const INPUT_ENV;
@@ -51,78 +46,39 @@ final class FilterInputReturnTypeProvider implements FunctionReturnTypeProviderI
             throw new UnexpectedValueException('Expected StatementsAnalyzer not StatementsSource');
         }
 
-        $arg_names = array_flip(['type', 'var_name', 'filter', 'options']);
-        $call_args = [];
-        foreach ($event->getCallArgs() as $idx => $arg) {
-            // which parameters it gives isn't known
-            if ($arg->unpack) {
-                return null;
-            }
-
-            if (isset($arg->name)) {
-                $call_args[$arg_names[$arg->name->name]] = $arg;
-            } else {
-                $call_args[$idx] = $arg;
-            }
+        $args = FilterUtils::getArgsByName($event->getCallArgs(), ['type', 'var_name', 'filter', 'options']);
+        if ($args === null) {
+            return null;
         }
 
-        $function_id   = $event->getFunctionId();
+        $function_id = $event->getFunctionId();
         $code_location = $event->getCodeLocation();
-        $codebase      = $statements_analyzer->codebase;
+        $codebase = $statements_analyzer->codebase;
 
-        if (! isset($call_args[0]) || ! isset($call_args[1])) {
+        if (!isset($args['type'], $args['var_name'])) {
             return FilterUtils::getInvalidArgType($codebase);
         }
 
-        $first_arg_type = $statements_analyzer->node_data->getType($call_args[0]->value);
-        if ($first_arg_type && ! $first_arg_type->isInt()) {
+        $input = $statements_analyzer->node_data->getType($args['type']->value);
+        if ($input && !FilterUtils::canBeInt($input, $codebase)) {
             // default option won't be used in this case
             return FilterUtils::getInvalidArgType($codebase);
         }
 
-        $filter_int_used = FILTER_DEFAULT;
-        if (isset($call_args[2])) {
-            $filter_int_used = FilterUtils::getFilterArgValueOrError(
-                $call_args[2],
-                $statements_analyzer,
-                $codebase,
-            );
+        $filter = FilterUtils::getFilterFlagsAndOptions(
+            $args['filter'] ?? null,
+            $args['options'] ?? null,
+            $statements_analyzer,
+            $event->getContext(),
+            $code_location,
+            $function_id,
+        );
 
-            if (!is_int($filter_int_used)) {
-                return $filter_int_used;
-            }
+        if (!is_array($filter)) {
+            return $filter;
         }
 
-        $options = null;
-        $flags_int_used = FILTER_FLAG_NONE;
-        if (isset($call_args[3])) {
-            $helper = FilterUtils::getOptionsArgValueOrError(
-                $call_args[3],
-                $statements_analyzer,
-                $event->getContext(),
-                $codebase,
-                $code_location,
-                $function_id,
-                $filter_int_used,
-            );
-
-            if (!is_array($helper)) {
-                return $helper;
-            }
-
-            $flags_int_used = $helper['flags_int_used'];
-            $options = $helper['options'];
-        }
-
-        // if we reach this point with callback, the callback is missing
-        if ($filter_int_used === FILTER_CALLBACK) {
-            return FilterUtils::missingFilterCallbackCallable(
-                $function_id,
-                $code_location,
-                $statements_analyzer,
-                $codebase,
-            );
-        }
+        [$filter_int_used, $flags_int_used, $options] = $filter;
 
         $filter_options = FilterUtils::getOptions(
             $filter_int_used,
@@ -133,12 +89,16 @@ final class FilterInputReturnTypeProvider implements FunctionReturnTypeProviderI
             $function_id,
         );
 
-        // only return now, as we still want to report errors above
-        if (!$first_arg_type) {
-            return null;
-        }
+        $wants_two_shapes = FilterUtils::checkRedundantFlags(
+            $filter_int_used,
+            $flags_int_used,
+            $statements_analyzer,
+            $code_location,
+            $codebase,
+        );
 
-        if (! $first_arg_type->isSingleIntLiteral()) {
+        // only return now, as we still want to report errors above
+        if (!$input?->isSingleIntLiteral()) {
             // eventually complex cases can be handled too, however practically this is irrelevant
             return null;
         }
@@ -162,8 +122,8 @@ final class FilterInputReturnTypeProvider implements FunctionReturnTypeProviderI
             return $fails_or_not_set_type;
         }
 
-        $first_arg_type_type = $first_arg_type->getSingleIntLiteral();
-        $global_name = FilterUtils::INPUT_GLOBALS[$first_arg_type_type->value] ?? null;
+        $input_id = $input->getSingleIntLiteral()->value;
+        $global_name = FilterUtils::INPUT_GLOBALS[$input_id] ?? null;
         if ($global_name === null) {
             // invalid
             if ($codebase->analysis_php_version_id >= 8_00_00) {
@@ -175,66 +135,44 @@ final class FilterInputReturnTypeProvider implements FunctionReturnTypeProviderI
             return $not_set_type;
         }
 
-        $second_arg_type = $statements_analyzer->node_data->getType($call_args[1]->value);
-        if (!$second_arg_type) {
-            return null;
-        }
+        $var_name = $statements_analyzer->node_data->getType($args['var_name']->value);
 
-        if (! $second_arg_type->hasString()) {
+        if ($var_name?->isInt()) {
             // for filter_input there can only be string array keys
             return $not_set_type;
         }
 
-        if (! $second_arg_type->isString()) {
+        if (!$var_name?->isString(true)) {
             // already reports an error by default
             return null;
         }
 
-        // the "default" option is used for a variable that isn't set, not for a value of the wrong shape
-        $fails_or_not_set_without_default_type = Type::combineUnionTypes(
-            $not_set_type,
-            FilterUtils::getFailsNotSetType($flags_int_used, $throws_on_failure)[0],
-        );
-
-        // in all these cases it can fail or be not set, depending on whether the variable is set or not
-        if (FilterUtils::checkRedundantFlags(
-            $filter_int_used,
-            $flags_int_used,
-            $statements_analyzer,
-            $code_location,
-            $codebase,
-        )) {
-            return $fails_or_not_set_without_default_type;
-        }
-
-        if (FilterUtils::hasFlag($flags_int_used, FILTER_REQUIRE_ARRAY)
-            && in_array($first_arg_type_type->value, [INPUT_SERVER, INPUT_ENV], true)) {
-            // these globals can never be an array
-            return $fails_or_not_set_without_default_type;
+        // $_SERVER and $_ENV can never be an array
+        if ($wants_two_shapes
+            || (FilterUtils::hasFlag($flags_int_used, FILTER_REQUIRE_ARRAY)
+                && in_array($input_id, [INPUT_SERVER, INPUT_ENV], true))
+        ) {
+            // it can fail or be not set, depending on whether the variable is set or not
+            // the "default" option is used for a variable that isn't set, not for a value of the wrong shape
+            return Type::combineUnionTypes(
+                $not_set_type,
+                FilterUtils::getFailsNotSetType($flags_int_used, $throws_on_failure)[0],
+            );
         }
 
         // @todo eventually this needs to be changed when we fully support filter_has_var
         $global_type = VariableFetchAnalyzer::getGlobalType($global_name, $codebase->analysis_php_version_id);
+        $global_array = $global_type->isArray() ? $global_type->getArray() : null;
 
-        $input_type = null;
-        if ($global_type->isArray() && $global_type->getArray() instanceof TKeyedArray) {
-            $array_instance = $global_type->getArray();
-            if ($second_arg_type->isSingleStringLiteral()) {
-                $key = $second_arg_type->getSingleStringLiteral()->value;
-
-                if (isset($array_instance->properties[ $key ])) {
-                    $input_type = $array_instance->properties[ $key ];
-                }
-            }
-
-            if ($input_type === null) {
-                $input_type = $array_instance->getGenericValueType();
-                $input_type = $input_type->setPossiblyUndefined(true);
-            }
-        } elseif ($global_type->isArray()
-            && ($array_atomic = $global_type->getArray()) instanceof TArray) {
-            [$_, $input_type] = $array_atomic->type_params;
-            $input_type = $input_type->setPossiblyUndefined(true);
+        if ($global_array instanceof TKeyedArray) {
+            $key = $var_name->isSingleStringLiteral() ? $var_name->getSingleStringLiteral()->value : null;
+            $input_type = $key === null
+                ? $global_array->getGenericValueType()->setPossiblyUndefined(true)
+                : $global_array->properties[$key]
+                    ?? ($global_array->fallback_params[1] ?? $global_array->getGenericValueType())
+                        ->setPossiblyUndefined(true);
+        } elseif ($global_array instanceof TArray) {
+            $input_type = $global_array->type_params[1]->setPossiblyUndefined(true);
         } else {
             return null;
         }
