@@ -2683,7 +2683,7 @@ final class SimpleAssertionReconciler extends Reconciler
         }
 
         foreach ($properties as $key => $property) {
-            if ($key < $last_required_key) {
+            if ($key <= $last_required_key) {
                 $properties[$key] = $property->setPossiblyUndefined(false);
             }
         }
@@ -2777,7 +2777,7 @@ final class SimpleAssertionReconciler extends Reconciler
                 $array_types[] = $list;
                 $redundant = $redundant && $list === $type;
             } elseif ($type instanceof TKeyedArray
-                && ($list_of_shape = self::getListOfSealedShape($type, $is_non_empty)) !== null
+                && ($list_of_shape = self::getListOfSealedShape($type, $is_non_empty || $type->isNonEmpty())) !== null
             ) {
                 $array_types[] = $list_of_shape;
                 $redundant = false;

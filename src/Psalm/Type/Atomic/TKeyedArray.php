@@ -306,7 +306,10 @@ final class TKeyedArray extends Atomic
         ?array $fallback_params,
         array $added_class_strings = [],
     ): self|TArray {
-        if ($properties === $this->properties && $fallback_params === $this->fallback_params) {
+        if ($properties === $this->properties
+            && $fallback_params === $this->fallback_params
+            && array_diff_key($added_class_strings, $this->class_strings ?? []) === []
+        ) {
             return $this;
         }
         $never_array = self::getNeverArray($properties, $fallback_params, $this->from_docblock);
