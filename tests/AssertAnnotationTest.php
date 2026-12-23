@@ -648,6 +648,56 @@ final class AssertAnnotationTest extends TestCase
                     '$b===' => 'Pair<int, string>',
                 ],
             ],
+            'assertingAChildWrittenWithFewerTypeArgumentsThanItHasTemplatesKeepsTheParent' => [
+                'code' => '<?php
+                    /**
+                     * @template K
+                     * @template V
+                     */
+                    interface Base {}
+
+                    /**
+                     * @template A
+                     * @template B
+                     * @extends Base<A, B>
+                     */
+                    interface Child extends Base {}
+
+                    /** @psalm-assert Child<int> $b */
+                    function isChildOfInt(Base $b): void {}
+
+                    /** @var Base<int, string> $b */
+                    isChildOfInt($b);',
+                'assertions' => [
+                    '$b===' => 'Child<int>&Base<int, string>',
+                ],
+                'ignored_issues' => ['MissingTemplateParam', 'MissingTypeArguments'],
+            ],
+            'assertingAParentOfAChildWrittenWithFewerTypeArgumentsThanItHasTemplatesKeepsTheChild' => [
+                'code' => '<?php
+                    /**
+                     * @template K
+                     * @template V
+                     */
+                    interface Base {}
+
+                    /**
+                     * @template A
+                     * @template B
+                     * @extends Base<A, B>
+                     */
+                    interface Child extends Base {}
+
+                    /** @psalm-assert Base<int, string> $c */
+                    function isBase(object $c): void {}
+
+                    /** @var Child<int|float> $c */
+                    isBase($c);',
+                'assertions' => [
+                    '$c===' => 'Child<float|int>&Base<int, string>',
+                ],
+                'ignored_issues' => ['MissingTemplateParam'],
+            ],
             'assertionOfAUnionWithAReceiverThatNeverReturns' => [
                 'code' => '<?php
                     final class A {

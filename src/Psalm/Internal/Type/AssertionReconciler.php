@@ -3030,30 +3030,18 @@ final class AssertionReconciler extends Reconciler
             || $parent->hasUnknownArgument()
             // the bounds of a type variable are narrowed where its values are known
             || (new ContainsTypeVariableVisitor())->isInAny([$child, $parent])
-            || !$codebase->classOrInterfaceExists($child->value)
-            || !$codebase->classOrInterfaceExists($parent->value)
-            || !($codebase->classExtendsOrImplements($child->value, $parent->value)
-                || ($codebase->interfaceExists($child->value)
-                    && $codebase->interfaceExtends($child->value, $parent->value)))
+            || !AtomicTypeComparator::isChildOf($codebase, $child->value, $parent->value)
         ) {
             return null;
         }
 
-        $covariant_offsets = null;
-        $star_offsets = null;
-        $contravariant_offsets = null;
-        $unbound_offsets = null;
         $child_offsets = null;
 
         $passed_params = TemplateStandinTypeReplacer::getMappedGenericTypeParams(
             $codebase,
             $child,
             $parent,
-            $covariant_offsets,
-            $star_offsets,
-            $contravariant_offsets,
-            $unbound_offsets,
-            $child_offsets,
+            input_offsets: $child_offsets,
         );
 
         $type_params = $child->type_params;
@@ -3074,6 +3062,11 @@ final class AssertionReconciler extends Reconciler
                 }
 
                 continue;
+            }
+
+            // a child written with fewer type arguments than it has templates
+            if (!isset($type_params[$child_offset])) {
+                return null;
             }
 
             $narrowed_param = Type::intersectUnionTypes($type_params[$child_offset], $parent_param, $codebase);
