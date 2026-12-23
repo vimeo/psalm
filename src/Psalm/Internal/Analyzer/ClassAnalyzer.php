@@ -129,7 +129,6 @@ use function array_filter;
 use function array_key_first;
 use function array_keys;
 use function array_map;
-use function array_pop;
 use function array_shift;
 use function array_unique;
 use function array_values;
@@ -141,7 +140,6 @@ use function implode;
 use function in_array;
 use function is_int;
 use function is_string;
-use function preg_match;
 use function preg_quote;
 use function preg_replace;
 use function reset;
@@ -343,63 +341,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             );
         }
 
-        if ($codebase->alter_code && $class->name && $codebase->classes_to_move) {
-            if (isset($codebase->classes_to_move[strtolower($this->fq_class_name)])) {
-                $destination_class = $codebase->classes_to_move[strtolower($this->fq_class_name)];
-
-                $source_class_parts = explode('\\', $this->fq_class_name);
-                $destination_class_parts = explode('\\', $destination_class);
-
-                array_pop($source_class_parts);
-                array_pop($destination_class_parts);
-
-                $source_ns = implode('\\', $source_class_parts);
-                $destination_ns = implode('\\', $destination_class_parts);
-
-                if (strtolower($source_ns) !== strtolower($destination_ns)) {
-                    if ($storage->namespace_name_location) {
-                        $bounds = $storage->namespace_name_location->getSelectionBounds();
-
-                        $file_manipulations = [
-                            $this->getNamespaceMoveManipulation($bounds, $destination_ns),
-                        ];
-
-                        FileManipulationBuffer::add(
-                            $this->getFilePath(),
-                            $file_manipulations,
-                        );
-                    } elseif (!$source_ns) {
-                        $first_statement_pos = $this->getFileAnalyzer()->getFirstStatementOffset();
-
-                        if ($first_statement_pos === -1) {
-                            $first_statement_pos = (int) $class->getAttribute('startFilePos');
-                        }
-
-                        $file_manipulations = [
-                            new FileManipulation(
-                                $first_statement_pos,
-                                $first_statement_pos,
-                                'namespace ' . $destination_ns . ';' . "\n\n",
-                                true,
-                            ),
-                        ];
-
-                        FileManipulationBuffer::add(
-                            $this->getFilePath(),
-                            $file_manipulations,
-                        );
-                    }
-                }
-            }
-
-            $codebase->classlikes->handleClassLikeReferenceInMigration(
-                $codebase,
-                $this,
-                $class->name,
-                $this->fq_class_name,
-                null,
-            );
-        }
+        $this->migrateDeclaration($codebase);
 
         self::reportDocblockIssues($this, $storage, $suppressed_issues);
 
@@ -2106,46 +2048,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $class_context->vars_in_scope['$this->' . $property_name] = $fleshed_out_type;
             }
         }
-    }
-
-    /**
-     * @param array{0: int, 1: int} $bounds
-     */
-    private function getNamespaceMoveManipulation(array $bounds, string $destination_ns): FileManipulation
-    {
-        if ($destination_ns === '') {
-            $file_path = $this->getFilePath();
-            $codebase = $this->getCodebase();
-
-            foreach ($codebase->getStatementsForFile($file_path) as $stmt) {
-                if (!$stmt instanceof PhpParser\Node\Stmt\Namespace_
-                    || !$stmt->name
-                    || $stmt->name->getStartFilePos() !== $bounds[0]
-                ) {
-                    continue;
-                }
-
-                // the global namespace has no "namespace X;" statement
-                if ($stmt->getAttribute('kind') === PhpParser\Node\Stmt\Namespace_::KIND_SEMICOLON
-                    && preg_match(
-                        '/\G(?:\s|\/\*.*?\*\/|(?:\/\/|#)[^\n]*\n)*;/s',
-                        $codebase->getFileContents($file_path),
-                        $semicolon,
-                        0,
-                        $bounds[1],
-                    ) === 1
-                    && isset($semicolon[0])
-                ) {
-                    return new FileManipulation(
-                        $stmt->getStartFilePos(),
-                        $bounds[1] + strlen($semicolon[0]),
-                        '',
-                    );
-                }
-            }
-        }
-
-        return new FileManipulation($bounds[0], $bounds[1], $destination_ns);
     }
 
     /**
