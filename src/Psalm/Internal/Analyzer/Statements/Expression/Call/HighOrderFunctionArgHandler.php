@@ -6,6 +6,7 @@ namespace Psalm\Internal\Analyzer\Statements\Expression\Call;
 
 use PhpParser;
 use Psalm\CodeLocation;
+use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
@@ -170,13 +171,15 @@ final class HighOrderFunctionArgHandler
         // the callable form drives the template inference, but only the argument as written can be a string param's
         $original_type = $statements_analyzer->node_data->getType($arg_expr);
 
-        // now that the argument is analysed, its type tells what binds the class templates: those of the object of a
-        // method, and those the arguments of `new` give
         $callable_type = match (true) {
+            // the closure of a method has the class templates of its object bound and `static` expanded
             $arg_expr instanceof PhpParser\Node\Expr\MethodCall,
             $arg_expr instanceof PhpParser\Node\Expr\StaticCall => $original_type,
-            $arg_expr instanceof PhpParser\Node\Expr\New_
-                => self::getInvokeType($statements_analyzer, $arg_expr, $original_type),
+            $arg_expr instanceof PhpParser\Node\Expr\New_ => self::withPurityOfObject(
+                $statements_analyzer->codebase,
+                $high_order_callable_info->getFunctionType(),
+                $original_type,
+            ),
             default => null,
         };
 
@@ -209,39 +212,18 @@ final class HighOrderFunctionArgHandler
     }
 
     /**
-     * The `__invoke()` of a new object, with the class templates the arguments of `new` bind
+     * The callable of a new object, with the purity the arguments of `new` bind: only the analysed object tells it
      */
-    private static function getInvokeType(
-        StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Expr\New_ $new,
-        ?Union $object_type,
-    ): ?Union {
-        $object = $object_type?->isSingleAtomic() ? $object_type->getSingleAtomic() : null;
-
-        if (!$object instanceof TNamedObject) {
-            return null;
-        }
-
-        $callable = CallableTypeComparator::getCallableFromMethodId(
-            $statements_analyzer->codebase,
-            new MethodIdentifier($object->value, '__invoke'),
-            null,
-            $object,
-            self::isOfItsExactClass($new),
-            true,
-        );
-
-        return $callable !== null ? new Union([$callable]) : null;
-    }
-
-    /**
-     * Whether the object is of the class named, not of a subclass of it as for `new static()`
-     *
-     * @psalm-mutation-free
-     */
-    private static function isOfItsExactClass(PhpParser\Node\Expr\New_ $new): bool
+    private static function withPurityOfObject(Codebase $codebase, Union $callable_type, ?Union $object_type): Union
     {
-        return !$new->class instanceof PhpParser\Node\Name || $new->class->toLowerString() !== 'static';
+        $callable = $callable_type->getSingleAtomic();
+        $invoke = $object_type?->isSingleAtomic()
+            ? CallableTypeComparator::getCallableFromAtomic($codebase, $object_type->getSingleAtomic())
+            : null;
+
+        return $callable instanceof TCallable && $invoke !== null
+            ? new Union([$callable->setPurity($invoke->purity)])
+            : $callable_type;
     }
 
     public static function getCallableArgInfo(
@@ -344,7 +326,8 @@ final class HighOrderFunctionArgHandler
                     $statements_analyzer,
                     HighOrderFunctionArgInfo::TYPE_CLASS_CALLABLE,
                     new MethodIdentifier($class_storage->name, '__invoke'),
-                    self::isOfItsExactClass($input_arg_expr),
+                    // `new static()` may be of a subclass
+                    $input_arg_expr->class->toLowerString() !== 'static',
                     $class_storage->template_types ?? [],
                 );
             }
