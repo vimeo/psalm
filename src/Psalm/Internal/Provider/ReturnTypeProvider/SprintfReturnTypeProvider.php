@@ -179,6 +179,10 @@ final class SprintfReturnTypeProvider implements FunctionReturnTypeProviderInter
             return $is_printf ? Type::getInt(false, strlen($format)) : $format_type;
         }
 
+        if ($has_unused_value) {
+            self::reportTooManyArguments($event);
+        }
+
         if ($result === ''
             && $dummy === ''
             && self::format($format, array_fill(0, $value_count, 'a')) === ''
@@ -190,10 +194,6 @@ final class SprintfReturnTypeProvider implements FunctionReturnTypeProviderInter
             ));
 
             return $is_printf ? Type::getInt(false, 0) : Type::getString('');
-        }
-
-        if ($has_unused_value) {
-            self::reportTooManyArguments($event);
         }
 
         if ($is_printf) {
