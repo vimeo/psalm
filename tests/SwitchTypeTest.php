@@ -537,6 +537,23 @@ final class SwitchTypeTest extends TestCase
                         return $a;
                     }
 
+                    function afterANestedBreakAndBeforeABreak(int $x, bool $b): int {
+                        switch ($x) {
+                            case 1:
+                                $a = 1;
+                                break;
+                            default:
+                                if ($b) {
+                                    $a = 2;
+                                    break;
+                                }
+                                fail();
+                                break;
+                        }
+
+                        return $a;
+                    }
+
                     function impossibleDefault(bool $x): int {
                         switch ($x) {
                             case true:
@@ -602,6 +619,183 @@ final class SwitchTypeTest extends TestCase
                     '$t===' => 'int',
                     '$property===' => 'int|null',
                 ],
+            ],
+            'switchLeftByAGotoIsNotOnlyLeftWhereNoCaseMatches' => [
+                'code' => '<?php
+                    function fail(): never { throw new Exception(); }
+
+                    function gotoOrThrow(?int $x, bool $b): string {
+                        switch (true) {
+                            case $x === null:
+                                if ($b) {
+                                    goto end;
+                                }
+                                throw new Exception();
+                        }
+                        end:
+                        /** @psalm-check-type-exact $x = int|null */
+                        return $x === null ? "null" : "int";
+                    }
+
+                    function gotoOrFail(?int $x, bool $b): string {
+                        switch (true) {
+                            case $x === null:
+                                if ($b) {
+                                    goto end;
+                                }
+                                fail();
+                        }
+                        end:
+                        return $x === null ? "null" : "int";
+                    }
+
+                    function gotoBeforeALeavingCase(?int $x, ?int $y): string {
+                        switch (true) {
+                            case $x === null:
+                                goto end;
+                            case $y === null:
+                                return "";
+                        }
+                        end:
+                        return $x === null ? "null" : "int";
+                    }
+
+                    function gotoInACaseThatReplacesTheVariable(?int $x, bool $b): string {
+                        switch ($x) {
+                            case null:
+                                if ($b) {
+                                    goto end;
+                                }
+                                $x = 1;
+                                break;
+                        }
+                        end:
+                        return $x === null ? "null" : "int";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'switchWhoseConditionsWriteThroughAReferenceOrAGlobalDoesNotNarrowIt' => [
+                'code' => '<?php
+                    function getInt(): ?int { return rand(0, 1) ? 5 : null; }
+                    function setNull(?int &$x): bool { $x = null; return false; }
+                    function resetGlobal(): bool { global $g; $g = null; return false; }
+
+                    function assigned(): void {
+                        foreach ([1, 2] as $_) {
+                            $x = getInt();
+                            $r = &$x;
+                            switch (true) {
+                                case $x === null:
+                                    continue 2;
+                                case ($r = getInt()) === 3:
+                                    continue 2;
+                            }
+                            if ($x === null) {
+                                echo "reachable";
+                            }
+                        }
+                    }
+
+                    function passed(): void {
+                        foreach ([1, 2] as $_) {
+                            $x = getInt();
+                            $r = &$x;
+                            switch (true) {
+                                case $x === null:
+                                    continue 2;
+                                case setNull($r):
+                                    continue 2;
+                            }
+                            if ($x === null) {
+                                echo "reachable";
+                            }
+                        }
+                    }
+
+                    function byACall(): void {
+                        global $g;
+                        if (!is_int($g) && $g !== null) {
+                            return;
+                        }
+                        switch (true) {
+                            case $g === null:
+                                return;
+                            case resetGlobal():
+                                return;
+                        }
+                        if ($g === null) {
+                            echo "reachable";
+                        }
+                    }
+
+                    function replacedOrReset(): void {
+                        global $g;
+                        if (!is_int($g) && $g !== null) {
+                            return;
+                        }
+                        switch ($g) {
+                            case null:
+                                $g = 1;
+                                break;
+                            case resetGlobal() ? 1 : 2:
+                                $g = 3;
+                                break;
+                        }
+                        if ($g === null) {
+                            echo "reachable";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'nestedSwitchThatBreaksOutOrNeverReturnsIsOnlyLeftByItsBreaks' => [
+                'code' => '<?php
+                    function fail(): never { throw new Exception(); }
+
+                    function f(int $x, int $y, bool $b): int {
+                        $a = null;
+                        switch ($y) {
+                            case 2:
+                                $a = 2;
+                                break;
+                            default:
+                                switch ($x) {
+                                    default:
+                                        if ($b) {
+                                            $a = 1;
+                                            break 2;
+                                        }
+                                        $a = 3;
+                                        fail();
+                                }
+                                break;
+                        }
+
+                        /** @psalm-check-type-exact $a = 1|2 */
+                        return $a;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnevaluatedCode'],
+                'php_version' => '8.1',
+            ],
+            'mixedVariableACaseReplacesIsNotNarrowed' => [
+                'code' => '<?php
+                    function f(mixed $m): void {
+                        switch ($m) {
+                            case null:
+                                $m = 1;
+                                break;
+                        }
+                        if (!$m) {
+                            echo "the string 0 does not match null";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'classStringMapIsWrittenWithATemplateKeyAfterASwitchOnIt' => [
                 'code' => '<?php
@@ -4589,6 +4783,22 @@ final class SwitchTypeTest extends TestCase
                 'error_message' => 'InvalidReturnType',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'switchForgetsWhatRelatedAVariableItsConditionAssigns' => [
+                'code' => '<?php
+                    function f(?string $a, ?string $b, ?string $replacement): int {
+                        if ($a === null && $b === null) {
+                            return 0;
+                        }
+
+                        switch (true) {
+                            case ($a = $replacement) !== null:
+                                return 1;
+                        }
+
+                        return strlen($b);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
             ],
             'switchTrueWithACaseThatPassesItsVariableByReferenceIsNotExhaustive' => [
                 'code' => '<?php
