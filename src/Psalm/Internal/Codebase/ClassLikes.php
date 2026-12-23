@@ -1947,7 +1947,15 @@ final class ClassLikes
             foreach ($type->types as $inner_type) {
                 $this->handleNativeTypeInMigration($codebase, $source, $inner_type, $context);
             }
-        } elseif ($type instanceof PhpParser\Node\Name && $type->toLowerString() !== 'static') {
+        } elseif ($type instanceof PhpParser\Node\Name) {
+            // self and parent keep their meaning, unless their method goes to another class
+            if ($type->toLowerString() === 'static'
+                || ($type->isSpecialClassName()
+                    && !isset($codebase->methods_to_move[$context->calling_method_id ?? '']))
+            ) {
+                return;
+            }
+
             $resolved_name = ClassLikeAnalyzer::getFQCLNFromNameObject($type, $source->getAliases());
 
             if ($resolved_name === 'self' && $context->self) {
