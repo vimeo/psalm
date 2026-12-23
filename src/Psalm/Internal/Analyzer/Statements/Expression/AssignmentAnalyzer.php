@@ -958,7 +958,7 @@ final class AssignmentAnalyzer
             $temp_assign_value_type = $assign_value_type
                 ?? ($assign_value ? $statements_analyzer->node_data->getType($assign_value) : null);
 
-            if ($codebase->find_unused_variables
+            if ($codebase->reportsUselessCode()
                 && $temp_assign_value_type
                 && $extended_var_id
                 && ($not_ignored_docblock_var_ids === null || isset($not_ignored_docblock_var_ids[$extended_var_id]))
@@ -1598,7 +1598,7 @@ final class AssignmentAnalyzer
         $existing_var_type = $context->vars_in_scope[$var_id] ?? null;
 
         if ($can_be_unnecessary
-            && $codebase->find_unused_variables
+            && $codebase->reportsUselessCode()
             && $type_location
             && !$var_comment->from_phpstan
             && $existing_var_type !== null

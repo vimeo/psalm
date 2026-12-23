@@ -561,13 +561,48 @@ final class UnusedCodeTest extends TestCase
 
                 final class C extends B {}
 
-                echo (new A())->f(1, 2) + (new C())->f(1, 2);',
+                echo (new A())->f(1, 2) + (new C())->f(1, 2);
+
+                final class Pure {
+                    /** @psalm-mutation-free */
+                    public function get(): int {
+                        return 1;
+                    }
+
+                    /** @psalm-pure */
+                    public static function make(): int {
+                        return 1;
+                    }
+                }
+
+                function g(Pure $pure): int {
+                    strlen("a");
+                    $pure->get();
+                    Pure::make();
+                    new Exception("not thrown");
+                    /** @var int $b */
+                    $b = $pure->get() + Pure::make();
+                    /** @var int $b */
+                    return $b;
+                    echo "unreachable";
+                }
+
+                g(new Pure());',
         );
         $this->analyzeFile($file_path, new Context(), false);
         $this->project_analyzer->consolidateAnalyzedData();
 
         $this->assertSame(
-            ['PossiblyUnusedMethod'],
+            [
+                'UnusedFunctionCall',
+                'UnusedMethodCall',
+                'UnusedMethodCall',
+                'UnusedMethodCall',
+                'UnnecessaryVarAnnotation',
+                'UnnecessaryVarAnnotation',
+                'UnevaluatedCode',
+                'PossiblyUnusedMethod',
+            ],
             array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'),
         );
     }
