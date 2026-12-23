@@ -1130,6 +1130,59 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                     'Ns\C' => 'Other\D',
                 ],
             ],
+            'renameClassKeepsTheWordsWrittenLikeAnImport' => [
+                'input' => '<?php
+                    namespace Ns {
+                        class A {}
+                    }
+
+                    namespace App {
+                        use Ns\A;
+                        use Ns as Lib;
+
+                        /**
+                         * @see a thing
+                         * @extends a parent
+                         * @property A $a
+                         * @property Lib\A $b
+                         * @property \Ns\A $c
+                         * @use lib\a thing
+                         */
+                        class C {}
+                    }
+
+                    namespace ns {
+                        /** @mixin A */
+                        class D {}
+                    }',
+                'output' => '<?php
+                    namespace Ns {
+                        class B {}
+                    }
+
+                    namespace App {
+                        use Ns\B;
+                        use Ns as Lib;
+
+                        /**
+                         * @see a thing
+                         * @extends a parent
+                         * @property B $a
+                         * @property B $b
+                         * @property \Ns\B $c
+                         * @use lib\a thing
+                         */
+                        class C {}
+                    }
+
+                    namespace ns {
+                        /** @mixin B */
+                        class D {}
+                    }',
+                'migrations' => [
+                    'Ns\A' => 'Ns\B',
+                ],
+            ],
             'renameClassInTheParamTypeOfAParameterOfAConditionalReturnType' => [
                 'input' => '<?php
                     namespace Ns;
