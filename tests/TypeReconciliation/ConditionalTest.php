@@ -8141,6 +8141,53 @@ final class ConditionalTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'ternaryBetweenTrueAndFalseNarrowsAsItsCondition' => [
+                'code' => '<?php
+                    final class A {
+                        public ?A $next = null;
+
+                        public function reset(): bool { $this->next = null; return true; }
+                        public function run(): void {}
+                    }
+
+                    function trueFalse(?A $a): void {
+                        if ($a !== null ? true : false) {
+                            $a->run();
+                        }
+                    }
+
+                    function falseTrue(?A $a): void {
+                        $ok = $a === null ? false : true;
+                        if ($ok) {
+                            $a->run();
+                        }
+                    }
+
+                    function matchArms(?A $a, ?A $b): void {
+                        $ok = match (true) {
+                            $a === null => false,
+                            $b === null => false,
+                            default => true,
+                        };
+                        if ($ok) {
+                            $a->run();
+                            $b->run();
+                        }
+                    }
+
+                    function lastArmClearsAnotherProperty(?A $a, A $b): void {
+                        if (match (true) {
+                            $a === null => false,
+                            $b->next === null => false,
+                            default => $b->reset(),
+                        }) {
+                            $a->run();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'propertyACallInATernaryBranchDoesNotWriteIsStillNarrowed' => [
                 'code' => '<?php
                     final class A { public bool $ok = true; public function run(): void {} }
@@ -14271,6 +14318,81 @@ final class ConditionalTest extends TestCase
                         }
                     }',
                 'error_message' => 'PossiblyNullArgument',
+            ],
+            'boolOfAMatchSaysNothingOfAPropertyTheConditionOfALaterArmClears' => [
+                'code' => '<?php
+                    final class Job {
+                        public ?string $error = null;
+
+                        private function retry(): bool {
+                            $this->error = random_int(0, 1) ? "failed" : null;
+
+                            return true;
+                        }
+
+                        public function log(): void {
+                            $failed = match (true) {
+                                $this->error === null => false,
+                                $this->retry() => true,
+                                default => false,
+                            };
+                            if ($failed) {
+                                echo strlen($this->error);
+                            }
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'propertyClearedByTheConditionOfALaterMatchArmMayBeNullInTheBody' => [
+                'code' => '<?php
+                    final class Job {
+                        public ?string $error = null;
+
+                        private function retry(): bool {
+                            $this->error = random_int(0, 1) ? "failed" : null;
+
+                            return true;
+                        }
+
+                        public function log(): void {
+                            if (match (true) {
+                                $this->error === null => false,
+                                $this->retry() => true,
+                                default => false,
+                            }) {
+                                echo strlen($this->error);
+                            }
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'propertyClearedByTheSecondConditionOfAMatchArmMayBeNullInTheBody' => [
+                'code' => '<?php
+                    final class Job {
+                        public ?string $error = null;
+
+                        private function retry(): bool {
+                            $this->error = random_int(0, 1) ? "failed" : null;
+
+                            return true;
+                        }
+
+                        public function log(): void {
+                            if (match (true) {
+                                $this->error === null, $this->retry() => false,
+                                default => true,
+                            }) {
+                                echo strlen($this->error);
+                            }
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'lateStaticNarrowedToAChildWithOtherTypeArgumentsIsAContradiction' => [
                 'code' => '<?php

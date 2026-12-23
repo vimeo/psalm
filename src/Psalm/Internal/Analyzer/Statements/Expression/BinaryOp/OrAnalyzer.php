@@ -292,21 +292,10 @@ final class OrAnalyzer
         $right_context->assigned_var_ids = [];
 
         $pre_right_remove_vars = $right_context->parent_remove_vars;
-        $pre_right_vars_in_scope = $right_context->vars_in_scope;
 
-        if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->right, $right_context) === false) {
+        if (!self::analyzeRight($statements_analyzer, $stmt->right, $right_context)) {
             return false;
         }
-
-        AndAnalyzer::recordPropertiesForgottenBy(
-            $statements_analyzer,
-            $stmt->right,
-            $right_context,
-            $pre_right_vars_in_scope,
-            $pre_right_remove_vars,
-        );
-
-        IfConditionalAnalyzer::handleParadoxicalCondition($statements_analyzer, $stmt->right, $right_context);
 
         $context->phantom_classes = array_merge($context->phantom_classes, $right_context->phantom_classes);
 
@@ -423,6 +412,31 @@ final class OrAnalyzer
             ...$right_context->vars_possibly_in_scope,
             ...$context->vars_possibly_in_scope,
         ];
+
+        return true;
+    }
+
+    private static function analyzeRight(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $right,
+        Context $right_context,
+    ): bool {
+        $pre_vars_in_scope = $right_context->vars_in_scope;
+        $pre_remove_vars = $right_context->parent_remove_vars;
+
+        if (ExpressionAnalyzer::analyze($statements_analyzer, $right, $right_context) === false) {
+            return false;
+        }
+
+        AndAnalyzer::recordPropertiesForgottenBy(
+            $statements_analyzer,
+            $right,
+            $right_context,
+            $pre_vars_in_scope,
+            $pre_remove_vars,
+        );
+
+        IfConditionalAnalyzer::handleParadoxicalCondition($statements_analyzer, $right, $right_context);
 
         return true;
     }
