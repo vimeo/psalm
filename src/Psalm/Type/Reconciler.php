@@ -869,12 +869,13 @@ class Reconciler
                     $removed_before ??= $before_adjustment?->getTaintsToRemove($input_taints) ?? 0;
                     $narrowed_taints = $can_carry_taints
                         ? ($taints_to_remove
-                            | (self::getTaintsRemovedByPatterns($new_type_parts, $before_adjustment) & $input_taints))
+                            | (self::getTaintsRemovedByPatterns($new_type_parts, $before_adjustment, $input_taints)
+                                & $input_taints))
                             & ~$removed_before
                         : TaintKind::ALL;
                     // those the value can't carry while it stays whole keep their shadows (see TaintShadows)
                     $whole_narrowed_taints = $can_carry_taints
-                        ? self::getTaintsRemovedByPatterns($new_type_parts, $before_adjustment, true)
+                        ? self::getTaintsRemovedByPatterns($new_type_parts, $before_adjustment, $input_taints, true)
                             & $input_taints & ~$removed_before & ~$narrowed_taints
                         : 0;
 
@@ -1042,7 +1043,11 @@ class Reconciler
                         // nothing says the offset exists, and reading one the array doesn't have gives null too
                         !$has_isset && !$has_inverted_isset && self::mayHoldNull($array_value_type),
                     );
-                } elseif ($key !== '$this' && $is_real) {
+                } elseif ($key !== '$this'
+                    && $is_real
+                    // a redundant assertion says nothing new of the parts of the value
+                    && ($type_changed || $failed_reconciliation === self::RECONCILIATION_EMPTY)
+                ) {
                     foreach ($existing_types as $new_key => $_) {
                         // the cheap checks come first: the calls below copy the whole scope or look up storage
                         if ($new_key === $key
@@ -3576,6 +3581,53 @@ class Reconciler
     }
 
     /**
+     * Reports a redundant assertion, or one that leaves no type, and returns $result, or never when there is none
+     *
+     * @param string[] $suppressed_issues
+     * @param self::RECONCILIATION_* $failed_reconciliation
+     * @internal
+     */
+    protected static function finishReconciliation(
+        ?Union $result,
+        bool $redundant,
+        bool $report,
+        Union $existing_var_type,
+        ?string $key,
+        Assertion $assertion,
+        bool $negated,
+        ?CodeLocation $code_location,
+        array $suppressed_issues,
+        int &$failed_reconciliation,
+    ): Union {
+        if ($redundant || $result === null) {
+            if ($report && $key !== null && $code_location) {
+                self::triggerIssueForImpossible(
+                    $existing_var_type,
+                    $existing_var_type->getId(),
+                    $key,
+                    $assertion,
+                    $redundant,
+                    $negated,
+                    $code_location,
+                    $suppressed_issues,
+                );
+            }
+
+            if ($redundant) {
+                $failed_reconciliation = self::RECONCILIATION_REDUNDANT;
+            }
+        }
+
+        if ($result !== null) {
+            return $result;
+        }
+
+        $failed_reconciliation = self::RECONCILIATION_EMPTY;
+
+        return Type::getNever();
+    }
+
+    /**
      * When the offset $key of an array variable or property has no value, as a negated array_key_exists()
      * ($is_absent) or a negated isset() ($is_not_set) that is a clause of its own says, the array, in
      * $existing_types, holds nothing under that literal offset: a shape loses the offset where that was optional,
@@ -4709,8 +4761,9 @@ class Reconciler
 
     /**
      * The taints a value can't carry once it matches the patterns of $new_type_parts (see MatchesPattern): those
-     * of a pattern it must match, or that every alternative of a clause removes. With $while_whole, those it can't
-     * carry as long as it stays whole, but for those it can't carry at all.
+     * of a pattern it must match, or that every alternative of a clause removes: another pattern, or a check only a
+     * value that can't carry them passes (`$x === '' || preg_match('/^[a-z]+$/D', $x)`). With $while_whole, those it
+     * can't carry as long as it stays whole, but for those it can't carry at all.
      *
      * @param array<array<Assertion>> $new_type_parts
      * @psalm-pure
@@ -4718,6 +4771,7 @@ class Reconciler
     private static function getTaintsRemovedByPatterns(
         array $new_type_parts,
         ?Union $existing_type,
+        int $input_taints,
         bool $while_whole = false,
     ): int {
         $existing_node_ids = null;
@@ -4725,27 +4779,34 @@ class Reconciler
 
         foreach ($new_type_parts as $alternatives) {
             $removed_by_alternatives = null;
+            $has_pattern = false;
 
             foreach ($alternatives as $alternative) {
-                if ($existing_node_ids === null
-                    && $alternative instanceof MatchesPattern
-                    && $alternative->parent_node_ids !== null
-                ) {
+                if (!$alternative instanceof MatchesPattern) {
+                    $removed = $alternative instanceof Falsy
+                        || $alternative instanceof Empty_
+                        || $alternative instanceof IsNotIsset
+                        ? $input_taints
+                        : self::getTaintsRemovedByCheck($alternative, $input_taints);
+                    $removed_by_alternatives = ($removed_by_alternatives ?? $removed) & $removed;
+                    continue;
+                }
+
+                $has_pattern = true;
+
+                if ($existing_node_ids === null && $alternative->parent_node_ids !== null) {
                     $existing_node_ids = array_keys($existing_type->parent_nodes ?? []);
                     sort($existing_node_ids);
                 }
 
-                $removed = $alternative instanceof MatchesPattern
-                    && !$alternative->negated
+                $removed = !$alternative->negated
                     && ($alternative->parent_node_ids === null || $alternative->parent_node_ids === $existing_node_ids)
                     ? $alternative->removed_taints | ($while_whole ? $alternative->whole_removed_taints : 0)
                     : 0;
-                $removed_by_alternatives = $removed_by_alternatives === null
-                    ? $removed
-                    : $removed_by_alternatives & $removed;
+                $removed_by_alternatives = ($removed_by_alternatives ?? $removed) & $removed;
             }
 
-            $removed_taints |= $removed_by_alternatives ?? 0;
+            $removed_taints |= $has_pattern ? $removed_by_alternatives ?? 0 : 0;
         }
 
         return $removed_taints;

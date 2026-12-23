@@ -5117,6 +5117,74 @@ final class TaintTest extends TestCase
         );
     }
 
+    /**
+     * @return array<string, array{string, bool}>
+     * @psalm-pure
+     */
+    public static function providerSinksOfInheritedMethods(): array
+    {
+        $cases = [
+            'a static method two subclasses inherit' => '<?php
+                class Base {
+                    /** @psalm-taint-sink html $html */
+                    public static function render(string $html): void {} // TaintedHtml
+
+                    public static function show(): void {
+                        static::render((string) $_GET["html"]);
+                    }
+                }
+
+                class A extends Base {}
+                class B extends Base {}',
+            'an override two subclasses inherit' => '<?php
+                class Base {
+                    public function render(string $html): void {}
+                }
+
+                class Child extends Base {
+                    /** @psalm-taint-sink html $html */
+                    public function render(string $html): void {} // TaintedHtml
+                }
+
+                class A extends Child {}
+                class B extends Child {}
+
+                function show(Base $base): void {
+                    $base->render((string) $_GET["html"]);
+                }',
+            'an override with a sink of its own' => '<?php
+                class Base {
+                    /** @psalm-taint-sink html $html */
+                    public function render(string $html): void {} // TaintedHtml
+                }
+
+                class A extends Base {}
+
+                class B extends Base {
+                    /** @psalm-taint-sink html $html */
+                    public function render(string $html): void {} // TaintedHtml
+                }
+
+                function show(Base $base): void {
+                    $base->render((string) $_GET["html"]);
+                }',
+        ];
+
+        $provider = [];
+        foreach ($cases as $name => $code) {
+            $provider[$name] = [$code, false];
+            $provider[$name . ' TrackingUnusedVariables'] = [$code, true];
+        }
+
+        return $provider;
+    }
+
+    #[DataProvider('providerSinksOfInheritedMethods')]
+    public function testSinkOfAMethodSubclassesInheritIsReportedOnce(string $code, bool $track_unused_variables): void
+    {
+        $this->assertTaintIssuesOfTheComments($code, $track_unused_variables, '8.0');
+    }
+
     public function testTaintFlowsFromTheLeftHandSideOfAPipe(): void
     {
         $this->testConfig->throw_exception = false;
@@ -6219,6 +6287,238 @@ final class TaintTest extends TestCase
             'TaintedShell on line 7',
             'TaintedShell on line 7',
         ], $taint_issues);
+    }
+
+    public function testIdOfANodeWithoutTheClassItsBodyIsAnalyzedFor(): void
+    {
+        foreach ([
+            'a::m#1 for B\C' => 'a::m#1',
+            'a::m for B' => 'a::m',
+            "a::m#1 for B['cmd']" => "a::m#1['cmd']",
+            '$v from a.php:12-15 for B' => '$v from a.php:12-15',
+            'a::m#1 for B specialized in a.php:12 for C' => 'a::m#1 specialized in a.php:12',
+            '$_GET specialized in a.php:12 for B-16' => '$_GET specialized in a.php:12-16',
+            '$v from a.php:12-15 used by 0123abcd' => '$v from a.php:12-15',
+            // the id a plugin gave a source
+            'input for A' => 'input for A',
+            "\$v['input for A'] from a.php:12-15 for B" => "\$v['input for A'] from a.php:12-15",
+        ] as $id => $expected) {
+            self::assertSame($expected, DataFlowNode::withoutClassOfBody($id));
+        }
+    }
+
+    #[DataProvider('providerTaintsOfInheritedMethods')]
+    public function testTaintsOfAnInheritedMethodAreReportedOnce(string $code, bool $track_unused_variables): void
+    {
+        $this->assertTaintIssuesOfTheComments($code, $track_unused_variables, '8.0');
+    }
+
+    /**
+     * @return array<string, array{string, bool}>
+     * @psalm-pure
+     */
+    public static function providerTaintsOfInheritedMethods(): array
+    {
+        $cases = [
+            'a flow in the body' => '<?php
+                abstract class Base {
+                    public function run(): void { shell_exec((string) $_GET["run"]); } // TaintedShell
+                }
+                final class A extends Base {}
+                final class B extends Base {}
+
+                (new A())->run();
+                (new B())->run();',
+            'a callable the body calls' => '<?php
+                abstract class Base {
+                    public function run(): void {
+                        array_map(function (string $hook): void {
+                            $hook(); // TaintedCallable
+                        }, [(string) $_GET["hook"]]);
+                    }
+                }
+                final class A extends Base {}
+                final class B extends Base {}
+
+                (new A())->run();
+                (new B())->run();',
+            'a source in the body' => '<?php
+                abstract class Base {
+                    public function read(): string { return (string) $_GET["read"]; }
+                }
+                final class A extends Base {}
+                final class B extends Base {}
+
+                /** @psalm-taint-specialize */
+                function run(string $command): void {
+                    shell_exec($command); // TaintedShell
+                }
+                run((new A())->read());
+                run((new B())->read());',
+            'a key written in the body' => '<?php
+                abstract class Base {
+                    public function sign(string $value): string {
+                        return hash_hmac("sha256", $value, "written key"); // TaintedHardcodedSecret
+                    }
+                }
+                final class A extends Base {}
+                final class B extends Base {}
+
+                (new A())->sign("a");
+                (new B())->sign("b");',
+            'the property of each class, set from a source of its own' => '<?php
+                abstract class Base {
+                    public string $command = "";
+                    public function run(): void {
+                        shell_exec($this->command); // TaintedShell, TaintedShell
+                    }
+                }
+                final class A extends Base {}
+                final class B extends Base {}
+
+                $a = new A();
+                $a->command = (string) $_GET["a"];
+                $a->run();
+                $b = new B();
+                $b->command = (string) $_GET["b"];
+                $b->run();',
+            'a sink the body calls on its object' => '<?php
+                abstract class Base {
+                    public function run(): void { $this->exec((string) $_GET["run"]); }
+                    /** @psalm-taint-sink shell $command */
+                    protected function exec(string $command): void {} // TaintedShell
+                }
+                final class A extends Base {}
+                final class B extends Base {}
+
+                (new A())->run();
+                (new B())->run();',
+            'a source the body calls on its object' => '<?php
+                abstract class Base {
+                    public function run(): void {
+                        shell_exec($this->input()); // TaintedShell
+                    }
+                    /** @psalm-taint-source input */
+                    protected function input(): string { return ""; }
+                }
+                final class A extends Base {}
+                final class B extends Base {}
+
+                (new A())->run();
+                (new B())->run();',
+            'a sink the body of a trait calls on its object' => '<?php
+                trait Runs {
+                    public function run(): void { $this->exec((string) $_GET["run"]); }
+                    /** @psalm-taint-sink shell $command */
+                    protected function exec(string $command): void {} // TaintedShell
+                }
+                final class A { use Runs; }
+                final class B { use Runs; }
+
+                (new A())->run();
+                (new B())->run();',
+            'a source the body calls on its object, with a conditional escape' => '<?php
+                abstract class Base {
+                    public function run(): void {
+                        eval($this->input(true)); // TaintedEval
+                    }
+                    /**
+                     * @psalm-taint-source input
+                     * @psalm-taint-escape ($safe is true ? "html" : null)
+                     */
+                    protected function input(bool $safe): string { return ""; }
+                }
+                final class A extends Base {}
+                final class B extends Base {}
+
+                (new A())->run();
+                (new B())->run();',
+            'a key the body gives a method of its object' => '<?php
+                abstract class Base {
+                    public function run(): void { $this->sign("written key"); }
+                    /** @psalm-taint-sink hardcoded_secret $key */
+                    protected function sign(string $key): void {} // TaintedHardcodedSecret
+                }
+                final class A extends Base {}
+                final class B extends Base {}
+
+                (new A())->run();
+                (new B())->run();',
+            'the keys of an array the body gives a sink' => '<?php
+                abstract class Base {
+                    /**
+                     * @psalm-taint-sink shell $options["a"]
+                     * @psalm-taint-sink shell $options["b"]
+                     */
+                    public function run(array $options): void {}
+                    public function start(): void {
+                        $command = (string) $_GET["command"];
+                        $this->run(["a" => $command, "b" => $command]); // TaintedShell, TaintedShell
+                    }
+                }
+                final class A extends Base {}
+                final class B extends Base {}
+
+                (new A())->start();
+                (new B())->start();',
+            // B::exec() is reached from the body run on a B, and from the one of any Base
+            'a sink one of the classes overrides' => '<?php
+                abstract class Base {
+                    public function run(): void { $this->exec((string) $_GET["run"]); }
+                    /** @psalm-taint-sink shell $command */
+                    protected function exec(string $command): void {} // TaintedShell
+                }
+                final class A extends Base {}
+                final class B extends Base {
+                    /** @psalm-taint-sink shell $command */
+                    protected function exec(string $command): void {} // TaintedShell, TaintedShell
+                }
+
+                (new A())->run();
+                (new B())->run();',
+            'a source each class is called for at a place of its own' => '<?php
+                abstract class Base {
+                    /** @psalm-taint-source input */
+                    public function input(): string { return ""; }
+                }
+                final class A extends Base {}
+                final class B extends Base {}
+
+                echo (new A())->input(); // TaintedHtml, TaintedTextWithQuotes
+                echo (new B())->input(); // TaintedHtml, TaintedTextWithQuotes
+                shell_exec((new A())->input()); // TaintedShell
+                shell_exec((new B())->input()); // TaintedShell',
+            'arguments given to the constructor' => '<?php
+                abstract class Base {
+                    public function __construct(string $command) {
+                        shell_exec($command); // TaintedShell, TaintedShell
+                    }
+                }
+                final class A extends Base {}
+                final class B extends Base {}
+
+                new A((string) $_GET["a"]);
+                new B((string) $_GET["b"]);',
+            'arguments given at each call' => '<?php
+                abstract class Base {
+                    /** @psalm-taint-sink shell $command */
+                    public function run(string $command): void {} // TaintedShell, TaintedShell
+                }
+                final class A extends Base {}
+                final class B extends Base {}
+
+                $command = (string) $_GET["command"];
+                (new A())->run($command);
+                (new B())->run($command);',
+        ];
+
+        $provider = [];
+        foreach ($cases as $name => $code) {
+            $provider[$name] = [$code, false];
+            $provider[$name . ' TrackingUnusedVariables'] = [$code, true];
+        }
+
+        return $provider;
     }
 
     /**
@@ -11984,6 +12284,105 @@ final class TaintTest extends TestCase
                         exit;
                     }
                     echo "<div>" . $sort . "</div>";',
+            ],
+            'anchoredPatternWhereTheOtherBranchAssignsADefault' => [
+                'code' => '<?php
+                    $id = (string) $_GET["id"];
+                    if (!preg_match("/^[a-zA-Z0-9]+$/D", $id)) {
+                        $id = "";
+                    }
+                    unlink("/tmp/" . $id);',
+            ],
+            'anchoredPatternWhereTheElseAssignsADefault' => [
+                'code' => '<?php
+                    $id = (string) $_GET["id"];
+                    if (preg_match("/^[a-zA-Z0-9]+$/D", $id)) {
+                        $length = strlen($id);
+                    } else {
+                        $id = "";
+                        $length = 0;
+                    }
+                    unlink("/tmp/" . $id);
+                    echo $length;',
+            ],
+            'anchoredPatternOfAnElseifWhereTheOtherBranchesAssignADefault' => [
+                'code' => '<?php
+                    $id = (string) $_GET["id"];
+                    if (strlen($id) > 10) {
+                        $id = "long";
+                    } elseif (!preg_match("/^[a-zA-Z0-9]+$/D", $id)) {
+                        $id = "";
+                    }
+                    unlink("/tmp/" . $id);',
+            ],
+            'anchoredPatternOfANonEmptyString' => [
+                'code' => '<?php
+                    $id = (string) $_GET["id"];
+                    if ($id !== "" && !preg_match("/^[a-zA-Z0-9]+$/D", $id)) {
+                        exit;
+                    }
+                    unlink("/tmp/" . $id);',
+            ],
+            'anchoredPatternOfATruthyString' => [
+                'code' => '<?php
+                    $id = (string) $_GET["id"];
+                    if ($id && !preg_match("/^[a-zA-Z0-9]+$/D", $id)) {
+                        exit;
+                    }
+                    unlink("/tmp/" . $id);',
+            ],
+            'anchoredPatternOfAStringThatIsNotEmpty' => [
+                'code' => '<?php
+                    if (rand(0, 1)) {
+                        $id = (string) $_GET["id"];
+                    }
+                    if (!empty($id) && !preg_match("/^[a-zA-Z0-9]+$/D", $id)) {
+                        exit;
+                    }
+                    unlink("/tmp/" . ($id ?? ""));',
+            ],
+            'anchoredPatternOfAPossiblyUndefinedString' => [
+                'code' => '<?php
+                    if (rand(0, 1)) {
+                        $id = (string) $_GET["id"];
+                    }
+                    if (isset($id) && !preg_match("/^[a-zA-Z0-9]+$/D", $id)) {
+                        exit;
+                    }
+                    unlink("/tmp/" . ($id ?? ""));',
+            ],
+            'anchoredPatternInAnIfNestedInTheCheckOfAnEmptyString' => [
+                'code' => '<?php
+                    $id = (string) $_GET["id"];
+                    if ($id !== "") {
+                        if (!preg_match("/^[a-zA-Z0-9]+$/D", $id)) {
+                            exit;
+                        }
+                    }
+                    unlink("/tmp/" . $id);',
+            ],
+            'anchoredPatternOfANonEmptyStringWhereTheBranchAssignsADefault' => [
+                'code' => '<?php
+                    class Base {
+                        protected string $id = "";
+                        public function setId(string $id): void {
+                            $this->id = $id;
+                        }
+                    }
+                    final class Storage extends Base {
+                        public function setId(string $id): void {
+                            if ($id !== "" && !preg_match("/^[a-zA-Z0-9,-]{1,246}$/D", $id)) {
+                                $id = "";
+                            }
+                            parent::setId($id);
+                        }
+                        public function destroy(): void {
+                            unlink("/tmp/" . $this->id . ".sess");
+                        }
+                    }
+                    $storage = new Storage();
+                    $storage->setId((string) $_GET["id"]);
+                    $storage->destroy();',
             ],
             'anchoredPatternMatchedThroughAStringCast' => [
                 'code' => '<?php
@@ -29177,6 +29576,82 @@ final class TaintTest extends TestCase
                         $xpath->query("//user[@a=\'" . $condition . "\']");
                     }',
                 'error_message' => 'TaintedXpath',
+            ],
+            'patternCheckedInOnlyOneOfTheBranches' => [
+                'code' => '<?php
+                    $id = (string) $_GET["id"];
+                    if (rand(0, 1)) {
+                        if (!preg_match("/^[a-zA-Z0-9]+$/D", $id)) {
+                            exit;
+                        }
+                    }
+                    unlink("/tmp/" . $id);',
+                'error_message' => 'TaintedFile',
+            ],
+            'anchoredPatternWhereTheOtherBranchAssignsInput' => [
+                'code' => '<?php
+                    $id = (string) $_GET["id"];
+                    if (!preg_match("/^[a-zA-Z0-9]+$/D", $id)) {
+                        $id = (string) $_GET["other"];
+                    }
+                    unlink("/tmp/" . $id);',
+                'error_message' => 'TaintedFile',
+            ],
+            'anchoredPatternWhereTheOtherBranchKeepsTheValue' => [
+                'code' => '<?php
+                    $id = (string) $_GET["id"];
+                    if (!preg_match("/^[a-zA-Z0-9]+$/D", $id)) {
+                        error_log("invalid");
+                    }
+                    unlink("/tmp/" . $id);',
+                'error_message' => 'TaintedFile',
+            ],
+            'anchoredPatternOrAStringThatIsNotEmpty' => [
+                'code' => '<?php
+                    $id = (string) $_GET["id"];
+                    if ($id === "" && !preg_match("/^[a-zA-Z0-9]+$/D", $id)) {
+                        exit;
+                    }
+                    unlink("/tmp/" . $id);',
+                'error_message' => 'TaintedFile',
+            ],
+            'anchoredPatternCheckedInALoopThatMayNotRun' => [
+                'code' => '<?php
+                    /** @param list<string> $names */
+                    function remove(array $names): void {
+                        $id = (string) $_GET["id"];
+                        foreach ($names as $_) {
+                            if (!preg_match("/^[a-zA-Z0-9]+$/D", $id)) {
+                                $id = "";
+                            }
+                        }
+                        unlink("/tmp/" . $id);
+                    }',
+                'error_message' => 'TaintedFile',
+            ],
+            'inputWrittenThroughAReferenceWhereThePatternMatches' => [
+                'code' => '<?php
+                    $id = (string) $_GET["id"];
+                    $reference = &$id;
+                    if (preg_match("/^[a-zA-Z0-9]+$/D", $id)) {
+                        $reference = (string) $_GET["other"];
+                    } else {
+                        $id = "";
+                    }
+                    unlink("/tmp/" . $id);',
+                'error_message' => 'TaintedFile',
+            ],
+            'inputAssignedAfterAnAnchoredPattern' => [
+                'code' => '<?php
+                    $id = (string) $_GET["id"];
+                    if (!preg_match("/^[a-zA-Z0-9]+$/D", $id)) {
+                        $id = "";
+                    }
+                    if (rand(0, 1)) {
+                        $id = (string) $_GET["other"];
+                    }
+                    unlink("/tmp/" . $id);',
+                'error_message' => 'TaintedFile',
             ],
             'valueAfterAClosedXpathStringLiteral' => [
                 'code' => '<?php
