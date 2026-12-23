@@ -2124,6 +2124,13 @@ final class IntRangeTest extends TestCase
                     /** @param int<4, max> $i */
                     function give(int $i): void { takes($i); }',
             ],
+            'intContainedInARangeFromPhpIntMinToPhpIntMax' => [
+                'code' => '<?php
+                    /** @param int<-9223372036854775808, 9223372036854775807> $i */
+                    function takes(int $i): void { echo $i; }
+
+                    function give(int $i): void { takes($i); }',
+            ],
             'unorderedLiteralsContainAnIntRange' => [
                 'code' => '<?php
                     /** @param 5|3|1|4|2|9 $i */
