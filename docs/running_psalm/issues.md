@@ -240,6 +240,7 @@
  - [PossiblyUndefinedStringArrayOffset](issues/PossiblyUndefinedStringArrayOffset.md)
  - [PossiblyUndefinedStringOffset](issues/PossiblyUndefinedStringOffset.md)
  - [PossiblyUndefinedVariable](issues/PossiblyUndefinedVariable.md)
+ - [PossiblyUnhandledMatchCondition](issues/PossiblyUnhandledMatchCondition.md)
  - [PossiblyUnusedMethod](issues/PossiblyUnusedMethod.md)
  - [PossiblyUnusedParam](issues/PossiblyUnusedParam.md)
  - [PossiblyUnusedProperty](issues/PossiblyUnusedProperty.md)

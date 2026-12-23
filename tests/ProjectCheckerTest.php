@@ -162,6 +162,9 @@ final class ProjectCheckerTest extends DeferredAnalyzerTestCase
         );
     }
 
+    /**
+     * @param 'check'|'checkPaths'|'checkDir'|'checkFile'|'serverMode' $entry_point
+     */
     #[DataProvider('autoloadFileEntryPointProvider')]
     public function testScanHooksSeeClassesReachableOnlyFromAutoloadFiles(string $entry_point): void
     {
@@ -195,7 +198,7 @@ final class ProjectCheckerTest extends DeferredAnalyzerTestCase
     }
 
     /**
-     * @return iterable<string, array{string}>
+     * @return iterable<string, array{'check'|'checkPaths'|'checkDir'|'checkFile'|'serverMode'}>
      * @psalm-pure
      */
     public static function autoloadFileEntryPointProvider(): iterable
@@ -877,6 +880,9 @@ function checkDirRegression(): int
         $this->assertStringContainsString("\nEnabled extensions: redis\nUnsupported extensions: foo\n", $output);
     }
 
+    /**
+     * @param 'check'|'checkDir'|'checkFile'|'checkPaths' $entry_point
+     */
     #[DataProvider('entryPointProvider')]
     public function testAfterCodebasePopulatedIsInvoked(string $entry_point): void
     {
@@ -927,7 +933,7 @@ function checkDirRegression(): int
     }
 
     /**
-     * @return iterable<string, array{string}>
+     * @return iterable<string, array{'check'|'checkDir'|'checkFile'|'checkPaths'}>
      * @psalm-pure
      */
     public static function entryPointProvider(): iterable

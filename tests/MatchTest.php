@@ -114,6 +114,75 @@ final class MatchTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'matchTrueOverEveryClassOfTheSubjectIsExhaustive' => [
+                'code' => '<?php
+                    final class Circle {}
+                    final class Square {}
+
+                    function name(Circle|Square $shape): string {
+                        return match (true) {
+                            $shape instanceof Circle => "circle",
+                            $shape instanceof Square => "square",
+                        };
+                    }
+
+                    function sign(int $i): string {
+                        return match (true) {
+                            $i > 0 => "positive",
+                            $i <= 0 => "not positive",
+                        };
+                    }
+
+                    final class Setting {
+                        public function __construct(public bool $hidden) {}
+                    }
+
+                    function visibility(Setting $setting, ?bool $b): string {
+                        return match ($setting->hidden) {
+                            true => "hidden",
+                            false => "shown",
+                        } . match ($b) {
+                            true => "yes",
+                            false => "no",
+                            null => "unknown",
+                        };
+                    }
+
+                    /**
+                     * @template T of bool
+                     * @param T $preserveKeys
+                     */
+                    function chunk(bool $preserveKeys): string {
+                        return match ($preserveKeys) {
+                            true => "keys",
+                            false => "list",
+                        };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'matchOfAMixedSubjectWithoutADefaultArmIsNotReported' => [
+                'code' => '<?php
+                    /** @param mixed $value */
+                    function describe($value): string {
+                        return match ($value) {
+                            1 => "one",
+                            2 => "two",
+                        };
+                    }
+
+                    /** @param mixed $value */
+                    function kind($value): string {
+                        return match (true) {
+                            is_int($value) => "int",
+                            is_string($value) => "string",
+                        };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'matchFalseArmWithSeveralConditions' => [
                 'code' => '<?php
                     function f(int $a, int $b): int {
@@ -326,7 +395,7 @@ final class MatchTest extends TestCase
                     '$kept===' => "'masterprice'|'organization'|'prof'",
                     '$unchanged===' => 'string',
                 ],
-                'ignored_issues' => [],
+                'ignored_issues' => ['PossiblyUnhandledMatchCondition'],
                 'php_version' => '8.0',
             ],
             'switchTruthy' => [
@@ -753,6 +822,84 @@ final class MatchTest extends TestCase
                         return match ($v ?? 1) { false => 0 };
                     }',
                 'error_message' => 'UnhandledMatchCondition',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'matchOfABoolWithoutAFalseArmIsNotExhaustive' => [
+                'code' => '<?php
+                    function f(bool $b): int {
+                        return match ($b) {
+                            true => 1,
+                        };
+                    }',
+                'error_message' => 'UnhandledMatchCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:39 - This match expression is not exhaustive - consider values false',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'matchOfAnIntWithoutADefaultArmMayNotBeExhaustive' => [
+                'code' => '<?php
+                    function describe(int $code): string {
+                        return match ($code) {
+                            200 => "OK",
+                            404 => "Not Found",
+                        };
+                    }',
+                'error_message' => 'PossiblyUnhandledMatchCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:39 - This match expression may not be exhaustive - consider values int',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'matchTrueOverSomeClassesOfTheSubjectMayNotBeExhaustive' => [
+                'code' => '<?php
+                    function kind(Exception $e): string {
+                        return match (true) {
+                            $e instanceof InvalidArgumentException => "argument",
+                        };
+                    }',
+                'error_message' => 'PossiblyUnhandledMatchCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:39 - This match expression may not be exhaustive - all its conditions may be false',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'matchTrueOverSomeIntsMayNotBeExhaustive' => [
+                'code' => '<?php
+                    function sign(?int $i): string {
+                        return match (true) {
+                            $i === null => "none",
+                            $i > 0 => "positive",
+                        };
+                    }',
+                'error_message' => 'PossiblyUnhandledMatchCondition',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'matchOfATemplateLeavingAValueOfItsBoundIsNotExhaustive' => [
+                'code' => '<?php
+                    /**
+                     * @template T of "a"|"b"
+                     * @param T $v
+                     */
+                    function f(string $v): int {
+                        return match ($v) {
+                            "a" => 1,
+                        };
+                    }',
+                'error_message' => 'UnhandledMatchCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:39 - This match expression is not exhaustive - consider values \'b',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'matchOfAStaticPropertyOfSelfLeavingAValueIsNotExhaustive' => [
+                'code' => '<?php
+                    final class Api {
+                        /** @var "none"|"analyze"|"report" */
+                        public static string $mode = "none";
+
+                        public static function run(): int {
+                            return match (self::$mode) {
+                                "none" => 0,
+                                "analyze" => 1,
+                            };
+                        }
+                    }',
+                'error_message' => 'UnhandledMatchCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:43 - This match expression is not exhaustive - consider values \'report',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

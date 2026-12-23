@@ -1580,6 +1580,7 @@ final class PreloaderList {
         \Psalm\Issue\PossiblyUndefinedStringArrayOffset::class,
         \Psalm\Issue\PossiblyUndefinedStringOffset::class,
         \Psalm\Issue\PossiblyUndefinedVariable::class,
+        \Psalm\Issue\PossiblyUnhandledMatchCondition::class,
         \Psalm\Issue\PossiblyUnusedMethod::class,
         \Psalm\Issue\PossiblyUnusedParam::class,
         \Psalm\Issue\PossiblyUnusedProperty::class,

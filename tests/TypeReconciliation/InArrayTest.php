@@ -341,6 +341,16 @@ final class InArrayTest extends TestCase
                         }
                     }',
             ],
+            'notInAShapeHoldingTrueAndFalse' => [
+                'code' => '<?php
+                    function f(?bool $field): void {
+                        if (!in_array($field, [true, false], true)) {
+                            /** @psalm-check-type-exact $field = null */;
+                        } else {
+                            /** @psalm-check-type-exact $field = bool */;
+                        }
+                    }',
+            ],
             'templateNotInAShapeNarrowsItsBound' => [
                 'code' => '<?php
                     /**

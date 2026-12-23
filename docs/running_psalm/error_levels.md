@@ -182,6 +182,7 @@ These issues become info (non-blocking) at level 3 and higher.
  - [MissingReturnType](issues/MissingReturnType.md)
  - [MissingTypeArguments](issues/MissingTypeArguments.md)
  - [NullOperand](issues/NullOperand.md)
+ - [PossiblyUnhandledMatchCondition](issues/PossiblyUnhandledMatchCondition.md)
  - [PrivateFinalMethod](issues/PrivateFinalMethod.md)
  - [PropertyNotSetInConstructor](issues/PropertyNotSetInConstructor.md)
  - [RawObjectIteration](issues/RawObjectIteration.md)

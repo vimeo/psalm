@@ -11,15 +11,18 @@ use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Clause;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Issue\ParadoxicalCondition;
+use Psalm\Issue\PossiblyUnhandledMatchCondition;
 use Psalm\Issue\UnhandledMatchCondition;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\BinaryOp\VirtualBooleanOr;
 use Psalm\Node\Expr\BinaryOp\VirtualIdentical;
 use Psalm\Node\Expr\VirtualArray;
+use Psalm\Node\Expr\VirtualBooleanNot;
 use Psalm\Node\Expr\VirtualConstFetch;
 use Psalm\Node\Expr\VirtualFuncCall;
 use Psalm\Node\Expr\VirtualNew;
@@ -38,6 +41,7 @@ use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
@@ -84,9 +88,10 @@ final class MatchAnalyzer
 
         $context->inside_conditional = $was_inside_conditional;
 
+        // with the class of `self::$a` resolved, as the assertions of the arms are
         $switch_var_id = ExpressionIdentifier::getExtendedVarId(
             $stmt->cond,
-            null,
+            $context->self,
             $statements_analyzer,
         );
 
@@ -235,6 +240,7 @@ final class MatchAnalyzer
 
         // the arms narrow the subject for what follows the match, but its exhaustiveness is judged on the type it had
         $subject_type_before_arms = $switch_var_id !== null ? ($context->vars_in_scope[$switch_var_id] ?? null) : null;
+        $vars_in_scope_before_arms = $context->vars_in_scope;
 
         $v = ExpressionAnalyzer::analyze($statements_analyzer, $ternary, $context);
 
@@ -254,6 +260,11 @@ final class MatchAnalyzer
             foreach ($stmt->arms as $arm) {
                 self::checkRepeatedValues($statements_analyzer, $arm->conds ?? [], $subject_type_before_arms);
             }
+        } elseif ($last_arm->conds !== null
+            && $last_arm->conds !== []
+            && $stmt->cond->name->toLowerString() === 'true'
+        ) {
+            self::checkConditionsAreExhaustive($statements_analyzer, $stmt, $context, $vars_in_scope_before_arms);
         }
 
         if ($switch_var_id && $last_arm->conds !== null && $last_arm->conds !== []) {
@@ -364,8 +375,11 @@ final class MatchAnalyzer
 
                 $vars_in_scope_before_arms = $context->vars_in_scope;
 
-                if ($subject_type_before_arms) {
-                    $vars_in_scope_before_arms[$switch_var_id] = $subject_type_before_arms;
+                // a subject that is not a variable (`$a->b`, `f($a)`) is not in the scope
+                $subject_type = $subject_type_before_arms ?? $statements_analyzer->node_data->getType($stmt->cond);
+
+                if ($subject_type) {
+                    $vars_in_scope_before_arms[$switch_var_id] = self::replaceTemplatesWithTheirBounds($subject_type);
                 }
 
                 [$vars_in_scope_reconciled, $_] = Reconciler::reconcileKeyedTypes(
@@ -381,25 +395,36 @@ final class MatchAnalyzer
                     null,
                 );
 
-                if (isset($vars_in_scope_reconciled[$switch_var_id])) {
-                    $array_literal_types = array_any(
-                        $vars_in_scope_reconciled[$switch_var_id]->getAtomicTypes(),
+                $unhandled_type = $vars_in_scope_reconciled[$switch_var_id] ?? null;
+
+                // a mixed subject is left to the Mixed* issues
+                if ($unhandled_type !== null && !$unhandled_type->isNever() && !$unhandled_type->isMixed()) {
+                    // a value of these types is one the arms could list
+                    $unhandled_values = array_any(
+                        $unhandled_type->getAtomicTypes(),
                         static fn(Atomic $type): bool => $type instanceof TLiteralInt
                             || $type instanceof TLiteralString
                             || $type instanceof TLiteralFloat
-                            || $type instanceof TEnumCase,
+                            || $type instanceof TEnumCase
+                            || $type instanceof TTrue
+                            || $type instanceof TFalse
+                            || $type instanceof TNull,
                     );
 
-                    if ($array_literal_types) {
-                        IssueBuffer::maybeAdd(
-                            new UnhandledMatchCondition(
+                    IssueBuffer::maybeAdd(
+                        $unhandled_values
+                            ? new UnhandledMatchCondition(
                                 'This match expression is not exhaustive - consider values '
-                                    . $vars_in_scope_reconciled[$switch_var_id]->getId(),
+                                    . $unhandled_type->getId(),
+                                new CodeLocation($statements_analyzer, $match_condition),
+                            )
+                            : new PossiblyUnhandledMatchCondition(
+                                'This match expression may not be exhaustive - consider values '
+                                    . $unhandled_type->getId(),
                                 new CodeLocation($statements_analyzer, $match_condition),
                             ),
-                            $statements_analyzer->getSuppressedIssues(),
-                        );
-                    }
+                        $statements_analyzer->getSuppressedIssues(),
+                    );
                 }
             }
 
@@ -440,6 +465,118 @@ final class MatchAnalyzer
         $context->inside_call = $was_inside_call;
 
         return true;
+    }
+
+    /**
+     * The type with each template replaced by its bound: the arms exclude the values of the bound, not of the template
+     *
+     * @psalm-pure
+     */
+    private static function replaceTemplatesWithTheirBounds(Union $type): Union
+    {
+        if (!$type->hasTemplate()) {
+            return $type;
+        }
+
+        $atomic_types = [];
+
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TTemplateParam) {
+                foreach (self::replaceTemplatesWithTheirBounds($atomic_type->as)->getAtomicTypes() as $bound_type) {
+                    $atomic_types[] = $bound_type;
+                }
+            } else {
+                $atomic_types[] = $atomic_type;
+            }
+        }
+
+        return new Union($atomic_types);
+    }
+
+    /**
+     * Reports a `match (true)` without a default arm unless no value of the variables its conditions test can fail
+     * them all
+     *
+     * @param array<string, Union> $vars_in_scope_before_arms
+     */
+    private static function checkConditionsAreExhaustive(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\Match_ $stmt,
+        Context $context,
+        array $vars_in_scope_before_arms,
+    ): void {
+        $none_of_the_conditions = null;
+
+        foreach ($stmt->arms as $arm) {
+            foreach ($arm->conds ?? [] as $cond) {
+                $none_of_the_conditions = $none_of_the_conditions
+                    ? new VirtualBooleanOr($none_of_the_conditions, $cond, $cond->getAttributes())
+                    : $cond;
+            }
+        }
+
+        if ($none_of_the_conditions === null) {
+            return;
+        }
+
+        $none_of_the_conditions = new VirtualBooleanNot($none_of_the_conditions, $stmt->cond->getAttributes());
+        $codebase = $statements_analyzer->codebase;
+
+        $clauses = FormulaGenerator::getFormula(
+            spl_object_id($none_of_the_conditions),
+            spl_object_id($none_of_the_conditions),
+            $none_of_the_conditions,
+            $context->self,
+            $statements_analyzer,
+            $codebase,
+            false,
+            false,
+        );
+
+        $simplified_clauses = Algebra::simplifyCNF($clauses);
+
+        // the conditions contradict each other's negation: one of them always holds
+        if (array_any($simplified_clauses, static fn(Clause $clause): bool => $clause->possibilities === [])) {
+            return;
+        }
+
+        $reconcilable_types = Algebra::getTruthsFromFormula($simplified_clauses);
+
+        // nothing is known of what the conditions test
+        if ($reconcilable_types === []) {
+            return;
+        }
+
+        $changed_var_ids = [];
+
+        [$vars_in_scope_reconciled, $_] = Reconciler::reconcileKeyedTypes(
+            $reconcilable_types,
+            [],
+            $vars_in_scope_before_arms,
+            $context->references_in_scope,
+            $changed_var_ids,
+            [],
+            $statements_analyzer,
+            [],
+            $context->inside_loop,
+            null,
+        );
+
+        foreach ($reconcilable_types as $var_id => $_) {
+            if (isset($vars_in_scope_reconciled[$var_id])
+                && ($vars_in_scope_reconciled[$var_id]->isNever() || $vars_in_scope_reconciled[$var_id]->isMixed())
+            ) {
+                return;
+            }
+        }
+
+        IssueBuffer::maybeAdd(
+            new PossiblyUnhandledMatchCondition(
+                'This match expression may not be exhaustive - all its conditions may be false',
+                new CodeLocation($statements_analyzer, $stmt->cond),
+            ),
+            $statements_analyzer->getSuppressedIssues(),
+        );
     }
 
     /**

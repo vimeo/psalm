@@ -5326,8 +5326,21 @@ final class AssertionFinder
         $held_types = [];
         $assertions = [];
         $needle_can_be_any_value = true;
+        $atomic_value_types = [];
 
         foreach ($value_type->getAtomicTypes() as $atomic_value_type) {
+            // `[true, false]` holds `bool`, which its values make up
+            if ($atomic_value_type instanceof TBool && !$atomic_value_type instanceof TTrue
+                && !$atomic_value_type instanceof TFalse
+            ) {
+                $atomic_value_types[] = new TTrue($atomic_value_type->from_docblock);
+                $atomic_value_types[] = new TFalse($atomic_value_type->from_docblock);
+            } else {
+                $atomic_value_types[] = $atomic_value_type;
+            }
+        }
+
+        foreach ($atomic_value_types as $atomic_value_type) {
             if (!isset($always_held_values[IsType::getTypeKey($atomic_value_type)])) {
                 continue;
             }
@@ -5348,7 +5361,7 @@ final class AssertionFinder
         }
 
         // the negations of separate assertions are checked one by one: each has to be possible
-        return $needle_can_be_any_value && count($assertions) === count($value_type->getAtomicTypes())
+        return $needle_can_be_any_value && count($assertions) === count($atomic_value_types)
             ? $assertions
             : [new InArray($value_type, $haystack, $held_types ? new Union($held_types) : null)];
     }
