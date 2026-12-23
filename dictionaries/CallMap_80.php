@@ -63469,7 +63469,7 @@ return array (
   array (
     0 => 'false|resource',
     'connection' => 'resource',
-    'query=' => 'string',
+    'query' => 'string',
     -2 => 'none',
   ),
   'pg_exec\'1' => 
@@ -63483,7 +63483,7 @@ return array (
     0 => 'false|resource',
     'connection' => 'resource',
     'statement_name' => 'string',
-    'params=' => 'array<array-key, mixed>',
+    'params' => 'array<array-key, mixed>',
     -2 => 'none',
   ),
   'pg_execute\'1' => 
@@ -63941,7 +63941,7 @@ return array (
     0 => 'false|resource',
     'connection' => 'resource',
     'statement_name' => 'string',
-    'query=' => 'string',
+    'query' => 'string',
     -2 => 'none',
   ),
   'pg_prepare\'1' => 
@@ -63955,7 +63955,7 @@ return array (
   array (
     -1 => 'bool',
     'connection' => 'resource',
-    'query=' => 'string',
+    'query' => 'string',
   ),
   'pg_put_line\'1' => 
   array (
@@ -63966,7 +63966,7 @@ return array (
   array (
     0 => 'false|resource',
     'connection' => 'resource',
-    'query=' => 'string',
+    'query' => 'string',
     -2 => 'none',
   ),
   'pg_query\'1' => 
@@ -63980,7 +63980,7 @@ return array (
     0 => 'false|resource',
     'connection' => 'resource',
     'query' => 'string',
-    'params=' => 'array<array-key, mixed>',
+    'params' => 'array<array-key, mixed>',
     -2 => 'none',
   ),
   'pg_query_params\'1' => 
