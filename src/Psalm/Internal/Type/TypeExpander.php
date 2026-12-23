@@ -2355,7 +2355,13 @@ final class TypeExpander
         $type_alias = $class_storage->type_aliases[$type_alias_name] ?? null;
         $replacement_atomic_types = $type_alias === null
             ? []
-            : self::getTypesOfAlias($type_alias, $class_storage->name, $type_alias_name, $return_type->type_params);
+            : self::getTypesOfAlias(
+                $this->codebase,
+                $type_alias,
+                $class_storage->name,
+                $type_alias_name,
+                $return_type->type_params,
+            );
 
         if ($replacement_atomic_types === []) {
             return [$return_type];
@@ -2408,6 +2414,7 @@ final class TypeExpander
      * @return list<Atomic>
      */
     private static function getTypesOfAlias(
+        Codebase $codebase,
         ClassTypeAlias $type_alias,
         string $fq_classlike_name,
         string $alias_name,
@@ -2425,14 +2432,14 @@ final class TypeExpander
         foreach ($type_alias->template_params as $template_param => $bound) {
             $lower_bounds[$template_param] = [
                 $defining_class => $type_params[$i++]
-                    ?? TemplateInferredTypeReplacer::replace($bound, new TemplateResult([], $lower_bounds), null),
+                    ?? TemplateInferredTypeReplacer::replace($bound, new TemplateResult([], $lower_bounds), $codebase),
             ];
         }
 
         return array_values(TemplateInferredTypeReplacer::replace(
             new Union($type_alias->replacement_atomic_types),
             new TemplateResult([], $lower_bounds),
-            null,
+            $codebase,
         )->getAtomicTypes());
     }
 

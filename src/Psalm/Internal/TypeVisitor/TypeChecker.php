@@ -21,6 +21,7 @@ use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TemplateDefaults;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
+use Psalm\Internal\Type\TypeAlias\ClassTypeAlias;
 use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
@@ -539,8 +540,8 @@ final class TypeChecker extends TypeVisitor
     }
 
     /**
-     * Reports type arguments that an imported `@psalm-type Name<T> = ...` has no template for (those of an alias of
-     * the class itself are reported where they are parsed)
+     * Reports type arguments that a `@psalm-type Name<T of bound> = ...` has no template for, or that are not within
+     * the bound of their template, as for the templates of a class
      */
     private function checkTypeAliasParams(TTypeAlias $atomic): void
     {
@@ -551,10 +552,14 @@ final class TypeChecker extends TypeVisitor
             return;
         }
 
-        $type_alias = $codebase->classlike_storage_provider->get($declaring_class)
-            ->type_aliases[$atomic->alias_name] ?? null;
+        $declaring_storage = $codebase->classlike_storage_provider->get($declaring_class);
+        $type_alias = $declaring_storage->type_aliases[$atomic->alias_name] ?? null;
 
-        if ($type_alias !== null && count($atomic->type_params) > count($type_alias->template_params)) {
+        if ($type_alias === null) {
+            return;
+        }
+
+        if (count($atomic->type_params) > count($type_alias->template_params)) {
             IssueBuffer::maybeAdd(
                 new TooManyTemplateParams(
                     'Type alias ' . $atomic->alias_name . ' has too many template params, expecting '
@@ -563,6 +568,39 @@ final class TypeChecker extends TypeVisitor
                 ),
                 $this->getSuppressedIssues(),
             );
+
+            return;
+        }
+
+        $defining_class = ClassTypeAlias::getTemplateDefiningClass($declaring_storage->name, $atomic->alias_name);
+        $given_types = [];
+        $i = 0;
+
+        // a bound may use the templates before it
+        foreach ($type_alias->template_params as $template_param => $bound) {
+            $type_param = $atomic->type_params[$i++] ?? null;
+
+            if ($type_param === null) {
+                break;
+            }
+
+            $bound = TemplateInferredTypeReplacer::replace($bound, new TemplateResult([], $given_types), $codebase);
+            $given_types[$template_param] = [$defining_class => $type_param];
+
+            if (!UnionTypeComparator::isContainedBy(
+                $codebase,
+                TypeExpander::expandUnion($codebase, $type_param, $declaring_storage->name, null, null),
+                TypeExpander::expandUnion($codebase, $bound, $declaring_storage->name, null, null),
+            )) {
+                IssueBuffer::maybeAdd(
+                    new InvalidTemplateParam(
+                        'Template param ' . $template_param . ' of type alias ' . $atomic->alias_name
+                            . ' expects type ' . $bound->getId() . ', type ' . $type_param->getId() . ' given',
+                        $this->code_location,
+                    ),
+                    $this->getSuppressedIssues(),
+                );
+            }
         }
     }
 

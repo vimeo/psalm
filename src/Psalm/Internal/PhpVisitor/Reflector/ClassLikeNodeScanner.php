@@ -488,11 +488,11 @@ final class ClassLikeNodeScanner
                     },
                 );
 
-                // a recursive alias is named where it is used, like an imported one
+                // a recursive alias, or one with templates, is named where it is used, like an imported one
                 $used_type_aliases = $type_aliases;
 
                 foreach ($type_aliases as $alias_name => $type_alias) {
-                    if ($type_alias->is_recursive) {
+                    if ($type_alias->is_recursive || $type_alias->template_params !== []) {
                         $used_type_aliases[$alias_name] = new LinkableTypeAlias(
                             $fq_classlike_name,
                             $alias_name,
@@ -505,12 +505,17 @@ final class ClassLikeNodeScanner
 
                 $known_type_aliases = $this->type_aliases + $used_type_aliases;
 
-                foreach ($type_aliases as $type_alias) {
+                foreach ($type_aliases as $alias_name => $type_alias) {
                     // finds issues, if there are any; `_` is checked where the alias is used
                     TypeParser::parseTokens(
                         $type_alias->replacement_tokens,
                         null,
-                        [],
+                        self::getTypeAliasTemplateTypeMap(
+                            $type_alias,
+                            $fq_classlike_name,
+                            $alias_name,
+                            $known_type_aliases,
+                        ),
                         $known_type_aliases,
                         false,
                         true,
@@ -1356,18 +1361,17 @@ final class ClassLikeNodeScanner
         $converted_aliases = [];
         foreach ($this->classlike_type_aliases as $key => $type) {
             try {
-                $template_params = [];
-                $template_type_map = [];
+                $template_type_map = self::getTypeAliasTemplateTypeMap(
+                    $type,
+                    $fq_classlike_name,
+                    $key,
+                    $this->type_aliases,
+                );
                 $template_defining_class = ClassTypeAlias::getTemplateDefiningClass($fq_classlike_name, $key);
-
-                foreach ($type->template_params as $template_param => $bound_tokens) {
-                    $template_params[$template_param] = $bound_tokens === []
-                        ? Type::getMixed()
-                        : TypeParser::parseTokens($bound_tokens, null, $template_type_map, $this->type_aliases, true);
-                    $template_type_map[$template_param] = [
-                        $template_defining_class => $template_params[$template_param],
-                    ];
-                }
+                $template_params = array_map(
+                    static fn(array $bounds): Union => $bounds[$template_defining_class],
+                    $template_type_map,
+                );
 
                 $union = TypeParser::parseTokens(
                     $type->replacement_tokens,
@@ -2758,6 +2762,8 @@ final class ClassLikeNodeScanner
 
         $type_alias_tokens = [];
         $recursive_aliases = [];
+        // an alias with templates is named where it is used, and expanded with its arguments as an imported one
+        $generic_aliases = [];
 
         if ($self_fqcln !== null) {
             foreach ($recursive_names as $name => $_) {
@@ -2773,6 +2779,12 @@ final class ClassLikeNodeScanner
                     'Type alias ' . $type_alias . ' has templates, so it cannot refer to itself',
                 );
             }
+
+            if ($own_template_params !== [] && $self_fqcln === null) {
+                throw new DocblockParseException(
+                    'Type alias ' . $type_alias . ' has templates, which only a type alias of a class can have',
+                );
+            }
             $template_param_tokens = [];
 
             try {
@@ -2784,7 +2796,7 @@ final class ClassLikeNodeScanner
                             $bound,
                             $aliases,
                             $template_names + array_fill_keys(array_keys($template_param_tokens), true),
-                            $type_alias_tokens + $type_aliases,
+                            $generic_aliases + $type_alias_tokens + $type_aliases,
                             $self_fqcln,
                         );
                 }
@@ -2793,7 +2805,7 @@ final class ClassLikeNodeScanner
                     $type_string,
                     $aliases,
                     $template_names + array_fill_keys(array_keys($own_template_params), true),
-                    $recursive_aliases + $type_alias_tokens + $type_aliases,
+                    $recursive_aliases + $generic_aliases + $type_alias_tokens + $type_aliases,
                     $self_fqcln,
                 );
             } catch (TypeParseTreeException $e) {
@@ -2844,9 +2856,39 @@ final class ClassLikeNodeScanner
                 isset($recursive_aliases[$type_alias]),
                 $template_param_tokens,
             );
+
+            if ($own_template_params !== [] && $self_fqcln !== null) {
+                $generic_aliases[$type_alias] = new LinkableTypeAlias($self_fqcln, $type_alias, 0, 0, 0);
+            }
         }
 
         return $type_alias_tokens;
+    }
+
+    /**
+     * The templates of `@psalm-type Name<T of bound> = ...` with their bounds, a bound may use the templates before it
+     *
+     * @param array<string, TypeAlias> $type_aliases
+     * @return array<string, array<string, Union>>
+     */
+    private static function getTypeAliasTemplateTypeMap(
+        InlineTypeAlias $type_alias,
+        string $fq_classlike_name,
+        string $alias_name,
+        array $type_aliases,
+    ): array {
+        $template_type_map = [];
+        $defining_class = ClassTypeAlias::getTemplateDefiningClass($fq_classlike_name, $alias_name);
+
+        foreach ($type_alias->template_params as $template_param => $bound_tokens) {
+            $template_type_map[$template_param] = [
+                $defining_class => $bound_tokens === []
+                    ? Type::getMixed()
+                    : TypeParser::parseTokens($bound_tokens, null, $template_type_map, $type_aliases, true),
+            ];
+        }
+
+        return $template_type_map;
     }
 
     /**
