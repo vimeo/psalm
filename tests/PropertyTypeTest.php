@@ -12618,16 +12618,21 @@ final class PropertyTypeTest extends TestCase
                 'code' => '<?php
                     /**
                      * @param object{a: int, b: string}|stdClass $o
-                     * @param stdClass&object{a: int, b: string} $p
                      */
-                    function f(object $o, object $p): void {
+                    function f(object $o): void {
                         unset($o->a);
                         /** @psalm-check-type-exact $o = object{a?: never, b: string}|stdClass */
-                        unset($p->a);
-                        /** @psalm-check-type-exact $p = stdClass&object{a?: never, b: string} */
-                        unset($p->b);
-                        /** @psalm-check-type-exact $p = stdClass&object{a?: never, b?: never} */
-                    }',
+                    }
+
+                    /** @var stdClass&object{a: int, b: string} $p */
+                    $p = new stdClass();
+                    unset($p->a);
+                    $p_without_a = $p;
+                    unset($p->b);',
+                'assertions' => [
+                    '$p_without_a===' => 'stdClass&object{a?:never, b:string}',
+                    '$p===' => 'stdClass&object{a?:never, b?:never}',
+                ],
             ],
             'unsetPropertyNamedByALiteralIsMarkedUnsetInTheShape' => [
                 'code' => '<?php
