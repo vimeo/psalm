@@ -12,6 +12,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
@@ -24,6 +25,7 @@ use Psalm\Storage\MethodStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClosure;
+use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
@@ -72,6 +74,12 @@ final class HighOrderFunctionArgHandler
         HighOrderFunctionArgInfo $input_function,
         Union $container_function_type,
     ): TemplateResult {
+        $input_function_template_result = $input_function->getTemplates();
+
+        if ($input_function_template_result->template_types === []) {
+            return $input_function_template_result;
+        }
+
         // Try to infer container callable by $inferred_template_result. The callable is given to the call: what its
         // params take is read from the receiver (the bound of a `contravariant X`, not the `X`)
         $container_type = TemplateInferredTypeReplacer::replace(
@@ -86,9 +94,6 @@ final class HighOrderFunctionArgHandler
         $container_type_resolver = new TypeVariableResolver($statements_analyzer->codebase);
         $container_type_resolver->traverse($container_type);
 
-        $input_function_type = $input_function->getFunctionType();
-        $input_function_template_result = $input_function->getTemplates();
-
         // Traverse side by side 'container' params and 'input' params.
         // This maps 'input' templates to 'container' templates.
         //
@@ -100,7 +105,7 @@ final class HighOrderFunctionArgHandler
         //     'C' => ['Bar' => [int]],
         //     'D' => ['Bar' => [string]]
         // ].
-        foreach ($input_function_type->getAtomicTypes() as $input_atomic) {
+        foreach ($input_function->getFunctionType()->getAtomicTypes() as $input_atomic) {
             if (!$input_atomic instanceof TClosure && !$input_atomic instanceof TCallable) {
                 continue;
             }
@@ -242,60 +247,27 @@ final class HighOrderFunctionArgHandler
 
                 $storage = $dynamic_storage ?? $codebase->functions->getStorage($statements_analyzer, $function_id);
 
-                return new HighOrderFunctionArgInfo(
-                    $input_arg_expr->isFirstClassCallable()
-                        ? HighOrderFunctionArgInfo::TYPE_FIRST_CLASS_CALLABLE
-                        : HighOrderFunctionArgInfo::TYPE_CALLABLE,
+                return HighOrderFunctionArgInfo::fromCall(
+                    $input_arg_expr,
                     $storage,
-                    callable_id: $function_id,
-                    capabilities: $input_arg_expr->isFirstClassCallable()
+                    $function_id,
+                    $input_arg_expr->isFirstClassCallable()
                         ? self::getNativeCapabilities($statements_analyzer, $function_id, $storage)
                         : null,
                 );
             }
 
-            if ($input_arg_expr instanceof PhpParser\Node\Expr\MethodCall &&
-                $input_arg_expr->var instanceof PhpParser\Node\Expr\Variable &&
-                $input_arg_expr->name instanceof PhpParser\Node\Identifier &&
-                is_string($input_arg_expr->var->name) &&
-                isset($context->vars_in_scope['$' . $input_arg_expr->var->name])
+            if ($input_arg_expr instanceof PhpParser\Node\Expr\MethodCall
+                || $input_arg_expr instanceof PhpParser\Node\Expr\StaticCall
             ) {
-                $lhs_type = $context->vars_in_scope['$' . $input_arg_expr->var->name]->getSingleAtomic();
+                $method_id = self::getCalledMethodId($statements_analyzer, $context, $input_arg_expr);
 
-                if (!$lhs_type instanceof Type\Atomic\TNamedObject) {
-                    return null;
-                }
-
-                $method_id = new MethodIdentifier(
-                    $lhs_type->value,
-                    strtolower((string)$input_arg_expr->name),
-                );
-
-                return new HighOrderFunctionArgInfo(
-                    $input_arg_expr->isFirstClassCallable()
-                        ? HighOrderFunctionArgInfo::TYPE_FIRST_CLASS_CALLABLE
-                        : HighOrderFunctionArgInfo::TYPE_CALLABLE,
-                    self::getMethodStorage($statements_analyzer, $method_id),
-                );
-            }
-
-            if ($input_arg_expr instanceof PhpParser\Node\Expr\StaticCall &&
-                $input_arg_expr->name instanceof PhpParser\Node\Identifier
-            ) {
-                $class_name = self::getClassName($statements_analyzer, $context, $input_arg_expr->class);
-
-                if ($class_name === null) {
-                    return null;
-                }
-
-                $method_id = new MethodIdentifier($class_name, strtolower($input_arg_expr->name->toString()));
-
-                return new HighOrderFunctionArgInfo(
-                    $input_arg_expr->isFirstClassCallable()
-                        ? HighOrderFunctionArgInfo::TYPE_FIRST_CLASS_CALLABLE
-                        : HighOrderFunctionArgInfo::TYPE_CALLABLE,
-                    self::getMethodStorage($statements_analyzer, $method_id),
-                );
+                return $method_id !== null
+                    ? HighOrderFunctionArgInfo::fromCall(
+                        $input_arg_expr,
+                        self::getMethodStorage($statements_analyzer, $method_id),
+                    )
+                    : null;
             }
 
             if ($input_arg_expr instanceof PhpParser\Node\Scalar\String_) {
@@ -305,9 +277,7 @@ final class HighOrderFunctionArgHandler
             if ($input_arg_expr instanceof PhpParser\Node\Expr\ConstFetch) {
                 $constant = ConstFetchAnalyzer::getFetchedConstType($statements_analyzer, $input_arg_expr, $context);
 
-                return null !== $constant
-                    ? self::fromLiteralString($constant, $statements_analyzer)
-                    : null;
+                return self::fromLiteralString($constant, $statements_analyzer);
             }
 
             if ($input_arg_expr instanceof PhpParser\Node\Expr\ClassConstFetch &&
@@ -316,13 +286,9 @@ final class HighOrderFunctionArgHandler
                 $class_name = self::getClassName($statements_analyzer, $context, $input_arg_expr->class);
                 $storage = $class_name !== null ? $codebase->classlikes->getStorageFor($class_name) : null;
 
-                $constant = null !== $storage
-                    ? $storage->constants[$input_arg_expr->name->toString()] ?? null
-                    : null;
+                $constant = $storage?->constants[$input_arg_expr->name->toString()] ?? null;
 
-                return null !== $constant && null !== $constant->type
-                    ? self::fromLiteralString($constant->type, $statements_analyzer)
-                    : null;
+                return self::fromLiteralString($constant?->type, $statements_analyzer);
             }
 
             if ($input_arg_expr instanceof PhpParser\Node\Expr\New_ &&
@@ -335,19 +301,12 @@ final class HighOrderFunctionArgHandler
                     return null;
                 }
 
-                $invoke_id = $codebase->methods->getDeclaringMethodId(
-                    new MethodIdentifier($class_storage->name, '__invoke'),
-                );
-
-                if ($invoke_id === null) {
-                    return null;
-                }
-
-                return new HighOrderFunctionArgInfo(
+                return self::fromMethod(
+                    $statements_analyzer,
                     HighOrderFunctionArgInfo::TYPE_CLASS_CALLABLE,
-                    $codebase->methods->getStorage($invoke_id),
-                    $class_storage,
-                    strtolower((string) $invoke_id),
+                    new MethodIdentifier($class_storage->name, '__invoke'),
+                    $input_arg_expr->class->toLowerString() !== 'static',
+                    $class_storage->template_types ?? [],
                 );
             }
         } catch (UnexpectedValueException) {
@@ -367,13 +326,11 @@ final class HighOrderFunctionArgHandler
         }
 
         foreach ($container_param->type->getAtomicTypes() as $a) {
-            // must check null explicitly, since no params (empty array) would not be handled correctly otherwise
-            if (($a instanceof TClosure || $a instanceof TCallable) && $a->params === null) {
-                return false;
-            }
-
-            // a generic callable takes a generic argument as it is: no call infers the argument's templates
-            if (($a instanceof TClosure || $a instanceof TCallable) && $a->templates !== null) {
+            // a callable without a signature infers nothing (no params is an empty array, not null), and a generic one
+            // takes a generic argument as it is: no call infers the argument's templates
+            if (($a instanceof TClosure || $a instanceof TCallable)
+                && ($a->params === null || $a->templates !== null)
+            ) {
                 return false;
             }
 
@@ -412,10 +369,10 @@ final class HighOrderFunctionArgHandler
     }
 
     private static function fromLiteralString(
-        Union $constant,
+        ?Union $constant,
         StatementsAnalyzer $statements_analyzer,
     ): ?HighOrderFunctionArgInfo {
-        $literal = $constant->isSingleAtomic() ? $constant->getSingleAtomic() : null;
+        $literal = $constant?->isSingleAtomic() ? $constant->getSingleAtomic() : null;
 
         if (!$literal instanceof Type\Atomic\TLiteralString) {
             return null;
@@ -444,17 +401,91 @@ final class HighOrderFunctionArgHandler
 
             return new HighOrderFunctionArgInfo(
                 HighOrderFunctionArgInfo::TYPE_STRING_CALLABLE,
-                $storage,
-                callable_id: $callable_id,
-                capabilities: self::getNativeCapabilities($statements_analyzer, $callable_id, $storage),
+                new Union([
+                    new TCallable(
+                        $storage->params,
+                        $storage->return_type,
+                        self::getNativeCapabilities($statements_analyzer, $callable_id, $storage)
+                            ?? $storage->capabilities,
+                        callable_id: $callable_id,
+                    ),
+                ]),
+                $storage->template_types ?? [],
+                $callable_id,
             );
         }
 
-        return new HighOrderFunctionArgInfo(
+        return self::fromMethod(
+            $statements_analyzer,
             HighOrderFunctionArgInfo::TYPE_STRING_CALLABLE,
-            self::getMethodStorage($statements_analyzer, $callable_id),
-            callable_id: strtolower((string) ($codebase->methods->getDeclaringMethodId($callable_id) ?? $callable_id)),
+            $callable_id,
+            true,
         );
+    }
+
+    /**
+     * A method named by a string, or the `__invoke()` of a new object: its signature as the class it is called on has
+     * it, with its own templates left for the call to infer
+     *
+     * @param HighOrderFunctionArgInfo::TYPE_* $type
+     * @param bool $exact_static whether `static` is the class itself, not a subclass of it
+     * @param array<string, non-empty-array<string, Union>> $class_template_types those the arguments of `new` bind
+     */
+    private static function fromMethod(
+        StatementsAnalyzer $statements_analyzer,
+        string $type,
+        MethodIdentifier $method_id,
+        bool $exact_static,
+        array $class_template_types = [],
+    ): ?HighOrderFunctionArgInfo {
+        $codebase = $statements_analyzer->codebase;
+        $storage = self::getMethodStorage($statements_analyzer, $method_id);
+
+        $callable = CallableTypeComparator::getCallableFromMethodId(
+            $codebase,
+            $method_id,
+            null,
+            new TNamedObject($method_id->fq_class_name),
+            $exact_static,
+            true,
+        );
+
+        if ($callable === null) {
+            return null;
+        }
+
+        return new HighOrderFunctionArgInfo(
+            $type,
+            new Union([$callable]),
+            [...$storage->template_types ?? [], ...$class_template_types],
+            strtolower((string) ($codebase->methods->getDeclaringMethodId($method_id) ?? $method_id)),
+        );
+    }
+
+    /**
+     * The method a call names, when its class is known before the call is analysed
+     */
+    private static function getCalledMethodId(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr\MethodCall|PhpParser\Node\Expr\StaticCall $call,
+    ): ?MethodIdentifier {
+        if (!$call->name instanceof PhpParser\Node\Identifier) {
+            return null;
+        }
+
+        if ($call instanceof PhpParser\Node\Expr\StaticCall) {
+            $class_name = self::getClassName($statements_analyzer, $context, $call->class);
+        } else {
+            $object_type = $call->var instanceof PhpParser\Node\Expr\Variable && is_string($call->var->name)
+                ? ($context->vars_in_scope['$' . $call->var->name] ?? null)?->getSingleAtomic()
+                : null;
+            $class_name = $object_type instanceof TNamedObject ? $object_type->value : null;
+        }
+
+        return $class_name !== null
+            ? new MethodIdentifier($class_name, strtolower($call->name->toString()))
+            : null;
     }
 
     /**
