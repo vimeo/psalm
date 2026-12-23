@@ -414,6 +414,47 @@ final class IssetTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testNarrowingOfObjectShapeIsForgottenAfterAnAssertedShapeAndACallWhenPropertiesAreForgotten(): void
+    {
+        Config::getInstance()->remember_property_assignments_after_call = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                interface Changer {
+                    public function change(object $o): void;
+                }
+
+                /** @param object{a: ?int, b: ?int} $o */
+                function assertThen(object $o, Changer $changer): void {
+                    if ($o->a === null) {
+                        return;
+                    }
+
+                    hasC($o);
+                    /** @psalm-check-type-exact $o = object{a: ?int, b: ?int, c: int} */
+                    $changer->change($o);
+
+                    if ($o->a === null) {
+                        echo 1;
+                    }
+                }
+
+                /**
+                 * @psalm-assert object{c: int} $o
+                 * @psalm-pure
+                 * @throws Exception
+                 */
+                function hasC(object $o): void {
+                    if (!$o instanceof Countable) {
+                        throw new Exception();
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testDeclaredPropertyOfObjectShapeIsKeptAfterACallWhenPropertiesAreForgotten(): void
     {
         Config::getInstance()->remember_property_assignments_after_call = false;
@@ -5075,6 +5116,122 @@ final class IssetTest extends TestCase
                     /** @param object{bar: string} $foo */
                     function requiresBar(object $foo): void {
                         echo $foo->bar;
+                    }',
+            ],
+            'narrowedPropertyOfObjectShapeIsForgottenAfterBranchesJoin' => [
+                'code' => '<?php
+                    /** @param object{a: ?int, b: ?int} $o */
+                    function mergeBranches(object $o): void {
+                        if ($o->a === null) {
+                            return;
+                        }
+
+                        /** @psalm-check-type-exact $o = object{a: int, b: ?int} */
+                        if ($o->b !== null) {
+                            echo $o->b;
+                        }
+
+                        change($o);
+                        /** @psalm-check-type-exact $o = object{a: ?int, b: ?int} */
+                        if ($o->a === null) {
+                            echo 1;
+                        }
+                    }
+
+                    function change(object $o): void {
+                        $o->a = null;
+                    }',
+            ],
+            'propertyNarrowedInOneBranchIsForgottenAfterTheBranchesJoin' => [
+                'code' => '<?php
+                    /**
+                     * @param object{a: ?int, b: ?int} $o
+                     * @param object{a: 1|2, b: ?int} $p
+                     */
+                    function mergeBranches(object $o, object $p, bool $b): void {
+                        if ($o->a === null) {
+                            return;
+                        }
+
+                        if ($b) {
+                            $o = $p;
+                        }
+
+                        /** @psalm-check-type-exact $o = object{a: int, b: ?int} */
+                        if ($o->a === 5) {
+                            return;
+                        }
+
+                        change($o);
+                        /** @psalm-check-type-exact $o = object{a: ?int, b: ?int} */
+                    }
+
+                    function change(object $o): void {
+                        $o->a = null;
+                    }',
+            ],
+            'narrowedPropertyOfObjectShapeIsForgottenAfterAnotherShapeIsAsserted' => [
+                'code' => '<?php
+                    /** @param object{a: ?int, b: ?int} $o */
+                    function assertThen(object $o): void {
+                        if ($o->a === null) {
+                            return;
+                        }
+
+                        hasC($o);
+                        change($o);
+                        /** @psalm-check-type-exact $o = object{a: ?int, b: ?int, c: int} */
+                        if ($o->a === null) {
+                            echo 1;
+                        }
+                    }
+
+                    /** @psalm-assert object{c: int} $o */
+                    function hasC(object $o): void {}
+
+                    function change(object $o): void {
+                        $o->a = null;
+                    }',
+            ],
+            'narrowedPropertyIsForgottenDownToTheTypeBothShapesDeclare' => [
+                'code' => '<?php
+                    /** @param object{a: int|string|null} $o */
+                    function assertThen(object $o): void {
+                        if (!is_int($o->a)) {
+                            return;
+                        }
+
+                        hasA($o);
+                        change($o);
+                        /** @psalm-check-type-exact $o = object{a: ?int, c: int} */
+                    }
+
+                    /** @psalm-assert object{a: ?int, c: int} $o */
+                    function hasA(object $o): void {}
+
+                    function change(object $o): void {
+                        $o->a = null;
+                    }',
+            ],
+            'narrowedPropertyOfObjectShapeIsKeptByAPureCall' => [
+                'code' => '<?php
+                    /** @param object{a: ?int, b: ?int} $o */
+                    function mergeBranches(object $o): void {
+                        if ($o->a === null) {
+                            return;
+                        }
+
+                        if ($o->b !== null) {
+                            echo $o->b;
+                        }
+
+                        /** @psalm-check-type-exact $o = object{a: int, b: ?int} */
+                        echo look($o);
+                    }
+
+                    /** @psalm-pure */
+                    function look(object $o): int {
+                        return $o instanceof Countable ? 1 : 2;
                     }',
             ],
             'issetNarrowsNestedOptionalPropertiesOfObjectShape' => [

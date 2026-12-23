@@ -3573,8 +3573,22 @@ final class TypeParser
         TObjectWithProperties $first,
         TObjectWithProperties $second,
     ): TObjectWithProperties {
+        $narrowed_from = $first->narrowed_from + $second->narrowed_from;
+
+        if ($narrowed_from) {
+            $narrowed_from = array_intersect_key(
+                self::mergeProperties(
+                    $first->narrowed_from + $first->properties,
+                    $second->narrowed_from + $second->properties,
+                    $codebase,
+                ),
+                $narrowed_from,
+            );
+        }
+
         return $first->setProperties(self::mergeProperties($first->properties, $second->properties, $codebase))
-            ->setMethods([...$first->methods, ...$second->methods]);
+            ->setMethods([...$first->methods, ...$second->methods])
+            ->setNarrowedFrom($narrowed_from);
     }
 
     /**
