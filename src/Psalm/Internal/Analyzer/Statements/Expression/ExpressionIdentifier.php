@@ -812,21 +812,13 @@ final class ExpressionIdentifier
             return null;
         }
 
-        $arguments = [];
-
         foreach ($stmt->getArgs() as $arg) {
-            $argument = $arg->unpack || $arg->name !== null
-                ? null
-                : self::getRememberedMethodCallArgumentId($arg->value, $context, $codebase);
-
-            if ($argument === null) {
+            if (self::getRememberedMethodCallArgumentId($arg->value, $context, $codebase) === null) {
                 return null;
             }
-
-            $arguments[] = $argument;
         }
 
-        return '(' . implode(', ', $arguments) . ')';
+        return self::getCallArgumentsId($stmt->getArgs(), true);
     }
 
     /**
@@ -851,14 +843,24 @@ final class ExpressionIdentifier
     }
 
     /**
+     * A string given to a method call as its id writes it, or null when it holds a character that separates the parts
+     * of the id. The exact form of the literal tells `1`, `1.0` and `'1'` apart and keeps any bytes of a string.
+     *
+     * @psalm-pure
+     */
+    public static function getMethodCallStringArgumentId(string $value): ?string
+    {
+        return strpbrk($value, self::METHOD_CALL_ARGUMENT_SEPARATORS) === false ? var_export($value, true) : null;
+    }
+
+    /**
      * @psalm-capabilities read-props
      */
     public static function getCallArgumentId(PhpParser\Node\Expr $value, bool $of_method): ?string
     {
         if ($value instanceof PhpParser\Node\Scalar\String_) {
-            return $of_method && strpbrk($value->value, self::METHOD_CALL_ARGUMENT_SEPARATORS) !== false
-                ? null
-                // the exact form of the literal tells `1`, `1.0` and `'1'` apart and keeps any bytes of a string
+            return $of_method
+                ? self::getMethodCallStringArgumentId($value->value)
                 : var_export($value->value, true);
         }
 

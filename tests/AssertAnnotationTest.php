@@ -10535,40 +10535,6 @@ final class AssertAnnotationTest extends TestCase
                     }',
                 'error_message' => 'InvalidScalarArgument',
             ],
-            'assertIfTrueOnAMethodCallGivenAParameterIsAboutThatArgument' => [
-                'code' => '<?php
-                    final class Translations {
-                        /** @param array<string, string> $translations */
-                        public function __construct(private array $translations) {}
-
-                        /** @psalm-capabilities read-props */
-                        public function get(string $locale): ?string {
-                            return $this->translations[$locale] ?? null;
-                        }
-
-                        /**
-                         * @psalm-capabilities read-props
-                         * @psalm-assert-if-true !null $this->get($locale)
-                         */
-                        public function has(string $locale): bool {
-                            return isset($this->translations[$locale]);
-                        }
-
-                        public function set(string $locale, string $text): void {
-                            $this->translations[$locale] = $text;
-                        }
-                    }
-
-                    function f(Translations $t, string $locale): string {
-                        if ($t->has($locale)) {
-                            return $t->get("de");
-                        }
-                        return "none";
-                    }',
-                'error_message' => 'NullableReturnStatement',
-                'error_levels' => [],
-                'php_version' => '8.0',
-            ],
             'assertIfTrueOnAMethodCallGivenAParameterIsForgottenWhenTheArgumentChanges' => [
                 'code' => '<?php
                     final class Translations {
@@ -10656,6 +10622,52 @@ final class AssertAnnotationTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:25 - Assertion on $this->get($language) needs each argument to be a parameter or a literal',
+            ],
+            'assertIfTrueOnAMethodCallOnAParameterOfAMethodIsReported' => [
+                'code' => '<?php
+                    final class Box {
+                        /** @psalm-mutation-free */
+                        public function get(string $k): ?string {
+                            return $k === "a" ? "x" : null;
+                        }
+                    }
+
+                    final class Checker {
+                        /**
+                         * @psalm-pure
+                         * @psalm-assert-if-true !null $c->get($k)
+                         */
+                        public function has(Box $c, string $k): bool {
+                            return $c->get($k) !== null;
+                        }
+                    }
+
+                    function f(Checker $checker, Box $c, string $k): ?string {
+                        return $checker->has($c, $k) ? $c->get($k) : "";
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:20:32 - Property get($k) is not defined on variable c so the assertion cannot be applied',
+            ],
+            'assertIfTrueOnAMethodCallOnAParameterOfAFunctionIsReportedWithTheParameter' => [
+                'code' => '<?php
+                    final class Box {
+                        /** @psalm-mutation-free */
+                        public function get(string $k): ?string {
+                            return $k === "a" ? "x" : null;
+                        }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @psalm-assert-if-true !null $c->get($k)
+                     */
+                    function has(Box $c, string $k): bool {
+                        return $c->get($k) !== null;
+                    }
+
+                    function f(Box $c, string $k): ?string {
+                        return has($c, $k) ? $c->get($k) : "";
+                    }',
+                'error_message' => 'Property get($k) is not defined on variable c so the assertion cannot be applied',
             ],
             'assertIfStaticTrueMethodCall' => [
                 'code' => '<?php

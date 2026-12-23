@@ -1575,7 +1575,8 @@ abstract class CallAnalyzer
     /**
      * The assertions on a parameter with its offset replaced by the offset of the argument given for it, which differs
      * when arguments are named. Assertions on a parameter no argument is given for, or whose argument is in an unpacked
-     * array, are dropped.
+     * array, are dropped. An assertion on what a method returns for some of the arguments gets them in place of the
+     * parameters ({@see self::getAssertionWithArguments()}).
      *
      * An assertion on a scalar parameter of an internal function doesn't narrow an argument that may be `mixed` in
      * coercive mode: PHP converts a scalar or a Stringable object to the type of the parameter, so the argument keeps
@@ -1592,6 +1593,8 @@ abstract class CallAnalyzer
         array $args,
         NodeDataProvider $node_data,
         bool $strict_types,
+        Context $context,
+        Codebase $codebase,
     ): array {
         if (!$strict_types && self::isInCallMap($storage)) {
             $assertions = array_filter(
@@ -1626,7 +1629,7 @@ abstract class CallAnalyzer
         }
 
         if (!$has_named_arg && !$has_unpacked_arg) {
-            return array_values($assertions);
+            return self::getAssertionsWithArguments(array_values($assertions), $args, $context, $codebase);
         }
 
         $assertions_on_args = [];
@@ -1651,7 +1654,7 @@ abstract class CallAnalyzer
             }
         }
 
-        return $assertions_on_args;
+        return self::getAssertionsWithArguments($assertions_on_args, $args, $context, $codebase);
     }
 
     /**
@@ -2069,6 +2072,8 @@ abstract class CallAnalyzer
                     $args,
                     $statements_analyzer->node_data,
                     $context->strict_types,
+                    $context,
+                    $codebase,
                 ),
                 $codebase,
                 $context,
@@ -2409,24 +2414,21 @@ abstract class CallAnalyzer
                     $assertion->getUntemplatedCopy($template_result, $this_var_id, $codebase, $static_type),
                     $self_class,
                 ),
-                self::getAssertionsWithArguments(
-                    self::resolveStaticPropertyAssertionClasses(
-                        self::getAssertionsOnArgs(
-                            $assertions,
-                            $method_storage,
-                            $args,
-                            $statements_analyzer->node_data,
-                            $context->strict_types,
-                        ),
-                        $codebase,
+                self::resolveStaticPropertyAssertionClasses(
+                    self::getAssertionsOnArgs(
+                        $assertions,
+                        $method_storage,
+                        $args,
+                        $statements_analyzer->node_data,
+                        $context->strict_types,
                         $context,
-                        $self_class,
-                        $static_class,
-                        $called_class,
+                        $codebase,
                     ),
-                    $args,
-                    $context,
                     $codebase,
+                    $context,
+                    $self_class,
+                    $static_class,
+                    $called_class,
                 ),
             );
 
@@ -2471,7 +2473,7 @@ abstract class CallAnalyzer
      * @param list<PhpParser\Node\Arg> $args
      * @psalm-capabilities read-props
      */
-    public static function getAssertionWithArguments(
+    private static function getAssertionWithArguments(
         Possibilities $assertion,
         array $args,
         Context $context,
@@ -2681,17 +2683,6 @@ abstract class CallAnalyzer
         $assert_clauses = [];
 
         foreach ($var_assertions as $var_possibilities) {
-            $var_possibilities = self::getAssertionWithArguments(
-                $var_possibilities,
-                $args,
-                $context,
-                $statements_analyzer->codebase,
-            );
-
-            if ($var_possibilities === null) {
-                continue;
-            }
-
             $var_id = $var_possibilities->var_id;
             $assertion_var_id = null;
 
