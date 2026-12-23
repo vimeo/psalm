@@ -701,13 +701,15 @@ final class IfAnalyzer
 
             // only variables the branch defines: `$a->b` and `$a['b']` are narrowings of an expression, `isset($a)`
             // doesn't define `$a`, and the type of a variable possibly defined before the branch (by an earlier
-            // iteration) or by its condition (which the paths skipping the branch evaluate too) isn't all in it,
-            // unless ElseIfAnalyzer recorded what the condition gives it
-            if ((!isset($assigned_var_ids[$new_var]) && !isset($possibly_assigned_var_ids[$new_var]))
-                || (!isset($if_scope->partial_new_vars[$new_var])
+            // iteration) or by its condition (which the paths skipping the branch evaluate too) isn't all in it.
+            // The paths skipping an elseif go through another elseif or the else, which has what they give it.
+            if (!ExpressionIdentifier::isPlainVarId($new_var)
+                || (!isset($if_scope->vars_defined_by_elseif_conds[$new_var])
                     && (isset($outer_context->vars_possibly_in_scope[$new_var])
-                        || isset($assigned_in_conditional_var_ids[$new_var])))
-                || !ExpressionIdentifier::isPlainVarId($new_var)
+                        || isset($assigned_in_conditional_var_ids[$new_var])
+                        || (!isset($assigned_var_ids[$new_var])
+                            && !isset($possibly_assigned_var_ids[$new_var])
+                            && !$branch_writes->mayAssignAsAWhole($new_var))))
             ) {
                 continue;
             }

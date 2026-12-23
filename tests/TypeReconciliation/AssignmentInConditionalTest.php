@@ -1831,10 +1831,66 @@ final class AssignmentInConditionalTest extends TestCase
                     $leaving = $f ?? null;',
                 'assertions' => [
                     '$after===' => 'int<0, 9>|null',
-                    '$assigned_by_the_body===' => "'body'|int<0, 9>|null",
-                    '$assigned_by_the_else===' => "'else'|int<0, 9>|null",
-                    '$assigned_twice===' => "'no'|'yes'|int<0, 9>|null",
+                    '$assigned_by_the_body===' => "'body'|int<0, 3>|null",
+                    '$assigned_by_the_else===' => "'else'|int<4, 9>|null",
+                    '$assigned_twice===' => "'no'|'yes'|int<4, 9>|null",
                     '$leaving===' => 'int<0, 9>|null',
+                ],
+            ],
+            'variableAnElseIfConditionAssignsHasOnlyTheTypesOfThePathsReachingTheEnd' => [
+                'code' => '<?php
+                    function f(bool $a, bool $b, ?string $input): ?int {
+                        if ($a) {
+                        } elseif ($b) {
+                            $v = 1;
+                        } elseif (($v = $input) !== null) {
+                            return null;
+                        }
+                        return $v ?? null;
+                    }',
+            ],
+            'variableABranchMayDefineInANestedStatementHasItsTypeAfterTheIf' => [
+                'code' => '<?php
+                    $c = (bool) rand(0, 1);
+
+                    if ($c) {
+                    } elseif (rand(0, 1)) {
+                        while (true) {
+                            if (rand(0, 1)) {
+                                $a = "loop";
+                                break;
+                            }
+                            if (rand(0, 1)) {
+                                break;
+                            }
+                        }
+                    } elseif (($a = rand(0, 9)) > 3) {
+                    }
+                    $loop = $a ?? null;
+
+                    if ($c) {
+                    } elseif (rand(0, 1)) {
+                        switch (rand(0, 3)) {
+                            case 1:
+                                $b = "switch";
+                                break;
+                            case 2:
+                                break;
+                        }
+                    } elseif (($b = rand(0, 9)) > 3) {
+                    }
+                    $switch = $b ?? null;
+
+                    if ($c) {
+                    } else {
+                        if (rand(0, 1) && ($d = rand(0, 9)) > 3) {
+                        }
+                    }
+                    $and = $d ?? null;',
+                'assertions' => [
+                    '$loop===' => "'loop'|int<0, 9>|null",
+                    '$switch===' => "'switch'|int<0, 9>|null",
+                    '$and===' => 'int<0, 9>|null',
                 ],
             ],
             'valueAssignedInAnElseIfConditionIsNotKeptWhenItsBodyLeaves' => [
