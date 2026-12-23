@@ -727,6 +727,62 @@ final class ConditionalReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'returnsOfAConditionalOnAParamTakeTheBranchTheParamIsNarrowedTo' => [
+                'code' => '<?php
+                    /**
+                     * @return ($absolute is true ? int<0, max> : int)
+                     */
+                    function get(int $value, bool $absolute): int {
+                        if ($absolute) {
+                            return abs($value);
+                        }
+
+                        return $value;
+                    }
+
+                    /**
+                     * @return ($a is true ? ($b is true ? 1 : 2) : 3)
+                     */
+                    function nested(bool $a, bool $b): int {
+                        if ($a) {
+                            if ($b) {
+                                return 1;
+                            }
+
+                            return 2;
+                        }
+
+                        return 3;
+                    }
+
+                    /**
+                     * @return ($s is null ? null : string)
+                     */
+                    function trimOrNull(?string $s): ?string {
+                        if ($s === null || $s === "") {
+                            return $s;
+                        }
+
+                        return trim($s);
+                    }',
+            ],
+            'returnOfAConditionalOnAParamAssignedToIsComparedWithBothBranches' => [
+                'code' => '<?php
+                    /**
+                     * @return ($absolute is true ? int<0, max> : int)
+                     */
+                    function get(int $value, bool $absolute): int {
+                        $negative = $absolute ? 0 : $value;
+
+                        if ($absolute) {
+                            $absolute = false;
+
+                            return $value;
+                        }
+
+                        return $negative;
+                    }',
+            ],
             'negatedConditionalReturnType' => [
                 'code' => '<?php
                     /**
@@ -6385,6 +6441,52 @@ final class ConditionalReturnTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidReturnStatement',
+            ],
+            'returnOfTheElseBranchWhereTheParamTakesTheIfBranchIsReported' => [
+                'code' => '<?php
+                    /**
+                     * @return ($absolute is true ? int<0, max> : int)
+                     */
+                    function get(int $value, bool $absolute): int {
+                        if ($absolute) {
+                            return $value;
+                        }
+
+                        return $value;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:36',
+            ],
+            'returnOfTheWrongBranchOfANestedConditionalIsReported' => [
+                'code' => '<?php
+                    /**
+                     * @return ($a is true ? ($b is true ? 1 : 2) : 3)
+                     */
+                    function nested(bool $a, bool $b): int {
+                        if ($a) {
+                            if ($b) {
+                                return 2;
+                            }
+
+                            return 2;
+                        }
+
+                        return 3;
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:40',
+            ],
+            'returnOfNullWhereACheckLeftTheParamNonNullIsReported' => [
+                'code' => '<?php
+                    /**
+                     * @return ($s is null ? null : string)
+                     */
+                    function trimOrNull(?string $s): ?string {
+                        if ($s === null || $s === "") {
+                            return $s;
+                        }
+
+                        return null;
+                    }',
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:32',
             ],
             'conditionalOfAnImplementationOnPartOfTheGuidesValuesIsComparedByBothBranches' => [
                 'code' => '<?php
