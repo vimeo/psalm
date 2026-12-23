@@ -4,34 +4,33 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Analyzer\Statements\Expression\BinaryOp;
 
-use Error;
 use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Context;
+use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\ClassAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Node\Expr\BinaryOp\VirtualNotIdentical;
+use Psalm\Node\Expr\VirtualConstFetch;
 use Psalm\Node\Expr\VirtualIsset;
 use Psalm\Node\Expr\VirtualTernary;
 use Psalm\Node\Expr\VirtualVariable;
-use Psalm\Storage\Assertion\IsIsset;
+use Psalm\Node\VirtualName;
 use Psalm\Type;
 use Psalm\Type\Atomic\TKeyedArray;
-use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Reconciler;
-use Psalm\Type\Union;
 
 use function explode;
 use function is_string;
-use function preg_replace;
 use function preg_replace_callback;
+use function spl_object_id;
 use function str_contains;
 use function str_starts_with;
 use function strlen;
-use function strpbrk;
 use function substr;
 
 /**
@@ -42,12 +41,12 @@ final class CoalesceAnalyzer
     private const TEMPORARY_VAR_PREFIX = '$<tmp coalesce var>';
 
     /**
-     * The code of the left operands of ?? that are not variables, by file and offset: the temporary variable of such
-     * an operand is `$<tmp coalesce var>` followed by the offset, issue messages show the code instead
+     * The left operands of ?? that are evaluated into a temporary variable, by file and offset: the variable is
+     * `$<tmp coalesce var>` followed by the offset, issue messages show the code of the operand instead
      *
-     * @var array<string, array<int, string>>
+     * @var array<string, array<int, PhpParser\Node\Expr>>
      */
-    private static array $operand_names = [];
+    private static array $operands = [];
 
     /**
      * Set on the offsets of the left side of a `??` that are taken of an offset
@@ -55,20 +54,11 @@ final class CoalesceAnalyzer
     public const COALESCED_OFFSET_ATTRIBUTE = 'coalescedOffset';
 
     /**
-     * The code of the operand on one line; the pretty printer has no method for the nodes Psalm makes up (a partial
-     * application), which are named by the operand's position only
+     * Forgets the operands of the files analysed so far, whose statements are not kept
      */
-    private static function printOperand(PhpParser\Node\Expr $operand): string
+    public static function clearOperands(): void
     {
-        try {
-            return (string) preg_replace(
-                '/\s+/',
-                ' ',
-                (new PhpParser\PrettyPrinter\Standard())->prettyPrintExpr($operand),
-            );
-        } catch (Error) {
-            return 'left operand of ??';
-        }
+        self::$operands = [];
     }
 
     /**
@@ -80,9 +70,7 @@ final class CoalesceAnalyzer
         StatementsAnalyzer $statements_analyzer,
         Context $context,
     ): bool {
-        if ($item->dim instanceof PhpParser\Node\Scalar\String_ || $item->dim instanceof PhpParser\Node\Scalar\Int_) {
-            $key = $item->dim->value;
-        } else {
+        if (!$item->dim instanceof PhpParser\Node\Scalar\String_ && !$item->dim instanceof PhpParser\Node\Scalar\Int_) {
             return false;
         }
 
@@ -95,7 +83,7 @@ final class CoalesceAnalyzer
         $array_type = $array_id !== null ? $context->vars_in_scope[$array_id] ?? null : null;
 
         foreach ($array_type?->getAtomicTypes() ?? [] as $atomic) {
-            if ($atomic instanceof TKeyedArray && isset($atomic->properties[$key])) {
+            if ($atomic instanceof TKeyedArray && isset($atomic->properties[$item->dim->value])) {
                 return true;
             }
         }
@@ -121,7 +109,9 @@ final class CoalesceAnalyzer
 
         $offset = (int) substr($var_id, strlen(self::TEMPORARY_VAR_PREFIX));
 
-        return self::$operand_names[$code_location->file_path][$offset] ?? $var_id;
+        $operand = self::$operands[$code_location->file_path][$offset] ?? null;
+
+        return $operand === null ? $var_id : ExpressionIdentifier::getNameForMessage(null, $operand);
     }
 
     /**
@@ -188,25 +178,27 @@ final class CoalesceAnalyzer
         return null;
     }
 
-    public static function analyze(
+    /**
+     * Where an earlier assertion left an item of an array in scope as mixed (`$v['ca']` after the false
+     * `isset($v['ca']['tls'])`), the isset() clause of the left side is dropped for it, so its offsets are read as
+     * ones of a mixed value: they are no mixed access, as when the item isn't tracked. An offset of a mixed variable
+     * still is, as are those of an item assigned a mixed value in the same block or under a literal key of an array of
+     * known shape, and the offsets `??=` writes.
+     */
+    private static function markOffsetsOfAssertedItems(
         StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Expr\BinaryOp\Coalesce $stmt,
+        PhpParser\Node\Expr $operand,
         Context $context,
-    ): bool {
-        $left_expr = $stmt->left;
+    ): void {
+        if ($operand->getAttribute('coalesceAssignmentTarget') === true) {
+            return;
+        }
 
-        // where an earlier assertion left an item of an array in scope as mixed (`$v['ca']` after the false
-        // `isset($v['ca']['tls'])`), the isset() clause of the left side is dropped for it, so its offsets are read as
-        // ones of a mixed value: they are no mixed access, as when the item isn't tracked. An offset of a mixed
-        // variable still is, as are those of an item assigned a mixed value in the same block or under a literal key of
-        // an array of known shape, and the offsets `??=` writes
-        $chain = $left_expr->getAttribute('coalesceAssignmentTarget') === true ? null : $left_expr;
-
-        while ($chain instanceof PhpParser\Node\Expr\ArrayDimFetch
-            && $chain->var instanceof PhpParser\Node\Expr\ArrayDimFetch
+        while ($operand instanceof PhpParser\Node\Expr\ArrayDimFetch
+            && $operand->var instanceof PhpParser\Node\Expr\ArrayDimFetch
         ) {
             $item_id = ExpressionIdentifier::getExtendedVarId(
-                $chain->var,
+                $operand->var,
                 $statements_analyzer->getFQCLN(),
                 $statements_analyzer,
             );
@@ -214,107 +206,200 @@ final class CoalesceAnalyzer
             if ($item_id !== null
                 && !isset($context->assigned_var_ids[$item_id])
                 && ($context->vars_in_scope[$item_id] ?? null)?->isMixed()
-                && !self::isKeyOfItsArray($chain->var, $statements_analyzer, $context)
+                && !self::isKeyOfItsArray($operand->var, $statements_analyzer, $context)
             ) {
-                $chain->setAttribute(self::COALESCED_OFFSET_ATTRIBUTE, true);
+                $operand->setAttribute(self::COALESCED_OFFSET_ATTRIBUTE, true);
             }
 
-            $chain = $chain->var;
+            $operand = $operand->var;
         }
+    }
 
-        $root_expr = $left_expr;
+    /**
+     * Whether isset() can take the operand as it stands. It only takes a variable, or an item or a property of one, of
+     * a static property or of a constant: any other expression (a call, a constant itself, a literal, an operation, an
+     * assignment, ...) is evaluated once into a temporary variable.
+     */
+    private static function isCheckedInPlace(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $operand,
+    ): bool {
+        $root = $operand;
 
-        while ($root_expr instanceof PhpParser\Node\Expr\ArrayDimFetch
-            || $root_expr instanceof PhpParser\Node\Expr\PropertyFetch
+        while ($root instanceof PhpParser\Node\Expr\ArrayDimFetch
+            || $root instanceof PhpParser\Node\Expr\PropertyFetch
         ) {
-            $root_expr = $root_expr->var;
+            $root = $root->var;
         }
 
-        // isset() only takes a variable, or an item or a property of one, of a static property or of a constant: any
-        // other expression (a call, a constant itself, a literal, an operation, an assignment, ...) is evaluated once
-        // into a temporary variable
-        $has_call_root = !$root_expr instanceof PhpParser\Node\Expr\Variable
-            && !$root_expr instanceof PhpParser\Node\Expr\StaticPropertyFetch
-            && !(($root_expr instanceof PhpParser\Node\Expr\ClassConstFetch
-                    || $root_expr instanceof PhpParser\Node\Expr\ConstFetch)
-                && $root_expr !== $left_expr);
+        $is_place = $root instanceof PhpParser\Node\Expr\Variable
+            || $root instanceof PhpParser\Node\Expr\StaticPropertyFetch
+            || ($root !== $operand
+                && ($root instanceof PhpParser\Node\Expr\ClassConstFetch
+                    || $root instanceof PhpParser\Node\Expr\ConstFetch));
 
-        $has_untracked_offset = !$has_call_root
-            && $left_expr instanceof PhpParser\Node\Expr\ArrayDimFetch
-            && ExpressionIdentifier::getExtendedVarId(
-                $left_expr,
-                $statements_analyzer->getFQCLN(),
-                $statements_analyzer,
-            ) === null;
+        if (!$is_place) {
+            return false;
+        }
 
         // `??=` creates the offsets it reads: a missing one is not a value isset() could narrow
-        $is_offset_assignment = $left_expr instanceof PhpParser\Node\Expr\ArrayDimFetch
-            && $left_expr->getAttribute('coalesceAssignmentTarget') === true;
+        return !$operand instanceof PhpParser\Node\Expr\ArrayDimFetch
+            || ($operand->getAttribute('coalesceAssignmentTarget') !== true
+                && ExpressionIdentifier::getExtendedVarId(
+                    $operand,
+                    $statements_analyzer->getFQCLN(),
+                    $statements_analyzer,
+                ) !== null);
+    }
 
-        if ($has_call_root || $has_untracked_offset || $is_offset_assignment) {
-            // the offset makes it unique; issue messages show the code of the operand ({@see self::getDisplayName()})
-            $left_offset = (int) $left_expr->getAttribute('startFilePos');
-            $left_var_id = self::TEMPORARY_VAR_PREFIX . $left_offset;
-            self::$operand_names[$statements_analyzer->getFilePath()][$left_offset] = self::printOperand($left_expr);
-
-            // the left operand is evaluated unconditionally, so what it assigns (and the clauses and the types of
-            // properties and offsets that an assignment drops) belongs to the real context
-            $was_inside_isset = $context->inside_isset;
-            $was_inside_general_use = $context->inside_general_use;
-            // `??` gives isset semantics only to the fetch chain above the root, a nullsafe fetch included, and to the
-            // variable a nullsafe call at the root is made on (`$a?->b() ?? 1` doesn't warn when `$a` is undefined)
-            $fetch_root = $left_expr;
-
-            while ($fetch_root instanceof PhpParser\Node\Expr\ArrayDimFetch
-                || $fetch_root instanceof PhpParser\Node\Expr\PropertyFetch
-                || $fetch_root instanceof PhpParser\Node\Expr\NullsafePropertyFetch
-            ) {
-                $fetch_root = $fetch_root->var;
-            }
-
-            $has_fetch_chain = $fetch_root !== $left_expr;
-            NullsafeAnalyzer::markIssetChain($left_expr);
-            $context->inside_isset = $was_inside_isset
-                || $has_fetch_chain
-                || ($fetch_root instanceof PhpParser\Node\Expr\NullsafeMethodCall
-                    && $fetch_root->var instanceof PhpParser\Node\Expr\Variable
-                    && is_string($fetch_root->var->name));
-            // the value of the left operand decides which side is taken
-            $context->inside_general_use = true;
-
-            ExpressionAnalyzer::analyze($statements_analyzer, $left_expr, $context);
-
-            $context->inside_isset = $was_inside_isset;
-            $context->inside_general_use = $was_inside_general_use;
-
-            if ($has_fetch_chain) {
-                $condition_type = $statements_analyzer->node_data->getType($left_expr);
-                if ($condition_type) {
-                    $condition_type = $condition_type->setPossiblyUndefined(true);
-                } else {
-                    $condition_type = new Union([new TMixed()], ['possibly_undefined' => true]);
-                }
-            } else {
-                $condition_type = $statements_analyzer->node_data->getType($left_expr) ?? Type::getMixed();
-            }
-
-            $context->vars_in_scope[$left_var_id] = $condition_type;
-
-            $left_expr = new VirtualVariable(
-                substr($left_var_id, 1),
-                $left_expr->getAttributes(),
-            );
+    /**
+     * What the chain of properties and items, nullsafe fetches included, is read from
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getFetchRoot(PhpParser\Node\Expr $operand): PhpParser\Node\Expr
+    {
+        while ($operand instanceof PhpParser\Node\Expr\ArrayDimFetch
+            || $operand instanceof PhpParser\Node\Expr\PropertyFetch
+            || $operand instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+        ) {
+            $operand = $operand->var;
         }
 
-        $left_operand_var_id = ExpressionIdentifier::getExtendedVarId(
-            $left_expr,
+        return $operand;
+    }
+
+    /**
+     * Evaluates the operand into a temporary variable, whose offset makes it unique. Issue messages show the code of
+     * the operand ({@see self::getDisplayName()}).
+     */
+    private static function evaluateIntoTemporaryVariable(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $operand,
+        Context $context,
+    ): VirtualVariable {
+        $offset = (int) $operand->getAttribute('startFilePos');
+        $var_id = self::TEMPORARY_VAR_PREFIX . $offset;
+        self::$operands[$statements_analyzer->getFilePath()][$offset] = $operand;
+
+        // the operand is evaluated unconditionally, so what it assigns (and the clauses and the types of properties and
+        // offsets that an assignment drops) belongs to the real context
+        $was_inside_isset = $context->inside_isset;
+        $was_inside_general_use = $context->inside_general_use;
+        // `??` gives isset semantics only to the fetch chain above the root, and to the variable a nullsafe call at the
+        // root is made on (`$a?->b() ?? 1` doesn't warn when `$a` is undefined)
+        $fetch_root = self::getFetchRoot($operand);
+        $has_fetch_chain = $fetch_root !== $operand;
+        NullsafeAnalyzer::markIssetChain($operand);
+        $context->inside_isset = $was_inside_isset
+            || $has_fetch_chain
+            || ($fetch_root instanceof PhpParser\Node\Expr\NullsafeMethodCall
+                && $fetch_root->var instanceof PhpParser\Node\Expr\Variable
+                && is_string($fetch_root->var->name));
+        // the value of the left operand decides which side is taken
+        $context->inside_general_use = true;
+
+        ExpressionAnalyzer::analyze($statements_analyzer, $operand, $context);
+
+        $context->inside_isset = $was_inside_isset;
+        $context->inside_general_use = $was_inside_general_use;
+
+        $type = $statements_analyzer->node_data->getType($operand) ?? Type::getMixed();
+
+        $context->vars_in_scope[$var_id] = match (true) {
+            $has_fetch_chain => $type->setPossiblyUndefined(true),
+            // what a void function gives is null
+            $type->isVoid() => Type::getNull(),
+            default => $type,
+        };
+
+        return new VirtualVariable(substr($var_id, 1), $operand->getAttributes());
+    }
+
+    /**
+     * Whether the variable, or the item of one, is known to be set and not null. A property may be uninitialized
+     * whatever its type says, and one read in a key may have changed since the item was read.
+     */
+    private static function isAlwaysSet(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $operand,
+        Context $context,
+    ): bool {
+        $root = $operand;
+
+        while ($root instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+            $root = $root->var;
+        }
+
+        if (!$root instanceof PhpParser\Node\Expr\Variable
+            || (new PhpParser\NodeFinder())->findFirst(
+                $operand,
+                static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\PropertyFetch
+                    || $node instanceof PhpParser\Node\Expr\StaticPropertyFetch,
+            ) !== null
+        ) {
+            return false;
+        }
+
+        $var_id = ExpressionIdentifier::getExtendedVarId(
+            $operand,
             $statements_analyzer->getFQCLN(),
             $statements_analyzer,
         );
-        // a property may be uninitialized whatever its type says
-        $left_operand_type = $left_operand_var_id !== null && strpbrk($left_operand_var_id, '->:') === false
-            ? $context->vars_in_scope[$left_operand_var_id] ?? null
-            : null;
+        $type = $var_id !== null ? $context->vars_in_scope[$var_id] ?? null : null;
+
+        return $type !== null
+            && !$type->possibly_undefined
+            && !$type->possibly_undefined_from_try
+            && !$type->possibly_missing_offset
+            && !Reconciler::mayHoldNull($type);
+    }
+
+    /**
+     * Narrows what the operand reads (`$a` for `($a = f())` and for `$a?->b()`) to where its value is set and not null
+     */
+    private static function narrowToSet(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $operand,
+        Context $context,
+    ): void {
+        $attributes = $operand->getAttributes();
+        $condition = self::getFetchRoot($operand) !== $operand
+            ? new VirtualIsset([$operand], $attributes)
+            : new VirtualNotIdentical(
+                $operand,
+                new VirtualConstFetch(new VirtualName('null'), $attributes),
+                $attributes,
+            );
+        $condition_id = spl_object_id($condition);
+
+        // without the codebase, the comparison isn't reported as redundant: the `??` already is
+        $clauses = FormulaGenerator::getFormula(
+            $condition_id,
+            $condition_id,
+            $condition,
+            $context->self,
+            $statements_analyzer,
+        );
+
+        foreach (OrAnalyzer::applyClauses($statements_analyzer, $context, $clauses) as $changed_var_id => $_) {
+            // narrowed, not written: the enclosing scopes keep their clauses about it
+            $context->clauses = Context::filterClauses($changed_var_id, $context->clauses, value_changed: false);
+        }
+    }
+
+    public static function analyze(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\BinaryOp\Coalesce $stmt,
+        Context $context,
+    ): bool {
+        self::markOffsetsOfAssertedItems($statements_analyzer, $stmt->left, $context);
+
+        $left_expr = self::isCheckedInPlace($statements_analyzer, $stmt->left)
+            ? $stmt->left
+            : self::evaluateIntoTemporaryVariable($statements_analyzer, $stmt->left, $context);
+
+        $is_left_always_set = self::isAlwaysSet($statements_analyzer, $left_expr, $context);
 
         $ternary = new VirtualTernary(
             new VirtualIsset(
@@ -334,62 +419,26 @@ final class CoalesceAnalyzer
 
         $context->inside_isset = $was_inside_isset;
 
-        $ternary_type = $statements_analyzer->node_data->getType($ternary) ?? Type::getMixed();
-
-        // the left side is only the result when it isn't null, even when isset() can't narrow it (ArrayAccess)
         $left_type = $statements_analyzer->node_data->getType($left_expr);
         $right_type = $statements_analyzer->node_data->getType($stmt->right);
-        if ($left_type && $right_type && $left_type->isNullable() && !$left_type->isNull()) {
+
+        if ($left_type && $is_left_always_set) {
+            // the right side is never evaluated
+            $type = $left_type;
+        } elseif ($left_type && $right_type && $left_type->isNullable() && !$left_type->isNull()) {
+            // the left side is only the result when it isn't null, even when isset() can't narrow it (ArrayAccess)
             $left_not_null = $left_type->getBuilder();
             $left_not_null->removeType('null');
-            $ternary_type = Type::combineUnionTypes($left_not_null->freeze(), $right_type);
+            $type = Type::combineUnionTypes($left_not_null->freeze(), $right_type);
+        } else {
+            $type = $statements_analyzer->node_data->getType($ternary) ?? Type::getMixed();
         }
 
-        // a left side known to be set and not null is the result: the right side is never evaluated
-        if ($left_type
-            && $left_operand_type
-            && !$left_operand_type->possibly_undefined
-            && !$left_operand_type->possibly_undefined_from_try
-            && !$left_operand_type->possibly_missing_offset
-            && !Reconciler::mayHoldNull($left_operand_type)
-        ) {
-            $ternary_type = $left_type;
-        }
+        $statements_analyzer->node_data->setType($stmt, $type);
 
-        $statements_analyzer->node_data->setType($stmt, $ternary_type);
-
-        // `$a ?? throw …` ends unless $a is set, so it is set afterwards
-        if ($stmt->right instanceof PhpParser\Node\Expr\Throw_) {
-            $coalesced_var_id = ExpressionIdentifier::getExtendedVarId(
-                $stmt->left,
-                $statements_analyzer->getFQCLN(),
-                $statements_analyzer,
-            );
-
-            if ($coalesced_var_id !== null && isset($context->vars_in_scope[$coalesced_var_id])) {
-                $changed_var_ids = [];
-
-                [$context->vars_in_scope, $context->references_in_scope] = Reconciler::reconcileKeyedTypes(
-                    [$coalesced_var_id => [[new IsIsset()]]],
-                    [],
-                    $context->vars_in_scope,
-                    $context->references_in_scope,
-                    $changed_var_ids,
-                    [],
-                    $statements_analyzer,
-                    [],
-                    $context->inside_loop,
-                );
-
-                foreach ($changed_var_ids as $changed_var_id => $_) {
-                    // narrowed, not written: the enclosing scopes keep their clauses about it
-                    $context->clauses = Context::filterClauses(
-                        $changed_var_id,
-                        $context->clauses,
-                        value_changed: false,
-                    );
-                }
-            }
+        // `f() ?? throw …` ends unless f() gave a value; the ternary only narrowed the temporary variable
+        if ($left_expr !== $stmt->left && $right_type?->isNever()) {
+            self::narrowToSet($statements_analyzer, $stmt->left, $context);
         }
 
         return true;

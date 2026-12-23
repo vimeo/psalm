@@ -625,6 +625,18 @@ final class TypeTest extends TestCase
                         if (array_key_exists(Bar::class, $shape)) {
                             /** @psalm-check-type-exact $shape = array{5: string, Bar::class: int, ...<string, int>} */;
                         }
+                    }
+
+                    /** @param class-string $class */
+                    function takesClass(string $class): void {
+                        echo $class;
+                    }
+
+                    /** @param array{Foo: int} $shape */
+                    function checkKeyThatIsAlwaysThere(array $shape): void {
+                        if (array_key_exists(Foo::class, $shape)) {
+                            takesClass(array_key_first($shape));
+                        }
                     }',
                 'assertions' => [],
             ],

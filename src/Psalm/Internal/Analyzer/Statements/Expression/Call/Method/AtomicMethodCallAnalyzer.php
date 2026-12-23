@@ -26,6 +26,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\MixinLookup;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
@@ -434,6 +435,14 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             return;
         }
 
+        if ($calls_invoke && $lhs_type_part instanceof TObjectWithProperties) {
+            $called_member = CallableTypeComparator::getCalledMember($codebase, $lhs_type_part);
+
+            if ($called_member instanceof TCallableObject) {
+                $lhs_type_part = $called_member;
+            }
+        }
+
         if ($lhs_type_part instanceof TCallableObject) {
             // only __invoke() is the callable: other methods of a callable object are unknown, as those of an object
             if ($calls_invoke) {
@@ -578,7 +587,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
         $method_name_lc = strtolower($stmt->name->name);
 
-        $method_id = new MethodIdentifier($fq_class_name, $method_name_lc);
+        $method_id = $codebase->methods->getCalledMethodId($fq_class_name, $method_name_lc, $context->self, false);
 
         $args = $stmt->isFirstClassCallable() ? [] : $stmt->getArgs();
 
@@ -1204,6 +1213,10 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 ) {
                     $method_id = $lhs_type_part->methods[strtolower($stmt->name->name)];
                     $result->existent_method_ids[$method_id] = true;
+                    $codebase->analyzer->addMixedMemberName(
+                        strtolower($stmt->name->name),
+                        $context->calling_method_id ?? $statements_analyzer->getFileName(),
+                    );
                 } elseif (!$is_intersection) {
                     if ($stmt->name instanceof PhpParser\Node\Identifier) {
                         $codebase->analyzer->addMixedMemberName(

@@ -131,9 +131,10 @@ final class IfAnalyzer
             !$stmt->getAttribute('switchFallthrough'),
         );
 
+        $changed_var_ids = [];
+
         // if the if has an || in the conditional, we cannot easily reason about it
         if ($reconcilable_if_types) {
-            $changed_var_ids = [];
             $types_before = $if_context->vars_in_scope;
 
             [$if_context->vars_in_scope, $if_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
@@ -170,11 +171,7 @@ final class IfAnalyzer
                     $reconcilable_if_types,
                 );
             }
-
-            $if_scope->if_cond_changed_var_ids = $changed_var_ids;
         }
-
-        $if_context->reconciled_expression_clauses = [];
 
         $outer_context->vars_possibly_in_scope =
             $if_context->vars_possibly_in_scope + $outer_context->vars_possibly_in_scope;
@@ -259,7 +256,7 @@ final class IfAnalyzer
                 $outer_context,
                 array_merge($new_assigned_var_ids, $if_conditional_scope->assigned_in_conditional_var_ids),
                 $new_possibly_assigned_var_ids,
-                $if_scope->if_cond_changed_var_ids,
+                $changed_var_ids,
                 assigned_in_conditional_var_ids: $if_conditional_scope->assigned_in_conditional_var_ids,
                 branch_nodes: $stmt->stmts,
             );
@@ -296,10 +293,11 @@ final class IfAnalyzer
 
         // update the parent context as necessary, but only if we can safely reason about type negation.
         // We only update vars that changed both at the start of the if block and then again by an assignment
-        // in the if statement.
-        $vars_to_update = array_keys(
+        // in the if statement. A variable the condition defines is typed from what every branch leaves in it.
+        $vars_to_update = array_keys(array_diff_key(
             array_intersect_key($pre_assignment_else_redefined_vars, $if_scope->negated_types),
-        );
+            array_diff_key($if_conditional_scope->assigned_in_conditional_var_ids, $outer_context->vars_in_scope),
+        ));
 
         if ($vars_to_update) {
             // update() replaces the part of the type that enters the if, which is only known when the code skipping
@@ -586,72 +584,21 @@ final class IfAnalyzer
             }
         }
 
-        $new_vars = array_diff_key($if_context->vars_in_scope, $outer_context->vars_in_scope);
+        self::recordNewVars(
+            $statements_analyzer,
+            $if_scope,
+            $if_context,
+            $outer_context,
+            $assigned_var_ids,
+            $possibly_assigned_var_ids,
+            $assigned_in_conditional_var_ids,
+            $branch_nodes,
+            $branch_writes,
+        );
 
-        foreach ($new_vars as $new_var => $type) {
-            self::recordNewVarAssignment(
-                $if_scope,
-                $new_var,
-                $assigned_in_conditional_var_ids,
-                $branch_writes,
-            );
-
-            // only variables the branch defines: `$a->b` and `$a['b']` are narrowings of an expression, `isset($a)`
-            // doesn't define `$a`, and the type of a variable possibly defined before the branch (by an earlier
-            // iteration) or by its condition (which the paths skipping the branch evaluate too) isn't all in it
-            if ((!isset($assigned_var_ids[$new_var]) && !isset($possibly_assigned_var_ids[$new_var]))
-                || isset($outer_context->vars_possibly_in_scope[$new_var])
-                || isset($assigned_in_conditional_var_ids[$new_var])
-                || !ExpressionIdentifier::isPlainVarId($new_var)
-            ) {
-                continue;
-            }
-
-            $if_scope->partial_new_vars[$new_var] = isset($if_scope->partial_new_vars[$new_var])
-                ? Type::combineUnionTypes($if_scope->partial_new_vars[$new_var], $type, $codebase)
-                : $type;
-        }
-
-        $branch_range = $branch_nodes
-            ? [
-                $branch_nodes[array_key_first($branch_nodes)]->getStartFilePos(),
-                $branch_nodes[array_key_last($branch_nodes)]->getEndFilePos(),
-            ]
-            : null;
-
-        foreach ($if_context->vars_possibly_in_scope as $var_id => $_) {
-            if (!isset($if_context->vars_in_scope[$var_id])
-                && !isset($outer_context->vars_possibly_in_scope[$var_id])
-            ) {
-                // the assignments of the branch, not those another branch overwrote
-                $if_scope->untyped_new_vars[$var_id] = [
-                    ...$if_scope->untyped_new_vars[$var_id] ?? [],
-                    ...$branch_range
-                        ? $statements_analyzer->getParentNodesForPossiblyUndefinedVariable($var_id, $branch_range)
-                        : [],
-                ];
-            }
-        }
-
-        if ($if_scope->new_vars === null) {
-            $if_scope->new_vars = $new_vars;
-        } else {
-            foreach ($if_scope->new_vars as $new_var => $type) {
-                if (!$if_context->hasVariable($new_var)) {
-                    unset($if_scope->new_vars[$new_var]);
-                } elseif (str_ends_with($new_var, ']')
-                    && $type->possibly_undefined !== $if_context->vars_in_scope[$new_var]->possibly_undefined
-                ) {
-                    unset($if_scope->new_vars[$new_var]);
-                    $if_scope->unknown_offsets[$new_var] = true;
-                } else {
-                    $if_scope->new_vars[$new_var] = Type::combineUnionTypes(
-                        $type,
-                        $if_context->vars_in_scope[$new_var],
-                        $codebase,
-                    );
-                }
-            }
+        // the branches after the condition of an elseif have what it assigned
+        foreach ($if_scope->elseif_cond_assigned_var_ids as $var_id => $_) {
+            $possibly_assigned_var_ids[$var_id] = true;
         }
 
         $possibly_redefined_vars = $redefined_vars;
@@ -673,11 +620,12 @@ final class IfAnalyzer
         }
 
         foreach ($possibly_redefined_vars as $var_id => $type) {
-            // what the condition of an elseif assigned is a new value, not a narrowed one from before the if
+            // the type from before the if has the values of a type that is only narrowed, unless the update of the if
+            // removed them
             if (!isset($possibly_assigned_var_ids[$var_id])
                 && !isset($assigned_in_conditional_var_ids[$var_id])
                 && isset($newly_reconciled_var_ids[$var_id])
-                && !isset($if_scope->elseif_cond_assigned_var_ids[$var_id])
+                && !isset($if_scope->updated_vars[$var_id])
             ) {
                 unset($possibly_redefined_vars[$var_id]);
             } elseif (isset($outer_context->vars_in_scope[$var_id])
@@ -735,6 +683,101 @@ final class IfAnalyzer
                     $if_scope->possibly_redefined_vars[$var] ?? null,
                     $codebase,
                 );
+            }
+        }
+    }
+
+    /**
+     * Records the variables that a branch reaching the end of the if (or of the ternary) has and the outer context
+     * doesn't, for IfElseAnalyzer::addNewVars()
+     *
+     * @param array<string, int> $assigned_var_ids
+     * @param array<string, bool> $possibly_assigned_var_ids
+     * @param array<string, int> $assigned_in_conditional_var_ids
+     * @param array<PhpParser\Node> $branch_nodes the code of the branch
+     */
+    public static function recordNewVars(
+        StatementsAnalyzer $statements_analyzer,
+        IfScope $if_scope,
+        Context $if_context,
+        Context $outer_context,
+        array $assigned_var_ids,
+        array $possibly_assigned_var_ids,
+        array $assigned_in_conditional_var_ids,
+        array $branch_nodes,
+        BranchWrites $branch_writes,
+    ): void {
+        $codebase = $statements_analyzer->codebase;
+        $new_vars = array_diff_key($if_context->vars_in_scope, $outer_context->vars_in_scope);
+
+        foreach ($new_vars as $new_var => $type) {
+            self::recordNewVarAssignment(
+                $if_scope,
+                $new_var,
+                $assigned_in_conditional_var_ids,
+                $branch_writes,
+            );
+
+            // only variables the branch defines: `$a->b` and `$a['b']` are narrowings of an expression, `isset($a)`
+            // doesn't define `$a`, and the type of a variable possibly defined before the branch (by an earlier
+            // iteration) or by its condition (which the paths skipping the branch evaluate too) isn't all in it.
+            // The paths skipping an elseif go through another elseif or the else, which has what they give it.
+            if (!ExpressionIdentifier::isPlainVarId($new_var)
+                || (!isset($if_scope->vars_defined_by_elseif_conds[$new_var])
+                    && (isset($outer_context->vars_possibly_in_scope[$new_var])
+                        || isset($assigned_in_conditional_var_ids[$new_var])
+                        || (!isset($assigned_var_ids[$new_var])
+                            && !isset($possibly_assigned_var_ids[$new_var])
+                            && !$branch_writes->mayAssignAsAWhole($new_var, true))))
+            ) {
+                continue;
+            }
+
+            $if_scope->partial_new_vars[$new_var] = isset($if_scope->partial_new_vars[$new_var])
+                ? Type::combineUnionTypes($if_scope->partial_new_vars[$new_var], $type, $codebase)
+                : $type;
+        }
+
+        $branch_range = $branch_nodes
+            ? [
+                $branch_nodes[array_key_first($branch_nodes)]->getStartFilePos(),
+                $branch_nodes[array_key_last($branch_nodes)]->getEndFilePos(),
+            ]
+            : null;
+
+        foreach ($if_context->vars_possibly_in_scope as $var_id => $_) {
+            if (!isset($if_context->vars_in_scope[$var_id])
+                && (!isset($outer_context->vars_possibly_in_scope[$var_id])
+                    || isset($if_scope->vars_defined_by_elseif_conds[$var_id]))
+            ) {
+                // the assignments of the branch, not those another branch overwrote
+                $if_scope->untyped_new_vars[$var_id] = [
+                    ...$if_scope->untyped_new_vars[$var_id] ?? [],
+                    ...$branch_range
+                        ? $statements_analyzer->getParentNodesForPossiblyUndefinedVariable($var_id, $branch_range)
+                        : [],
+                ];
+            }
+        }
+
+        if ($if_scope->new_vars === null) {
+            $if_scope->new_vars = $new_vars;
+        } else {
+            foreach ($if_scope->new_vars as $new_var => $type) {
+                if (!isset($if_context->vars_in_scope[$new_var])) {
+                    unset($if_scope->new_vars[$new_var]);
+                } elseif (str_ends_with($new_var, ']')
+                    && $type->possibly_undefined !== $if_context->vars_in_scope[$new_var]->possibly_undefined
+                ) {
+                    unset($if_scope->new_vars[$new_var]);
+                    $if_scope->unknown_offsets[$new_var] = true;
+                } else {
+                    $if_scope->new_vars[$new_var] = Type::combineUnionTypes(
+                        $type,
+                        $if_context->vars_in_scope[$new_var],
+                        $codebase,
+                    );
+                }
             }
         }
     }

@@ -568,7 +568,7 @@ final class PartialFunctionApplicationTest extends TestCase
                         $closure = add(1, ?) ?? null;
                     PHP,
                 'assertions' => [
-                    '$closure===' => 'Closure[impure](int):int|null',
+                    '$closure===' => 'Closure[impure](int):int',
                 ],
                 'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainNull'],
                 'php_version' => '8.6',
@@ -670,6 +670,120 @@ final class PartialFunctionApplicationTest extends TestCase
                             /** @psalm-check-type-exact $h->value = int|string */
                             /** @psalm-check-type-exact H::$static = int|string */
                             /** @psalm-check-type-exact $items = array{k: 'before'|int} */
+                        }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.6',
+            ],
+            'PartialApplication:BoundReferencesLoseWhatWasKnownOfThem' => [
+                'code' => <<<'PHP'
+                    <?php
+                        final class B {
+                            public ?int $n = null;
+                        }
+                        class A {
+                            public B $b;
+                            public static B $static;
+                            public ?int $p = null;
+                            /** @var array{k: ?int} */
+                            public array $items = ['k' => null];
+                            /** @var array{k: ?int} */
+                            public static array $static_items = ['k' => null];
+                            public function __construct() {
+                                $this->b = new B();
+                            }
+                        }
+                        final class Child extends A {}
+                        A::$static = new B();
+                        /** @param-out B $x */
+                        function replace(B &$x, int $v): void {
+                            $x = new B();
+                            $x->n = $v > 0 ? $v : null;
+                        }
+                        /** @param-out ?int $x */
+                        function set(?int &$x, int $v): void {
+                            $x = $v > 0 ? $v : null;
+                        }
+                        function property(A $a): void {
+                            if ($a->b->n === null) {
+                                return;
+                            }
+                            $closure = replace($a->b, ?);
+                            $closure(0);
+                            if ($a->b->n === null) {
+                                echo 'null';
+                            }
+                        }
+                        function staticProperty(): void {
+                            if (A::$static->n === null) {
+                                return;
+                            }
+                            $closure = replace(A::$static, ?);
+                            $closure(0);
+                            if (A::$static->n === null) {
+                                echo 'null';
+                            }
+                        }
+                        function inheritedStaticProperty(): void {
+                            if (Child::$static->n === null) {
+                                return;
+                            }
+                            $closure = replace(A::$static, ?);
+                            $closure(0);
+                            if (Child::$static->n === null) {
+                                echo 'null';
+                            }
+                        }
+                        function inheritedStaticItem(): void {
+                            if (Child::$static_items['k'] === null) {
+                                return;
+                            }
+                            $closure = set(A::$static_items['k'], ?);
+                            $closure(0);
+                            if (Child::$static_items['k'] === null) {
+                                echo 'null';
+                            }
+                        }
+                        function possiblyTheSameObject(A $a, A $other): void {
+                            if ($other->p === null || $other->b->n === null) {
+                                return;
+                            }
+                            $set = set($a->p, ?);
+                            $set(0);
+                            $replace = replace($a->b, ?);
+                            $replace(0);
+                            if ($other->p === null) {
+                                echo 'null';
+                            }
+                            if ($other->b->n === null) {
+                                echo 'null';
+                            }
+                        }
+                        function clausesOfPossiblyTheSameObject(A $a, A $other, bool $b): void {
+                            if ($b && $other->p === null) {
+                                return;
+                            }
+                            $closure = set($a->p, ?);
+                            $closure(0);
+                            if ($b && $other->p === null) {
+                                echo 'null';
+                            }
+                        }
+                        function clauses(A $a, bool $b): void {
+                            if ($b && ($a->p === null || $a->items['k'] === null)) {
+                                return;
+                            }
+                            $set_property = set($a->p, ?);
+                            $set_property(0);
+                            $set_item = set($a->items['k'], ?);
+                            $set_item(0);
+                            if ($b && $a->p === null) {
+                                echo 'null';
+                            }
+                            if ($b && $a->items['k'] === null) {
+                                echo 'null';
+                            }
                         }
                     PHP,
                 'assertions' => [],
@@ -1213,6 +1327,29 @@ final class PartialFunctionApplicationTest extends TestCase
                         }
                     PHP,
                 'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:25 - R::$items is marked readonly',
+                'error_levels' => [],
+                'php_version' => '8.6',
+            ],
+            'PartialApplication:BoundItemOfAReadonlyPropertyOfATemplateOfAReferenceParameter' => [
+                'code' => <<<'PHP'
+                    <?php
+                        /** @param-out int $x */
+                        function fill(mixed &$x, int $v): void {
+                            $x = $v;
+                        }
+                        class R {
+                            /** @param array<string, int> $items */
+                            public function __construct(public readonly array $items = []) {}
+                        }
+                        /**
+                         * @template T of R
+                         * @param T $r
+                         */
+                        function f(R $r): void {
+                            $closure = fill($r->items['k'], ?);
+                        }
+                    PHP,
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:25 - R::$items is marked readonly',
                 'error_levels' => [],
                 'php_version' => '8.6',
             ],

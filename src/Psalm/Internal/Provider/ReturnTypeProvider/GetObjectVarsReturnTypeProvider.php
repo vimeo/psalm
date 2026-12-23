@@ -6,6 +6,7 @@ namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
 use Psalm\CodeLocation;
+use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassAnalyzer;
 use Psalm\Internal\Analyzer\SourceAnalyzer;
@@ -14,11 +15,14 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\TypeVariableTracker;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
+use Psalm\StatementsSource;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
-use Psalm\Type\Atomic\TGenericObject;
+use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Union;
@@ -59,21 +63,8 @@ final class GetObjectVarsReturnTypeProvider implements FunctionReturnTypeProvide
             $atomics = $first_arg_type->getAtomicTypes();
             $object_type = reset($atomics);
 
-            if ($object_type instanceof Atomic\TEnumCase) {
-                $properties = ['name' => new Union([Type::getAtomicStringFromLiteral($object_type->case_name)])];
-                $codebase = $statements_source->getCodebase();
-                $enum_classlike_storage = $codebase->classlike_storage_provider->get($object_type->value);
-                if ($enum_classlike_storage->enum_type === null) {
-                    return TKeyedArray::make($properties);
-                }
-                $enum_case_storage = $enum_classlike_storage->enum_cases[$object_type->case_name];
-                $case_value = $enum_case_storage->getValueType($statements_source->getCodebase()->classlikes);
-
-                if (!$case_value instanceof Atomic\TMixed) {
-                    $properties['value'] = new Union([$case_value]);
-                }
-
-                return TKeyedArray::make($properties);
+            if ($object_type instanceof TEnumCase) {
+                return self::getEnumCaseVars($statements_source->getCodebase(), $object_type);
             }
 
             if ($object_type instanceof TObjectWithProperties) {
@@ -97,7 +88,7 @@ final class GetObjectVarsReturnTypeProvider implements FunctionReturnTypeProvide
                 }
 
                 if ([] === $class_storage->appearing_property_ids) {
-                    if ($class_storage->final) {
+                    if (!self::mayHaveUndeclaredProperties($codebase, $class_storage)) {
                         return Type::getEmptyArrayAtomic();
                     }
 
@@ -119,48 +110,19 @@ final class GetObjectVarsReturnTypeProvider implements FunctionReturnTypeProvide
                         $statements_source->getSuppressedIssues(),
                         false,
                     ) === true) {
-                        $property_type = $codebase->properties->getPropertyType(
+                        $properties[$name] = self::getPropertyTypeOfObject(
+                            $codebase,
                             $property_id,
-                            false,
+                            $object_type,
+                            $class_storage,
                             $statements_source,
                             $context,
                         );
-                        // like a read of an untyped property
-                        $property_type ??= Type::getMixed();
-
-                        $declaring_class_name = $codebase->properties->getDeclaringClassForProperty($property_id, true);
-
-                        if ($declaring_class_name !== null) {
-                            $declaring_storage = $codebase->classlike_storage_provider->get($declaring_class_name);
-
-                            $property_type = AtomicPropertyFetchAnalyzer::expandSelfAndStatic(
-                                $codebase,
-                                $property_type,
-                                $declaring_storage,
-                                $property_id,
-                                $object_type,
-                                $class_storage->final,
-                            );
-                        }
-
-                        $property_type = $object_type instanceof TGenericObject
-                            ? AtomicPropertyFetchAnalyzer::localizePropertyType(
-                                $codebase,
-                                $property_type,
-                                $object_type,
-                                $class_storage,
-                                $class_storage,
-                                false,
-                            )
-                            : $property_type
-                        ;
-                        // as reading the property does
-                        $properties[$name] = TypeVariableTracker::resolveTypeVariables($property_type, $codebase);
                     }
                 }
 
                 if ([] === $properties) {
-                    if ($class_storage->final) {
+                    if (!self::mayHaveUndeclaredProperties($codebase, $class_storage)) {
                         return Type::getEmptyArrayAtomic();
                     }
 
@@ -170,7 +132,7 @@ final class GetObjectVarsReturnTypeProvider implements FunctionReturnTypeProvide
                 return TKeyedArray::make(
                     $properties,
                     null,
-                    $class_storage->final
+                    !self::mayHaveUndeclaredProperties($codebase, $class_storage)
                         || $class_storage->name === UnitEnum::class
                         || $codebase->interfaceExtends($class_storage->name, UnitEnum::class)
                             ? null
@@ -179,6 +141,72 @@ final class GetObjectVarsReturnTypeProvider implements FunctionReturnTypeProvide
             }
         }
         return self::$fallback;
+    }
+
+    /**
+     * Whether an object of the class may have properties its class doesn't declare: those of a subclass, or the
+     * dynamic ones `#[AllowDynamicProperties]` allows
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function mayHaveUndeclaredProperties(Codebase $codebase, ClassLikeStorage $class_storage): bool
+    {
+        return !$class_storage->final
+            || $class_storage->hasAttributeIncludingParents('AllowDynamicProperties', $codebase);
+    }
+
+    /**
+     * The properties of an enum case: its name, and the value of a backed one
+     */
+    public static function getEnumCaseVars(Codebase $codebase, TEnumCase $enum_case): TKeyedArray|TArray
+    {
+        $properties = ['name' => new Union([Type::getAtomicStringFromLiteral($enum_case->case_name)])];
+        $enum_classlike_storage = $codebase->classlike_storage_provider->get($enum_case->value);
+
+        if ($enum_classlike_storage->enum_type === null) {
+            return TKeyedArray::make($properties);
+        }
+
+        $case_value = $enum_classlike_storage->enum_cases[$enum_case->case_name]->getValueType($codebase->classlikes);
+
+        if (!$case_value instanceof TMixed) {
+            $properties['value'] = new Union([$case_value]);
+        }
+
+        return TKeyedArray::make($properties);
+    }
+
+    /**
+     * The type a read of the property gives on an object of $object_type, with the type arguments of the object for
+     * the templates of its class and of the class declaring the property
+     */
+    public static function getPropertyTypeOfObject(
+        Codebase $codebase,
+        string $property_id,
+        TNamedObject $object_type,
+        ClassLikeStorage $class_storage,
+        ?StatementsSource $statements_source,
+        ?Context $context,
+    ): Union {
+        // like a read of an untyped property
+        $property_type = $codebase->properties->getPropertyType($property_id, false, $statements_source, $context)
+            ?? Type::getMixed();
+
+        $declaring_class_name = $codebase->properties->getDeclaringClassForProperty($property_id, true);
+
+        if ($declaring_class_name !== null) {
+            $property_type = AtomicPropertyFetchAnalyzer::localizeReadType(
+                $codebase,
+                $property_type,
+                $object_type,
+                $class_storage,
+                $codebase->classlike_storage_provider->get($declaring_class_name),
+                $property_id,
+            );
+        }
+
+        // as reading the property does
+        return TypeVariableTracker::resolveTypeVariables($property_type, $codebase);
     }
 
     #[Override]

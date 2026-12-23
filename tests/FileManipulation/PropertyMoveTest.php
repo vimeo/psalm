@@ -26,6 +26,7 @@ final class PropertyMoveTest extends DeferredAnalyzerTestCase
         string $input,
         string $output,
         array $migrations,
+        ?string $php_version = null,
     ): void {
         $test_name = $this->getTestName();
         if (strpos($test_name, 'SKIPPED-') !== false) {
@@ -41,6 +42,10 @@ final class PropertyMoveTest extends DeferredAnalyzerTestCase
                 new FakeParserCacheProvider(),
             ),
         );
+
+        if ($php_version !== null) {
+            $this->project_analyzer->setPhpVersion($php_version, 'tests');
+        }
 
         $context = new Context();
 
@@ -68,7 +73,7 @@ final class PropertyMoveTest extends DeferredAnalyzerTestCase
 
 
     /**
-     * @return array<string,array{input:string,output:string,migrations:array<string, string>}>
+     * @return array<string,array{input:string,output:string,migrations:array<string, string>, php_version?: string}>
      * @psalm-pure
      */
     public static function providerValidCodeParse(): array
@@ -135,6 +140,33 @@ final class PropertyMoveTest extends DeferredAnalyzerTestCase
                     function foo(A $a) {
                         echo $a->fooBar;
                         $a->fooBar = 10;
+                    }',
+                'migrations' => [
+                    'Ns\A::$foo' => 'Ns\A::$fooBar',
+                ],
+            ],
+            'renameInstancePropertyOfCloneWith' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        /** @var ?int */
+                        public $foo;
+                    }
+
+                    function foo(A $a): A {
+                        return clone($a, ["foo" => 10]);
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        /** @var ?int */
+                        public $fooBar;
+                    }
+
+                    function foo(A $a): A {
+                        return clone($a, [\'fooBar\' => 10]);
                     }',
                 'migrations' => [
                     'Ns\A::$foo' => 'Ns\A::$fooBar',
@@ -210,6 +242,276 @@ final class PropertyMoveTest extends DeferredAnalyzerTestCase
                 'migrations' => [
                     'Ns\A::$foo' => 'Ns\A::$fooBar',
                 ],
+            ],
+            'renameInstancePropertyRedeclaredInAChildClass' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        public int $x = 1;
+                    }
+
+                    class Middle extends A {}
+
+                    class B extends Middle {
+                        public int $x = 2;
+
+                        public function get(): int {
+                            return $this->x;
+                        }
+                    }
+
+                    class C extends B {}
+
+                    function f(A $a, B $b, C $c): int {
+                        return $a->x + $b->x + $c->x;
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        public int $y = 1;
+                    }
+
+                    class Middle extends A {}
+
+                    class B extends Middle {
+                        public int $y = 2;
+
+                        public function get(): int {
+                            return $this->y;
+                        }
+                    }
+
+                    class C extends B {}
+
+                    function f(A $a, B $b, C $c): int {
+                        return $a->y + $b->y + $c->y;
+                    }',
+                'migrations' => [
+                    'Ns\A::$x' => 'Ns\A::$y',
+                ],
+            ],
+            'renameInstancePropertyFromTheChildClassThatRedeclaresIt' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        public int $x = 1;
+                    }
+
+                    class Middle extends A {}
+
+                    class B extends Middle {
+                        public int $x = 2;
+
+                        public function get(): int {
+                            return $this->x;
+                        }
+                    }
+
+                    class C extends B {}
+
+                    function f(A $a, B $b, C $c): int {
+                        return $a->x + $b->x + $c->x;
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        public int $y = 1;
+                    }
+
+                    class Middle extends A {}
+
+                    class B extends Middle {
+                        public int $y = 2;
+
+                        public function get(): int {
+                            return $this->y;
+                        }
+                    }
+
+                    class C extends B {}
+
+                    function f(A $a, B $b, C $c): int {
+                        return $a->y + $b->y + $c->y;
+                    }',
+                'migrations' => [
+                    'Ns\B::$x' => 'Ns\B::$y',
+                ],
+            ],
+            'renamePropertyRedeclaredInAnAnonymousClass' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        public int $x = 1;
+                    }
+
+                    $o = new class extends A {
+                        public int $x = 2;
+                    };
+                    echo $o->x;',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        public int $y = 1;
+                    }
+
+                    $o = new class extends A {
+                        public int $y = 2;
+                    };
+                    echo $o->y;',
+                'migrations' => [
+                    'Ns\A::$x' => 'Ns\A::$y',
+                ],
+            ],
+            'renamePropertyThatTheHooksOfTheChildClassReadAndWrite' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        public int $x = 1;
+                    }
+
+                    class B extends A {
+                        public int $x = 5 {
+                            get => parent::$x::get() + 1;
+                            set(int $value) {
+                                parent::$x::set($value);
+                            }
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        public int $y = 1;
+                    }
+
+                    class B extends A {
+                        public int $y = 5 {
+                            get => parent::$y::get() + 1;
+                            set(int $value) {
+                                parent::$y::set($value);
+                            }
+                        }
+                    }',
+                'migrations' => [
+                    'Ns\A::$x' => 'Ns\A::$y',
+                ],
+                'php_version' => '8.4',
+            ],
+            'renamePropertyOfAnInterface' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    interface I {
+                        public int $x { get; }
+                    }
+
+                    function f(I $i): int {
+                        return $i->x;
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    interface I {
+                        public int $y { get; }
+                    }
+
+                    function f(I $i): int {
+                        return $i->y;
+                    }',
+                'migrations' => [
+                    'Ns\I::$x' => 'Ns\I::$y',
+                ],
+                'php_version' => '8.4',
+            ],
+            'renamePrivatePropertyLeavesTheOneOfTheChildClass' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        private int $x = 1;
+
+                        public function get(): int {
+                            return $this->x;
+                        }
+                    }
+
+                    class B extends A {
+                        public int $x = 2;
+
+                        public function getOwn(): int {
+                            return $this->x;
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        private int $y = 1;
+
+                        public function get(): int {
+                            return $this->y;
+                        }
+                    }
+
+                    class B extends A {
+                        public int $x = 2;
+
+                        public function getOwn(): int {
+                            return $this->x;
+                        }
+                    }',
+                'migrations' => [
+                    'Ns\A::$x' => 'Ns\A::$y',
+                ],
+            ],
+            'renamePropertyOfAnInterfaceAndOfTheClassesImplementingIt' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    interface I {
+                        public int $x { get; }
+                    }
+
+                    class A implements I {
+                        public int $x = 1;
+                    }
+
+                    class B implements I {
+                        public int $x { get => 2; }
+                    }
+
+                    function f(I $i, A $a, B $b): int {
+                        return $i->x + $a->x + $b->x;
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    interface I {
+                        public int $y { get; }
+                    }
+
+                    class A implements I {
+                        public int $y = 1;
+                    }
+
+                    class B implements I {
+                        public int $y { get => 2; }
+                    }
+
+                    function f(I $i, A $a, B $b): int {
+                        return $i->y + $a->y + $b->y;
+                    }',
+                'migrations' => [
+                    'Ns\A::$x' => 'Ns\A::$y',
+                ],
+                'php_version' => '8.4',
             ],
             'renameInstancePropertyLeavesTheMagicPropertyThatHidesIt' => [
                 'input' => '<?php
@@ -306,6 +608,43 @@ final class PropertyMoveTest extends DeferredAnalyzerTestCase
                     }',
                 'migrations' => [
                     'Ns\A::$foo' => 'Ns\A::$fooBar',
+                ],
+            ],
+            'renameStaticPropertyRedeclaredInAChildClass' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        public static int $x = 1;
+
+                        public static function get(): int {
+                            return static::$x;
+                        }
+                    }
+
+                    class B extends A {
+                        public static int $x = 2;
+                    }
+
+                    echo A::$x + B::$x;',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        public static int $y = 1;
+
+                        public static function get(): int {
+                            return static::$y;
+                        }
+                    }
+
+                    class B extends A {
+                        public static int $y = 2;
+                    }
+
+                    echo A::$y + B::$y;',
+                'migrations' => [
+                    'Ns\A::$x' => 'Ns\A::$y',
                 ],
             ],
             'moveStaticProperty' => [

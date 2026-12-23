@@ -21,12 +21,12 @@ use function strlen;
 final class DocblockFixes
 {
     /**
-     * The docblock a manipulator rewrites, parsed, or an empty one
+     * The docblock a manipulator rewrites, parsed, or an empty one. The scanner reports the unknown annotations.
      */
     public static function parse(?Doc $docblock): ParsedDocblock
     {
         return $docblock
-            ? DocComment::parsePreservingLength($docblock)
+            ? DocComment::parsePreservingLength($docblock, true)
             : new ParsedDocblock('', []);
     }
 

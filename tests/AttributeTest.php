@@ -568,6 +568,43 @@ final class AttributeTest extends TestCase
                 'ignored_issues' => ['MissingOverrideAttribute', 'ImplementedReturnTypeMismatch'],
                 'php_version' => '8.1',
             ],
+            'allowDynamicPropertiesPolyfillOnTraitBeforePhp82' => [
+                'code' => '<?php
+                    namespace {
+                        #[Attribute(Attribute::TARGET_CLASS)]
+                        final class AllowDynamicProperties {}
+
+                        #[AllowDynamicProperties]
+                        trait T {}
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'deprecatedAttributeInAnotherCasingOnTrait' => [
+                'code' => '<?php
+                    /** @psalm-suppress InvalidClass */
+                    #[\deprecated("t")]
+                    trait T {}
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.5',
+            ],
+            'attributeAttributeInAnotherCasing' => [
+                'code' => '<?php
+                    /** @psalm-suppress InvalidClass */
+                    #[attribute(Attribute::TARGET_CLASS)]
+                    final class Foo {}
+
+                    #[Foo]
+                    final class Bar {}
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'allowDynamicProperties' => [
                 'code' => '<?php
 
@@ -720,6 +757,24 @@ final class AttributeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.5',
             ],
+            'delayedTargetValidationDefersTheChecksOfInternalAttributes' => [
+                'code' => '<?php
+                    #[\DelayedTargetValidation]
+                    #[\AllowDynamicProperties]
+                    trait T {}
+
+                    final class C {
+                        public int $x {
+                            #[\DelayedTargetValidation]
+                            #[\NoDiscard]
+                            get => 1;
+                        }
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.5',
+            ],
             'delayedTargetValidationDefersAttributeAttributeTarget' => [
                 'code' => '<?php
                     #[\DelayedTargetValidation]
@@ -798,6 +853,48 @@ final class AttributeTest extends TestCase
                         public function baz(): void {}
                     }
                 ',
+            ],
+            'classNamesInTraitConstantAttribute' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_CLASS_CONSTANT)]
+                    final class SomeAttr {
+                        public function __construct(public string $value) {}
+                    }
+
+                    class P {
+                        public const IN_PARENT = "parent";
+                    }
+
+                    /** @psalm-require-extends P */
+                    trait T {
+                        public const IN_TRAIT = "trait";
+
+                        #[SomeAttr(self::IN_TRAIT)]
+                        public const A = 1;
+
+                        #[SomeAttr(self::IN_CLASS)]
+                        public const B = 2;
+
+                        #[SomeAttr(parent::IN_PARENT)]
+                        public const C = 3;
+
+                        #[SomeAttr(self::class)]
+                        public const D = 4;
+
+                        /** @psalm-suppress UndefinedAttributeClass */
+                        #[Missing]
+                        public const E = 5;
+                    }
+
+                    final class C extends P {
+                        use T;
+
+                        public const IN_CLASS = "class";
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
             ],
             'selfInInterfaceAttribute' => [
                 'code' => '<?php
@@ -938,6 +1035,43 @@ final class AttributeTest extends TestCase
                 'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:27 - Attribute Override cannot be used on a class constant',
                 'error_levels' => [],
                 'php_version' => '8.5',
+            ],
+            'attributeOfAnotherTargetOnTraitConstant' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_PROPERTY)]
+                    final class OnlyProperties {}
+
+                    trait T {
+                        #[OnlyProperties]
+                        public const X = 1;
+                    }
+
+                    final class C {
+                        use T;
+                    }
+                ',
+                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:27 - Attribute OnlyProperties cannot be used on a class constant',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'undefinedAttributeOnConstantOfNestedTrait' => [
+                'code' => '<?php
+                    trait Inner {
+                        #[Missing]
+                        public const X = 1;
+                    }
+
+                    trait T {
+                        use Inner;
+                    }
+
+                    final class C {
+                        use T;
+                    }
+                ',
+                'error_message' => 'UndefinedAttributeClass',
+                'error_levels' => [],
+                'php_version' => '8.2',
             ],
             'attributeOfAnotherTargetOnClassConstant' => [
                 'code' => '<?php
@@ -1591,6 +1725,173 @@ final class AttributeTest extends TestCase
                     class Baz {}
                 ',
                 'error_message' => 'InvalidAttribute',
+            ],
+            'repeatNonRepeatableAttributeInAnotherCasing' => [
+                'code' => '<?php
+                    #[Attribute]
+                    class Foo {}
+
+                    /** @psalm-suppress InvalidClass */
+                    #[Foo, foo]
+                    class Baz {}
+                ',
+                'error_message' => 'Attribute foo is not repeatable',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'allowDynamicPropertiesOnTrait' => [
+                'code' => '<?php
+                    #[AllowDynamicProperties]
+                    trait T {}
+                ',
+                'error_message' => 'Attribute AllowDynamicProperties cannot be used on a trait',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'allowDynamicPropertiesOnInterface' => [
+                'code' => '<?php
+                    #[AllowDynamicProperties]
+                    interface I {}
+                ',
+                'error_message' => 'Attribute AllowDynamicProperties cannot be used on an interface',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'allowDynamicPropertiesOnEnum' => [
+                'code' => '<?php
+                    #[AllowDynamicProperties]
+                    enum E {}
+                ',
+                'error_message' => 'Attribute AllowDynamicProperties cannot be used on an enum',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'noDiscardOnConstructor' => [
+                'code' => '<?php
+                    final class C {
+                        #[\NoDiscard]
+                        public function __construct() {}
+                    }
+                ',
+                'error_message' => 'Attribute NoDiscard cannot be used on the magic method __construct',
+                'error_levels' => [],
+                'php_version' => '8.5',
+            ],
+            'noDiscardOnClone' => [
+                'code' => '<?php
+                    trait T {
+                        #[\NoDiscard]
+                        public function __clone() {}
+                    }
+
+                    final class C {
+                        use T;
+                    }
+                ',
+                'error_message' => 'Attribute NoDiscard cannot be used on the magic method __clone',
+                'error_levels' => [],
+                'php_version' => '8.5',
+            ],
+            'noDiscardOnDestruct' => [
+                'code' => '<?php
+                    final class C {
+                        #[\NoDiscard]
+                        public function __destruct() {}
+                    }
+                ',
+                'error_message' => 'Attribute NoDiscard cannot be used on the magic method __destruct',
+                'error_levels' => [],
+                'php_version' => '8.5',
+            ],
+            'noDiscardOnSet' => [
+                'code' => '<?php
+                    final class C {
+                        #[\NoDiscard]
+                        public function __set(string $name, mixed $value) {}
+                    }
+                ',
+                'error_message' => 'Attribute NoDiscard cannot be used on the magic method __set',
+                'error_levels' => [],
+                'php_version' => '8.5',
+            ],
+            'noDiscardOnUnset' => [
+                'code' => '<?php
+                    final class C {
+                        #[\NoDiscard]
+                        public function __unset(string $name) {}
+                    }
+                ',
+                'error_message' => 'Attribute NoDiscard cannot be used on the magic method __unset',
+                'error_levels' => [],
+                'php_version' => '8.5',
+            ],
+            'noDiscardOnUnserialize' => [
+                'code' => '<?php
+                    final class C {
+                        #[\NoDiscard]
+                        public function __unserialize(array $data) {}
+                    }
+                ',
+                'error_message' => 'Attribute NoDiscard cannot be used on the magic method __unserialize',
+                'error_levels' => [],
+                'php_version' => '8.5',
+            ],
+            'noDiscardOnWakeup' => [
+                'code' => '<?php
+                    /** @psalm-suppress DeprecatedSyntax */
+                    final class C {
+                        #[\NoDiscard]
+                        public function __wakeup() {}
+                    }
+                ',
+                'error_message' => 'Attribute NoDiscard cannot be used on the magic method __wakeup',
+                'error_levels' => [],
+                'php_version' => '8.5',
+            ],
+            'delayedTargetValidationKeepsNoDiscardOnConstructor' => [
+                'code' => '<?php
+                    final class C {
+                        #[\DelayedTargetValidation]
+                        #[\NoDiscard]
+                        public function __construct() {}
+                    }
+                ',
+                'error_message' => 'Attribute NoDiscard cannot be used on the magic method __construct',
+                'error_levels' => [],
+                'php_version' => '8.5',
+            ],
+            'delayedTargetValidationKeepsNoDiscardOnVoidFunction' => [
+                'code' => '<?php
+                    #[\DelayedTargetValidation]
+                    #[\NoDiscard]
+                    function f(): void {}
+                ',
+                'error_message' => 'with a void or never return type',
+                'error_levels' => [],
+                'php_version' => '8.5',
+            ],
+            'noDiscardOnPropertyHook' => [
+                'code' => '<?php
+                    final class C {
+                        public int $x {
+                            #[\NoDiscard]
+                            get => 1;
+                        }
+                    }
+                ',
+                'error_message' => 'Attribute NoDiscard cannot be used on a property hook',
+                'error_levels' => [],
+                'php_version' => '8.5',
+            ],
+            'noDiscardInAnotherCasingOnVoidFunction' => [
+                'code' => '<?php
+                    /** @psalm-suppress InvalidClass */
+                    #[\nodiscard]
+                    function f(): void {}
+                ',
+                'error_message' => 'with a void or never return type',
+                'error_levels' => [],
+                'php_version' => '8.5',
             ],
             'repeatNonRepeatableAttribute' => [
                 'code' => '<?php

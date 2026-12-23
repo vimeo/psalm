@@ -34,6 +34,11 @@ final class LoopScope
     public bool $iterations_are_closure_calls = false;
 
     /**
+     * Whether there is only one iteration (`do { ... } while (false)`)
+     */
+    public bool $runs_once = false;
+
+    /**
      * The variables the closure whose calls are the iterations captures by reference
      *
      * @var array<string, true>

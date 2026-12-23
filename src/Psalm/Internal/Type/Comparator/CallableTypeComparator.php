@@ -36,6 +36,7 @@ use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralString;
@@ -55,6 +56,7 @@ use function array_slice;
 use function assert;
 use function count;
 use function end;
+use function explode;
 use function in_array;
 use function is_numeric;
 use function ltrim;
@@ -566,13 +568,57 @@ final class CallableTypeComparator
     }
 
     /**
-     * The signature of a method, `@method` ones included, called on `$receiver` or on its class
+     * The signature of `"self::method"` or `["parent", "method"]`, called on the class the code is in
+     */
+    public static function getRelativeCallable(
+        Codebase $codebase,
+        Atomic $callback,
+        ?TCallable $container_type_part,
+        ?string $self_class,
+    ): ?TCallable {
+        if ($callback instanceof TLiteralString) {
+            $parts = explode('::', $callback->value);
+        } elseif ($callback instanceof TKeyedArray) {
+            $parts = [];
+
+            foreach ($callback->properties as $property) {
+                $parts[] = $property->isSingleStringLiteral() ? $property->getSingleStringLiteral()->value : '';
+            }
+        } else {
+            return null;
+        }
+
+        if ($self_class === null
+            || count($parts) !== 2
+            || !in_array(strtolower($parts[0]), ['self', 'static', 'parent'], true)
+        ) {
+            return null;
+        }
+
+        $class_name = CallableStringResolver::getClassInScope($codebase, $parts[0], $self_class);
+
+        if ($class_name === null) {
+            return null;
+        }
+
+        return self::getCallableFromMethodId(
+            $codebase,
+            new MethodIdentifier($class_name, strtolower($parts[1])),
+            $container_type_part,
+            new TNamedObject($self_class, true),
+            false,
+        );
+    }
+
+    /**
+     * The signature of a method, `@method` ones included, called on `$receiver` or on its class. The templates of the
+     * method are left in it when no container is given to infer them
      *
      * @param bool $exact_static whether `static` is the class itself, as for `[C::class, 'm']`, not a subclass of it
      * @param bool $keep_conditional_types whether the conditional types, and the templates generated for the
      *     parameters they depend on, are left for the call of the callable to resolve
      */
-    private static function getCallableFromMethodId(
+    public static function getCallableFromMethodId(
         Codebase $codebase,
         MethodIdentifier $method_id,
         ?TCallable $container_type_part,
@@ -805,6 +851,27 @@ final class CallableTypeComparator
         return self::replaceTemplates($codebase, $callable, $template_result);
     }
 
+    /**
+     * The type an object shape or an iterable is called as, among those it is intersected with: a callable with a
+     * signature, else a class with __invoke(), else a callable without a signature
+     */
+    public static function getCalledMember(
+        Codebase $codebase,
+        TObjectWithProperties|TIterable $type,
+    ): TNamedObject|TCallableObject|null {
+        $callable = $type->getCallableMember();
+
+        if ($callable instanceof TClosure || $callable?->callable !== null) {
+            return $callable;
+        }
+
+        return array_find(
+            $type->extra_types,
+            static fn(Atomic $extra_type): bool => $extra_type instanceof TNamedObject
+                && self::getInvokeMember($codebase, $extra_type) !== null,
+        ) ?? $callable;
+    }
+
     public static function getCallableFromAtomic(
         Codebase $codebase,
         Atomic $input_type_part,
@@ -813,6 +880,10 @@ final class CallableTypeComparator
         ?Context $context = null,
         bool $expand_callable = false,
     ): TCallable|TClosure|null {
+        if ($input_type_part instanceof TObjectWithProperties) {
+            $input_type_part = self::getCalledMember($codebase, $input_type_part) ?? $input_type_part;
+        }
+
         if ($input_type_part instanceof TCallable || $input_type_part instanceof TClosure) {
             return $input_type_part;
         }
@@ -1238,10 +1309,7 @@ final class CallableTypeComparator
             }
         }
 
-        if ($class_name === 'self'
-            || $class_name === 'static'
-            || $class_name === 'parent'
-        ) {
+        if ($class_name !== null && in_array(strtolower($class_name), ['self', 'static', 'parent'], true)) {
             return null;
         }
 

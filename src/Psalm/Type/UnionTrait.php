@@ -36,6 +36,7 @@ use Psalm\Type\Atomic\TEmptyMixed;
 use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
+use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIntersection;
@@ -1929,12 +1930,32 @@ trait UnionTrait
         foreach ($this->types as $key => $type) {
             $other_type = $other->types[$key] ?? null;
 
-            if ($other_type === null || !$type->isSameAs($other_type)) {
+            if ($other_type === null
+                || !$type->isSameAs($other_type)
+                || ($type !== $other_type
+                    && $type instanceof TGenericObject
+                    && $this->hasTypeCombiningWith($type))
+            ) {
                 return false;
             }
         }
 
         return true;
+    }
+
+    /**
+     * Whether combining the union again may change the object or another type: with a codebase, a class drops the
+     * classes that extend it, and a type from a docblock marks the others
+     *
+     * @psalm-mutation-free
+     */
+    private function hasTypeCombiningWith(TGenericObject $object): bool
+    {
+        return array_any(
+            $this->types,
+            static fn(Atomic $type): bool => $type !== $object
+                && ($type instanceof TNamedObject || $type->from_docblock !== $object->from_docblock),
+        );
     }
 
     /**

@@ -727,6 +727,350 @@ final class ConditionalReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'conditionalReturnTypeOfTrueOrFalseOnAParamAssertsTheConditionOnIt' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $value
+                     * @return ($value is int|string ? true : false)
+                     */
+                    function isIntOrString($value): bool {
+                        return is_int($value) || is_string($value);
+                    }
+
+                    /**
+                     * @param mixed $value
+                     * @return ($value is not null ? true : false)
+                     */
+                    function isNotNull($value): bool {
+                        return $value !== null;
+                    }
+
+                    final class Check {
+                        /**
+                         * @param mixed $value
+                         * @return ($value is int ? true : false)
+                         */
+                        public function isInt($value): bool {
+                            return is_int($value);
+                        }
+
+                        /**
+                         * @param mixed $value
+                         * @return ($value is int ? true : false)
+                         */
+                        public static function isIntStatic($value): bool {
+                            return is_int($value);
+                        }
+                    }
+
+                    /** @return int|string|float */
+                    function scalar() {
+                        return 1;
+                    }
+
+                    function exception(): ?Exception {
+                        return null;
+                    }
+
+                    $u = scalar();
+                    $e = exception();
+                    $intOrString = isIntOrString($u) ? $u : null;
+                    $float = isIntOrString($u) ? null : $u;
+                    $exception = isNotNull($e) ? $e : false;
+                    $null = isNotNull($e) ? false : $e;
+                    $int = (new Check())->isInt($u) ? $u : null;
+                    $intStatic = Check::isIntStatic($u) ? $u : null;',
+                'assertions' => [
+                    '$intOrString' => 'int|null|string',
+                    '$float' => 'float|null',
+                    '$exception' => 'Exception|false',
+                    '$null' => 'false|null',
+                    '$int' => 'int|null',
+                    '$intStatic' => 'int|null',
+                ],
+            ],
+            'conditionalReturnTypeOfVoidOrNeverOnAParamAssertsTheConditionOnIt' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $value
+                     * @return ($value is int ? void : never)
+                     */
+                    function assertInt($value): void {
+                        if (!is_int($value)) {
+                            throw new Exception();
+                        }
+                    }
+
+                    /**
+                     * @param mixed $value
+                     * @return ($value is string ? never : void)
+                     */
+                    function assertNotString($value): void {
+                        if (is_string($value)) {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @return int|string|float */
+                    function scalar() {
+                        return 1;
+                    }
+
+                    $int = scalar();
+                    assertInt($int);
+                    $notString = scalar();
+                    assertNotString($notString);',
+                'assertions' => [
+                    '$int' => 'int',
+                    '$notString' => 'float|int',
+                ],
+            ],
+            'conditionalReturnTypeAssertsNothingWhereTheDocblockAssertsOrTheParamIsAReference' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $value
+                     * @psalm-assert-if-true string $value
+                     * @return ($value is int ? true : false)
+                     */
+                    function explicit($value): bool {
+                        return true;
+                    }
+
+                    /**
+                     * @param mixed $value
+                     * @param-out int $value
+                     * @return ($value is string ? true : false)
+                     */
+                    function byRef(&$value): bool {
+                        $was_string = is_string($value);
+                        $value = 1;
+
+                        return $was_string;
+                    }
+
+                    /** @return int|string|float */
+                    function scalar() {
+                        return 1;
+                    }
+
+                    $u = scalar();
+                    $string = explicit($u) ? $u : null;
+                    $v = scalar();
+                    $int = byRef($v) ? $v : null;',
+                'assertions' => [
+                    '$string' => 'null|string',
+                    '$int' => 'int|null',
+                ],
+            ],
+            'conditionalReturnTypeOfAnOverrideKeepsTheAssertionsItInheritsOnSomethingElse' => [
+                'code' => '<?php
+                    abstract class Field {
+                        public ?string $error = null;
+
+                        /** @psalm-assert-if-false string $this->error */
+                        abstract public function accepts(mixed $value): bool;
+                    }
+
+                    final class IntField extends Field {
+                        /** @return ($value is int ? true : false) */
+                        public function accepts(mixed $value): bool {
+                            $this->error = "not an int";
+                            return is_int($value);
+                        }
+                    }
+
+                    function f(IntField $field, mixed $value): int {
+                        if (!$field->accepts($value)) {
+                            return strlen($field->error);
+                        }
+
+                        return $value;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'overrideWithoutADocblockInheritsEveryAssertionOnAParamOneOfThemNamesATemplateOn' => [
+                'code' => '<?php
+                    interface HasName {
+                        public function name(): string;
+                    }
+
+                    abstract class Base {
+                        /**
+                         * @template T of object
+                         * @param class-string<T> $class
+                         * @psalm-assert-if-true HasName $value
+                         * @psalm-assert-if-true T $value
+                         */
+                        abstract public function is(mixed $value, string $class): bool;
+
+                        /**
+                         * @template T of object
+                         * @param class-string<T> $class
+                         * @psalm-assert-if-true T $value
+                         * @psalm-assert-if-true HasName $value
+                         */
+                        abstract public function isToo(mixed $value, string $class): bool;
+                    }
+
+                    final class Impl extends Base {
+                        public function is(mixed $value, string $class): bool {
+                            return $value instanceof $class && $value instanceof HasName;
+                        }
+
+                        public function isToo(mixed $value, string $class): bool {
+                            return $value instanceof $class && $value instanceof HasName;
+                        }
+                    }
+
+                    function f(Impl $impl, mixed $x, mixed $y): string {
+                        if ($impl->is($x, Exception::class) && $impl->isToo($y, Exception::class)) {
+                            return $x->name() . $x->getMessage() . $y->name() . $y->getMessage();
+                        }
+
+                        return "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'assertionOfAnOverrideOnAnotherParamKeepsTheTemplatedAssertionItInherits' => [
+                'code' => '<?php
+                    abstract class Base {
+                        /**
+                         * @template T of object
+                         * @param class-string<T> $class
+                         * @psalm-assert-if-true T $value
+                         */
+                        abstract public function is(mixed $value, string $class, mixed $other): bool;
+                    }
+
+                    final class Impl extends Base {
+                        /** @psalm-assert-if-true int $other */
+                        public function is(mixed $value, string $class, mixed $other): bool {
+                            return $value instanceof $class && is_int($other);
+                        }
+                    }
+
+                    function f(Impl $impl, mixed $value, mixed $other): int {
+                        if ($impl->is($value, Exception::class, $other)) {
+                            return $value->getLine() + $other;
+                        }
+
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'assertionsOfAnOverrideOnAParamReplaceThoseItInheritsOnIt' => [
+                'code' => '<?php
+                    abstract class Base {
+                        /**
+                         * @psalm-assert-if-true int $a
+                         * @psalm-assert-if-true positive-int $a
+                         */
+                        abstract public function check(mixed $a): bool;
+                    }
+
+                    final class Impl extends Base {
+                        /** @psalm-assert-if-true int $a */
+                        public function check(mixed $a): bool {
+                            return is_int($a) && $a > 0;
+                        }
+                    }
+
+                    function f(Impl $i, mixed $a): void {
+                        if ($i->check($a)) {
+                            /** @psalm-check-type-exact $a = int */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'conditionalReturnTypeOfAnAssertFunctionAssertsAlongsideWhatItsBodyAsserts' => [
+                'code' => '<?php
+                    function isOpaque(mixed $v): bool { return is_int($v); }
+
+                    /** @return ($v is int ? void : never) */
+                    function assertInt(mixed $v): void {
+                        if ($v === null) {
+                            throw new InvalidArgumentException("null");
+                        }
+                        if (!isOpaque($v)) {
+                            throw new InvalidArgumentException("int");
+                        }
+                    }
+
+                    function g(int|string|null $v): int {
+                        assertInt($v);
+                        return $v;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'conditionalReturnTypeOnALiteralAssertsTheLiteral' => [
+                'code' => '<?php
+                    /** @return ($value is "yes" ? true : false) */
+                    function isYes(string $value): bool {
+                        return $value === "yes";
+                    }
+
+                    /** @return "yes"|null */
+                    function yes(string $answer): ?string {
+                        if (isYes($answer)) {
+                            return $answer;
+                        }
+
+                        return null;
+                    }',
+            ],
+            'conditionalReturnTypeOnALiteralArgumentIsDecidedAndAssertsOnIt' => [
+                'code' => '<?php
+                    /** @return ($value is int ? true : false) */
+                    function isInt(mixed $value): bool {
+                        return is_int($value);
+                    }
+
+                    $true = isInt(5);
+                    $false = isInt("5");',
+                'assertions' => [
+                    '$true' => 'true',
+                    '$false' => 'false',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'conditionalReturnTypeInheritedByAMethodAssertsTheCondition' => [
+                'code' => '<?php
+                    abstract class Check {
+                        /**
+                         * @param mixed $value
+                         * @return ($value is int ? true : false)
+                         */
+                        abstract public function isInt($value): bool;
+                    }
+
+                    final class IntCheck extends Check {
+                        public function isInt($value): bool {
+                            return is_int($value);
+                        }
+                    }
+
+                    /** @return int|string */
+                    function scalar() {
+                        return 1;
+                    }
+
+                    $u = scalar();
+                    $int = (new IntCheck())->isInt($u) ? $u : null;',
+                'assertions' => [
+                    '$int' => 'int|null',
+                ],
+            ],
             'negatedConditionalReturnType' => [
                 'code' => '<?php
                     /**
@@ -1381,6 +1725,28 @@ final class ConditionalReturnTypeTest extends TestCase
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'contravariantArgumentOfIntIsNotOneOfFloat' => [
+                'code' => '<?php
+                    /** @template-contravariant T */
+                    interface Sink {}
+
+                    /**
+                     * @template T of Sink
+                     * @param T $sink
+                     * @return (T is Sink<int> ? "int" : "other")
+                     */
+                    function kind(Sink $sink): string {
+                        return $sink instanceof Countable ? "int" : "other";
+                    }
+
+                    /** @var Sink<float> $sink */
+                    $sink = new class implements Sink {};
+                    $kind = kind($sink);',
+                'assertions' => [
+                    '$kind===' => '\'other\'',
+                ],
+                'ignored_issues' => ['MissingTemplateParam'],
             ],
             'floatsInAListAreInsideAnArrayOfFloatsCondition' => [
                 'code' => '<?php
@@ -2082,6 +2448,28 @@ final class ConditionalReturnTypeTest extends TestCase
                         /** @use Box<string> */
                         use Box;
                     }',
+            ],
+            'inheritedConditionalReturnTypeWithANullBranchIsKeptOverANullableNativeReturnType' => [
+                'code' => '<?php
+                    interface Container {
+                        /**
+                         * @template B of 1|2
+                         * @param B $b
+                         * @return (B is 2 ? object|null : object)
+                         */
+                        public function get(int $b = 1): ?object;
+                    }
+
+                    final class C implements Container {
+                        public function get(int $b = 1): ?object {
+                            return $b === 2 ? null : new stdClass();
+                        }
+                    }
+
+                    $o = (new C())->get();',
+                'assertions' => [
+                    '$o===' => 'object',
+                ],
             ],
             'inheritConditional' => [
                 'code' => '<?php
@@ -4579,6 +4967,427 @@ final class ConditionalReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'conditionalOnAnInterfaceTakesBothBranchesForAClassWhoseChildMayImplementIt' => [
+                'code' => '<?php
+                    interface HasId {}
+                    interface HasName {}
+                    interface HasSlug extends HasId {}
+                    class User {}
+                    class Post {}
+                    final class Tag {}
+                    enum Status implements HasName { case Open; case Closed; }
+
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @return (T is HasId ? int : string)
+                     */
+                    function idOf(mixed $v): int|string {
+                        return $v instanceof HasId ? 1 : "a";
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @return (T is User ? int : string)
+                     */
+                    function isUser(mixed $v): int|string {
+                        return $v instanceof User ? 1 : "a";
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @return (T is DateTimeInterface ? int : string)
+                     */
+                    function isDate(mixed $v): int|string {
+                        return $v instanceof DateTimeInterface ? 1 : "a";
+                    }
+
+                    /** @var User $user */
+                    $user = new User();
+                    /** @var HasName $named */
+                    $named = Status::Open;
+                    /** @var User|Tag $userOrTag */
+                    $userOrTag = new Tag();
+                    /** @var User&HasName $namedUser */
+                    $namedUser = new User();
+
+                    $ofClass = idOf($user);
+                    $ofInterface = idOf($named);
+                    $ofUnion = idOf($userOrTag);
+                    $ofIntersection = idOf($namedUser);
+                    $classOfInterface = isUser($named);
+                    $dateOfInterface = isDate($named);',
+                'assertions' => [
+                    '$ofClass===' => 'int|string',
+                    '$ofInterface===' => 'int|string',
+                    '$ofUnion===' => 'int|string',
+                    '$ofIntersection===' => 'int|string',
+                    '$classOfInterface===' => 'int|string',
+                    '$dateOfInterface===' => 'int|string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'conditionalOnAnInterfaceTakesTheElseBranchForAClassWithoutAChildImplementingIt' => [
+                'code' => '<?php
+                    interface HasId {}
+                    interface HasName {}
+                    interface HasSlug extends HasId {}
+                    class User {}
+                    class Post {}
+                    final class Tag {}
+                    enum Status implements HasName { case Open; case Closed; }
+
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @return (T is HasId ? int : string)
+                     */
+                    function idOf(mixed $v): int|string {
+                        return $v instanceof HasId ? 1 : "a";
+                    }
+
+                    /** @var Tag $tag */
+                    $tag = new Tag();
+                    /** @var Status $status */
+                    $status = Status::Open;
+                    /** @var User|Post $userOrPost */
+                    $userOrPost = new User();
+
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @return (T is UnitEnum ? int : string)
+                     */
+                    function enumKey(mixed $v): int|string {
+                        return $v instanceof UnitEnum ? 1 : "a";
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @return (T is User ? int : string)
+                     */
+                    function userKey(mixed $v): int|string {
+                        return $v instanceof User ? 1 : "a";
+                    }
+
+                    interface HasDate extends DateTimeInterface {}
+
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @return (T is HasDate|Throwable ? int : string)
+                     */
+                    function closedKey(mixed $v): int|string {
+                        return $v instanceof HasDate || $v instanceof Throwable ? 1 : "a";
+                    }
+
+                    /** @var DateTime $date */
+                    $date = new DateTime();
+                    /** @var Post $post */
+                    $post = new Post();
+
+                    $ofFinal = idOf($tag);
+                    $ofEnum = idOf($status);
+                    $ofCase = idOf(Status::Open);
+                    $ofNew = idOf(new User());
+                    $ofAnonymous = idOf(new class extends User {});
+                    $enumOfClass = enumKey($userOrPost);
+                    $classOfClass = userKey($post);
+                    $closedOfClass = closedKey($post);
+                    $closedOfDate = closedKey($date);',
+                'assertions' => [
+                    '$ofFinal===' => 'string',
+                    '$ofEnum===' => 'string',
+                    '$ofCase===' => 'string',
+                    '$ofNew===' => 'string',
+                    '$ofAnonymous===' => 'string',
+                    '$enumOfClass===' => 'string',
+                    '$classOfClass===' => 'string',
+                    '$closedOfClass===' => 'string',
+                    '$closedOfDate===' => 'int|string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'conditionalOnAnInterfaceNarrowsTheTemplateInTheBranchOfAChildImplementingIt' => [
+                'code' => '<?php
+                    interface HasId {}
+                    interface HasName {}
+                    interface HasSlug extends HasId {}
+                    class User {}
+                    class Post {}
+                    final class Tag {}
+                    enum Status implements HasName { case Open; case Closed; }
+
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @return (T is HasId ? int : string)
+                     */
+                    function idOf(mixed $v): int|string {
+                        return $v instanceof HasId ? 1 : "a";
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @return (T is HasId ? T : null)
+                     */
+                    function withId(mixed $v): mixed {
+                        return $v instanceof HasId ? $v : null;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @return (T is not HasId ? T : null)
+                     */
+                    function withoutId(mixed $v): mixed {
+                        return $v instanceof HasId ? null : $v;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @return (T is HasId&HasName ? int : string)
+                     */
+                    function both(mixed $v): int|string {
+                        return $v instanceof HasId && $v instanceof HasName ? 1 : "a";
+                    }
+
+                    /** @var User $user */
+                    $user = new User();
+                    /** @var Tag $tag */
+                    $tag = new Tag();
+                    /** @var User&HasName $namedUser */
+                    $namedUser = new User();
+
+                    $with = withId($user);
+                    $without = withoutId($user);
+                    $withoutOfFinal = withoutId($tag);
+                    $bothOfClass = both($namedUser);
+                    $bothOfFinal = both($tag);',
+                'assertions' => [
+                    '$with===' => 'User&HasId|null',
+                    '$without===' => 'User|null',
+                    '$withoutOfFinal===' => 'Tag',
+                    '$bothOfClass===' => 'int|string',
+                    '$bothOfFinal===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'conditionalOnAClassStringOfAnInterfaceTakesBothBranchesForAClassWhoseChildMayImplementIt' => [
+                'code' => '<?php
+                    interface HasId {}
+                    interface HasName {}
+                    interface HasSlug extends HasId {}
+                    class User {}
+                    class Post {}
+                    final class Tag {}
+                    enum Status implements HasName { case Open; case Closed; }
+
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @return (T is HasId ? int : string)
+                     */
+                    function idOf(mixed $v): int|string {
+                        return $v instanceof HasId ? 1 : "a";
+                    }
+
+                    /**
+                     * @template T of class-string
+                     * @param T $v
+                     * @return (T is class-string<HasId> ? int : string)
+                     */
+                    function classKey(string $v): int|string {
+                        return is_a($v, HasId::class, true) ? 1 : "a";
+                    }
+
+                    /**
+                     * @template T of class-string|int
+                     * @param T $v
+                     * @return (T is class-string<HasId> ? T : null)
+                     */
+                    function withId(string|int $v): mixed {
+                        return is_string($v) && is_a($v, HasId::class, true) ? $v : null;
+                    }
+
+                    /**
+                     * @template T of class-string
+                     * @param T $v
+                     * @return (T is interface-string<HasId> ? int : string)
+                     */
+                    function interfaceKey(string $v): int|string {
+                        throw new RuntimeException();
+                    }
+
+                    /**
+                     * @template T of class-string
+                     * @param T $v
+                     * @return (T is class-string<User> ? int : string)
+                     */
+                    function userClassKey(string $v): int|string {
+                        throw new RuntimeException();
+                    }
+
+                    /**
+                     * @template T of class-string
+                     * @param T $v
+                     * @return (T is enum-string<HasName> ? T : null)
+                     */
+                    function withNamedEnum(string $v): mixed {
+                        return is_a($v, HasName::class, true) && enum_exists($v) ? $v : null;
+                    }
+
+                    /** @return interface-string<HasName> */
+                    function namedInterface(): string {
+                        return HasName::class;
+                    }
+
+                    /** @return interface-string<HasSlug> */
+                    function slugInterface(): string {
+                        return HasSlug::class;
+                    }
+
+                    /** @return class-string<HasId> */
+                    function idClass(): string {
+                        return HasId::class;
+                    }
+
+                    /** @var class-string<User>|int $userClassOrInt */
+                    $userClassOrInt = User::class;
+                    /** @var class-string<User> $userClass */
+                    $userClass = User::class;
+                    /** @var class-string<Tag> $tagClass */
+                    $tagClass = Tag::class;
+
+                    $ofClass = classKey($userClass);
+                    $ofFinal = classKey($tagClass);
+                    $ofLiteral = classKey(User::class);
+                    $with = withId($userClassOrInt);
+                    $interfaceOfClass = interfaceKey($userClass);
+                    $classOfInterfaceString = userClassKey(namedInterface());
+                    $enumOfInterfaceString = withNamedEnum(slugInterface());
+                    $enumOfClassString = withNamedEnum(idClass());',
+                'assertions' => [
+                    '$ofClass===' => 'int|string',
+                    '$ofFinal===' => 'string',
+                    '$ofLiteral===' => 'string',
+                    '$with===' => 'class-string<User&HasId>|null',
+                    '$interfaceOfClass===' => 'string',
+                    '$classOfInterfaceString===' => 'string',
+                    '$enumOfInterfaceString===' => 'null',
+                    '$enumOfClassString===' => 'enum-string<HasId&HasName>|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'conditionalOnAnInterfaceTakesBothBranchesForStaticAndATemplateBound' => [
+                'code' => '<?php
+                    interface HasId {}
+                    interface HasName {}
+                    interface HasSlug extends HasId {}
+                    class User {}
+                    class Post {}
+                    final class Tag {}
+                    enum Status implements HasName { case Open; case Closed; }
+
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @return (T is HasId ? int : string)
+                     */
+                    function idOf(mixed $v): int|string {
+                        return $v instanceof HasId ? 1 : "a";
+                    }
+
+                    class Model {
+                        /** @return int|string */
+                        public function id() {
+                            $id = idOf($this);
+                            /** @psalm-check-type-exact $id = int|string */
+                            return $id;
+                        }
+                    }
+
+                    final class Row {
+                        public function id(): string {
+                            return idOf($this);
+                        }
+                    }
+
+                    /**
+                     * @template TUser of User
+                     * @param TUser $user
+                     */
+                    function ofBound(User $user): int|string {
+                        $id = idOf($user);
+                        /** @psalm-check-type-exact $id = int|string */
+                        return $id;
+                    }
+
+                    /**
+                     * @template TTag of Tag
+                     * @param TTag $tag
+                     */
+                    function ofFinalBound(Tag $tag): string {
+                        return idOf($tag);
+                    }
+
+                    final class Admin extends User {}
+
+                    /**
+                     * @template TUser of User
+                     * @param TUser&Admin $admin
+                     */
+                    function ofBoundAndFinal(User $admin): string {
+                        return idOf($admin);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'conditionalOnAGenericInterfaceTakesTheElseBranchForOtherTypeArguments' => [
+                'code' => '<?php
+                    /** @template-covariant TValue */
+                    interface Producer {}
+                    /** @extends Producer<int> */
+                    interface IntProducer extends Producer {}
+                    class User {}
+
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @return (T is Producer<string> ? int : string)
+                     */
+                    function idOf(mixed $v): int|string {
+                        throw new RuntimeException();
+                    }
+
+                    /**
+                     * @param Producer<int> $ints
+                     * @param User&Producer<int> $userOfInts
+                     */
+                    function f(Producer $ints, IntProducer $intProducer, User $userOfInts, User $user): void {
+                        $ofInts = idOf($ints);
+                        /** @psalm-check-type-exact $ofInts = string */
+                        $ofIntProducer = idOf($intProducer);
+                        /** @psalm-check-type-exact $ofIntProducer = string */
+                        $ofUserOfInts = idOf($userOfInts);
+                        /** @psalm-check-type-exact $ofUserOfInts = string */
+                        $ofUser = idOf($user);
+                        /** @psalm-check-type-exact $ofUser = int|string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'conditionalReturnTypeMakesATemplateArrayNonEmpty' => [
                 'code' => '<?php
                     /**
@@ -5583,6 +6392,78 @@ final class ConditionalReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'nullCheckOfAnUnboundedTemplateReadByTheConditionalReturnType' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return ($value is null ? never : T)
+                     */
+                    function notNull(mixed $value): mixed {
+                        if ($value === null) {
+                            throw new RuntimeException();
+                        }
+
+                        return $value;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return ($value is null ? int : T)
+                     */
+                    function orZero(mixed $value): mixed {
+                        if (is_null($value)) {
+                            return 0;
+                        }
+
+                        return $value;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return ($value is null ? int : T)
+                     */
+                    function coalesceOrZero(mixed $value): mixed {
+                        return $value ?? 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullCheckOfAnUnboundedTemplatePreservesTemplateBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return ($value is null ? T : int)
+                     */
+                    function f(mixed $value): mixed {
+                        if ($value === null) {
+                            return $value;
+                        }
+
+                        return 0;
+                    }
+
+                    /**
+                     * @template T
+                     * @template U of T
+                     * @param U $value
+                     * @return ($value is null ? T : int)
+                     */
+                    function nested(mixed $value): mixed {
+                        if ($value === null) {
+                            return $value;
+                        }
+
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
         ];
     }
 
@@ -5848,6 +6729,23 @@ final class ConditionalReturnTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidReturnStatement',
+            ],
+            'assertionOfAConditionalReturnTypeOfVoidOrNeverThatCannotHoldIsReported' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $value
+                     * @return ($value is int ? void : never)
+                     */
+                    function assertInt($value): void {
+                        if (!is_int($value)) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function f(string $s): void {
+                        assertInt($s);
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:25 - Type string for $s is never int',
             ],
             'conditionalOfAnImplementationOnPartOfTheGuidesValuesIsComparedByBothBranches' => [
                 'code' => '<?php
@@ -6525,6 +7423,22 @@ final class ConditionalReturnTypeTest extends TestCase
                         return pick($t);
                     }',
                 'error_message' => 'MixedReturnStatement',
+            ],
+            'nullCheckOfAnIntTemplateReadByTheConditionalReturnType' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int
+                     * @param T $value
+                     * @return ($value is null ? never : T)
+                     */
+                    function notNull(int $value): int {
+                        if ($value === null) {
+                            throw new RuntimeException();
+                        }
+
+                        return $value;
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
             ],
         ];
     }

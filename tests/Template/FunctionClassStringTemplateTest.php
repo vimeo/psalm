@@ -459,6 +459,61 @@ final class FunctionClassStringTemplateTest extends TestCase
 
                     echo Foo(DateTime::class)->format("c");',
             ],
+            'templateOfAClassStringIsAnObjectWhateverTheOrderOfTheParams' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $object
+                     * @param class-string<T> $_class
+                     */
+                    function classLast($object, string $_class): object {
+                        return clone $object;
+                    }
+
+                    /**
+                     * @template T
+                     * @param class-string< T > $_class
+                     * @param T $object
+                     */
+                    function withSpaces(string $_class, $object): object {
+                        return clone $object;
+                    }
+
+                    /**
+                     * @template T
+                     * @param interface-string<T> $_class
+                     * @param T $object
+                     */
+                    function ofAnInterface(string $_class, $object): object {
+                        return clone $object;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $object
+                     * @param enum-string<T> $_class
+                     */
+                    function ofAnEnum($object, string $_class): object {
+                        return $object;
+                    }',
+            ],
+            'templateOfANullableClassStringMayBeNoObject' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param class-string<T>|null $_class
+                     * @param T $default
+                     * @return T
+                     */
+                    function orDefault(?string $_class, $default) {
+                        return $default;
+                    }
+
+                    $int = orDefault(null, 5);',
+                'assertions' => [
+                    '$int===' => '5',
+                ],
+            ],
             'templatedClassStringParamAsClass' => [
                 'code' => '<?php
                     /**

@@ -486,6 +486,15 @@ final class StubsGeneratorTest extends TestCase
         self::assertStringContainsString("function f(string \$x, string \$y = 'Psalm could not infer this type'): void", $stub);
     }
 
+    public function testAConstantWithSeveralPossibleValuesGetsThePlaceholder(): void
+    {
+        $stub = $this->getStub('<?php
+            class A { const X = Other::V; }
+            class Other { const V = PHP_OS_FAMILY === "Windows" ? 1 : 2; }', ['MissingClassConstType']);
+
+        self::assertStringContainsString("const X = 'Psalm could not infer this type';", $stub);
+    }
+
     public function testConstantsThatReferToEachOtherGetThePlaceholder(): void
     {
         $stub = $this->getStub('<?php

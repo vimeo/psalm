@@ -32,7 +32,6 @@ use Throwable;
 
 use function abs;
 use function array_fill_keys;
-use function array_intersect_key;
 use function array_map;
 use function array_merge;
 use function array_values;
@@ -269,7 +268,6 @@ final class StatementsProvider
             $file_contents,
             $analysis_php_version_id,
             $parse_errors,
-            $existing_file_contents,
             $existing_statements_copy,
             $file_changes,
             $existing_errors,
@@ -317,9 +315,11 @@ final class StatementsProvider
 
             $changed_members = array_fill_keys($changed_members, true);
 
-            $this->unchanged_signature_members[$file_path] = isset($this->unchanged_signature_members[$file_path])
-                ? array_intersect_key($this->unchanged_signature_members[$file_path], $unchanged_signature_members)
-                : $unchanged_signature_members;
+            // the file can be parsed again before the analysis, which has to analyse what each diff found
+            $this->unchanged_signature_members[$file_path] = array_merge(
+                $this->unchanged_signature_members[$file_path] ?? [],
+                $unchanged_signature_members,
+            );
 
             $this->changed_members[$file_path] = array_merge(
                 $this->changed_members[$file_path] ?? [],
@@ -457,7 +457,6 @@ final class StatementsProvider
         string  $file_contents,
         int     $analysis_php_version_id,
         ?array  &$parse_errors = null,
-        ?string $existing_file_contents = null,
         ?array  $existing_statements = null,
         ?array  $file_changes = null,
         array   $existing_errors = [],
@@ -475,13 +474,12 @@ final class StatementsProvider
 
         $error_handler = new Collecting();
 
-        if ($existing_statements && $file_changes && $existing_file_contents) {
+        if ($existing_statements && $file_changes) {
             $clashing_traverser = new PhpParser\NodeTraverser;
             $offset_analyzer = new PartialParserVisitor(
                 $parser,
                 $error_handler,
                 $file_changes,
-                $existing_file_contents,
                 $file_contents,
             );
             $clashing_traverser->addVisitor($offset_analyzer);

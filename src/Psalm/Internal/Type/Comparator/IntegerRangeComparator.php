@@ -4,20 +4,18 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Type\Comparator;
 
-use Psalm\Type\Atomic;
-use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TLiteralInt;
-use Psalm\Type\Atomic\TNonspecificLiteralInt;
 use Psalm\Type\Union;
-use UnexpectedValueException;
 
-use function count;
+use function ksort;
+use function max;
 
 use const PHP_INT_MAX;
 use const PHP_INT_MIN;
 
 /**
+ * @psalm-pure
  * @internal
  */
 final class IntegerRangeComparator
@@ -31,98 +29,57 @@ final class IntegerRangeComparator
         TIntRange $input_type_part,
         TIntRange $container_type_part,
     ): bool {
-        $is_input_min = $input_type_part->min_bound === null;
-        $is_input_max = $input_type_part->max_bound === null;
-        $is_container_min = $container_type_part->min_bound === null;
-        $is_container_max = $container_type_part->max_bound === null;
-
-        $is_input_min_in_container = (
-                $is_container_min ||
-                (!$is_input_min && $container_type_part->min_bound <= $input_type_part->min_bound)
-            );
-        $is_input_max_in_container = (
-                $is_container_max ||
-                (!$is_input_max && $container_type_part->max_bound >= $input_type_part->max_bound)
-            );
-        return $is_input_min_in_container && $is_input_max_in_container;
+        return ($container_type_part->min_bound ?? PHP_INT_MIN) <= ($input_type_part->min_bound ?? PHP_INT_MIN)
+            && ($container_type_part->max_bound ?? PHP_INT_MAX) >= ($input_type_part->max_bound ?? PHP_INT_MAX);
     }
 
     /**
      * This method is used to check if an integer range can be contained by multiple int types
      * Worst case scenario, the input is `int<-50,max>` and container is `-50|int<-49,50>|positive-int|57`
+     *
+     * @psalm-pure
      */
     public static function isContainedByUnion(
         TIntRange $input_type_part,
         Union $container_type,
     ): bool {
         $container_atomic_types = $container_type->getAtomicTypes();
-        $reduced_range = new TIntRange(
-            $input_type_part->min_bound,
-            $input_type_part->max_bound,
-            $input_type_part->from_docblock,
-        );
 
+        // `int` or `literal-int`
         if (isset($container_atomic_types['int'])) {
-            if ($container_atomic_types['int']::class === TInt::class) {
+            return true;
+        }
+
+        $max_by_min = [];
+        foreach ($container_atomic_types as $container_atomic_type) {
+            if ($container_atomic_type instanceof TLiteralInt) {
+                $min = $max = $container_atomic_type->value;
+            } elseif ($container_atomic_type instanceof TIntRange) {
+                $min = $container_atomic_type->min_bound ?? PHP_INT_MIN;
+                $max = $container_atomic_type->max_bound ?? PHP_INT_MAX;
+            } else {
+                continue;
+            }
+
+            $max_by_min[$min] = max($max, $max_by_min[$min] ?? $max);
+        }
+
+        ksort($max_by_min);
+
+        $input_max = $input_type_part->max_bound ?? PHP_INT_MAX;
+        $first_uncovered = $input_type_part->min_bound ?? PHP_INT_MIN;
+
+        foreach ($max_by_min as $min => $max) {
+            if ($min > $first_uncovered) {
+                return false;
+            }
+
+            if ($max >= $input_max) {
                 return true;
             }
 
-            if ($container_atomic_types['int']::class === TNonspecificLiteralInt::class) {
-                return true;
-            }
-
-            throw new UnexpectedValueException('Should not happen: unknown int key');
+            $first_uncovered = max($first_uncovered, $max + 1);
         }
-
-        $new_nb_atomics = count($container_atomic_types);
-        //loop until the range is covered or we can't remove atomics anymore
-        do {
-            $nb_atomics = $new_nb_atomics;
-            $is_contained = self::reduceRangeIncrementally($container_atomic_types, $reduced_range);
-            $new_nb_atomics = count($container_atomic_types);
-        } while (!$is_contained && $nb_atomics !== $new_nb_atomics);
-
-        return $is_contained;
-    }
-
-    /**
-     * This method receives an array of atomics from the container and a range.
-     * The goal is to use values in atomics in order to reduce the range.
-     * Once its last value is covered, it means that every value in range was covered by some atomics combination
-     *
-     * @psalm-suppress InaccessibleProperty $reduced_range was just re-created
-     * @param array<string, Atomic> $container_atomic_types
-     */
-    private static function reduceRangeIncrementally(array &$container_atomic_types, TIntRange $reduced_range): bool
-    {
-        foreach ($container_atomic_types as $key => $container_atomic_type) {
-            if ($container_atomic_type instanceof TIntRange) {
-                if (self::isContainedBy($reduced_range, $container_atomic_type)) {
-                    return true;
-                }
-            } elseif ($container_atomic_type instanceof TLiteralInt) {
-                if (!$reduced_range->contains($container_atomic_type->value)) {
-                    unset($container_atomic_types[$key]); //we don't need this one anymore
-                } elseif ($reduced_range->min_bound === $container_atomic_type->value) {
-                    if ($container_atomic_type->value === ($reduced_range->max_bound ?? PHP_INT_MAX)) {
-                        //it was the last value of the range
-                        return true;
-                    }
-                    $reduced_range->min_bound++;
-                    unset($container_atomic_types[$key]); //we don't need this one anymore
-                } elseif ($reduced_range->max_bound === $container_atomic_type->value) {
-                    if ($container_atomic_type->value === ($reduced_range->min_bound ?? PHP_INT_MIN)) {
-                        //it was the last value of the range
-                        return true;
-                    }
-                    $reduced_range->max_bound--;
-                    unset($container_atomic_types[$key]); //we don't need this one anymore
-                }
-            }
-        }
-
-        //there is probably a case here if we're left only with TLiteralInt where we could stop if there's less
-        //of them than numbers in the reduced range
 
         return false;
     }
