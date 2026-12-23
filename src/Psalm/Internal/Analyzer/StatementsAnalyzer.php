@@ -39,6 +39,7 @@ use Psalm\Internal\Analyzer\Statements\ReturnAnalyzer;
 use Psalm\Internal\Analyzer\Statements\StaticAnalyzer;
 use Psalm\Internal\Analyzer\Statements\UnsetAnalyzer;
 use Psalm\Internal\Analyzer\Statements\UnusedAssignmentRemover;
+use Psalm\Internal\Analyzer\Statements\UnusedExpressionAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
 use Psalm\Internal\Codebase\TaintFlowGraph;
@@ -1598,6 +1599,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
             FunctionAnalyzer::analyzeStatement($this, $stmt, $context);
         } elseif ($stmt instanceof PhpParser\Node\Stmt\Expression) {
             $result = ExpressionAnalyzer::analyze($this, $stmt->expr, $context, false, $global_context, $stmt);
+
+            if ($result !== false) {
+                UnusedExpressionAnalyzer::analyze($this, $stmt, $context);
+            }
 
             if ($result !== false && $stmt->expr instanceof PhpParser\Node\Expr\New_) {
                 $new_type = $this->node_data->getType($stmt->expr);
