@@ -10713,6 +10713,22 @@ final class CallableTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'callableStringOfAStaticMethodNoAnnotationDeclares' => [
+                'code' => '<?php
+                    /** @method static int make(string $x) */
+                    class Foo {
+                        public static function __callStatic(string $name, array $arguments): mixed {
+                            return 1;
+                        }
+                    }
+
+                    function call(callable $_callable): void {}
+
+                    call("Foo::missing");',
+                'error_message' => 'UndefinedMethod',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'nonFinalClassInstancePassedToItsStaticParam' => [
                 'code' => '<?php
                     class Node {
