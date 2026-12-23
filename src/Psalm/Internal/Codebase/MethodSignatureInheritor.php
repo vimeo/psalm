@@ -21,8 +21,10 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
 use function array_any;
+use function array_filter;
 use function array_intersect_key;
 use function array_key_last;
+use function array_slice;
 use function str_starts_with;
 use function strtolower;
 
@@ -330,7 +332,7 @@ final class MethodSignatureInheritor
 
         $types = [];
 
-        foreach ($documenting_params as [$method_id, $overridden_param, $type]) {
+        foreach ($documenting_params as [$method_id, , $type]) {
             $types[] = [$method_id, $type];
         }
 
@@ -358,7 +360,10 @@ final class MethodSignatureInheritor
                 $signature_type,
                 // the documenting method's types are compared with the other methods documenting the parameter
                 $is_from_documenting_method
-                    ? $documenting_params + $this->getDocumentingParams($param, $i, $overridden_method_ids)
+                    ? $documenting_params + array_filter(
+                        $this->getDocumentingParams($param, $i, $overridden_method_ids),
+                        static fn(array $documenting_param): bool => $documenting_param[1]->has_docblock_type,
+                    )
                     : $documenting_params,
             );
 
@@ -448,8 +453,8 @@ final class MethodSignatureInheritor
     }
 
     /**
-     * The parameter of an overridden method that takes the arguments of a parameter of the override: a variadic
-     * parameter takes all the arguments left, for which several parameters may have different types
+     * The parameter of an overridden method that takes the arguments of a parameter of the override: none for a
+     * variadic parameter that replaces parameters of different types
      *
      * @psalm-mutation-free
      */
@@ -463,9 +468,16 @@ final class MethodSignatureInheritor
             ?? $overridden_params[array_key_last($overridden_params) ?? 0]
             ?? null;
 
-        return $overridden_param?->is_variadic || (isset($overridden_params[$i]) && !$param->is_variadic)
-            ? $overridden_param
-            : null;
+        if ($overridden_param === null || (!isset($overridden_params[$i]) && !$overridden_param->is_variadic)) {
+            return null;
+        }
+
+        return $param->is_variadic && array_any(
+            array_slice($overridden_params, $i + 1),
+            static fn(FunctionLikeParameter $other): bool
+                => $other->type?->getId() !== $overridden_param->type?->getId()
+                    || $other->out_type?->getId() !== $overridden_param->out_type?->getId(),
+        ) ? null : $overridden_param;
     }
 
     /**
@@ -597,9 +609,7 @@ final class MethodSignatureInheritor
 
         return $default_type === null
             || $default_type->hasMixed()
-            // as FunctionLikeAnalyzer::checkParamDefault() does: a template without a bound accepts null
-            || ($default_type->isNull() && FunctionLikeAnalyzer::hasTemplateWithoutBound($inherited_type))
-            || UnionTypeComparator::isContainedBy($this->codebase, $default_type, $inherited_type)
+            || FunctionLikeAnalyzer::acceptsDefault($this->codebase, $default_type, $inherited_type)
                 ? $inherited_type
                 : Type::combineUnionTypes($inherited_type, $default_type, $this->codebase);
     }

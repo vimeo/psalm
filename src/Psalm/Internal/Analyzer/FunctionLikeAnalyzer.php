@@ -2296,14 +2296,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             : $param_type;
 
         if (!$default_type->hasMixed()
-            && !($default_type->isNull() && self::hasTemplateWithoutBound($default_param_type))
-            && !UnionTypeComparator::isContainedBy(
+            && !self::acceptsDefault(
                 $statements_analyzer->codebase,
                 $default_type,
                 $default_param_type,
-                false,
-                false,
-                null,
                 !$default instanceof New_,
             )
         ) {
@@ -2369,12 +2365,33 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * Whether a parameter of this type may have a default value of that one, which the bound of a template accepts
+     */
+    public static function acceptsDefault(
+        Codebase $codebase,
+        Union $default_type,
+        Union $param_type,
+        bool $allow_interface_equality = true,
+    ): bool {
+        return ($default_type->isNull() && self::hasTemplateWithoutBound($param_type))
+            || UnionTypeComparator::isContainedBy(
+                $codebase,
+                $default_type,
+                $param_type,
+                false,
+                false,
+                null,
+                $allow_interface_equality,
+            );
+    }
+
+    /**
      * A template without a bound may be given null as a parameter's default value (#2431), although null is not
      * contained by it elsewhere: the caller may pick a type without null
      *
      * @psalm-pure
      */
-    public static function hasTemplateWithoutBound(Union $param_type): bool
+    private static function hasTemplateWithoutBound(Union $param_type): bool
     {
         foreach ($param_type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TTemplateParam && $atomic_type->as->isMixed()) {
