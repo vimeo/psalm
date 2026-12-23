@@ -10619,6 +10619,17 @@ final class TaintTest extends TestCase
                     $positional = [(string) $_GET["a"], "safe"];
                     echo second(...$positional);',
             ],
+            'namedArgumentReadBeforeOneGivenToAnEarlierParameterWritesIt' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param-out string $out */
+                    function fill(?string &$out): string {
+                        $out = (string) $_GET["a"];
+                        return "a";
+                    }
+
+                    $padding = "x";
+                    echo str_pad(pad_string: $padding, length: 5, string: fill($padding));',
+            ],
             'unpackedElementsAreTakenByTheirParametersOnly' => [
                 'code' => '<?php // --taint-analysis
                     /** @return array{string, string} */
