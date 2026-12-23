@@ -70,7 +70,9 @@ use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use Psalm\Tests\TestConfig;
 use Psalm\Type;
 use Psalm\Type\Atomic\TGenericObject;
+use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TString;
 use Psalm\Type\Union;
 
 use function array_fill_keys;
@@ -1111,7 +1113,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
             {
                 return match ($event->getPropertyName()) {
                     'untyped' => null,
-                    'widened' => Type::combineUnionTypes(Type::getInt(), Type::getString()),
+                    'widened' => new Union([new TInt(), new TString()]),
                     default => Type::getInt(),
                 };
             }

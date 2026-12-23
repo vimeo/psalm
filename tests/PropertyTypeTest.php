@@ -10092,7 +10092,7 @@ final class PropertyTypeTest extends TestCase
                         $class::$p = 2;
                     }',
             ],
-            'staticPropertyAssignedThroughAClassStringHoldsTheValueInTheNamedClass' => [
+            'staticPropertyAssignedThroughAClassStringMayHoldTheValueInTheNamedClass' => [
                 'code' => '<?php
                     class Base {
                         public static ?int $p = null;
@@ -10103,7 +10103,7 @@ final class PropertyTypeTest extends TestCase
                         Base::$p = null;
                         $class::$p = 1;
                         $p = Base::$p;
-                        /** @psalm-check-type-exact $p = 1 */;
+                        /** @psalm-check-type-exact $p = 1|null */;
                     }',
             ],
             'staticPropertyAssignedThroughAnUnknownClassStringMayHoldTheValueInTheNamedClass' => [
@@ -10120,7 +10120,7 @@ final class PropertyTypeTest extends TestCase
                         /** @psalm-check-type-exact $p = 1|null */;
                     }',
             ],
-            'staticPropertyAssignedThroughAnObjectHoldsTheValueInTheNamedClass' => [
+            'staticPropertyAssignedThroughAnObjectMayHoldTheValueInTheNamedClass' => [
                 'code' => '<?php
                     class Base {
                         public static ?int $p = null;
@@ -10130,10 +10130,10 @@ final class PropertyTypeTest extends TestCase
                         Base::$p = null;
                         $object::$p = 1;
                         $p = Base::$p;
-                        /** @psalm-check-type-exact $p = 1 */;
+                        /** @psalm-check-type-exact $p = 1|null */;
                     }',
             ],
-            'staticPropertyAssignedThroughAnObjectOfAChildClassHoldsTheValueInTheParentClass' => [
+            'staticPropertyAssignedThroughAnObjectOfAChildClassMayHoldTheValueInTheParentClass' => [
                 'code' => '<?php
                     class Base {
                         public static ?int $p = null;
@@ -10150,7 +10150,7 @@ final class PropertyTypeTest extends TestCase
                         Other::$p = null;
                         $child::$p = 1;
                         $p = Base::$p;
-                        /** @psalm-check-type-exact $p = 1 */;
+                        /** @psalm-check-type-exact $p = 1|null */;
                         $other = Other::$p;
                         /** @psalm-check-type-exact $other = null */;
                     }',
@@ -10278,7 +10278,9 @@ final class PropertyTypeTest extends TestCase
 
                             return count(self::$map);
                         }
-                    }',
+                    }
+
+                    class B extends A {}',
             ],
             'staticPropertyAssignedAsSelfInALoopIsReadAsStatic' => [
                 'code' => '<?php
@@ -10436,7 +10438,7 @@ final class PropertyTypeTest extends TestCase
                         /** @psalm-check-type-exact $first = null */;
                     }',
             ],
-            'staticPropertyPassedByReferenceThroughAnObjectHoldsTheValueInTheNamedClass' => [
+            'staticPropertyPassedByReferenceThroughAnObjectMayHoldTheValueInTheNamedClass' => [
                 'code' => '<?php
                     class Base {
                         public static ?int $p = null;
@@ -10451,17 +10453,12 @@ final class PropertyTypeTest extends TestCase
                         Base::$p = null;
                         set($object::$p);
                         $p = Base::$p;
-                        /** @psalm-check-type-exact $p = int */;
+                        /** @psalm-check-type-exact $p = int|null */;
                     }',
             ],
             'itemOfAStaticPropertyAssignedThroughAnObjectMayBeInTheNamedClass' => [
                 'code' => '<?php
                     class Base {
-                        /** @var array<string, int> */
-                        public static array $list = [];
-                    }
-
-                    final class Redeclaring extends Base {
                         /** @var array<string, int> */
                         public static array $list = [];
                     }
@@ -10477,13 +10474,27 @@ final class PropertyTypeTest extends TestCase
                         return 0;
                     }',
             ],
+            'staticPropertyEmptiedThroughAnObjectMayBeFilledByACall' => [
+                'code' => '<?php
+                    class Base {
+                        /** @var list<string> */
+                        public static array $list = [];
+                    }
+
+                    function fill(): void {
+                        Base::$list[] = "a";
+                    }
+
+                    function f(Base $object): bool {
+                        $object::$list = [];
+                        fill();
+
+                        return $object::$list === ["a"];
+                    }',
+            ],
             'staticPropertyAssignedThroughAnObjectIsForgottenInTheClausesOfTheNamedClass' => [
                 'code' => '<?php
                     class Base {
-                        public static ?int $p = null;
-                    }
-
-                    final class Redeclaring extends Base {
                         public static ?int $p = null;
                     }
 

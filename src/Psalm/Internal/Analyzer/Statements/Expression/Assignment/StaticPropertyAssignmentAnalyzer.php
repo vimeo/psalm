@@ -221,7 +221,8 @@ final class StaticPropertyAssignmentAnalyzer
 
     /**
      * `self::$p`, `static::$p`, `parent::$p`, `Foo::$p` and `$class::$p` can name the same property: once one of them
-     * is written, the others hold the value too, or may hold it when they can also name another property
+     * is written by name, the others hold the value too. They only may hold it when it is written through `$class::$p`,
+     * or when they can also name another property
      *
      * @param bool $is_rebound whether the property is bound to a reference: what it referenced keeps its value
      * @param bool $is_written_later whether it still holds its value, until a closure is called
@@ -364,11 +365,11 @@ final class StaticPropertyAssignmentAnalyzer
                 $context->removePossibleReference($alias_id);
             }
 
-            $is_the_same_property = !$is_written_later
-                && count($written_class_names) === 1
+            $is_the_same_property = $written_class !== null
+                && !$is_written_later
                 && self::isTheSameProperty(
                     $codebase,
-                    $written_class_names[0],
+                    self::resolveRelativeClass($context, $written_class),
                     $may_be_descendant,
                     $class_name,
                     $alias_may_be_descendant,
@@ -461,8 +462,10 @@ final class StaticPropertyAssignmentAnalyzer
                     continue;
                 }
 
-                if (Context::getStaticPropertyDeclaringClass($codebase, $descendant, $property_name)
-                    !== $declaring_class
+                // a private property is not inherited
+                if ($codebase->properties->getDeclaringClassForProperty("$descendant::\$$property_name", true) !== null
+                    && Context::getStaticPropertyDeclaringClass($codebase, $descendant, $property_name)
+                        !== $declaring_class
                 ) {
                     return true;
                 }
