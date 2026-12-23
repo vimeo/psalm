@@ -79,7 +79,6 @@ final class UnusedAssignmentRemover
 
     /**
      * @param array<PhpParser\Node\Stmt> $stmts
-     * @psalm-capabilities read-props
      */
     private static function findExpressionStatement(array $stmts, int $position): ?PhpParser\Node\Stmt\Expression
     {
@@ -151,7 +150,7 @@ final class UnusedAssignmentRemover
         $code_before_value = substr($contents, $var_end, $value->getStartFilePos() - $var_end);
 
         if (!preg_match(
-            '~^((?:\s+|/\*.*?\*/|(?://|\#)[^\n]*\n)*)([^\s=]*)=(\s*)(?:&\s*)?~s',
+            '~^((?:\s+|/\*.*?\*/|(?://|\#)[^\n]*\n)*)([^\s=]*)=(\s*)(?:(?1)&\s*)?~s',
             $code_before_value,
             $matches,
         )) {
@@ -184,11 +183,19 @@ final class UnusedAssignmentRemover
             $whitespace === '' ? $operator . ' ' : $operator,
         )];
 
+        // the fix of the other assignments of a chain may leave their value right after the operator
+        while (self::isAssignment($value)) {
+            $value = $value->expr;
+        }
+
+        $start = $value->getStartFilePos();
+
         // an assignment binds looser than any operator
-        if (($value instanceof PhpParser\Node\Expr\BinaryOp || $value instanceof PhpParser\Node\Expr\Ternary)
-            && !str_ends_with(rtrim($code_before_value), '(')
+        if (($value instanceof PhpParser\Node\Expr\BinaryOp
+                || $value instanceof PhpParser\Node\Expr\Instanceof_
+                || $value instanceof PhpParser\Node\Expr\Ternary)
+            && !str_ends_with(rtrim(substr($contents, 0, $start)), '(')
         ) {
-            $start = $value->getStartFilePos();
             $end = $value->getEndFilePos() + 1;
 
             $manipulations[] = new FileManipulation($start, $start, '(');
