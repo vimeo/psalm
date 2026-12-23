@@ -290,6 +290,103 @@ final class ParamNameMismatchTest extends FileManipulationTestCase
                 'issues_to_fix' => ['ParamNameMismatch'],
                 'safe_types' => true,
             ],
+            'fixMismatchingParamNameTheDocblockAlreadyHas' => [
+                'input' => '<?php
+                    class A {
+                        public function foo(string $a, int $b): void {}
+                    }
+
+                    class AChild extends A {
+                        /**
+                         * @param string $a copied from the parent
+                         * @param int $b
+                         */
+                        public function foo(string $text, int $b): void {
+                            echo $text;
+                        }
+                    }',
+                'output' => '<?php
+                    class A {
+                        public function foo(string $a, int $b): void {}
+                    }
+
+                    class AChild extends A {
+                        /**
+                         * @param string $a copied from the parent
+                         * @param int $b
+                         */
+                        public function foo(string $a, int $b): void {
+                            echo $a;
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['ParamNameMismatch'],
+                'safe_types' => true,
+            ],
+            'fixMismatchingParamNameOfAPropertyDocblock' => [
+                'input' => '<?php
+                    class A {
+                        public function foo(string $a, int $b): void {}
+                    }
+
+                    class AChild extends A {
+                        public function foo(string $text, int $b): void {
+                            new class {
+                                /** @var int $text the property */
+                                public int $text = 1;
+                            };
+                        }
+                    }',
+                'output' => '<?php
+                    class A {
+                        public function foo(string $a, int $b): void {}
+                    }
+
+                    class AChild extends A {
+                        public function foo(string $a, int $b): void {
+                            new class {
+                                /** @var int $text the property */
+                                public int $text = 1;
+                            };
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['ParamNameMismatch'],
+                'safe_types' => true,
+            ],
+            'fixSwappedParamNames' => [
+                'input' => '<?php
+                    class A {
+                        public function foo(string $a, int $b): void {}
+                    }
+
+                    class AChild extends A {
+                        /**
+                         * @param string $b
+                         * @param int $a
+                         */
+                        public function foo(string $b, int $a): void {
+                            echo $b;
+                        }
+                    }',
+                'output' => '<?php
+                    class A {
+                        public function foo(string $a, int $b): void {}
+                    }
+
+                    class AChild extends A {
+                        /**
+                         * @param string $b_new
+                         * @param int $b
+                         */
+                        public function foo(string $b_new, int $b): void {
+                            echo $b_new;
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['ParamNameMismatch'],
+                'safe_types' => true,
+            ],
             'fixMismatchingParamNameTakenByTheNextOne' => [
                 'input' => '<?php
                     class A {
