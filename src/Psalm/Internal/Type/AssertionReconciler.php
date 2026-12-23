@@ -94,6 +94,7 @@ use Psalm\Type\Atomic\TTemplateIndexedAccess;
 use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
+use Psalm\Type\Atomic\TTemplatePropertiesOf;
 use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Atomic\TTypeVariable;
@@ -1035,9 +1036,10 @@ final class AssertionReconciler extends Reconciler
     }
 
     /**
-     * The key-of<T>, value-of<T> and T[K] atomics of a type, with the bound each stands for
+     * The key-of<T>, value-of<T>, T[K] and key-of or value-of properties-of<T> atomics of a type, with the bound each
+     * stands for
      *
-     * @return array<string, array{TTemplateKeyOf|TTemplateValueOf|TTemplateIndexedAccess, Union}>
+     * @return array<string, array{TTemplateKeyOf|TTemplateValueOf|TTemplateIndexedAccess|TKeyOf|TValueOf, Union}>
      */
     private static function getTemplateKeyOrValueOfBounds(Codebase $codebase, Union $existing_var_type): array
     {
@@ -1048,13 +1050,20 @@ final class AssertionReconciler extends Reconciler
                 ? $existing_atomic->getValueOf()
                 : $existing_atomic;
 
-            if (!$template_of instanceof TTemplateKeyOf && !$template_of instanceof TTemplateValueOf) {
+            if ($template_of instanceof TTemplateKeyOf || $template_of instanceof TTemplateValueOf) {
+                $bound = $template_of instanceof TTemplateKeyOf
+                    ? TKeyOf::getArrayKeyType($template_of->as)
+                    : TValueOf::getValueType($template_of->as, $codebase);
+            } elseif (($template_of instanceof TKeyOf || $template_of instanceof TValueOf)
+                && self::holdsPropertiesOfATemplate($template_of->type)
+            ) {
+                // the properties of a template are known once it is
+                $bound = $template_of instanceof TKeyOf
+                    ? TKeyOf::getArrayKeyType($template_of->type)
+                    : TValueOf::getValueType($template_of->type, $codebase);
+            } else {
                 continue;
             }
-
-            $bound = $template_of instanceof TTemplateKeyOf
-                ? TKeyOf::getArrayKeyType($template_of->as)
-                : TValueOf::getValueType($template_of->as, $codebase);
 
             if ($bound === null) {
                 continue;
@@ -1070,6 +1079,17 @@ final class AssertionReconciler extends Reconciler
     }
 
     /**
+     * @psalm-pure
+     */
+    private static function holdsPropertiesOfATemplate(Union $type): bool
+    {
+        return array_any(
+            $type->getAtomicTypes(),
+            static fn(Atomic $atomic): bool => $atomic instanceof TTemplatePropertiesOf,
+        );
+    }
+
+    /**
      * The types a part of the bound of a key-of<T>, value-of<T> or T[K] stands for: the type itself when the part is
      * the whole bound, otherwise key-of<T> or value-of<T> of T with its bound narrowed to the part
      *
@@ -1078,7 +1098,7 @@ final class AssertionReconciler extends Reconciler
      */
     private static function getTemplateKeyOrValueOfAtomics(
         Codebase $codebase,
-        TTemplateKeyOf|TTemplateValueOf|TTemplateIndexedAccess $template_of,
+        TTemplateKeyOf|TTemplateValueOf|TTemplateIndexedAccess|TKeyOf|TValueOf $template_of,
         Union $bound,
         array $narrowed_atomics,
     ): array {
@@ -1086,6 +1106,10 @@ final class AssertionReconciler extends Reconciler
 
         if ($narrowed_bound->getId() === $bound->getId()) {
             return [$template_of];
+        }
+
+        if ($template_of instanceof TKeyOf || $template_of instanceof TValueOf) {
+            return $narrowed_atomics;
         }
 
         // a narrowed T[K] is one of the narrowed values of T
@@ -1134,8 +1158,10 @@ final class AssertionReconciler extends Reconciler
      * key-of<T>, value-of<T> and T[K] are reconciled as their bound, then the part of the result within that bound
      * becomes key-of<T> or value-of<T> again, with T narrowed to it, or stays T[K] if it isn't narrowed
      *
-     * @param non-empty-array<string, array{TTemplateKeyOf|TTemplateValueOf|TTemplateIndexedAccess, Union}>
-     *     $template_key_or_value_of_bounds
+     * @param non-empty-array<
+     *     string,
+     *     array{TTemplateKeyOf|TTemplateValueOf|TTemplateIndexedAccess|TKeyOf|TValueOf, Union}
+     * > $template_key_or_value_of_bounds
      */
     private static function restoreTemplateKeyOrValueOf(
         Codebase $codebase,
