@@ -17228,6 +17228,22 @@ final class TaintTest extends TestCase
                         $pdo->exec("delete from users where user_id = " . $userId);
                     }',
             ],
+            'untaintedAssertionOfTaintTypesRemovesThemAfterTheCall' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-untainted html $value
+                     * @psalm-assert-untainted has_quotes $value
+                     */
+                    function assertProperEncoding(string $value): void {
+                        if (htmlspecialchars($value, ENT_QUOTES) !== $value) {
+                            throw new RuntimeException("Tags are not allowed");
+                        }
+                    }
+
+                    $value = (string) $_GET["value"];
+                    assertProperEncoding($value);
+                    echo $value;',
+            ],
             'untaintedIfTrueAssertionRemovesItsTaintWhereTheResultIsTrue' => [
                 'code' => '<?php
                     /**
@@ -32493,6 +32509,24 @@ final class TaintTest extends TestCase
                     /** @psalm-assert-untainted $txt */
                     function check(string $text): void {}',
                 'error_message' => 'names $txt, which is not a parameter',
+            ],
+            'untaintedAssertionOfATaintTypeKeepsTheOtherTaints' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-untainted html $value
+                     */
+                    function assertProperEncoding(string $value): void {
+                        if (htmlspecialchars($value, ENT_QUOTES) !== $value) {
+                            throw new RuntimeException("Tags are not allowed");
+                        }
+                    }
+
+                    function find(PDO $pdo): void {
+                        $value = (string) $_GET["value"];
+                        assertProperEncoding($value);
+                        $pdo->exec("SELECT * FROM events WHERE name = " . $value);
+                    }',
+                'error_message' => 'TaintedSql',
             ],
             'untaintedIfTrueAssertionKeepsTheOtherTaints' => [
                 'code' => '<?php

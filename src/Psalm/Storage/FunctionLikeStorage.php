@@ -647,6 +647,7 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
                 $overload_param->key_sinks[$key] = ($overload_param->key_sinks[$key] ?? 0) | $taints;
             }
             $overload_param->assert_untainted = $overload_param->assert_untainted || $real_param->assert_untainted;
+            $overload_param->untainted_taints |= $real_param->untainted_taints;
             $overload_param->by_ref = $real_param->by_ref;
             $overload_param->may_keep_reference = $real_param->may_keep_reference;
             $overload_param->out_type ??= $real_param->by_ref ? $real_param->out_type : null;

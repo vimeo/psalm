@@ -1773,6 +1773,26 @@ final class ArgumentAnalyzer
             if ($function_param->assert_untainted) {
                 $input_type = $input_type->setParentNodes([]);
                 $replace_input_type = true;
+            } elseif ($function_param->untainted_taints !== 0
+                && $input_type->parent_nodes !== []
+                && ($graph = $statements_analyzer->data_flow_graph) !== null
+            ) {
+                // the argument keeps its data flow, but not those taints, as after the checks of a Reconciler
+                $narrowed_parent_nodes = [];
+
+                foreach ($input_type->parent_nodes as $parent_node) {
+                    $narrowed_node = DataFlowNode::getForNarrowingAway($parent_node, $function_param->untainted_taints);
+
+                    if ($narrowed_node->id !== $parent_node->id) {
+                        $graph->addNode($narrowed_node);
+                        $graph->addPath($parent_node, $narrowed_node, '=', 0, $function_param->untainted_taints);
+                    }
+
+                    $narrowed_parent_nodes[$narrowed_node->id] = $narrowed_node;
+                }
+
+                $input_type = $input_type->setParentNodes($narrowed_parent_nodes);
+                $replace_input_type = true;
             }
         }
 

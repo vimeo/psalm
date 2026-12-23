@@ -45,11 +45,10 @@ See [Your own escaping functions](index.md#your-own-escaping-functions).
 
 See [What Psalm can't see](index.md#what-psalm-cant-see).
 
-## `@psalm-assert-untainted $<param-name>`, `@psalm-assert-untainted-if-true <taint-type> $<param-name>` and `@psalm-assert-untainted-if-false <taint-type> $<param-name>`
+## `@psalm-assert-untainted [<taint-type>] $<param-name>`, `@psalm-assert-untainted-if-true <taint-type> $<param-name>` and `@psalm-assert-untainted-if-false <taint-type> $<param-name>`
 
-A validation function can say that its argument holds no taint after the call returns
-(`@psalm-assert-untainted`), or that it can't hold the taints of `<taint-type>` where it returns true
-(`-if-true`) or false (`-if-false`):
+A validation function can say that its argument can't hold the taints of `<taint-type>` (any taint without it) once
+the call returns (`@psalm-assert-untainted`), or where it returns true (`-if-true`) or false (`-if-false`):
 
 ```php
 <?php // --taint-analysis
@@ -60,6 +59,15 @@ A validation function can say that its argument holds no taint after the call re
 function assertValidId(string $id): void {
     if (!ctype_digit($id)) {
         throw new InvalidArgumentException('Invalid id');
+    }
+}
+
+/**
+ * @psalm-assert-untainted sql $name
+ */
+function assertNoQuotes(string $name): void {
+    if (str_contains($name, "'")) {
+        throw new InvalidArgumentException('Quotes are not allowed');
     }
 }
 
@@ -84,6 +92,11 @@ function delete(PDO $pdo): void {
     $other = (string) $_GET['other'];
     assertValidId($other);
     echo $other; // safe
+
+    $name = (string) $_GET['name'];
+    assertNoQuotes($name);
+    $pdo->exec("DELETE FROM users WHERE name = '" . $name . "'"); // safe
+    echo $name; // TaintedHtml
 }
 ```
 

@@ -652,14 +652,26 @@ final class FunctionLikeDocblockScanner
             ...DatabaseTaints::addAnnotations($storage, $docblock_info->database_calls),
         ];
 
-        foreach ($docblock_info->assert_untainted_params as $untainted_assert_param) {
+        foreach ($docblock_info->assert_untainted_params as [$taint_type, $untainted_assert_param]) {
             $param_storage = $param_names[substr($untainted_assert_param, 1)] ?? null;
 
             if ($param_storage === null) {
                 $invalid_annotations[] = '@psalm-assert-untainted names ' . $untainted_assert_param
                     . ', which is not a parameter';
-            } else {
+            } elseif ($taint_type === null) {
                 $param_storage->assert_untainted = true;
+            } else {
+                $removed_taints = FunctionLikeDocblockParser::registerTaint(
+                    $codebase,
+                    $taint_type,
+                    $location,
+                    $file_storage->scan_issues,
+                    true,
+                );
+
+                if ($removed_taints !== null) {
+                    $param_storage->untainted_taints |= TaintFlowGraph::withSecretKeys($removed_taints);
+                }
             }
         }
 

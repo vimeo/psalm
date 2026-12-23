@@ -171,7 +171,9 @@ final class FunctionDocblockComment
     public array $taint_source_params = [];
 
     /**
-     * @var list<string>
+     * The taint type, if any, and the parameter of each `@psalm-assert-untainted`
+     *
+     * @var list<array{?string, string}>
      */
     public array $assert_untainted_params = [];
 

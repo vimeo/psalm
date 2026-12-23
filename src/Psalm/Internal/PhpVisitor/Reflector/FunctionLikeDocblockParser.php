@@ -677,8 +677,14 @@ final class FunctionLikeDocblockParser
             ClassLikeDocblockParser::getTagType(...),
         );
 
-        foreach ($tags['psalm-assert-untainted'] ?? [] as $param) {
-            $info->assert_untainted_params[] = DocblockParser::getFirstWord($param);
+        foreach ($tags['psalm-assert-untainted'] ?? [] as $assertion) {
+            $words = self::splitWords($assertion);
+
+            $info->assert_untainted_params[] = !str_starts_with($words[0], '$')
+                && isset($words[1])
+                && str_starts_with($words[1], '$')
+                ? [$words[0], $words[1]]
+                : [null, $words[0]];
         }
 
         $info->assert_untainted_if_true_params = $this->readTags(
