@@ -858,6 +858,11 @@ final class InstancePropertyFetchAnalyzer
             false,
         );
 
+        // the object whose __get() is called, also for a property its mixin documents
+        $getter_receiver = $is_read_by_getter && !isset($class_storage->pseudo_property_get_types['$' . $prop_name])
+            ? $object_type
+            : null;
+
         if (!$property_exists
             && PropertyAccessAnalyzer::isPropertyOfSelfOnChild(
                 $statements_analyzer,
@@ -879,6 +884,7 @@ final class InstancePropertyFetchAnalyzer
                     $codebase,
                     $is_class ? $intersection_types : [$object_type, ...$intersection_types],
                     $prop_name,
+                    $context->self,
                     false,
                 );
 
@@ -892,6 +898,8 @@ final class InstancePropertyFetchAnalyzer
                         $prop_name,
                         false,
                     )['type'] ?? null;
+                } elseif ($receiver !== null) {
+                    $getter_receiver = null;
                 }
             }
 
@@ -926,16 +934,12 @@ final class InstancePropertyFetchAnalyzer
         );
 
         // a property read through __get() holds what the call returns, whatever narrowed its type
-        if ($is_read_by_getter
-            && !$in_assignment
-            && $statements_analyzer->data_flow_graph
-            && !isset($class_storage->pseudo_property_get_types['$' . $prop_name])
-        ) {
+        if ($getter_receiver !== null && !$in_assignment && $statements_analyzer->data_flow_graph) {
             $getter_type = AtomicPropertyFetchAnalyzer::analyzeMagicGetterCall(
                 $statements_analyzer,
                 $stmt,
                 $context,
-                $object_type,
+                $getter_receiver,
                 $prop_name,
             );
 

@@ -46383,6 +46383,27 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedSql',
             ],
+            'taintSourceOnTheGetterOfAClassWhoseMixinHasThePropertyReadInScope' => [
+                'code' => '<?php
+                    final class Data {
+                        public string $name = "";
+                    }
+
+                    /** @mixin Data */
+                    final class Proxy {
+                        /** @psalm-taint-source html */
+                        public function __get(string $name): string {
+                            return $name;
+                        }
+                    }
+
+                    function show(Proxy $proxy): void {
+                        if ($proxy->name !== "") {
+                            echo $proxy->name;
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintedInputWrittenToAPropertyOfAMixin' => [
                 'code' => '<?php
                     final class Data {

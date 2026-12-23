@@ -355,6 +355,7 @@ final class AtomicPropertyFetchAnalyzer
                     $codebase,
                     $intersection_types,
                     $prop_name,
+                    $context->self,
                     false,
                 );
 
@@ -1639,6 +1640,7 @@ final class AtomicPropertyFetchAnalyzer
             $codebase,
             [$lhs_type_part, ...$intersection_types],
             $prop_name,
+            $context->self,
             false,
         );
 
@@ -1765,6 +1767,7 @@ final class AtomicPropertyFetchAnalyzer
             $codebase,
             $intersection_types,
             $prop_name,
+            $context->self,
         ) ?? self::findClassWithPseudoProperty($codebase, $intersection_types, $prop_name, false);
 
         if ($declaring_class_type === null) {
