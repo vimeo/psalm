@@ -79,6 +79,7 @@ use Psalm\Type\Atomic\TResource;
 use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Atomic\TTraitString;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Atomic\TValueOf;
@@ -90,6 +91,7 @@ use function array_all;
 use function array_filter;
 use function array_is_list;
 use function array_keys;
+use function array_map;
 use function array_push;
 use function array_reverse;
 use function array_slice;
@@ -611,8 +613,11 @@ final class SimpleAssertionReconciler extends Reconciler
             $types = $existing_var_type->getAtomicTypes();
             foreach ($types as $k => $atomic_type) {
                 if ($atomic_type instanceof TTemplateParam && $assertion_type) {
+                    $object_bound = $atomic_type->as->getAtomicTypes()['object'] ?? null;
+
+                    // an object shape says more than the asserted class
                     if ($atomic_type->as->hasMixed()
-                        || $atomic_type->as->hasObject()
+                        || ($object_bound !== null && !$object_bound instanceof TObjectWithProperties)
                     ) {
                         unset($types[$k]);
                         $atomic_type = $atomic_type->replaceAs(new Union([$assertion_type]));
@@ -1133,6 +1138,10 @@ final class SimpleAssertionReconciler extends Reconciler
 
     /**
      * The object with the method, or the same one if a type it is intersected with already has it
+     *
+     * @template T of TNamedObject|TCallableObject
+     * @param T $type
+     * @return T
      */
     private static function addMethodToIntersection(
         Codebase $codebase,
@@ -1163,6 +1172,59 @@ final class SimpleAssertionReconciler extends Reconciler
         }
 
         return $type->setIntersectionTypes([...$type->extra_types, $shape->getKey() => $shape]);
+    }
+
+    /**
+     * The class-string with the method in the classes it can name
+     */
+    private static function addMethodToClassString(
+        HasMethod $assertion,
+        Codebase $codebase,
+        TClassString $type,
+    ): TClassString {
+        if ($type->as_type === null) {
+            return $type;
+        }
+
+        if ($type instanceof TTemplateParamClass && $type->template_bound !== null) {
+            $template_bound = self::narrowTemplateWithAssertion($assertion, $codebase, $type->template_bound);
+
+            return $template_bound !== null ? $type->replaceTemplateBound(new Union([$template_bound])) : $type;
+        }
+
+        $method_name = $assertion->method;
+
+        $add_method = static fn(TNamedObject $class): TNamedObject
+            => self::mayHaveUnknownMethod($codebase, $class, $method_name)
+                ? self::addMethodToIntersection($codebase, $class, $method_name)
+                : $class;
+
+        if (!$type instanceof TTemplateParamClass) {
+            return $type->setAs($type->as, $add_method($type->as_type));
+        }
+
+        $bounds = array_map($add_method, $type->narrowed_bounds ?? [$type->as_type]);
+
+        return new TTemplateParamClass(
+            $type->param_name,
+            $bounds[0]->value,
+            $bounds[0],
+            $type->defining_class,
+            $type->from_docblock,
+            $type->is_interface,
+            $type->is_enum,
+            narrowed_bounds: $bounds,
+        );
+    }
+
+    /**
+     * Whether an object of the class may have a method the class doesn't, from a child or a class we don't know: an
+     * enum has no child
+     */
+    private static function mayHaveUnknownMethod(Codebase $codebase, TNamedObject $class, string $method_name): bool
+    {
+        return !$codebase->classlikes->enumExists($class->value)
+            && !$codebase->methodExists($class->value . '::' . $method_name);
     }
 
     /**
@@ -1222,14 +1284,30 @@ final class SimpleAssertionReconciler extends Reconciler
             } elseif ($type instanceof TString) {
                 // only the name of a class has a method, a literal may be one we don't know; a numeric string
                 // can't be one but stays as it was
-                $object_types[] = $type instanceof TClassString
-                    || $type instanceof TLiteralString
-                    || $type instanceof TNumericString
-                    ? $type
-                    : new TClassString();
+                $object_types[] = match (true) {
+                    $type instanceof TClassString => self::addMethodToClassString($assertion, $codebase, $type),
+                    $type instanceof TLiteralString, $type instanceof TNumericString => $type,
+                    // `get_class($a)` names the class of `$a`
+                    $type instanceof TDependentGetClass
+                        && $type->as_type->isSingleAtomic()
+                        && ($class = $type->as_type->getSingleAtomic()) instanceof TNamedObject
+                            => self::addMethodToClassString(
+                                $assertion,
+                                $codebase,
+                                new TClassString($class->value, $class),
+                            ),
+                    default => new TClassString(),
+                };
                 $redundant = false;
             } elseif ($type instanceof TTemplateParam) {
-                $object_types[] = $type;
+                $narrowed_template = $type->as->hasMixed()
+                    ? $type
+                    : self::narrowTemplateWithAssertion($assertion, $codebase, $type);
+
+                if ($narrowed_template !== null) {
+                    $object_types[] = $narrowed_template;
+                }
+
                 $redundant = false;
             } else {
                 $redundant = false;
