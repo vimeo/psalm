@@ -1972,6 +1972,131 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'safe_types' => false,
                 'allow_backwards_incompatible_changes' => true,
             ],
+            'dontFixTheReturnTypeToVoidTheInterfaceOfAChildDoesNotAllow' => [
+                'input' => '<?php
+                    interface HasId {
+                        public function id(): int;
+                    }
+
+                    class A {
+                        /** @return positive-int */
+                        public function id(): int {
+                            echo 1;
+                        }
+                    }
+
+                    class B extends A implements HasId {}',
+                'output' => '<?php
+                    interface HasId {
+                        public function id(): int;
+                    }
+
+                    class A {
+                        /** @return positive-int */
+                        public function id(): int {
+                            echo 1;
+                        }
+                    }
+
+                    class B extends A implements HasId {}',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => false,
+                'allow_backwards_incompatible_changes' => true,
+            ],
+            'dontAddAReturnTypeTheInterfaceOfAChildDoesNotAllow' => [
+                'input' => '<?php
+                    interface HasId {
+                        public function id(string $s): int;
+                    }
+
+                    class A {
+                        public function id(string $s) {
+                            return $s;
+                        }
+                    }
+
+                    class B extends A implements HasId {}',
+                'output' => '<?php
+                    interface HasId {
+                        public function id(string $s): int;
+                    }
+
+                    class A {
+                        public function id(string $s) {
+                            return $s;
+                        }
+                    }
+
+                    class B extends A implements HasId {}',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => false,
+                'allow_backwards_incompatible_changes' => true,
+            ],
+            'dontFixTheReturnTypeToOneTheFixOfAnOverrideMayNotRespect' => [
+                'input' => '<?php
+                    class A {
+                        public function id(int $i, bool $b): int|string {
+                            return rand(0, 1) ? $i : $b;
+                        }
+                    }
+
+                    class B extends A {
+                        public function id(int $i, bool $b): int {
+                            return (string) $i;
+                        }
+                    }',
+                'output' => '<?php
+                    class A {
+                        public function id(int $i, bool $b): int|string {
+                            return rand(0, 1) ? $i : $b;
+                        }
+                    }
+
+                    class B extends A {
+                        /**
+                         * @psalm-return decimal-int-string
+                         */
+                        public function id(int $i, bool $b): string {
+                            return (string) $i;
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => false,
+                'allow_backwards_incompatible_changes' => true,
+            ],
+            'dontFixTheReturnTypeToOneTheAbstractMethodOfATraitDoesNotAllow' => [
+                'input' => '<?php
+                    trait T {
+                        abstract public function id(): int;
+                    }
+
+                    class A {
+                        use T;
+
+                        public function id(): int {
+                            return "a";
+                        }
+                    }',
+                'output' => '<?php
+                    trait T {
+                        abstract public function id(): int;
+                    }
+
+                    class A {
+                        use T;
+
+                        public function id(): int {
+                            return "a";
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => false,
+                'allow_backwards_incompatible_changes' => true,
+            ],
             'dontAddANativeReturnTypeAnOverrideDoesNotDeclare' => [
                 'input' => '<?php
                     class A {
