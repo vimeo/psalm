@@ -126,7 +126,13 @@ final class SwitchAnalyzer
 
         [$unmatched_types, $unmatched_clauses] = $has_default
             ? [[], []]
-            : self::getWhatHoldsWhereNoCaseMatches($statements_analyzer, $stmt, $original_context, $switch_scope);
+            : self::getWhatHoldsWhereNoCaseMatches(
+                $statements_analyzer,
+                $stmt,
+                $switch_var_id,
+                $original_context,
+                $switch_scope,
+            );
 
         $statements_analyzer->node_data->cache_assertions = $was_caching_assertions;
 
@@ -341,6 +347,7 @@ final class SwitchAnalyzer
     private static function getWhatHoldsWhereNoCaseMatches(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Stmt\Switch_ $stmt,
+        ?string $switch_var_id,
         Context $original_context,
         SwitchScope $switch_scope,
     ): array {
@@ -354,23 +361,29 @@ final class SwitchAnalyzer
         $still_holds = static fn(Clause $clause): bool => !array_any(
             $clause->possibilities,
             static fn(array $_, string $var_id): bool
-                => self::mayBeChangedByTheConditions($var_id, $changed_var_ids, $has_call)
-                    || (count($clause->possibilities) > 1
-                        && FormulaGenerator::isChangedByAnyAssigned(
-                            $var_id,
-                            $switch_scope->vars_changed_by_conditions,
-                        )),
+                => self::mayBeChangedByTheConditions($var_id, $changed_var_ids, $has_call),
         );
 
         $negated_clauses = array_values(array_filter($switch_scope->negated_clauses, $still_holds));
 
-        $clauses = count($negated_clauses) < 50
+        // a variable they test changes through a reference, or as a global or a property: what they say of the others
+        // may relate them to a value it no longer has
+        $change_out_of_sight = array_any(
+            [...$switch_scope->negated_clauses, ...array_values($switch_scope->switch_var_negations)],
+            static fn(Clause $clause): bool => array_any(
+                $clause->possibilities,
+                static fn(array $_, string $var_id): bool
+                    => FormulaGenerator::isChangedByAnyAssigned($var_id, $switch_scope->vars_changed_by_conditions)
+                        && !FormulaGenerator::isChangedByAnyAssigned($var_id, $changed_var_ids),
+            ),
+        );
+
+        $clauses = !$change_out_of_sight && count($negated_clauses) < 50
             ? array_values(array_filter(
                 $negated_clauses,
                 static fn(Clause $clause): bool => !$clause->wedge && !array_any(
                     $clause->possibilities,
-                    static fn(array $_, string $var_id): bool => str_starts_with($var_id, '$__tmp_switch__')
-                        || FormulaGenerator::isChangedByAnyAssigned($var_id, $switch_scope->vars_changed_by_conditions),
+                    static fn(array $_, string $var_id): bool => str_starts_with($var_id, '$__tmp_switch__'),
                 ),
             ))
             : [];
@@ -407,7 +420,11 @@ final class SwitchAnalyzer
                 && !self::mayBeChangedByTheConditions($var_id, $changed_var_ids, $has_call)
                 // the types that no value is left for still tell that a case always matches
                 && ($type->isNever()
-                    || !FormulaGenerator::isChangedByAnyAssigned($var_id, $switch_scope->vars_changed_by_conditions))
+                    || !$change_out_of_sight
+                    || ($var_id === $switch_var_id && !FormulaGenerator::isChangedByAnyAssigned(
+                        $var_id,
+                        $switch_scope->vars_changed_by_conditions,
+                    )))
             ) {
                 $types[$var_id] = $type;
             }
