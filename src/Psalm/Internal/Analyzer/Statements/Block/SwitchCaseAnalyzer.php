@@ -215,6 +215,12 @@ final class SwitchCaseAnalyzer
 
             $case_context->inside_conditional = $was_inside_conditional;
 
+            foreach ($case_context->parent_remove_vars as $var_id => $stamp) {
+                if (($original_context->parent_remove_vars[$var_id] ?? null) !== $stamp) {
+                    $switch_scope->vars_changed_by_conditions[$var_id] = true;
+                }
+            }
+
             TimingComparisonAnalyzer::analyzeComparison(
                 $statements_analyzer,
                 $case->cond,
