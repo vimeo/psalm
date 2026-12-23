@@ -174,8 +174,6 @@ final class IfAnalyzer
             $if_scope->if_cond_changed_var_ids = $changed_var_ids;
         }
 
-        $if_context->reconciled_expression_clauses = [];
-
         $outer_context->vars_possibly_in_scope =
             $if_context->vars_possibly_in_scope + $outer_context->vars_possibly_in_scope;
 
@@ -703,10 +701,12 @@ final class IfAnalyzer
 
             // only variables the branch defines: `$a->b` and `$a['b']` are narrowings of an expression, `isset($a)`
             // doesn't define `$a`, and the type of a variable possibly defined before the branch (by an earlier
-            // iteration) or by its condition (which the paths skipping the branch evaluate too) isn't all in it
+            // iteration) or by its condition (which the paths skipping the branch evaluate too) isn't all in it,
+            // unless ElseIfAnalyzer recorded what the condition gives it
             if ((!isset($assigned_var_ids[$new_var]) && !isset($possibly_assigned_var_ids[$new_var]))
-                || isset($outer_context->vars_possibly_in_scope[$new_var])
-                || isset($assigned_in_conditional_var_ids[$new_var])
+                || (!isset($if_scope->partial_new_vars[$new_var])
+                    && (isset($outer_context->vars_possibly_in_scope[$new_var])
+                        || isset($assigned_in_conditional_var_ids[$new_var])))
                 || !ExpressionIdentifier::isPlainVarId($new_var)
             ) {
                 continue;
