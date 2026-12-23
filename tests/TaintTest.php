@@ -6289,6 +6289,120 @@ final class TaintTest extends TestCase
         ], $taint_issues);
     }
 
+    public function testIdOfANodeWithoutTheClassItsBodyIsAnalyzedFor(): void
+    {
+        foreach ([
+            'a::m#1 for B\C' => 'a::m#1',
+            'a::m for B' => 'a::m',
+            '$v from a.php:12-15 for B' => '$v from a.php:12-15',
+            'a::m#1 for B specialized in a.php:12 for C' => 'a::m#1 specialized in a.php:12',
+            '$_GET specialized in a.php:12 for B-16' => '$_GET specialized in a.php:12-16',
+            '$v from a.php:12-15 used by 0123abcd' => '$v from a.php:12-15',
+            // the id a plugin gave a source
+            'input for A' => 'input for A',
+            "\$v['input for A'] from a.php:12-15 for B" => "\$v['input for A'] from a.php:12-15",
+        ] as $id => $expected) {
+            self::assertSame($expected, DataFlowNode::withoutClassOfBody($id));
+        }
+    }
+
+    #[DataProvider('providerTaintsOfInheritedMethods')]
+    public function testTaintsOfAnInheritedMethodAreReportedOnce(string $code, bool $track_unused_variables): void
+    {
+        $this->assertTaintIssuesOfTheComments($code, $track_unused_variables, '8.0');
+    }
+
+    /**
+     * @return array<string, array{string, bool}>
+     * @psalm-pure
+     */
+    public static function providerTaintsOfInheritedMethods(): array
+    {
+        $cases = [
+            'a flow in the body' => '<?php
+                abstract class Base {
+                    public function run(): void { shell_exec((string) $_GET["run"]); } // TaintedShell
+                }
+                final class A extends Base {}
+                final class B extends Base {}
+
+                (new A())->run();
+                (new B())->run();',
+            'a callable the body calls' => '<?php
+                abstract class Base {
+                    public function run(): void {
+                        array_map(function (string $hook): void {
+                            $hook(); // TaintedCallable
+                        }, [(string) $_GET["hook"]]);
+                    }
+                }
+                final class A extends Base {}
+                final class B extends Base {}
+
+                (new A())->run();
+                (new B())->run();',
+            'a source in the body' => '<?php
+                abstract class Base {
+                    public function read(): string { return (string) $_GET["read"]; }
+                }
+                final class A extends Base {}
+                final class B extends Base {}
+
+                /** @psalm-taint-specialize */
+                function run(string $command): void {
+                    shell_exec($command); // TaintedShell
+                }
+                run((new A())->read());
+                run((new B())->read());',
+            'a key written in the body' => '<?php
+                abstract class Base {
+                    public function sign(string $value): string {
+                        return hash_hmac("sha256", $value, "written key"); // TaintedHardcodedSecret
+                    }
+                }
+                final class A extends Base {}
+                final class B extends Base {}
+
+                (new A())->sign("a");
+                (new B())->sign("b");',
+            'the property of each class, set from a source of its own' => '<?php
+                abstract class Base {
+                    public string $command = "";
+                    public function run(): void {
+                        shell_exec($this->command); // TaintedShell, TaintedShell
+                    }
+                }
+                final class A extends Base {}
+                final class B extends Base {}
+
+                $a = new A();
+                $a->command = (string) $_GET["a"];
+                $a->run();
+                $b = new B();
+                $b->command = (string) $_GET["b"];
+                $b->run();',
+            'arguments given at each call' => '<?php
+                abstract class Base {
+                    /** @psalm-taint-sink shell $command */
+                    public function run(string $command): void {} // TaintedShell, TaintedShell
+                }
+                final class A extends Base {}
+                final class B extends Base {}
+
+                $command = (string) $_GET["command"];
+                (new A())->run($command);
+                (new B())->run($command);',
+        ];
+
+        $provider = [];
+        foreach ($cases as $name => $code) {
+            $provider[$name] = [$code, false];
+            $provider[$name . ' TrackingUnusedVariables'] = [$code, true];
+        }
+
+        return $provider;
+    }
+
     /**
      * The taint issues expected are those named by the comments ending the lines of the code
      */
