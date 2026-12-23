@@ -5745,6 +5745,40 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'highOrderInvokableArgBindsTheTemplatesOfTheConstructorItself' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Constant {
+                        /**
+                         * @template K of int
+                         * @param K $key
+                         * @param T $value
+                         */
+                        public function __construct(public int $key, private mixed $value) {}
+
+                        /** @return T */
+                        public function __invoke(int $_i): mixed {
+                            return $this->value;
+                        }
+                    }
+
+                    /**
+                     * @template R
+                     * @param callable(int): R $c
+                     * @return R
+                     */
+                    function run(callable $c): mixed {
+                        return $c(1);
+                    }
+
+                    $string = run(new Constant(1, "s"));
+                ',
+                'assertions' => [
+                    '$string===' => "'s'",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'inferInvokableClassCallable' => [
                 'code' => '<?php
                     /**
@@ -10785,6 +10819,70 @@ final class CallableTest extends TestCase
                     function takesStrings(array $_pair): void {}
 
                     takesStrings(run("q", new Pair(5)));
+                ',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'highOrderInvokableArgChecksTheConstructorOfAParentClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Base {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+
+                        /** @return T */
+                        public function __invoke(int $_i): mixed {
+                            return $this->value;
+                        }
+                    }
+
+                    /** @extends Base<string> */
+                    final class Bound extends Base {}
+
+                    /**
+                     * @template R
+                     * @param callable(int): R $c
+                     * @return R
+                     */
+                    function run(callable $c): mixed {
+                        return $c(1);
+                    }
+
+                    run(new Bound(5));
+                ',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'highOrderInvokableArgChecksTheConstructorOfATrait' => [
+                'code' => '<?php
+                    /** @template T */
+                    trait Base {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+
+                        /** @return T */
+                        public function __invoke(int $_i): mixed {
+                            return $this->value;
+                        }
+                    }
+
+                    final class Bound {
+                        /** @use Base<string> */
+                        use Base;
+                    }
+
+                    /**
+                     * @template R
+                     * @param callable(int): R $c
+                     * @return R
+                     */
+                    function run(callable $c): mixed {
+                        return $c(1);
+                    }
+
+                    run(new Bound(5));
                 ',
                 'error_message' => 'InvalidArgument',
                 'error_levels' => [],
