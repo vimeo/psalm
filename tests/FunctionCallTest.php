@@ -263,6 +263,21 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'assertImportedUnderAnotherName' => [
+                'code' => '<?php
+                    namespace App;
+
+                    use function assert as check;
+
+                    function text(int|string $value): string {
+                        check(\is_string($value));
+
+                        return $value;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'assertInAnotherCase' => [
                 'code' => '<?php
                     function f(?string $s): int {
@@ -11451,6 +11466,21 @@ final class FunctionCallTest extends TestCase
                         }
                     }',
                 'error_message' => 'UndefinedFunction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:62 - Function unknown_function does not exist',
+            ],
+            'functionNamedAssertAssertsNothing' => [
+                'code' => '<?php
+                    namespace App;
+
+                    function assert(bool $condition): void { echo $condition ? "yes" : "no"; }
+
+                    function text(int|string $value): string {
+                        assert(\is_string($value));
+
+                        return $value;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'functionNamedFunctionExistsDoesNotGuardAFunction' => [
                 'code' => '<?php

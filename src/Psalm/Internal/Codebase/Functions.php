@@ -451,35 +451,40 @@ final class Functions
 
     /**
      * The function a call of $name calls, whether or not it exists: the function of the namespace or the imported one,
-     * or the global one PHP falls back to
+     * or the global one PHP falls back to. Its name has the casing of the code.
      *
-     * @return non-empty-lowercase-string
+     * @return non-empty-string
      */
-    public function getCalledFunctionId(Name $name, StatementsAnalyzer $statements_analyzer): string
+    public function getCalledFunctionName(Name $name, StatementsAnalyzer $statements_analyzer): string
     {
-        $written_name = $name->toLowerString();
+        $written_name = $name->toString();
 
         if ($name->isFullyQualified()) {
             return $written_name;
         }
 
-        $function_id = strtolower(
-            $this->getFullyQualifiedFunctionNameFromString($name->toString(), $statements_analyzer),
-        );
+        $function_name = $this->getFullyQualifiedFunctionNameFromString($written_name, $statements_analyzer);
 
-        return $function_id !== $written_name
+        return $function_name !== $written_name
             && self::canBeGlobalFunction($name, $statements_analyzer)
-            && !$this->functionExists($statements_analyzer, $function_id)
+            && !$this->functionExists($statements_analyzer, strtolower($function_name))
                 ? $written_name
-                : $function_id;
+                : $function_name;
+    }
+
+    /**
+     * @return non-empty-lowercase-string
+     */
+    public function getCalledFunctionId(Name $name, StatementsAnalyzer $statements_analyzer): string
+    {
+        return strtolower($this->getCalledFunctionName($name, $statements_analyzer));
     }
 
     /**
      * The one of the global functions that a call of $name calls, if it calls one of them
      *
-     * @template T as lowercase-string
-     * @param list<T> $function_ids
-     * @return T|null
+     * @param list<lowercase-string> $function_ids
+     * @return non-empty-lowercase-string|null
      */
     public function getCalledFunctionAmong(
         Name $name,
