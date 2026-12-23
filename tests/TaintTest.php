@@ -47059,7 +47059,10 @@ final class TaintTest extends TestCase
                         protected string $name = "";
                     }
 
-                    /** @mixin Data */
+                    /**
+                     * @mixin Data
+                     * @psalm-no-seal-properties
+                     */
                     final class Proxy {
                         public function __get(string $name): string {
                             return (string) $_GET[$name];
