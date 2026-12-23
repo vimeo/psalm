@@ -68,22 +68,31 @@ final class GlobalAnalyzer
         Context $context,
         ?Context $global_context,
     ): void {
-        // a file documenting its `$this` (`@var Foo $this`) is a template included from a method
-        if (!$context->collect_initializations && !$global_context && !isset($context->vars_in_scope['$this'])) {
-            IssueBuffer::maybeAdd(
-                new InvalidGlobal(
-                    'Cannot use global scope here (unless this file is included from a non-global scope)',
-                    new CodeLocation($statements_analyzer, $stmt),
-                ),
-                $statements_analyzer->getSource()->getSuppressedIssues(),
-            );
-        }
-
         $codebase = $statements_analyzer->codebase;
         $source = $statements_analyzer->getSource();
         $function_storage = $source instanceof FunctionLikeAnalyzer
             ? $source->getFunctionLikeStorage($statements_analyzer)
             : null;
+
+        // a file documenting its `$this` (`@var Foo $this`) is a template included from a method
+        if ($function_storage === null
+            && !$context->collect_initializations
+            && !$global_context
+            && !isset($context->vars_in_scope['$this'])
+        ) {
+            IssueBuffer::maybeAdd(
+                new InvalidGlobal(
+                    'Cannot use global scope here (unless this file is included from a non-global scope)',
+                    new CodeLocation($statements_analyzer, $stmt),
+                ),
+                $source->getSuppressedIssues(),
+            );
+        }
+
+        // the scope around a closure may be that of a function, whose variables are not globals
+        if ($global_context !== null && !$global_context->is_global) {
+            $global_context = null;
+        }
 
         // binding a global reads global state; writing through it is charged at the write
         $statements_analyzer->signalMutation(
@@ -128,15 +137,6 @@ final class GlobalAnalyzer
 
             $comment_type = $var_types[$var_id] ?? null;
 
-            // a second `global` changes nothing
-            if ($comment_type === null
-                && isset($context->bound_globals[$var_id], $context->vars_in_scope[$var_id])
-                && !$context->vars_in_scope[$var_id]->possibly_undefined
-                && !$context->vars_in_scope[$var_id]->possibly_undefined_from_try
-            ) {
-                continue;
-            }
-
             $declared_type = $comment_type
                 ?? self::getDeclaredType($statements_analyzer, $context, $function_storage, $var_id);
 
@@ -146,7 +146,13 @@ final class GlobalAnalyzer
                 ?? self::getTypeHeldInFileScope($codebase, $scope_context, $var_id);
 
             if (!$context->is_global) {
-                AssignmentAnalyzer::releaseVariable($statements_analyzer, $context, $var_id, $held_type);
+                AssignmentAnalyzer::releaseVariable(
+                    $statements_analyzer,
+                    $context,
+                    $var_id,
+                    // a second `global` leaves the variable as it is
+                    isset($context->bound_globals[$var_id]) ? null : $held_type,
+                );
             }
 
             if ($comment_type) {

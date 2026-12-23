@@ -19022,6 +19022,20 @@ final class TaintTest extends TestCase
                         echo (string) $GLOBALS["other"];
                     }',
             ],
+            'taintFreeArrayReplacingOneWithAReferenceToAGlobal' => [
+                'code' => '<?php
+                    function write(): void {
+                        $local = ["k" => ""];
+                        $local["k"] = &$GLOBALS["value"];
+                        $local = [];
+                        $local["k"] = (string) $_GET["a"];
+                    }
+
+                    function show(): void {
+                        global $value;
+                        echo (string) $value;
+                    }',
+            ],
             'taintFreeSanitizedGlobal' => [
                 'code' => '<?php
                     function stash(): void {
@@ -32661,6 +32675,35 @@ final class TaintTest extends TestCase
                     }
                     write();
                     read();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'fileScopeReferenceToAnItemOfGlobalsIsAGlobal' => [
+                'code' => '<?php
+                    $other = &$GLOBALS["value"];
+                    $other = (string) $_GET["a"];
+                    function read(): void {
+                        global $other;
+                        echo (string) $other;
+                    }
+                    read();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'globalBoundAgainInAClosureCapturingIt' => [
+                'code' => '<?php
+                    function write(): void {
+                        global $value;
+                        $f = function () use (&$value): void {
+                            global $value;
+                            $value = (string) $_GET["a"];
+                            read();
+                            $value = "";
+                        };
+                        $f();
+                    }
+                    function read(): void {
+                        global $value;
+                        echo (string) $value;
+                    }',
                 'error_message' => 'TaintedHtml',
             ],
             'staticVariableWrittenAfterExtract' => [

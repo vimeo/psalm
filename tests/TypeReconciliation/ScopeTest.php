@@ -494,24 +494,58 @@ final class ScopeTest extends TestCase
                             global $a;
                         }
                         return strlen($a->p);
-                    }
-                    function value(): int {
-                        global $v;
-                        $v = "a";
-                        global $v;
-                        return strlen($v);
                     }',
             ],
-            'globalBoundAgainOnceUnset' => [
+            'globalInAClosureIsNotTheVariableOfTheFunctionAroundIt' => [
+                'code' => '<?php
+                    /** @psalm-capabilities read-globals */
+                    function f(): int {
+                        $x = "local";
+                        $g = function (): bool {
+                            global $x;
+                            return $x === 1;
+                        };
+                        $x = "other";
+                        return $g() ? 1 : strlen($x);
+                    }',
+            ],
+            'globalInAClosureCapturingItByReference' => [
+                'code' => '<?php
+                    function f(): void {
+                        global $value;
+                        $g = function () use (&$value): void {
+                            global $value;
+                            $value = 1;
+                        };
+                        $g();
+                    }',
+            ],
+            'globalBoundAgainOnceReplaced' => [
                 'code' => '<?php
                     /** @global string $s */
                     function f(bool $b): string {
                         global $s;
                         if ($b) {
                             unset($s);
+                            $s = 1;
                         }
                         global $s;
                         return $s;
+                    }
+                    /** @global int $x */
+                    function inALoop(string $x, int $i): int {
+                        $sum = strlen($x);
+                        while ($i--) {
+                            global $x;
+                            $sum += $x;
+                        }
+                        return $sum;
+                    }
+                    /** @global int $x */
+                    function throughGlobals(): int {
+                        $x = &$GLOBALS["x"];
+                        global $x;
+                        return $x;
                     }',
             ],
             'staticAfterExtract' => [
