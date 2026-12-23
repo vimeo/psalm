@@ -34,6 +34,7 @@ use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
+use Psalm\Internal\Codebase\Functions;
 use Psalm\Internal\Codebase\ImpureFunctionsList;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\PhpDeprecations;
@@ -214,11 +215,13 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 return CloneAnalyzer::analyzeFuncCall($statements_analyzer, $stmt, $context);
             }
 
-            $calls_builtin_caller = ($original_function_id === 'call_user_func'
-                    || $original_function_id === 'call_user_func_array')
-                && self::callsGlobalFunction($statements_analyzer, $function_name, $original_function_id);
+            $builtin_caller = $codebase->functions->getCalledFunctionAmong(
+                $function_name,
+                $statements_analyzer,
+                ['call_user_func', 'call_user_func_array'],
+            );
 
-            if ($calls_builtin_caller && $original_function_id === 'call_user_func') {
+            if ($builtin_caller === 'call_user_func') {
                 $other_args = array_slice($args, 1);
 
                 $function_name = $args[0]->value;
@@ -230,7 +233,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 );
             }
 
-            if ($calls_builtin_caller && $original_function_id === 'call_user_func_array' && isset($args[1])) {
+            if ($builtin_caller === 'call_user_func_array' && isset($args[1])) {
                 $function_name = $args[0]->value;
 
                 $list = $args[1]->value;
@@ -413,7 +416,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         $set_inside_conditional = false;
         $arguments_analyzed = true;
         $was_inside_assert = $context->inside_assert;
-        $is_assert = $function_name instanceof PhpParser\Node\Name && $function_name->toLowerString() === 'assert';
+        $is_assert = $function_name instanceof PhpParser\Node\Name
+            && strtolower((string) $function_call_info->function_id) === 'assert';
 
         if ($is_assert) {
             $context->inside_assert = true;
@@ -1656,17 +1660,6 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     }
 
     /**
-     * PHP falls back to the global function only for an unqualified name that `use function` doesn't import
-     */
-    private static function canBeGlobalFunction(
-        StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Name $function_name,
-    ): bool {
-        return $function_name->isUnqualified()
-            && !isset($statements_analyzer->getAliases()->functions[strtolower($function_name->getFirst())]);
-    }
-
-    /**
      * Resolves the function the call names, in $function_call_info, which keeps what the other callables of a union do
      */
     private static function handleNamedFunction(
@@ -1700,7 +1693,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             strtolower($function_call_info->function_id),
         );
 
-        $can_be_global_function = self::canBeGlobalFunction($statements_analyzer, $function_name);
+        $can_be_global_function = Functions::canBeGlobalFunction($function_name, $statements_analyzer);
 
         if (!$namespaced_function_exists && $can_be_global_function) {
             $function_call_info->in_call_map = InternalCallMapHandler::inCallMap($original_function_id);
@@ -3824,30 +3817,6 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         return true;
-    }
-
-    /**
-     * Whether the name calls the global function, resolved as handleNamedFunction() resolves it: not a function of
-     * the namespace or one `use function` imports under that name
-     *
-     * @param lowercase-string $global_function_id
-     */
-    public static function callsGlobalFunction(
-        StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Name $function_name,
-        string $global_function_id,
-    ): bool {
-        $functions = $statements_analyzer->codebase->functions;
-        $function_id = strtolower(
-            $function_name->isFullyQualified()
-                ? $function_name->toString()
-                : $functions->getFullyQualifiedFunctionNameFromString($function_name->toString(), $statements_analyzer),
-        );
-
-        return $function_id === $global_function_id
-            || (strtolower($function_name->toString()) === $global_function_id
-                && self::canBeGlobalFunction($statements_analyzer, $function_name)
-                && !$functions->functionExists($statements_analyzer, $function_id));
     }
 
     /**
