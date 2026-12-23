@@ -797,12 +797,11 @@ final class IfConditionalAnalyzer
 
     /**
      * Whether the condition is only true after both operands of an `||` it negates, or of an `&&` it compares with
-     * `true`, were evaluated. Not for deeply nested conditions: the variables they assign are derived by analysing
-     * them again, which takes twice as long for each level.
+     * `true`, were evaluated.
      *
      * @psalm-mutation-free
      */
-    public static function isTrueOnlyAfterANegatedOr(PhpParser\Node\Expr $cond): bool
+    private static function isTrueOnlyAfterANegatedOr(PhpParser\Node\Expr $cond): bool
     {
         if ($cond instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
             || $cond instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
@@ -810,7 +809,22 @@ final class IfConditionalAnalyzer
             return self::isTrueOnlyAfterANegatedOr($cond->left) || self::isTrueOnlyAfterANegatedOr($cond->right);
         }
 
-        return count(FormulaGenerator::getExprsEvaluatedWhere($cond, true)) > 1
+        return count(FormulaGenerator::getExprsEvaluatedWhere($cond, true)) > 1;
+    }
+
+    /**
+     * Whether to analyse the operand of an `&&` or the condition of a loop again to derive the variables it assigns.
+     * Each level of a nested condition would double the analyses of the levels in it, so not while one is analysed
+     * again, nor for a deeply nested one.
+     *
+     * @psalm-mutation-free
+     */
+    public static function isWorthAnalyzingAgain(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $cond,
+    ): bool {
+        return !$statements_analyzer->node_data->isTrialInProgress()
+            && self::isTrueOnlyAfterANegatedOr($cond)
             && !self::nestsConditionsDeeperThan($cond, self::MAX_NESTED_CONDITIONS);
     }
 
