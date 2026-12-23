@@ -1465,10 +1465,10 @@ final class Context
 
         if ($changed) {
             $this->vars_in_scope[$var_id] = $type->setTypes($atomic_types);
-        }
 
-        // the shapes of the objects the object is a property of have it narrowed as well
-        $this->forgetNarrowedShapeProperty($var_id);
+            // the shapes of the objects the object is a property of have it narrowed as well
+            $this->forgetNarrowedShapeProperty($var_id);
+        }
     }
 
     /**
