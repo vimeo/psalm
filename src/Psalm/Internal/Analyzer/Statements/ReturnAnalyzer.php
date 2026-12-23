@@ -13,7 +13,6 @@ use Psalm\Internal\Analyzer\ClassAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
-use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\ConstructorExits;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
@@ -133,7 +132,7 @@ final class ReturnAnalyzer
         PhpParser\Node\Stmt\Return_ $stmt,
         Context $context,
     ): void {
-        $var_comment_type = self::applyVarComments($statements_analyzer, $stmt, $context);
+        $var_comment_type = AssignmentAnalyzer::applyVarComments($statements_analyzer, $stmt, $context, false);
 
         if ($stmt->expr) {
             // a `return` of a file included in the returned expression must not end that expression's use
@@ -197,55 +196,6 @@ final class ReturnAnalyzer
         if ($source instanceof FunctionLikeAnalyzer) {
             $source->addReturnTypes($context);
         }
-    }
-
-    /**
-     * Gives the variables the types the `@var` tags above the statement declare
-     *
-     * @return ?Union the type of the `@var` that names no variable: that of the returned value
-     */
-    private static function applyVarComments(
-        StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Stmt\Return_ $stmt,
-        Context $context,
-    ): ?Union {
-        $doc_comment = $stmt->getDocComment();
-
-        if ($doc_comment === null) {
-            return null;
-        }
-
-        $returned_type = null;
-
-        foreach (CommentAnalyzer::getVarComments($doc_comment, $statements_analyzer, $stmt) as $var_comment) {
-            if (!$var_comment->type) {
-                continue;
-            }
-
-            [$comment_type, $type_location] = AssignmentAnalyzer::getVarDocblockType(
-                $statements_analyzer,
-                $var_comment,
-                $var_comment->type,
-                $context,
-            );
-
-            if (!$var_comment->var_id) {
-                $returned_type = $comment_type;
-                continue;
-            }
-
-            AssignmentAnalyzer::setVarTypeFromDocblock(
-                $statements_analyzer,
-                $var_comment,
-                $var_comment->var_id,
-                $comment_type,
-                $type_location,
-                $context,
-                false,
-            );
-        }
-
-        return $returned_type;
     }
 
     private static function getReturnedType(
