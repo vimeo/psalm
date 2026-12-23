@@ -98,7 +98,7 @@ final class WorkerManipulationTest extends DeferredAnalyzerTestCase
                 abstract public function bar(): void;
             }');
 
-        foreach (['a.php' => 'LogicException', 'b.php' => 'RuntimeException'] as $file_name => $exception) {
+        foreach (['a.php' => 'RuntimeException', 'b.php' => 'LogicException'] as $file_name => $exception) {
             $this->addFile(self::$src_dir_path . $file_name, '<?php
                 final class UsesT' . $exception . ' {
                     use T;
