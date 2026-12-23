@@ -6,10 +6,7 @@ namespace Psalm\Internal\Provider\ParamsProvider;
 
 use Override;
 use PhpParser\Node\Expr;
-use PhpParser\Node\Expr\ArrayDimFetch;
-use PhpParser\Node\Expr\PropertyFetch;
-use PhpParser\Node\Expr\StaticPropertyFetch;
-use PhpParser\Node\Expr\Variable;
+use PhpParser\Node\Expr\CallLike;
 use Psalm\CodeLocation;
 use Psalm\Config;
 use Psalm\Context;
@@ -122,21 +119,26 @@ final class ArrayMultisortParamsProvider implements FunctionParamsProviderInterf
 
             $expr = $call_arg->value;
             $arg_type = SimpleTypeInferer::inferWithConstFallback($statements_source, $expr, $context);
-            $is_variable = $arg_type === null
-                && ($expr instanceof Variable
-                    || $expr instanceof ArrayDimFetch
-                    || $expr instanceof PropertyFetch
-                    || $expr instanceof StaticPropertyFetch);
-            $variable_type = $is_variable ? self::getVariableType($statements_source, $expr, $context) : null;
-            $arg_type ??= $variable_type
-                ?? OverloadSelector::getArgTypes($statements_source, [$call_arg], $context)[0]
-                ?? null;
+            $variable_type = null;
+
+            if ($arg_type === null) {
+                // the type in scope for a call is the one memoized for it
+                $is_call = $expr instanceof CallLike;
+                $variable_type = $is_call ? null : self::getVariableType($statements_source, $expr, $context);
+                $arg_type = $variable_type
+                    ?? OverloadSelector::getArgTypes($statements_source, [$call_arg], $context)[0]
+                    ?? null;
+
+                if ($variable_type === null && !$is_call) {
+                    $has_unknown_arg = true;
+                }
+            }
 
             if ($arg_type !== null && $arg_type->isArray()) {
                 $has_sort_order = false;
                 $has_sort_flags = false;
 
-                if ($is_variable) {
+                if ($variable_type !== null) {
                     $has_by_ref_array = true;
                     $first_redundant_key = null;
                 } else {
