@@ -3962,6 +3962,56 @@ final class WhileTest extends TestCase
                         }
                     }',
             ],
+            'variableAssignedBeforeABreakOfTwoLoopsInAnIf' => [
+                'code' => '<?php
+                    /** @param list<int> $l */
+                    function f(bool $b, array $l): string {
+                        $x = null;
+                        if ($b) {
+                            while (true) {
+                                foreach ($l as $i) {
+                                    if ($i > 3) {
+                                        $x = "a";
+                                        break 2;
+                                    }
+                                }
+                            }
+                        }
+                        return $x === null ? "" : $x;
+                    }',
+            ],
+            'codeAfterAnInfiniteLoopLeftByAContinueOfTheLoopAroundItIsNotReached' => [
+                'code' => '<?php
+                    /** @param list<int> $l */
+                    function f(?string $a, array $l): void {
+                        foreach ($l as $i) {
+                            if ($a === null) {
+                                while (true) {
+                                    if (random_int(0, 5) > $i) {
+                                        continue 2;
+                                    }
+                                }
+                            }
+                            echo strlen($a);
+                        }
+                    }',
+            ],
+            'codeAfterAnInfiniteLoopLeftByABreakOfTheLoopAroundItIsNotReached' => [
+                'code' => '<?php
+                    /** @param list<int> $l */
+                    function f(?string $a, array $l): void {
+                        foreach ($l as $i) {
+                            if ($a === null) {
+                                while (true) {
+                                    if (random_int(0, 5) > $i) {
+                                        break 2;
+                                    }
+                                }
+                            }
+                            echo strlen($a);
+                        }
+                    }',
+            ],
             'variableAssignedInTheRightOperandOfOrIsDefinedAfterTheLoop' => [
                 'code' => <<<'PHP'
                     <?php

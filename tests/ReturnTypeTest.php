@@ -605,6 +605,93 @@ final class ReturnTypeTest extends TestCase
                         }
                     }',
             ],
+            'forThatIsAlwaysEnteredAlwaysReturning' => [
+                'code' => '<?php
+                    function f(): int {
+                        for ($i = 0; $i < 3; $i++) {
+                            return $i;
+                        }
+                    }',
+            ],
+            'whileThatIsAlwaysEnteredAlwaysReturning' => [
+                'code' => '<?php
+                    function f(): int {
+                        $i = 0;
+                        while ($i < 3) {
+                            return $i;
+                        }
+                    }',
+            ],
+            'doWhileBodyAlwaysReturningAfterALoopThatContinues' => [
+                'code' => '<?php
+                    /** @param list<int> $l */
+                    function f(array $l): int {
+                        do {
+                            foreach ($l as $x) {
+                                if ($x > 1) {
+                                    continue;
+                                }
+                                echo $x;
+                            }
+                            return 1;
+                        } while ($l);
+                    }',
+            ],
+            'blockAlwaysReturning' => [
+                'code' => '<?php
+                    function f(?string $a): int {
+                        if ($a === null) {
+                            echo "none";
+                            {
+                                return 0;
+                            }
+                        }
+                        {
+                            return strlen($a);
+                        }
+                    }',
+            ],
+            'infiniteLoopReturningOrContinuing' => [
+                'code' => '<?php
+                    function f(bool $a): int {
+                        while (true) {
+                            if ($a) {
+                                return 1;
+                            } else {
+                                continue;
+                            }
+                            break;
+                        }
+                    }',
+            ],
+            'finallyThatReturnsReplacesABreakOfTheTry' => [
+                'code' => '<?php
+                    function f(): int {
+                        while (true) {
+                            try {
+                                echo "a";
+                                break;
+                            } finally {
+                                return 1;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
+            ],
+            'infiniteLoopWhoseInnerLoopsAreLeftBeforeAReturn' => [
+                'code' => '<?php
+                    function f(bool $a, bool $b): int {
+                        while (true) {
+                            while ($a) {
+                                while ($b) {
+                                    break 2;
+                                }
+                            }
+                            return 1;
+                        }
+                    }',
+            ],
             'switchBreakWithFallthroughDefaultStillReturns' => [
                 'code' => '<?php
                     function afterSwitch(int $value): int {
@@ -4452,6 +4539,161 @@ final class ReturnTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'Not all code paths of f end in a return statement',
+            ],
+            'infiniteLoopLeftByABreakOfAnInnerLoop' => [
+                'code' => '<?php
+                    /** @param list<int> $l */
+                    function f(array $l): int {
+                        while (true) {
+                            foreach ($l as $x) {
+                                if ($x > 3) {
+                                    break 2;
+                                }
+                            }
+                        }
+                    }',
+                'error_message' => 'Not all code paths of f end in a return statement',
+            ],
+            'infiniteLoopLeftByGoto' => [
+                'code' => '<?php
+                    function f(bool $b): int {
+                        while (true) {
+                            if ($b) {
+                                goto end;
+                            }
+                        }
+                        end:
+                    }',
+                'error_message' => 'Not all code paths of f end in a return statement',
+            ],
+            'infiniteForLeftByGoto' => [
+                'code' => '<?php
+                    function f(bool $b): int {
+                        for (;;) {
+                            if ($b) {
+                                goto end;
+                            }
+                        }
+                        end:
+                    }',
+                'error_message' => 'Not all code paths of f end in a return statement',
+            ],
+            'infiniteLoopLeftByTheFirstOfTwoCatches' => [
+                'code' => '<?php
+                    function g(): int {
+                        return random_int(0, 1);
+                    }
+
+                    function f(): int {
+                        while (true) {
+                            try {
+                                return g();
+                            } catch (LogicException $_e) {
+                                break;
+                            } catch (RuntimeException $_e) {
+                                echo "again";
+                            }
+                        }
+                    }',
+                'error_message' => 'Not all code paths of f end in a return statement',
+            ],
+            'infiniteLoopLeftByAFinally' => [
+                'code' => '<?php
+                    function f(): int {
+                        while (true) {
+                            try {
+                                return random_int(0, 1);
+                            } finally {
+                                break;
+                            }
+                        }
+                    }',
+                'error_message' => 'Not all code paths of f end in a return statement',
+            ],
+            'infiniteLoopAFinallyMayLeave' => [
+                'code' => '<?php
+                    function f(bool $b): int {
+                        while (true) {
+                            try {
+                                echo random_int(0, 1);
+                            } finally {
+                                if ($b) {
+                                    break;
+                                }
+                            }
+                        }
+                    }',
+                'error_message' => 'Not all code paths of f end in a return statement',
+            ],
+            'forThatMayNotBeEnteredAlwaysReturning' => [
+                'code' => '<?php
+                    function f(int $n): int {
+                        for ($i = 0; $i < $n; $i++) {
+                            return $i;
+                        }
+                    }',
+                'error_message' => 'Not all code paths of f end in a return statement',
+            ],
+            'forThatIsAlwaysEnteredMayBreak' => [
+                'code' => '<?php
+                    function f(bool $b): int {
+                        for ($i = 0; $i < 3; $i++) {
+                            if ($b) {
+                                break;
+                            }
+                            return $i;
+                        }
+                    }',
+                'error_message' => 'Not all code paths of f end in a return statement',
+            ],
+            'forThatIsAlwaysEnteredMayContinue' => [
+                'code' => '<?php
+                    function f(bool $b): int {
+                        for ($i = 0; $i < 3; $i++) {
+                            if ($b) {
+                                continue;
+                            }
+                            return $i;
+                        }
+                    }',
+                'error_message' => 'Not all code paths of f end in a return statement',
+            ],
+            'blockThatMayNotReturn' => [
+                'code' => '<?php
+                    function f(bool $b): int {
+                        {
+                            if ($b) {
+                                return 1;
+                            }
+                        }
+                    }',
+                'error_message' => 'Not all code paths of f end in a return statement',
+            ],
+            'switchOfATraitMethodMatchesEveryValueOfOnlyOneClass' => [
+                'code' => '<?php
+                    trait T {
+                        public function f(): int {
+                            switch ($this->x) {
+                                case "a":
+                                    return 1;
+                            }
+                        }
+                    }
+
+                    final class A {
+                        use T;
+
+                        /** @var "a" */
+                        private string $x = "a";
+                    }
+
+                    final class B {
+                        use T;
+
+                        /** @var "a"|"b" */
+                        private string $x = "a";
+                    }',
+                'error_message' => 'Not all code paths of T::f end in a return statement',
             ],
             'objectCastOfAnArrayIsNotAnotherClass' => [
                 'code' => '<?php

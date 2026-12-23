@@ -41,6 +41,9 @@ final class SwitchAnalyzer
         PhpParser\Node\Stmt\Switch_ $stmt,
         Context $context,
     ): ?bool {
+        // read by ScopeAnalyzer::getControlActions(); the method of a trait is analysed again for each class using it
+        $stmt->setAttribute('allMatched', false);
+
         $was_inside_conditional = $context->inside_conditional;
 
         $context->inside_conditional = true;
