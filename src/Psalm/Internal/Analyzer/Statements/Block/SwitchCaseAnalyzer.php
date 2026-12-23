@@ -64,7 +64,6 @@ use function array_key_first;
 use function array_slice;
 use function array_values;
 use function count;
-use function in_array;
 use function is_string;
 use function preg_match;
 use function reset;
@@ -404,12 +403,14 @@ final class SwitchCaseAnalyzer
         if ($case_context->isUnreachableForThis()) {
             $case_exit_type = 'return_throw';
             $case_context->has_returned = true;
-        } elseif ($case_context->has_returned
-            && ($case_exit_type === 'break' || $case_exit_type === 'hybrid')
-            && ($case_scope->break_vars === null || in_array(ScopeAnalyzer::ACTION_NONE, $case_actions, true))
-        ) {
+        } elseif ($case_context->has_returned && ($case_exit_type === 'break' || $case_exit_type === 'hybrid')) {
             // only the analysis tells that a call never returns, or that a loop never ends
-            $case_exit_type = 'return_throw';
+            $analysed_case_actions = SwitchAnalyzer::getCaseActions($statements_analyzer, $case, $context, true);
+
+            if (ScopeAnalyzer::leavesScope($analysed_case_actions)) {
+                $case_actions = $analysed_case_actions;
+                $case_exit_type = SwitchAnalyzer::getExitType($case_actions, $case_exit_type);
+            }
         }
 
         foreach ($case_scope->references_in_scope_at_breaks as $references_in_scope_at_break) {
