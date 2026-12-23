@@ -2687,6 +2687,38 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'callableObjectShapeIsCalledWithTheKnownSignature' => [
+                'code' => '<?php
+                    class Open {
+                        public function __invoke(string $s): int {
+                            return strlen($s);
+                        }
+                    }
+
+                    /**
+                     * @param object{a: int} $s
+                     * @param callable-object(int): string $c
+                     */
+                    function f(object $s, object $c): void {
+                        if (is_callable($s) && $c === $s) {
+                            $called = $c(1);
+                            /** @psalm-check-type-exact $called = string */;
+                        }
+                    }
+
+                    /**
+                     * @param object{a: int}&Open&callable-object $o
+                     * @param object{a: int}&Open $p
+                     */
+                    function g(object $o, object $p): void {
+                        $invoked = $o->__invoke("x");
+                        $called = $o("x");
+                        $other = $p("x");
+                        /** @psalm-check-type-exact $invoked = int */;
+                        /** @psalm-check-type-exact $called = int */;
+                        /** @psalm-check-type-exact $other = int */;
+                    }',
+            ],
             'callableCanBeIdenticalToAnObjectShape' => [
                 'code' => '<?php
                     /** @param object{a: int} $o */
@@ -10010,6 +10042,20 @@ final class CallableTest extends TestCase
                         takesIntToString($o);
                     }',
                 'error_message' => 'InvalidArgument',
+            ],
+            'invokeOfACallableObjectShapeOfAClass' => [
+                'code' => '<?php
+                    class Open {
+                        public function __invoke(string $s): int {
+                            return strlen($s);
+                        }
+                    }
+
+                    /** @param object{a: int}&Open&callable-object $o */
+                    function f(object $o): int {
+                        return $o->__invoke();
+                    }',
+                'error_message' => 'TooFewArguments',
             ],
             'closureShapeOfAnotherSignature' => [
                 'code' => '<?php
