@@ -263,6 +263,21 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'assertImportedUnderAnotherName' => [
+                'code' => '<?php
+                    namespace App;
+
+                    use function assert as check;
+
+                    function text(int|string $value): string {
+                        check(\is_string($value));
+
+                        return $value;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'assertInAnotherCase' => [
                 'code' => '<?php
                     function f(?string $s): int {
@@ -7313,6 +7328,42 @@ final class FunctionCallTest extends TestCase
                         echo call_user_func("strlen", []);
                     }',
             ],
+            'callUserFuncImportedUnderAnotherNameIsTheBuiltin' => [
+                'code' => '<?php
+                    namespace App;
+
+                    use function call_user_func as call;
+                    use function call_user_func_array as callWithArray;
+
+                    function length(string $s): int { return \strlen($s); }
+
+                    $a = call("App\length", "a");
+                    $b = callWithArray("App\length", ["a"]);',
+                'assertions' => [
+                    '$a' => 'int',
+                    '$b' => 'int',
+                ],
+            ],
+            'missingImportedFunctionIsNotTheGlobalOne' => [
+                'code' => '<?php
+                    namespace App;
+
+                    use function Missing\is_string;
+
+                    /** @var int|string $value */
+                    $value = 1;
+                    $kept = is_string($value) ? $value : 0;
+
+                    /** @var list<int|string> $values */
+                    $values = [];
+                    $filtered = \array_filter($values, is_string(...));',
+                'assertions' => [
+                    '$kept' => 'int|string',
+                    '$filtered' => 'array<int<0, max>, int|string>',
+                ],
+                'ignored_issues' => ['UndefinedFunction', 'MixedArgument'],
+                'php_version' => '8.1',
+            ],
             'callUserFuncArrayPassesAReferenceOfAListWithAReference' => [
                 'code' => '<?php
                     /** @param array<int> $items */
@@ -11415,6 +11466,34 @@ final class FunctionCallTest extends TestCase
                         }
                     }',
                 'error_message' => 'UndefinedFunction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:62 - Function unknown_function does not exist',
+            ],
+            'functionNamedAssertAssertsNothing' => [
+                'code' => '<?php
+                    namespace App;
+
+                    function assert(bool $condition): void { echo $condition ? "yes" : "no"; }
+
+                    function text(int|string $value): string {
+                        assert(\is_string($value));
+
+                        return $value;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'functionNamedFunctionExistsDoesNotGuardAFunction' => [
+                'code' => '<?php
+                    namespace App;
+
+                    function function_exists(string $name): bool { return $name !== ""; }
+
+                    if (!function_exists("missing")) {
+                        exit(1);
+                    }
+
+                    \missing();',
+                'error_message' => 'UndefinedFunction',
             ],
             'functionExistsDoesNotGuardAnotherFunctionInTheSameCondition' => [
                 'code' => '<?php

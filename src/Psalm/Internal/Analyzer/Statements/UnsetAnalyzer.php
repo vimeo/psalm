@@ -49,7 +49,6 @@ use function is_int;
 use function is_string;
 use function max;
 use function strlen;
-use function strtolower;
 use function substr;
 
 /**
@@ -351,7 +350,11 @@ final class UnsetAnalyzer
 
         return $key instanceof PhpParser\Node\Expr\FuncCall
             && $key->name instanceof PhpParser\Node\Name
-            && strtolower($key->name->getLast()) === $function_id
+            && $statements_analyzer->codebase->functions->getCalledFunctionAmong(
+                $key->name,
+                $statements_analyzer,
+                [$function_id],
+            ) !== null
             && isset($key->args[0])
             && !isset($key->args[1])
             && $key->args[0] instanceof PhpParser\Node\Arg

@@ -6,7 +6,6 @@ namespace Psalm\Internal\Analyzer\Statements\Expression\BinaryOp;
 
 use PhpParser;
 use Psalm\CodeLocation;
-use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
@@ -224,7 +223,7 @@ final class AndAnalyzer
 
         $right_context->inside_logical_operand = true;
         $right_context->is_and_operand_of_and = self::isAnd($stmt->right);
-        self::guardClassesOfRight($stmt->left, $context, $right_context, $codebase);
+        self::guardClassesOfRight($statements_analyzer, $stmt->left, $context, $right_context);
 
         $partitioned_clauses = AlgebraAnalyzer::removeReconciledClauses(
             [...$left_context->clauses, ...$left_clauses],
@@ -443,18 +442,19 @@ final class AndAnalyzer
      * GuardedClasses doesn't follow (`(bool) class_exists(A::class)`), which every check adds
      */
     private static function guardClassesOfRight(
+        StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr $left,
         Context $context,
         Context $right_context,
-        Codebase $codebase,
     ): void {
         $right_context->phantom_classes = [
             ...$context->phantom_classes,
             ...GuardedClasses::notCheckedIn(
+                $statements_analyzer,
                 array_diff_key($right_context->phantom_classes, $context->phantom_classes),
                 $left,
             ),
-            ...GuardedClasses::unknownWhenResult($left, true, $codebase),
+            ...GuardedClasses::unknownWhenResult($statements_analyzer, $left, true),
         ];
     }
 

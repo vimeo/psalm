@@ -2535,9 +2535,6 @@ final class AssertionFinder
     }
 
     /**
-     * The id of the function called, resolved like FunctionCallAnalyzer does: the function of the namespace, or
-     * the imported one, if it exists, else the global function PHP falls back to.
-     *
      * @return lowercase-string|null
      */
     private static function getCalledFunctionId(PhpParser\Node\Expr\FuncCall $expr, FileSource $source): ?string
@@ -2546,21 +2543,9 @@ final class AssertionFinder
             return null;
         }
 
-        $function_name = $expr->name->toLowerString();
-
-        if ($expr->name instanceof PhpParser\Node\Name\FullyQualified || !$source instanceof StatementsAnalyzer) {
-            return $function_name;
-        }
-
-        $functions = $source->getCodebase()->functions;
-        $function_id = strtolower($functions->getFullyQualifiedFunctionNameFromString(
-            $expr->name->toString(),
-            $source,
-        ));
-
-        return $function_id === $function_name || $functions->functionExists($source, $function_id)
-            ? $function_id
-            : $function_name;
+        return $source instanceof StatementsAnalyzer
+            ? $source->codebase->functions->getCalledFunctionId($expr->name, $source)
+            : $expr->name->toLowerString();
     }
 
     /**
@@ -2579,13 +2564,12 @@ final class AssertionFinder
             return false;
         }
 
-        $written_name = $expr->name->toLowerString();
+        $is_one_of = $source instanceof StatementsAnalyzer
+            ? $source->codebase->functions->getCalledFunctionAmong($expr->name, $source, $lowercase_names) !== null
+            : in_array($expr->name->toLowerString(), $lowercase_names, true);
 
-        // only an import gives a global function another name: most calls need no resolution
-        return (in_array($written_name, $lowercase_names, true)
-                || isset($source->getAliases()->functions[$written_name]))
+        return $is_one_of
             && !$expr->isPartialFunctionApplication()
-            && in_array(self::getCalledFunctionId($expr, $source), $lowercase_names, true)
             && count($expr->getArgs()) >= $min_args;
     }
 
