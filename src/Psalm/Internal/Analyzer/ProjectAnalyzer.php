@@ -821,7 +821,9 @@ final class ProjectAnalyzer
             $destination_prefix = substr($destination, 0, -1);
 
             foreach ($this->codebase->classlike_storage_provider->getAll() as $class_storage) {
-                if (str_starts_with(strtolower($class_storage->name), $source_prefix)
+                // an anonymous class has no name to change
+                if ($class_storage->location !== null
+                    && str_starts_with(strtolower($class_storage->name), $source_prefix)
                     && $this->isProjectClass($class_storage)
                 ) {
                     $this->to_refactor[$class_storage->name]
@@ -1248,14 +1250,16 @@ final class ProjectAnalyzer
 
         $class_storages = $this->getRelatedClasses($method_id->fq_class_name, $method_name, $related);
 
-        // a subclass may have its own method of the new name of a private one
-        if ($this->codebase->methods->getStorage($method_id)->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE) {
+        // a subclass may have its own method of the new name of a private one, but not a class using its trait
+        if ($class_storages[strtolower($method_id->fq_class_name)]->is_trait
+            || $this->codebase->methods->getStorage($method_id)->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE
+        ) {
             foreach ($this->codebase->classlike_storage_provider->getAll() as $class_storage) {
                 $declaring_method_id = $class_storage->declaring_method_ids[$method_name] ?? null;
 
                 if ($declaring_method_id !== null
                     && isset($class_storages[strtolower($declaring_method_id->fq_class_name)])
-                    && isset($class_storage->methods[strtolower($new_name)])
+                    && isset($class_storage->declaring_method_ids[strtolower($new_name)])
                 ) {
                     throw new RefactorException(
                         'Destination method ' . $class_storage->name . '::' . $new_name . ' already exists',
