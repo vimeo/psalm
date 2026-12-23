@@ -11435,6 +11435,88 @@ final class FunctionTemplateTest extends TestCase
                     '$bareLast===' => "'s'|array{k: 's'}",
                 ],
             ],
+            'alternativesTakingPartsOfAnItemAreKeptWhateverTheOrderOfTheItems' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param array{a: list<T>, b: T|list<T>} $x
+                     * @return T
+                     */
+                    function listLast(array $x) {
+                        return $x["a"][0];
+                    }
+
+                    /**
+                     * @template T
+                     * @param array{b: T|list<T>, a: list<T>} $x
+                     * @return T
+                     */
+                    function listFirst(array $x) {
+                        return $x["a"][0];
+                    }
+
+                    /**
+                     * @template T
+                     * @param array{a: iterable<T>, b: T|iterable<T>} $x
+                     * @return T
+                     */
+                    function iterableLast(array $x) {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @template T
+                     * @param array{b: T|iterable<T>, a: iterable<T>} $x
+                     * @return T
+                     */
+                    function iterableFirst(array $x) {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @param list<string> $list
+                     * @param list<string>|int $list_or_int
+                     * @param iterable<string> $iterable
+                     * @param iterable<string>|int $iterable_or_int
+                     */
+                    function test(array $list, $list_or_int, iterable $iterable, $iterable_or_int): void {
+                        $listLast = listLast(["a" => $list, "b" => $list_or_int]);
+                        /** @psalm-check-type-exact $listLast = int|string */
+                        $listFirst = listFirst(["b" => $list_or_int, "a" => $list]);
+                        /** @psalm-check-type-exact $listFirst = int|string */
+                        $iterableLast = iterableLast(["a" => $iterable, "b" => $iterable_or_int]);
+                        /** @psalm-check-type-exact $iterableLast = int|string */
+                        $iterableFirst = iterableFirst(["b" => $iterable_or_int, "a" => $iterable]);
+                        /** @psalm-check-type-exact $iterableFirst = int|string */
+                    }',
+            ],
+            'emptyAlternativeOfAnItemLeavesTheTypeToTheOtherItems' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param array{a: T, b: T|iterable<T>} $x
+                     * @return T
+                     */
+                    function emptyLast(array $x) {
+                        return $x["a"];
+                    }
+
+                    /**
+                     * @template T
+                     * @param array{b: T|iterable<T>, a: T} $x
+                     * @return T
+                     */
+                    function emptyFirst(array $x) {
+                        return $x["a"];
+                    }
+
+                    $last = emptyLast(["a" => 1, "b" => []]);
+                    $first = emptyFirst(["b" => [], "a" => 1]);',
+                'assertions' => [
+                    '$last===' => '1',
+                    '$first===' => '1',
+                ],
+            ],
             'templateOfSeveralMembersOfAnIntersectionIsBoundByEach' => [
                 'code' => '<?php
                     /** @template-covariant T */
