@@ -371,6 +371,51 @@ final class TypeParseTest extends TestCase
         $this->assertSame($value, $from_docblock_text->value);
     }
 
+    #[DataProvider('providerNamespacedGenericTypes')]
+    public function testGenericTypeToNamespacedString(string $type, string $psalm_format, string $phpdoc_format): void
+    {
+        $parsed_type = Type::parseString($type);
+
+        $this->assertSame($psalm_format, $parsed_type->toNamespacedString(null, [], null, false));
+        $this->assertSame($phpdoc_format, $parsed_type->toNamespacedString(null, [], null, true));
+        $this->assertSame($parsed_type->getId(), Type::parseString($psalm_format)->getId());
+    }
+
+    /**
+     * @return iterable<string, array{string, string, string}>
+     * @psalm-pure
+     */
+    public static function providerNamespacedGenericTypes(): iterable
+    {
+        yield 'array' => ['array<array-key, mixed>', 'array', 'array'];
+        yield 'array of a value' => ['array<int>', 'array<int>', 'int[]'];
+        yield 'array of a key' => ['array<int, mixed>', 'array<int, mixed>', 'array'];
+        yield 'non-empty array' => ['non-empty-array', 'non-empty-array', 'array'];
+        yield 'non-empty array of a value' => ['non-empty-array<int>', 'non-empty-array<int>', 'int[]'];
+        yield 'non-empty array of a key and a value' => [
+            'non-empty-array<string, A|B>',
+            'non-empty-array<string, A|B>',
+            '(A|B)[]',
+        ];
+        yield 'iterable' => ['iterable<int, string>', 'iterable<int, string>', 'iterable'];
+        yield 'intersection of an iterable' => [
+            'iterable<int, string>&Countable',
+            'iterable<int, string>&Countable',
+            'iterable&Countable',
+        ];
+        yield 'intersection of a generic object' => ['A<int>&B<string>', 'A<int>&B<string>', 'A&B'];
+        yield 'intersection of a generic object and callable-objects' => [
+            'A<int>&(callable-object(int): string)&B',
+            'A<int>&B&(callable-object(int):string)',
+            'A&B&callable-object',
+        ];
+        yield 'intersection of static and an iterable' => [
+            'static&iterable<int, string>',
+            'static&iterable<int, string>',
+            'static&iterable',
+        ];
+    }
+
     public function testGenericWithTrailingComma(): void
     {
         $this->assertSame('array<int, string>', (string) Type::parseString('array<int, string,>'));
