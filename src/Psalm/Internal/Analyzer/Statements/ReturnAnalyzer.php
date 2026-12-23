@@ -126,8 +126,6 @@ final class ReturnAnalyzer
 
         // what a closure wrote to a variable it captures by reference stays written when it returns
         ClosureAnalyzer::addCapturedByRefTypesAtExit($statements_analyzer, $context);
-
-        ConstructorExits::record($statements_analyzer, $context);
     }
 
     private static function analyzeReturn(
@@ -161,9 +159,19 @@ final class ReturnAnalyzer
 
         $context->finally_scope?->addVarsAtExit($context->vars_in_scope, $statements_analyzer->codebase);
 
+        // e.g. a method called before always throws
+        $is_reached = !$context->has_returned;
         $context->has_returned = true;
 
         $source = $statements_analyzer->getSource();
+
+        if ($is_reached) {
+            ConstructorExits::record($statements_analyzer, $context);
+
+            if ($source instanceof FunctionLikeAnalyzer) {
+                $source->addReturnTypes($context);
+            }
+        }
 
         if (!$source instanceof FunctionLikeAnalyzer) {
             return;
@@ -278,8 +286,6 @@ final class ReturnAnalyzer
         Context $context,
     ): void {
         $codebase = $statements_analyzer->codebase;
-
-        $source->addReturnTypes($context);
 
         $source->examineParamTypes($statements_analyzer, $context, $codebase, $stmt);
 
