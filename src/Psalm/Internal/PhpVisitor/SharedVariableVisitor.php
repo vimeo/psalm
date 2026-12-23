@@ -12,6 +12,8 @@ use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 
+use function is_string;
+
 /**
  * Tells whether a closure tests a variable it captures by reference, and finds the nodes that may write the variable
  * between the creation of the closure and a call of it: those of the scope of the variable that run after the
@@ -229,15 +231,7 @@ final class SharedVariableVisitor extends PhpParser\NodeVisitorAbstract
      */
     public static function writesAnOffset(PhpParser\Node $write, string $var_name): bool
     {
-        $targets = match (true) {
-            $write instanceof Expr\AssignRef => [$write->var, $write->expr],
-            ExpressionIdentifier::isVarWrite($write) => [$write->var],
-            $write instanceof PhpParser\Node\ArrayItem => [$write->value],
-            $write instanceof Stmt\Foreach_ => [$write->valueVar, $write->keyVar],
-            default => [],
-        };
-
-        foreach ($targets as $target) {
+        foreach (self::getTargets($write) as $target) {
             if ($target instanceof Expr\ArrayDimFetch) {
                 $root = self::getArray($target);
 
@@ -252,13 +246,40 @@ final class SharedVariableVisitor extends PhpParser\NodeVisitorAbstract
 
     /**
      * Whether a node that getWrites() found only may write the variable: a call that is given it, or what may write any
-     * variable
+     * variable (`include`, `$$name = 1`)
      *
      * @psalm-capabilities read-props
      */
     public static function isPossibleWrite(PhpParser\Node $write): bool
     {
-        return $write instanceof Expr\CallLike || ExpressionIdentifier::mayWriteAnyVariable($write);
+        if ($write instanceof Expr\CallLike || ExpressionIdentifier::mayWriteAnyVariable($write)) {
+            return true;
+        }
+
+        foreach (self::getTargets($write) as $target) {
+            $root = $target !== null ? self::getArray($target) : null;
+
+            if ($root instanceof Expr\Variable && !is_string($root->name)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @return list<Expr|null>
+     * @psalm-capabilities read-props
+     */
+    private static function getTargets(PhpParser\Node $write): array
+    {
+        return match (true) {
+            $write instanceof Expr\AssignRef => [$write->var, $write->expr],
+            ExpressionIdentifier::isVarWrite($write) => [$write->var],
+            $write instanceof PhpParser\Node\ArrayItem => [$write->value],
+            $write instanceof Stmt\Foreach_ => [$write->valueVar, $write->keyVar],
+            default => [],
+        };
     }
 
     /**
@@ -266,7 +287,8 @@ final class SharedVariableVisitor extends PhpParser\NodeVisitorAbstract
      */
     private function isWrite(PhpParser\Node $node): bool
     {
-        if (ExpressionIdentifier::mayWriteAnyVariable($node)) {
+        // a `$$name` that is only read writes nothing
+        if (!$node instanceof Expr\Variable && ExpressionIdentifier::mayWriteAnyVariable($node)) {
             return true;
         }
 
@@ -369,10 +391,12 @@ final class SharedVariableVisitor extends PhpParser\NodeVisitorAbstract
     }
 
     /**
+     * Whether the expression is the variable, or may be it (`$$name`)
+     *
      * @psalm-mutation-free
      */
     private function isVariable(?Expr $expr): bool
     {
-        return $expr instanceof Expr\Variable && $expr->name === $this->var_name;
+        return $expr instanceof Expr\Variable && ($expr->name === $this->var_name || !is_string($expr->name));
     }
 }

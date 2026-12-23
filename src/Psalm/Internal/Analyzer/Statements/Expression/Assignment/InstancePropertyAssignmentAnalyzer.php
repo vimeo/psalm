@@ -979,9 +979,9 @@ final class InstancePropertyAssignmentAnalyzer
             return true;
         }
 
-        $origins = VariableOrigins::get($source->getFunctionLikeNode(), $statements_analyzer->node_data);
-        $first_is_created = $origins[$first_id] ?? null;
-        $second_is_created = $origins[$second_id] ?? null;
+        $function = $source->getFunctionLikeNode();
+        $first_is_created = VariableOrigins::isCreated($function, $first_id, $statements_analyzer->node_data);
+        $second_is_created = VariableOrigins::isCreated($function, $second_id, $statements_analyzer->node_data);
 
         // an object the function-like creates is neither one it is given nor the one another `new` creates
         return $first_is_created === null
