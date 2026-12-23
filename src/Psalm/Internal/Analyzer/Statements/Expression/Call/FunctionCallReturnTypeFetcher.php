@@ -1222,7 +1222,7 @@ final class FunctionCallReturnTypeFetcher
     /**
      * Whether the callee may be a closure or a callable the analysis doesn't know the target of
      *
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     public static function mayBeUnknownCallable(Union $callee_type): bool
     {
