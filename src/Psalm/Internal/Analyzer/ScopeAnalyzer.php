@@ -31,7 +31,7 @@ final class ScopeAnalyzer
     public const ACTION_LEAVE_LOOP = 'LEAVE_LOOP';
     public const ACTION_NONE = 'NONE';
     public const ACTION_RETURN = 'RETURN';
-    /** a goto to a label before the statements, with the name of the label (`JUMP_BACK:start`) only in this class */
+    /** a goto to a label before the statements, `JUMP_BACK:start` inside this class */
     public const ACTION_JUMP_BACK = 'JUMP_BACK';
     /** on a goto that jumps back: the offset of its label, see StatementsAnalyzer::markJumpsBack() */
     public const LABEL_OFFSET_ATTRIBUTE = 'jumpsBackTo';

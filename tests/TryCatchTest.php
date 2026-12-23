@@ -2810,6 +2810,24 @@ final class TryCatchTest extends TestCase
                         echo "done";
                     }',
             ],
+            'finallyReassignsWhatACatchAssignedBeforeJumpingBack' => [
+                'code' => '<?php
+                    /** @param Closure(): void $c */
+                    function retry(Closure $c): int
+                    {
+                        start:
+                        try {
+                            $c();
+                        } catch (LogicException $e) {
+                            $s = "failed";
+                            goto start;
+                        } finally {
+                            $s = 1;
+                        }
+
+                        return $s;
+                    }',
+            ],
             'variableAssignedInTryIsDefinedWhenTheCatchBreaksOrReturns' => [
                 'code' => '<?php
                     function getData(int $test): int {

@@ -635,13 +635,15 @@ final class StatementsAnalyzer extends SourceAnalyzer
      *
      * @param array<string, int> $parent_remove_vars the stamps before the statement
      * @param array<string, mixed>|null $reassigned_var_ids null for the ones $context says the statement assigned
+     * @return bool whether a goto in the statement jumps back
      */
     public function addVarsOfJumpsBack(
         PhpParser\Node\Stmt $stmt,
         Context $context,
         array $parent_remove_vars,
         ?array $reassigned_var_ids = null,
-    ): void {
+    ): bool {
+        $jumps_back = false;
         $start = $stmt->getStartFilePos();
         $end = $stmt->getEndFilePos();
 
@@ -650,6 +652,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 continue;
             }
 
+            $jumps_back = true;
             $reassigned_var_ids ??= array_filter(
                 $context->assigned_var_ids,
                 static fn(int $assigned_at): bool => $assigned_at >= $start && $assigned_at <= $end,
@@ -681,6 +684,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
             $context->vars_possibly_in_scope += $jump_context->vars_possibly_in_scope;
         }
+
+        return $jumps_back;
     }
 
     /**
@@ -1466,7 +1471,9 @@ final class StatementsAnalyzer extends SourceAnalyzer
             }
         } elseif ($stmt instanceof PhpParser\Node\Stmt\Label) {
             // a goto anywhere in the function may go to it
-            $context->has_returned = false;
+            if ($context->collect_initializations) {
+                $context->has_returned = false;
+            }
         } elseif ($stmt instanceof PhpParser\Node\Stmt\Declare_) {
             DeclareAnalyzer::analyze($this, $stmt, $context);
         } elseif ($stmt instanceof PhpParser\Node\Stmt\HaltCompiler) {
@@ -1589,7 +1596,6 @@ final class StatementsAnalyzer extends SourceAnalyzer
             && !$context->collect_initializations
             && !self::isDeclaration($stmt)
             && !$stmt instanceof PhpParser\Node\Stmt\HaltCompiler
-            && !$stmt instanceof PhpParser\Node\Stmt\Label
             && !$stmt instanceof PhpParser\Node\Stmt\Declare_;
         $analysis_result = null;
 
@@ -1731,8 +1737,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
         if ($parent_remove_vars !== null
             && ($is_loop || $stmt instanceof PhpParser\Node\Stmt\If_ || $stmt instanceof PhpParser\Node\Stmt\Switch_)
+            && $this->addVarsOfJumpsBack($stmt, $context, $parent_remove_vars)
         ) {
-            $this->addVarsOfJumpsBack($stmt, $context, $parent_remove_vars);
+            // the code after it may have a label that another goto goes to
+            $context->has_returned = false;
         }
 
         if ($is_loop) {

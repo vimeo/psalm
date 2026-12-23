@@ -4930,14 +4930,38 @@ final class ReturnTypeTest extends TestCase
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
             ],
-            'codeAfterALabelIsAnalysedAfterAReturn' => [
+            'codeAfterALabelIsAnalysedWhenEveryBranchBeforeItJumpsBackOrThrows' => [
                 'code' => '<?php
                     function f(int $i): int {
+                        start:
                         $x = "a";
                         if ($i === 1) {
                             goto end;
                         }
-                        return 2;
+                        if ($i === 2) {
+                            goto start;
+                        } else {
+                            throw new Exception();
+                        }
+                        end:
+                        return $x;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'codeAfterALabelIsAnalysedWhenTheTryBeforeItReturnsAndItsCatchJumpsBack' => [
+                'code' => '<?php
+                    /** @param Closure(): int $c */
+                    function f(int $i, Closure $c): int {
+                        start:
+                        $x = "a";
+                        if ($i === 1) {
+                            goto end;
+                        }
+                        try {
+                            return $c();
+                        } catch (Exception $e) {
+                            goto start;
+                        }
                         end:
                         return $x;
                     }',
