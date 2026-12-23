@@ -390,6 +390,74 @@ final class UndefinedThisPropertyManipulationTest extends FileManipulationTestCa
                 'issues_to_fix' => ['UndefinedThisPropertyFetch'],
                 'safe_types' => true,
             ],
+            'dontDeclareAPropertyOfAClassWhoseSubclassHasAMagicGetter' => [
+                'input' => '<?php
+                    abstract class Base
+                    {
+                        public function read(): mixed
+                        {
+                            return $this->config;
+                        }
+                    }
+
+                    final class Child extends Base
+                    {
+                        public function __get(string $name): mixed
+                        {
+                            return $name;
+                        }
+                    }',
+                'output' => '<?php
+                    abstract class Base
+                    {
+                        public function read(): mixed
+                        {
+                            return $this->config;
+                        }
+                    }
+
+                    final class Child extends Base
+                    {
+                        public function __get(string $name): mixed
+                        {
+                            return $name;
+                        }
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['UndefinedThisPropertyFetch'],
+                'safe_types' => true,
+            ],
+            'dontDeclareAPropertyOfAClassWhoseSubclassHasAMagicSetter' => [
+                'input' => '<?php
+                    abstract class Base
+                    {
+                        public function write(): void
+                        {
+                            $this->value = 1;
+                        }
+                    }
+
+                    final class Child extends Base
+                    {
+                        public function __set(string $name, mixed $value): void {}
+                    }',
+                'output' => '<?php
+                    abstract class Base
+                    {
+                        public function write(): void
+                        {
+                            $this->value = 1;
+                        }
+                    }
+
+                    final class Child extends Base
+                    {
+                        public function __set(string $name, mixed $value): void {}
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['UndefinedThisPropertyAssignment'],
+                'safe_types' => true,
+            ],
             'dontDeclareAPropertyTheDocblockOfTheClassDeclares' => [
                 'input' => '<?php
                     /** @property-read int $value */
