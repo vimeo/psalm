@@ -160,6 +160,21 @@ final class MinMaxReturnTypeProviderTest extends TestCase
             ',
             'assertions' => [],
         ];
+        yield 'unpackedListOrTraversable' => [
+            'code' => '<?php
+                /**
+                 * @param list<int>|ArrayObject<int, string> $x
+                 */
+                function f($x): void {
+                    $r = max(1, ...$x);
+                    /** @psalm-check-type-exact $r = mixed */
+                    $s = max(...$x);
+                    /** @psalm-check-type-exact $s = mixed */
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => ['MixedAssignment'],
+        ];
         yield 'unpackedListsThatMayAllBeEmpty' => [
             'code' => '<?php
                 /**

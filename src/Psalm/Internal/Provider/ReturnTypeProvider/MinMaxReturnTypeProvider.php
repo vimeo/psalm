@@ -17,6 +17,7 @@ use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TClassStringMap;
+use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Union;
@@ -53,7 +54,7 @@ final class MinMaxReturnTypeProvider implements FunctionReturnTypeProviderInterf
         $codebase = $statements_source->getCodebase();
 
         if (count($call_args) === 1) {
-            $array_type = self::getArrayType($node_type_provider->getType($call_args[0]->value), $codebase);
+            $array_type = self::getArrayType($call_args[0], $node_type_provider, $codebase);
 
             return $array_type === null
                 ? Type::getMixed()
@@ -74,16 +75,23 @@ final class MinMaxReturnTypeProvider implements FunctionReturnTypeProviderInterf
             return $combined_type;
         }
 
-        return self::getIntType($combined_type, $compared_types, $event->getFunctionId() === 'min');
+        return self::getIntType($compared_types, $event->getFunctionId() === 'min');
     }
 
     /**
      * @return TArray|TKeyedArray|TClassStringMap|null
-     * @psalm-capabilities read-props|write-this-props
      */
-    private static function getArrayType(?Union $type, Codebase $codebase): ?Atomic
+    private static function getArrayType(Arg $arg, NodeTypeProvider $node_type_provider, Codebase $codebase): ?Atomic
     {
-        return $type === null ? null : ArrayType::getOnlyArray(ArrayAnalyzer::getUnpackedType($codebase, $type));
+        $type = $node_type_provider->getType($arg->value);
+        if ($type === null) {
+            return null;
+        }
+
+        $type = ArrayAnalyzer::getUnpackedType($codebase, $type);
+
+        // `...` also unpacks the values of a Traversable
+        return $arg->unpack && $type->hasObjectType() ? null : ArrayType::getOnlyArray($type);
     }
 
     /**
@@ -100,9 +108,8 @@ final class MinMaxReturnTypeProvider implements FunctionReturnTypeProviderInterf
         $compared_types = [];
 
         foreach ($call_args as $arg) {
-            $arg_type = $node_type_provider->getType($arg->value);
-
             if (!$arg->unpack) {
+                $arg_type = $node_type_provider->getType($arg->value);
                 if ($arg_type === null) {
                     return null;
                 }
@@ -111,7 +118,7 @@ final class MinMaxReturnTypeProvider implements FunctionReturnTypeProviderInterf
                 continue;
             }
 
-            $array_type = self::getArrayType($arg_type, $codebase);
+            $array_type = self::getArrayType($arg, $node_type_provider, $codebase);
 
             if ($array_type instanceof TKeyedArray) {
                 foreach ($array_type->properties as $property_type) {
@@ -137,18 +144,30 @@ final class MinMaxReturnTypeProvider implements FunctionReturnTypeProviderInterf
      * @param list<array{Union, bool}> $compared_types
      * @psalm-pure
      */
-    private static function getIntType(Union $combined_type, array $compared_types, bool $is_min): Union
+    private static function getIntType(array $compared_types, bool $is_min): Union
     {
-        [$min_bound, $max_bound] = LoopTypeWidener::getIntBounds($combined_type) ?? [null, null];
-
+        $range = null;
         // min() returns at most the highest int of each value that is always there, max() at least the lowest one
         $limits = [];
+
         foreach ($compared_types as [$type, $is_optional]) {
-            $limit = LoopTypeWidener::getIntBounds($type)[$is_min ? 1 : 0] ?? null;
+            $bounds = LoopTypeWidener::getIntBounds($type);
+            if ($bounds === null) {
+                continue;
+            }
+
+            $range = $range === null ? $bounds : [
+                TIntRange::getNewLowestBound($range[0], $bounds[0]),
+                TIntRange::getNewHighestBound($range[1], $bounds[1]),
+            ];
+
+            $limit = $is_min ? $bounds[1] : $bounds[0];
             if (!$is_optional && $limit !== null) {
                 $limits[] = $limit;
             }
         }
+
+        [$min_bound, $max_bound] = $range ?? [null, null];
 
         if ($limits !== []) {
             if ($is_min) {
