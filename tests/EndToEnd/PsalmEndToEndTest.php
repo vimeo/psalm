@@ -462,13 +462,20 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
     }
 
     /**
+     * Lets the server stop by itself at the end of its input: on Windows, what a killed server leaves running or open
+     * prevents the removal of the project directory
+     *
      * @param resource $server
      * @param resource $input
      */
     private static function stopLanguageServer($server, $input): void
     {
         fclose($input);
-        if (proc_get_status($server)['running']) {
+        $give_up = microtime(true) + 30.0;
+        while (($running = proc_get_status($server)['running']) && microtime(true) < $give_up) {
+            usleep(20_000);
+        }
+        if ($running) {
             proc_terminate($server);
         }
         proc_close($server);
