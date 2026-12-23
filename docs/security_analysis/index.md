@@ -241,6 +241,9 @@ function search(DOMXPath $xpath): void {
 }
 ```
 
+> **Tip:** In PCRE, `$` matches before a trailing newline as well as the end of the string — and a newline can split a
+> shell command. Add the `D` modifier or end the pattern with `\z` to forbid trailing newlines.
+
 `ctype_digit()`, `ctype_alpha()`, `ctype_alnum()`, `ctype_lower()`, `ctype_upper()`, `ctype_xdigit()`, `ctype_graph()` and
 `ctype_print()` work the same way:
 
@@ -256,9 +259,6 @@ if (ctype_print($page)) {
     echo $page; // TaintedHtml
 }
 ```
-
-> **Tip:** In PCRE, `$` matches before a trailing newline as well as the end of the string — and a newline can split a
-> shell command. Add the `D` modifier or end the pattern with `\z` to forbid trailing newlines.
 
 A dot can make a `..` segment of a URL path (`url_path`), and so can `%` (`%2e%2e`). A pattern allowing dots still
 removes `url_path` when it allows no other characters than ASCII letters, digits, `_`, `~`, `-` and dots, and every
