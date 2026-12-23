@@ -441,6 +441,7 @@ final class IfConditionalAnalyzer
             $type_after_condition = $context->vars_in_scope[$var_id] ?? null;
 
             if ($type_after_condition !== null
+                && !$type->hasMixed()
                 && !$type->equals($type_after_condition, false, false)
                 && UnionTypeComparator::isContainedBy($statements_analyzer->codebase, $type, $type_after_condition)
             ) {
