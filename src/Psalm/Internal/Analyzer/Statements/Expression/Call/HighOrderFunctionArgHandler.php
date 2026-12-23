@@ -589,14 +589,10 @@ final class HighOrderFunctionArgHandler
             return null;
         }
 
-        $class_name = ClassLikeAnalyzer::getFQCLNFromNameObject($class, $statements_analyzer->getAliases());
-
-        return match (strtolower($class_name)) {
-            'self', 'static' => $context->self,
-            'parent' => $context->self !== null
-                ? $statements_analyzer->codebase->classlikes->getStorageFor($context->self)?->parent_class
-                : null,
-            default => $class_name,
-        };
+        return CallableStringResolver::getClassInScope(
+            $statements_analyzer->codebase,
+            ClassLikeAnalyzer::getFQCLNFromNameObject($class, $statements_analyzer->getAliases()),
+            $context->self,
+        );
     }
 }
