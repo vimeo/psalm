@@ -10092,6 +10092,505 @@ final class PropertyTypeTest extends TestCase
                         $class::$p = 2;
                     }',
             ],
+            'staticPropertyAssignedThroughAClassStringMayHoldTheValueInTheNamedClass' => [
+                'code' => '<?php
+                    class Base {
+                        public static ?int $p = null;
+                    }
+
+                    /** @param class-string<Base> $class */
+                    function f(string $class): void {
+                        Base::$p = null;
+                        $class::$p = 1;
+                        $p = Base::$p;
+                        /** @psalm-check-type-exact $p = 1|null */;
+                    }',
+            ],
+            'staticPropertyAssignedThroughAnUnknownClassStringMayHoldTheValueInTheNamedClass' => [
+                'code' => '<?php
+                    class Base {
+                        public static ?int $p = null;
+                    }
+
+                    /** @param class-string $class */
+                    function f(string $class): void {
+                        Base::$p = null;
+                        $class::$p = 1;
+                        $p = Base::$p;
+                        /** @psalm-check-type-exact $p = 1|null */;
+                    }',
+            ],
+            'staticPropertyAssignedThroughAnObjectMayHoldTheValueInTheNamedClass' => [
+                'code' => '<?php
+                    class Base {
+                        public static ?int $p = null;
+                    }
+
+                    function f(Base $object): void {
+                        Base::$p = null;
+                        $object::$p = 1;
+                        $p = Base::$p;
+                        /** @psalm-check-type-exact $p = 1|null */;
+                    }',
+            ],
+            'staticPropertyAssignedThroughAnObjectOfAChildClassMayHoldTheValueInTheParentClass' => [
+                'code' => '<?php
+                    class Base {
+                        public static ?int $p = null;
+                    }
+
+                    final class Child extends Base {}
+
+                    final class Other {
+                        public static ?int $p = null;
+                    }
+
+                    function f(Child $child): void {
+                        Base::$p = null;
+                        Other::$p = null;
+                        $child::$p = 1;
+                        $p = Base::$p;
+                        /** @psalm-check-type-exact $p = 1|null */;
+                        $other = Other::$p;
+                        /** @psalm-check-type-exact $other = null */;
+                    }',
+            ],
+            'staticPropertyAssignedThroughAnObjectOfAParentClassMayBeTheOneAChildClassRedeclares' => [
+                'code' => '<?php
+                    class Base {
+                        public static ?int $p = null;
+                    }
+
+                    final class Child extends Base {
+                        public static ?int $p = null;
+                    }
+
+                    function f(Base $object): void {
+                        Child::$p = null;
+                        $object::$p = 1;
+                        $p = Child::$p;
+                        /** @psalm-check-type-exact $p = 1|null */;
+                    }',
+            ],
+            'staticPropertyAssignedThroughAPossiblyNullObjectIsKeptInAnotherClass' => [
+                'code' => '<?php
+                    class Base {
+                        public static ?int $p = null;
+                    }
+
+                    final class Other {
+                        public static ?int $p = null;
+                    }
+
+                    function f(?Base $object): void {
+                        Other::$p = null;
+                        /** @psalm-suppress PossiblyNullPropertyFetch */
+                        $object::$p = 1;
+                        $other = Other::$p;
+                        /** @psalm-check-type-exact $other = null */;
+                    }',
+            ],
+            'staticPropertyAssignedThroughAnObjectOfSeveralClassesHoldsWhatEachOneConvertsItTo' => [
+                'code' => '<?php
+                    final class A {
+                        public static float $p = 0.0;
+                    }
+
+                    final class B {
+                        public static int $p = 0;
+                    }
+
+                    final class C {
+                        public static string $p = "";
+                    }
+
+                    /** @param A|B|C $object */
+                    function f(object $object): void {
+                        A::$p = 0.5;
+                        B::$p = 0;
+                        C::$p = "c";
+                        /** @psalm-suppress PossiblyInvalidPropertyAssignmentValue */
+                        $object::$p = 1;
+                        $a = A::$p;
+                        /** @psalm-check-type-exact $a = 0.5|1.0 */;
+                        $b = B::$p;
+                        /** @psalm-check-type-exact $b = 0|1 */;
+                        $c = C::$p;
+                        /** @psalm-check-type-exact $c = "c" */;
+                    }',
+            ],
+            'staticPropertyAssignedAValuePhpConvertsThroughAChildClassIsForgottenInTheParentClass' => [
+                'code' => '<?php
+                    class Base {
+                        public static string $p = "";
+                    }
+
+                    final class Child extends Base {}
+
+                    function f(): void {
+                        Base::$p = "a";
+                        /** @psalm-suppress InvalidPropertyAssignmentValue */
+                        Child::$p = 1;
+                        $p = Base::$p;
+                        /** @psalm-check-type-exact $p = string */;
+                    }',
+            ],
+            'staticPropertyAssignedThroughAnUnknownClassStringNextToAPropertyOfAMissingClass' => [
+                'code' => '<?php
+                    /** @param class-string $class */
+                    function f(string $class): void {
+                        /** @psalm-suppress UndefinedClass */
+                        if (Missing::$p === 1) {
+                            $class::$p = 2;
+                        }
+                    }',
+            ],
+            'staticPropertyInitializedAsStaticIsSetAsSelf' => [
+                'code' => '<?php
+                    class A {
+                        private static ?A $private = null;
+                        protected static ?A $protected = null;
+                        /** @var array<string, int>|null */
+                        protected static ?array $map = null;
+
+                        final public function __construct() {}
+
+                        public static function viaStatic(): A {
+                            if (self::$private === null) {
+                                static::$private = new A();
+                            }
+
+                            return self::$private;
+                        }
+
+                        public static function viaSelf(): A {
+                            if (!static::$protected) {
+                                self::$protected = new A();
+                            }
+
+                            return static::$protected;
+                        }
+
+                        public static function countMap(): int {
+                            if (self::$map === null) {
+                                static::$map = ["a" => 1];
+                            }
+
+                            return count(self::$map);
+                        }
+                    }
+
+                    class B extends A {}',
+            ],
+            'staticPropertyAssignedAsSelfInALoopIsReadAsStatic' => [
+                'code' => '<?php
+                    class A {
+                        public static int $n = 0;
+                        private static ?A $a = null;
+
+                        final public function __construct() {}
+
+                        public static function f(int $k): void {
+                            static::$n = 0;
+
+                            while ($k-- > 0) {
+                                if (static::$n === 5) {
+                                    echo "again";
+                                }
+
+                                self::$n = 5;
+                            }
+                        }
+
+                        /** @param list<int> $list */
+                        public static function g(array $list): void {
+                            foreach ($list as $_) {
+                                if (self::$a === null) {
+                                    static::$a = new A();
+                                }
+
+                                self::$a->h();
+                            }
+                        }
+
+                        public function h(): void {}
+                    }',
+            ],
+            'staticPropertyWrittenByAPartialApplicationMayKeepItsValue' => [
+                'code' => '<?php
+                    class Base {
+                        public static ?int $p = null;
+                    }
+
+                    final class Child extends Base {}
+
+                    /** @param-out int $i */
+                    function set(int $value, ?int &$i): void {
+                        $i = $value;
+                    }
+
+                    function f(): void {
+                        Base::$p = null;
+                        $set = set(?, Child::$p);
+                        $p = Base::$p;
+                        /** @psalm-check-type-exact $p = int|null */;
+                        $set(1);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.6',
+            ],
+            'staticPropertyInitializedThroughTheParentClassIsSetInTheChildClass' => [
+                'code' => '<?php
+                    class Base {
+                        public static ?int $p = null;
+                    }
+
+                    final class Child extends Base {}
+
+                    /** @param-out int $i */
+                    function set(?int &$i): void {
+                        $i = 1;
+                    }
+
+                    function assigned(): int {
+                        if (Child::$p === null) {
+                            Base::$p = 1;
+                        }
+
+                        return Child::$p;
+                    }
+
+                    function passedByReference(): int {
+                        if (Child::$p === null) {
+                            set(Base::$p);
+                        }
+
+                        return Child::$p;
+                    }',
+            ],
+            'staticPropertyAssignedAsSelfMayNotBeTheOneOfStaticAGrandchildClassRedeclares' => [
+                'code' => '<?php
+                    class A {
+                        public static ?string $p = null;
+
+                        public static function f(): void {
+                            static::$p = "a";
+                            self::$p = null;
+                            $p = static::$p;
+                            /** @psalm-check-type-exact $p = "a"|null */;
+                        }
+                    }
+
+                    class B extends A {}
+
+                    final class C extends B {
+                        public static ?string $p = null;
+                    }',
+            ],
+            'staticPropertyAssignedThroughAnObjectOfATemplateTypeIntersectedWithItsClass' => [
+                'code' => '<?php
+                    class A {}
+
+                    class B {
+                        public static int $p = 1;
+                    }
+
+                    /**
+                     * @template T of A
+                     * @param T&B $o
+                     */
+                    function f($o): int {
+                        $o::$p = 2;
+
+                        return $o::$p;
+                    }',
+            ],
+            'staticPropertyReboundThroughAChildClassLeavesWhatItReferenced' => [
+                'code' => '<?php
+                    class Base {
+                        public static ?int $p = null;
+                    }
+
+                    final class Child extends Base {}
+
+                    function f(): int {
+                        $first = 1;
+                        Base::$p = &$first;
+                        $second = null;
+                        Child::$p = &$second;
+
+                        return $first;
+                    }',
+            ],
+            'staticPropertyAssignedThroughAChildClassWritesToWhatItReferences' => [
+                'code' => '<?php
+                    class Base {
+                        public static ?int $p = null;
+                    }
+
+                    final class Child extends Base {}
+
+                    function f(): void {
+                        $first = 1;
+                        Base::$p = &$first;
+                        Child::$p = null;
+                        /** @psalm-check-type-exact $first = null */;
+                    }',
+            ],
+            'staticPropertyPassedByReferenceThroughAnObjectMayHoldTheValueInTheNamedClass' => [
+                'code' => '<?php
+                    class Base {
+                        public static ?int $p = null;
+                    }
+
+                    /** @param-out int $i */
+                    function set(?int &$i): void {
+                        $i = 5;
+                    }
+
+                    function f(Base $object): void {
+                        Base::$p = null;
+                        set($object::$p);
+                        $p = Base::$p;
+                        /** @psalm-check-type-exact $p = int|null */;
+                    }',
+            ],
+            'itemOfAStaticPropertyAssignedThroughAnObjectMayBeInTheNamedClass' => [
+                'code' => '<?php
+                    class Base {
+                        /** @var array<string, int> */
+                        public static array $list = [];
+                    }
+
+                    function f(Base $object): int {
+                        Base::$list = [];
+                        $object::$list["b"] = 2;
+
+                        if (isset(Base::$list["b"])) {
+                            return 1;
+                        }
+
+                        return 0;
+                    }',
+            ],
+            'staticPropertyEmptiedThroughAnObjectMayBeFilledByACall' => [
+                'code' => '<?php
+                    class Base {
+                        /** @var list<string> */
+                        public static array $list = [];
+                    }
+
+                    function fill(): void {
+                        Base::$list[] = "a";
+                    }
+
+                    function f(Base $object): bool {
+                        $object::$list = [];
+                        fill();
+
+                        return $object::$list === ["a"];
+                    }',
+            ],
+            'staticPropertyAssignedThroughAnObjectIsForgottenInTheClausesOfTheNamedClass' => [
+                'code' => '<?php
+                    class Base {
+                        public static ?int $p = null;
+                    }
+
+                    function f(Base $object): void {
+                        if (Base::$p === null) {
+                            $object::$p = 1;
+
+                            if (Base::$p !== null) {
+                                echo "set";
+                            }
+                        }
+                    }',
+            ],
+            'staticPropertyAssignedThroughSelfInABranchMayHoldTheValueAsStatic' => [
+                'code' => '<?php
+                    class A {
+                        public static ?string $p = null;
+
+                        public static function f(bool $b): void {
+                            static::$p = "a";
+
+                            if ($b) {
+                                self::$p = null;
+                            }
+
+                            $p = static::$p;
+                            /** @psalm-check-type-exact $p = "a"|null */;
+                        }
+                    }',
+            ],
+            'staticPropertyAssignedThroughAChildClassInABranchMayHoldTheValueInTheParentClass' => [
+                'code' => '<?php
+                    class Base {
+                        public static ?int $p = null;
+                    }
+
+                    final class Child extends Base {}
+
+                    function f(bool $b): void {
+                        Base::$p = 1;
+                        $b && Child::$p = null;
+                        $p = Base::$p;
+                        /** @psalm-check-type-exact $p = 1|null */;
+                    }',
+            ],
+            'staticPropertyAssignedThroughAChildClassInALoopMayHoldTheValueInTheParentClass' => [
+                'code' => '<?php
+                    class Base {
+                        public static int $p = 0;
+                    }
+
+                    final class Child extends Base {}
+
+                    function f(): void {
+                        Base::$p = 0;
+
+                        while (Base::$p < 3) {
+                            Child::$p = Child::$p + 1;
+                        }
+                    }',
+            ],
+            'mixedAssignedToAStaticPropertyThroughAnObjectInABranchIsForgottenInTheNamedClass' => [
+                'code' => '<?php
+                    class Base {
+                        public static ?int $p = null;
+                    }
+
+                    /** @psalm-suppress MixedAssignment */
+                    function f(Base $object, mixed $value, bool $b): void {
+                        Base::$p = null;
+
+                        if ($b) {
+                            $object::$p = $value;
+                        }
+
+                        $p = Base::$p;
+                        /** @psalm-check-type-exact $p = int|null */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticPropertyAssignmentViaAnObjectOfATemplateType' => [
+                'code' => '<?php
+                    class A {
+                        public static int $p = 1;
+                    }
+
+                    /**
+                     * @template T of A
+                     * @param T $o
+                     */
+                    function f($o): void {
+                        $o::$p = 2;
+                    }',
+            ],
             'staticPropertyFetchViaThis' => [
                 'code' => '<?php
                     trait T {
@@ -13551,6 +14050,100 @@ final class PropertyTypeTest extends TestCase
                     $class = A::class;
                     $class::$p = "x";',
                 'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
+            'staticPropertyAssignmentWithATypeOnlyOneOfThePossibleClassesTakes' => [
+                'code' => '<?php
+                    final class A {
+                        public static int $p = 1;
+                    }
+
+                    final class B {
+                        public static string $p = "";
+                    }
+
+                    function f(A|B $o): void {
+                        $o::$p = 1;
+                    }',
+                'error_message' => 'PossiblyInvalidPropertyAssignmentValue',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticPropertyAssignmentWithATypeOnlyAClassWithAMixedPropertyTakes' => [
+                'code' => '<?php
+                    final class A {
+                        public static mixed $p = 1;
+                    }
+
+                    final class B {
+                        public static string $p = "";
+                    }
+
+                    function f(A|B $o): void {
+                        $o::$p = 1;
+                    }',
+                'error_message' => 'PossiblyInvalidPropertyAssignmentValue',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticPropertyAssignmentWithATypeNoneOfThePossibleClassesTakes' => [
+                'code' => '<?php
+                    final class A {
+                        public static int $p = 1;
+                    }
+
+                    final class B {
+                        public static string $p = "";
+                    }
+
+                    function f(A|B $o): void {
+                        $o::$p = [];
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:34',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticPropertyAssignmentWithWrongTypeNextToAClassWithoutTheProperty' => [
+                'code' => '<?php
+                    final class A {}
+
+                    final class B {
+                        public static int $p = 0;
+                    }
+
+                    /** @param A::class|B::class $class */
+                    function f(string $class): void {
+                        /** @psalm-suppress UndefinedPropertyAssignment */
+                        $class::$p = "x";
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
+            'staticPropertyAssignmentViaAnObjectOfATemplateTypeWithWrongType' => [
+                'code' => '<?php
+                    class A {
+                        public static int $p = 1;
+                    }
+
+                    /**
+                     * @template T of A
+                     * @param T $o
+                     */
+                    function f($o): void {
+                        $o::$p = "x";
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
+            'undefinedStaticPropertyAssignmentViaAnObjectOfATemplateType' => [
+                'code' => '<?php
+                    class A {}
+
+                    /**
+                     * @template T of A
+                     * @param T $o
+                     */
+                    function f($o): void {
+                        $o::$p = "x";
+                    }',
+                'error_message' => 'Static property A::$p is not defined',
             ],
             'privateStaticPropertyAssignmentViaClassString' => [
                 'code' => '<?php
