@@ -48,6 +48,7 @@ use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
+use Psalm\Internal\Type\TypeVariableTracker;
 use Psalm\Internal\TypeVisitor\ClassStringMapBoundReplacer;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
@@ -2019,25 +2020,17 @@ final class ForeachAnalyzer
                     );
 
                     if ($iterator_value_type && !$iterator_value_type->isMixed()) {
-                        // remove null coming from current() to signify invalid iterations
-                        // we're in a foreach context, so we know we're not going iterate past the end
-                        if (isset($type_params[1]) && !$type_params[1]->isNullable()) {
-                            $iterator_value_type = $iterator_value_type->getBuilder();
-                            $iterator_value_type->removeType('null');
-                            $iterator_value_type = $iterator_value_type->freeze();
-                        }
-                        $value_type = Type::combineUnionTypes($value_type, $iterator_value_type);
+                        $value_type = Type::combineUnionTypes(
+                            $value_type,
+                            self::getTypeAtAValidPosition($iterator_value_type, $type_params[1] ?? null, $codebase),
+                        );
                     }
 
                     if ($iterator_key_type && !$iterator_key_type->isMixed()) {
-                        // remove null coming from key() to signify invalid iterations
-                        // we're in a foreach context, so we know we're not going iterate past the end
-                        if (isset($type_params[0]) && !$type_params[0]->isNullable()) {
-                            $iterator_key_type = $iterator_key_type->getBuilder();
-                            $iterator_key_type->removeType('null');
-                            $iterator_key_type = $iterator_key_type->freeze();
-                        }
-                        $key_type = Type::combineUnionTypes($key_type, $iterator_key_type);
+                        $key_type = Type::combineUnionTypes(
+                            $key_type,
+                            self::getTypeAtAValidPosition($iterator_key_type, $type_params[0] ?? null, $codebase),
+                        );
                     }
                 } elseif (self::classLikeIs($codebase, $context, $iterator_atomic_type->value, 'Iterator')) {
                     $has_valid_iterator = true;
@@ -2061,31 +2054,17 @@ final class ForeachAnalyzer
                     );
 
                     if ($iterator_value_type && !$iterator_value_type->isMixed()) {
-                        // null from current() signifies an invalid iteration, and foreach never reaches one
-                        if ($template_value_type
-                            && !$template_value_type->isMixed()
-                            && !$template_value_type->isNullable()
-                        ) {
-                            $iterator_value_type = $iterator_value_type->getBuilder();
-                            $iterator_value_type->removeType('null');
-                            $iterator_value_type = $iterator_value_type->freeze();
-                        }
-
-                        $value_type = Type::combineUnionTypes($value_type, $iterator_value_type);
+                        $value_type = Type::combineUnionTypes(
+                            $value_type,
+                            self::getTypeAtAValidPosition($iterator_value_type, $template_value_type, $codebase),
+                        );
                     }
 
                     if ($iterator_key_type && !$iterator_key_type->isMixed()) {
-                        // null from key() signifies an invalid iteration, and foreach never reaches one
-                        if ($template_key_type
-                            && !$template_key_type->isMixed()
-                            && !$template_key_type->isNullable()
-                        ) {
-                            $iterator_key_type = $iterator_key_type->getBuilder();
-                            $iterator_key_type->removeType('null');
-                            $iterator_key_type = $iterator_key_type->freeze();
-                        }
-
-                        $key_type = Type::combineUnionTypes($key_type, $iterator_key_type);
+                        $key_type = Type::combineUnionTypes(
+                            $key_type,
+                            self::getTypeAtAValidPosition($iterator_key_type, $template_key_type, $codebase),
+                        );
                     }
                 } else {
                     $has_valid_iterator = true;
@@ -2105,6 +2084,36 @@ final class ForeachAnalyzer
                 return;
             }
         }
+    }
+
+    /**
+     * What current() or key() returns in a foreach: their null signifies an invalid iteration, which foreach never
+     * reaches, unless the iterator itself holds null.
+     *
+     * @param ?Union $held_type the type parameter of the iterator for its values or its keys
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function getTypeAtAValidPosition(Union $returned_type, ?Union $held_type, Codebase $codebase): Union
+    {
+        if ($held_type === null || !$returned_type->isNullable()) {
+            return $returned_type;
+        }
+
+        // the type variables of an object built in this function stand for what was put into it
+        $held_type = TypeVariableTracker::resolveTypeVariables($held_type, $codebase);
+
+        if ($held_type->isMixed() || $held_type->isNullable()) {
+            return $returned_type;
+        }
+
+        if ($returned_type->isNull()) {
+            return Type::getNever();
+        }
+
+        $returned_type = $returned_type->getBuilder();
+        $returned_type->removeType('null');
+
+        return $returned_type->freeze();
     }
 
     /**
