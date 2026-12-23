@@ -3699,7 +3699,6 @@ final class ArgumentAnalyzer
                 $cased_method_id,
                 $function_param,
                 $param_offset,
-                $specialize_taint,
                 $argument_name,
                 $any_following,
             ));
@@ -3756,13 +3755,11 @@ final class ArgumentAnalyzer
         string $cased_method_id,
         FunctionLikeParameter $function_param,
         int $param_offset,
-        bool $specialize_taint,
         ?string $argument_name,
         bool $any_following,
     ): ?array {
         $new_sinks = [];
         $variadic_paths = [];
-        $body_paths = [];
         $call_specialized_overrides = [];
 
         $cased_method_name = explode('::', $cased_method_id)[1];
@@ -3815,15 +3812,13 @@ final class ArgumentAnalyzer
                 }
             }
 
-            // a specialized call takes the method itself through its own parameter: only the overrides,
-            // which it used not to take at all
-            if ($specialize_taint && !$is_override) {
+            // the call goes to the method itself through its own parameter, for the classes inheriting it too
+            if (!$is_override) {
                 continue;
             }
 
             // an override specialized by call, with a body, is entered by each call with its own specialization
-            if ($is_override
-                && $dependent_storage
+            if ($dependent_storage
                 && $dependent_storage->specialize_call
                 && $dependent_storage->location
             ) {
@@ -3847,8 +3842,7 @@ final class ArgumentAnalyzer
             // location of the method, which the dispatch of its returns leaves (see
             // MethodCallReturnTypeFetcher::getReturnDispatchNode()): what its body returns of the
             // argument then reaches the call.
-            $specialization_location = $is_override
-                && $dependent_storage
+            $specialization_location = $dependent_storage
                 && $dependent_storage->location
                 && TaintFlowGraph::isCallSpecialized(
                     $taint_flow_graph,
@@ -3859,25 +3853,15 @@ final class ArgumentAnalyzer
                     ? $dependent_storage->location
                     : null;
 
+            // the parameters of the body, which the classes inheriting an override share
             $get_new_sink = static fn(int $offset): DataFlowNode => $dependent_storage
-                && $specialization_location
                 ? DataFlowNode::getForMethodArgument(
                     FunctionLikeAnalyzer::getCasedBodyMethodId($codebase, $dependent_method_id),
                     $offset,
                     $dependent_storage,
                     $specialization_location,
                 )
-                // Resolve the declaring method's storage (a dependent class usually inherits the
-                // method, so it has no storage under its own id) so this node's location -- and the
-                // declared parameter it is keyed by -- is the same canonical one used wherever else
-                // the node id is created.
-                : DataFlowNode::getForMethodArgumentById(
-                    $codebase->methods,
-                    $dependent_classlike_storage->name . '::' . $cased_method_name,
-                    $offset,
-                    null,
-                    null,
-                ) ?? DataFlowNode::getForCallableArg(
+                : DataFlowNode::getForCallableArg(
                     'inherited-method',
                     $dependent_classlike_storage->name . '::' . $cased_method_name,
                     $offset,
@@ -3893,40 +3877,6 @@ final class ArgumentAnalyzer
                     $variadic_paths[] = [
                         $new_sink,
                         DataFlowNode::getForVariadicArguments($get_new_sink($dependent_variadic_offset)),
-                    ];
-                }
-            }
-
-            if (!$is_override || !$dependent_storage || $specialization_location) {
-                continue;
-            }
-
-            // the body of a method the class inherits, or aliases, has parameters of its own, which a call on the
-            // class links to these (see processTaintedness())
-            $cased_body_method_id = FunctionLikeAnalyzer::getCasedBodyMethodId($codebase, $dependent_method_id);
-
-            if (strtolower($cased_body_method_id)
-                === strtolower($dependent_classlike_storage->name . '::' . $cased_method_name)
-            ) {
-                continue;
-            }
-
-            foreach ($dependent_offsets as $dependent_offset) {
-                $body_node = DataFlowNode::getForMethodArgument(
-                    $cased_body_method_id,
-                    $dependent_offset,
-                    $dependent_storage,
-                );
-                $body_paths[] = [$get_new_sink($dependent_offset), $body_node];
-
-                if ($dependent_variadic_offset !== null && $dependent_offset > $dependent_variadic_offset) {
-                    $variadic_paths[] = [
-                        $body_node,
-                        DataFlowNode::getForVariadicArguments(DataFlowNode::getForMethodArgument(
-                            $cased_body_method_id,
-                            $dependent_variadic_offset,
-                            $dependent_storage,
-                        )),
                     ];
                 }
             }
@@ -3955,10 +3905,7 @@ final class ArgumentAnalyzer
             self::addOverrideParamSink($taint_flow_graph, $new_sink);
         }
 
-        // the dispatch may already lead to the body, of another class extending this one
-        $body_paths = array_filter($body_paths, static fn(array $path): bool => !isset($new_sinks[$path[1]->id]));
-
-        foreach ([...$body_paths, ...$variadic_paths] as [$from_node, $to_node]) {
+        foreach ($variadic_paths as [$from_node, $to_node]) {
             $taint_flow_graph->addNode($to_node);
             $taint_flow_graph->addPath($from_node, $to_node, 'arg');
         }

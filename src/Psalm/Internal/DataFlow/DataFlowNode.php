@@ -229,7 +229,7 @@ final class DataFlowNode implements Stringable
     /**
      * What the virtual calls of a method on a class give a parameter of it, which goes to the parameter of the
      * overrides of the classes extending it: shared by all those calls, so it has no location. The calls
-     * specialized to their location have one of their own, which only goes to the overrides.
+     * specialized to their location have one of their own.
      *
      * @psalm-pure
      */
