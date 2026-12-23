@@ -1061,9 +1061,18 @@ final class TypeCombiner
         }
 
         $properties = [];
+        $narrowed_from = [];
 
         foreach (array_intersect_key($existing->properties, $type->properties) as $name => $property) {
             $properties[$name] = Type::combineUnionTypes($property, $type->properties[$name], $codebase);
+
+            if (isset($existing->narrowed_from[$name]) || isset($type->narrowed_from[$name])) {
+                $narrowed_from[$name] = Type::combineUnionTypes(
+                    $existing->narrowed_from[$name] ?? $property,
+                    $type->narrowed_from[$name] ?? $type->properties[$name],
+                    $codebase,
+                );
+            }
         }
 
         return new TObjectWithProperties(
@@ -1071,6 +1080,7 @@ final class TypeCombiner
             array_intersect_assoc($existing->methods, $type->methods),
             self::getSharedExtraTypes($existing->extra_types, $type->extra_types),
             $existing->from_docblock && $type->from_docblock,
+            $narrowed_from,
         );
     }
 
