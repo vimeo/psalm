@@ -4229,6 +4229,50 @@ final class ArrayAssignmentAnalyzer
     }
 
     /**
+     * Taints the arrays holding the item $stmt with what is written into it by reference: returns what holds the
+     * outermost of them, and its type
+     *
+     * @return array{PhpParser\Node\Expr, Union}
+     */
+    public static function taintArraysHoldingItem(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\ArrayDimFetch $stmt,
+        Union $item_type,
+        Context $context,
+    ): array {
+        $expr = $stmt;
+
+        while ($expr instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+            $array_var_id = ExpressionIdentifier::getExtendedVarId(
+                $expr->var,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+            $array_type = ($array_var_id === null ? null : $context->vars_in_scope[$array_var_id] ?? null)
+                ?? $statements_analyzer->node_data->getType($expr->var)
+                ?? Type::getMixed();
+
+            self::taintArrayAssignment(
+                $statements_analyzer,
+                $expr,
+                $array_type,
+                $item_type,
+                $array_var_id,
+                self::getDimKeyValues($statements_analyzer, $expr->dim),
+            );
+
+            if ($array_var_id !== null && isset($context->vars_in_scope[$array_var_id])) {
+                $context->vars_in_scope[$array_var_id] = $array_type;
+            }
+
+            $item_type = $array_type;
+            $expr = $expr->var;
+        }
+
+        return [$expr, $item_type];
+    }
+
+    /**
      * Taints the assignment of $assignment_type to $child_stmt, the innermost dim of a nested array assignment
      * (see taintArrayAssignment()), under $offset_type if known
      */
