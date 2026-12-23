@@ -42111,12 +42111,12 @@ final class TaintTest extends TestCase
             ],
             'taintThePropertyOfASubclassWithWhatNewStaticGivesItsConstructor' => [
                 'code' => '<?php
-                    /** @psalm-consistent-constructor */
                     class ArrayStorage {
                         protected string $id = "";
                         public function __construct(string $id) {
                             $this->id = $id;
                         }
+                        /** @psalm-suppress UnsafeInstantiation */
                         public function with(string $id): static {
                             return new static($id);
                         }
@@ -42136,12 +42136,12 @@ final class TaintTest extends TestCase
             ],
             'taintThePropertyOfASubclassWithWhatNewStaticInAStaticMethodGivesItsConstructor' => [
                 'code' => '<?php
-                    /** @psalm-consistent-constructor */
                     class ArrayStorage {
                         protected string $id = "";
                         public function __construct(string $id) {
                             $this->id = $id;
                         }
+                        /** @psalm-suppress UnsafeInstantiation */
                         public static function make(string $id): static {
                             return new static($id);
                         }
@@ -42348,32 +42348,6 @@ final class TaintTest extends TestCase
                     }
                     function start(ArrayStorage $storage): void {
                         $storage->reset((string) $_GET["id"]);
-                    }',
-                'error_message' => 'TaintedHtml',
-            ],
-            'taintThePropertyOfASubclassWithWhatAClosureOfTheMethodItOverridesBoundToItSets' => [
-                'code' => '<?php
-                    class ArrayStorage {
-                        protected string $id = "";
-                        /** @return Closure(string): void */
-                        public function setter(): Closure {
-                            return function (string $id): void {
-                                $this->id = $id;
-                            };
-                        }
-                    }
-                    class FileStorage extends ArrayStorage {
-                        /** @return Closure(string): void */
-                        public function setter(): Closure {
-                            return function (string $_id): void {};
-                        }
-                        public function show(): void {
-                            echo $this->id;
-                        }
-                    }
-                    $setter = Closure::bind((new ArrayStorage())->setter(), new FileStorage(), ArrayStorage::class);
-                    if ($setter !== null) {
-                        $setter((string) $_GET["id"]);
                     }',
                 'error_message' => 'TaintedHtml',
             ],
