@@ -28,6 +28,8 @@ use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Issue\ConflictingReferenceConstraint;
 use Psalm\IssueBuffer;
 use Psalm\Storage\Assertion\ArrayKeyExists;
+use Psalm\Storage\Assertion\NestedAssertions;
+use Psalm\Storage\Assertion\NotNestedAssertions;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
@@ -89,6 +91,7 @@ final class IfElseAnalyzer
         $if_scope = new IfScope();
 
         $pre_if_vars = $context->vars_in_scope;
+        $pre_if_assigned_var_ids = $context->assigned_var_ids;
 
         // We need to clone the original context for later use if we're exiting in this if conditional
         if ($stmt->cond instanceof PhpParser\Node\Expr\BinaryOp
@@ -447,6 +450,7 @@ final class IfElseAnalyzer
             $if_scope->end_contexts,
             $pre_cond_clauses,
             $statements_analyzer,
+            $pre_if_assigned_var_ids,
         );
 
         if (in_array($if_context, $if_scope->end_contexts, true)) {
@@ -895,12 +899,14 @@ final class IfElseAnalyzer
      *
      * @param list<Context> $end_contexts
      * @param list<Clause> $pre_cond_clauses
+     * @param array<string, int> $pre_if_assigned_var_ids
      */
     public static function addClausesOfEveryBranch(
         Context $context,
         array $end_contexts,
         array $pre_cond_clauses,
         ?StatementsAnalyzer $statements_analyzer = null,
+        array $pre_if_assigned_var_ids = [],
     ): void {
         if ($end_contexts === []) {
             return;
@@ -924,7 +930,12 @@ final class IfElseAnalyzer
             foreach ($end_contexts as $end_context) {
                 if (!self::branchHasClause($end_context, $clause)
                     && ($statements_analyzer === null
-                        || !self::branchTypesSatisfyClause($statements_analyzer, $end_context, $clause))
+                        || !self::branchTypesSatisfyClause(
+                            $statements_analyzer,
+                            $end_context,
+                            $clause,
+                            $pre_if_assigned_var_ids,
+                        ))
                 ) {
                     continue 2;
                 }
@@ -954,28 +965,37 @@ final class IfElseAnalyzer
 
     /**
      * Whether the type the branch assigned to a variable of the clause makes one of its assertions always true
+     *
+     * @param array<string, int> $pre_if_assigned_var_ids
      */
     private static function branchTypesSatisfyClause(
         StatementsAnalyzer $statements_analyzer,
         Context $end_context,
         Clause $clause,
+        array $pre_if_assigned_var_ids,
     ): bool {
         if (!$clause->reconcilable) {
             return false;
         }
 
         foreach ($clause->possibilities as $var_id => $assertions) {
-            // only what the branch assigned: the type of anything else may have been widened back to what its
+            // only what the if assigned: the type of anything else may have been widened back to what its
             // declaration says, which doesn't say e.g. that a property is not set yet
             $var_type = isset($end_context->assigned_var_ids[$var_id])
-                ? $end_context->vars_in_scope[$var_id] ?? null
-                : null;
+                && $end_context->assigned_var_ids[$var_id] !== ($pre_if_assigned_var_ids[$var_id] ?? null)
+                    ? $end_context->vars_in_scope[$var_id] ?? null
+                    : null;
 
             if ($var_type === null || $var_type->possibly_undefined || $var_type->hasMixed()) {
                 continue;
             }
 
             foreach ($assertions as $assertion) {
+                // about the types of other variables
+                if ($assertion instanceof NestedAssertions || $assertion instanceof NotNestedAssertions) {
+                    continue;
+                }
+
                 $failed_reconciliation = Reconciler::RECONCILIATION_OK;
 
                 $negated_type = AssertionReconciler::reconcile(
