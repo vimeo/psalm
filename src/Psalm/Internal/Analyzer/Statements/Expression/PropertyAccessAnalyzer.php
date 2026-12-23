@@ -6,6 +6,7 @@ namespace Psalm\Internal\Analyzer\Statements\Expression;
 
 use PhpParser\Node\Expr\PropertyFetch;
 use PhpParser\Node\Expr\StaticPropertyFetch;
+use PhpParser\Node\VarLikeIdentifier;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
@@ -318,11 +319,11 @@ final class PropertyAccessAnalyzer
     }
 
     /**
-     * Queues the rename of an instance property (Psalter `--move`)
+     * Queues the rename of an instance property (Psalter `--move`), which `parent::$name::get()` names in a hook
      */
     public static function handleRename(
         StatementsAnalyzer $statements_analyzer,
-        PropertyFetch $stmt,
+        PropertyFetch|StaticPropertyFetch $stmt,
         string $declaring_property_class,
         string $prop_name,
     ): void {
@@ -341,6 +342,8 @@ final class PropertyAccessAnalyzer
             // `$object->{'name'}` ends after its name, which is an expression
             if ((int) $stmt->getAttribute('endFilePos') > $name_end) {
                 $new_property_name = '\'' . $new_property_name . '\'';
+            } elseif ($stmt->name instanceof VarLikeIdentifier) {
+                $new_property_name = '$' . $new_property_name;
             }
 
             FileManipulationBuffer::add(

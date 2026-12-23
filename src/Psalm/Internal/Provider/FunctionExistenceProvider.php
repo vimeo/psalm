@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Provider;
 
-use Closure;
-use Psalm\Internal\Perf;
 use Psalm\Plugin\EventHandler\Event\FunctionExistenceProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionExistenceProviderInterface;
 use Psalm\StatementsSource;
@@ -18,21 +16,8 @@ use function strtolower;
  */
 final class FunctionExistenceProvider
 {
-    /**
-     * @var array<
-     *   lowercase-string,
-     *   array<Closure(FunctionExistenceProviderEvent): ?bool>
-     * >
-     */
-    private static array $handlers = [];
-
-    /**
-     * @psalm-mutation-free
-     */
-    public function __construct()
-    {
-        self::$handlers = [];
-    }
+    /** @use HookHandlersTrait<FunctionExistenceProviderEvent, ?bool> */
+    use HookHandlersTrait;
 
     /**
      * @param class-string $class
@@ -40,35 +25,15 @@ final class FunctionExistenceProvider
     public function registerClass(string $class): void
     {
         if (is_subclass_of($class, FunctionExistenceProviderInterface::class, true)) {
-            $callable = $class::doesFunctionExist(...);
-
-            foreach ($class::getFunctionIds() as $function_id) {
-                $this->registerClosure($function_id, $callable);
-            }
+            $this->registerHandler($class::getFunctionIds(), $class::doesFunctionExist(...));
         }
-    }
-
-    /**
-     * @param Closure(FunctionExistenceProviderEvent): ?bool $c
-     */
-    public function registerClosure(string $function_id, Closure $c): void
-    {
-        self::$handlers[strtolower($function_id)][] = Perf\Collector::wrap($c, 'FunctionExistence');
-    }
-
-    /**
-     * @psalm-external-mutation-free
-     */
-    public function has(string $function_id): bool
-    {
-        return isset(self::$handlers[strtolower($function_id)]);
     }
 
     public function doesFunctionExist(
         StatementsSource $statements_source,
         string $function_id,
     ): ?bool {
-        foreach (self::$handlers[strtolower($function_id)] ?? [] as $function_handler) {
+        foreach ($this->handlers[strtolower($function_id)] ?? [] as $function_handler) {
             $event = new FunctionExistenceProviderEvent(
                 $statements_source,
                 $function_id,
