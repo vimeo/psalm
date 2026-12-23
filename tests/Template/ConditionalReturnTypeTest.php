@@ -668,6 +668,40 @@ final class ConditionalReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'nullBranchOfAConditionalStaticPropertyTypeIsCheckedFor' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function m(): string {
+                            return "a";
+                        }
+                    }
+
+                    /** @template I of bool */
+                    final class St {
+                        /** @var (I is true ? null : Foo) */
+                        public static ?Foo $st = null;
+
+                        public static function reset(): void {
+                            self::$st = null;
+                        }
+
+                        public static function guardedAfterACall(): string {
+                            self::reset();
+                            return self::$st === null ? "" : self::$st->m();
+                        }
+                    }
+
+                    function guarded(): string {
+                        return St::$st === null ? "" : St::$st->m();
+                    }
+
+                    function init(): void {
+                        St::$st ??= new Foo();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'conditionalParamTypeWithANullBranchTakesNull' => [
                 'code' => '<?php
                     /**
@@ -5974,6 +6008,25 @@ final class ConditionalReturnTypeTest extends TestCase
                         public function unguarded(): string {
                             return $this->o->m();
                         }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+            ],
+            'callOnTheNullBranchOfAConditionalStaticPropertyTypeIsPossiblyNull' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function m(): string {
+                            return "a";
+                        }
+                    }
+
+                    /** @template I of bool */
+                    final class St {
+                        /** @var (I is true ? null : Foo) */
+                        public static ?Foo $st = null;
+                    }
+
+                    function unguarded(): string {
+                        return St::$st->m();
                     }',
                 'error_message' => 'PossiblyNullReference',
             ],
