@@ -7827,6 +7827,87 @@ final class CallableTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['DeprecatedSyntax'],
             ],
+            'callbackStringRelativeToTheCallingClassInAnyCase' => [
+                'code' => '<?php
+                    class A {
+                        public static function inherited(): void {}
+                    }
+
+                    class B extends A {
+                        public static function own(): void {}
+
+                        public static function f(callable $c): void {
+                            self::f("Self::own");
+                            self::f("STATIC::own");
+                            self::f("Parent::inherited");
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
+            ],
+            'callbackPairRelativeToTheCallingClassInAnyCase' => [
+                'code' => '<?php
+                    class A {
+                        public static function inherited(): void {}
+                    }
+
+                    class B extends A {
+                        public static function own(): void {}
+
+                        public static function f(callable $c): void {
+                            self::f(["Self", "own"]);
+                            self::f(["STATIC", "own"]);
+                            self::f(["Parent", "inherited"]);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
+            ],
+            'callbackRelativeToTheClassUsingTheTrait' => [
+                'code' => '<?php
+                    class A {
+                        public static function inherited(): void {}
+                    }
+
+                    trait T {
+                        public static function f(callable $c): void {
+                            self::f("self::own");
+                            self::f("static::own");
+                            self::f("parent::inherited");
+                            self::f(self::class . "::own");
+                            self::f(parent::class . "::inherited");
+                        }
+                    }
+
+                    class B extends A {
+                        use T;
+
+                        public static function own(): void {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
+            ],
+            'callbackRelativeToTheClassOfTheClosure' => [
+                'code' => '<?php
+                    class A {
+                        public static function inherited(): void {}
+                    }
+
+                    class B extends A {
+                        public static function own(): void {}
+
+                        /** @return Closure(callable): void */
+                        public static function f(): Closure {
+                            return static function (callable $c): void {
+                                self::f()("self::own");
+                                self::f()("parent::inherited");
+                                self::f()(self::class . "::own");
+                            };
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
+            ],
             'noFatalErrorOnClassWithSlash' => [
                 'code' => '<?php
                     class Func {
@@ -11348,6 +11429,52 @@ final class CallableTest extends TestCase
                     foo(A::class . "::barr");',
                 'error_message' => 'UndefinedMethod',
             ],
+            'undefinedCallableMethodSelfClassConcat' => [
+                'code' => '<?php
+                    class A {
+                        public static function f(callable $c): void {
+                            self::f(self::class . "::nope");
+                        }
+                    }',
+                'error_message' => 'UndefinedMethod',
+            ],
+            'undefinedCallableMethodStaticClassConcat' => [
+                'code' => '<?php
+                    class A {
+                        public static function f(callable $c): void {
+                            self::f(static::class . "::nope");
+                        }
+                    }',
+                'error_message' => 'UndefinedMethod',
+                'error_levels' => ['ArgumentTypeCoercion'],
+            ],
+            'undefinedCallableMethodParentClassConcat' => [
+                'code' => '<?php
+                    class A {}
+
+                    class B extends A {
+                        public static function own(): void {}
+
+                        public static function f(callable $c): void {
+                            self::f(parent::class . "::own");
+                        }
+                    }',
+                'error_message' => 'UndefinedMethod',
+            ],
+            'undefinedCallableMethodOfTheClassUsingTheTrait' => [
+                'code' => '<?php
+                    trait T {
+                        public static function f(callable $c): void {
+                            self::f("self::nope");
+                        }
+                    }
+
+                    class A {
+                        use T;
+                    }',
+                'error_message' => 'UndefinedMethod',
+                'error_levels' => ['DeprecatedSyntax'],
+            ],
             'undefinedCallableMethodWithAnUnderscoreClassConcat' => [
                 'code' => '<?php
                     class A {
@@ -13204,6 +13331,16 @@ final class CallableTest extends TestCase
                      */
                     public function run($callable) {
                         call_user_func($callable);
+                    }
+                }',
+                'error_message' => 'ParentNotFound',
+                'error_levels' => ['DeprecatedSyntax'],
+            ],
+            'parentCallableInAnotherCaseWithoutParent' => [
+                'code' => '<?php
+                class A {
+                    public static function run(callable $callable): void {
+                        self::run("Parent::hello");
                     }
                 }',
                 'error_message' => 'ParentNotFound',
