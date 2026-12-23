@@ -209,23 +209,25 @@ final class ObjectComparator
      * The types of an intersection, where T1 as T2 as object is (T1 as object) & (T2 as object)
      *
      * @param TNamedObject|TTemplateParam|TIterable  $type_part
+     * @param bool $is_intersected whether the type is a part, or in the bound of a part, of an intersection
      * @return non-empty-array<string, TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject>
      * @psalm-mutation-free
      */
-    private static function getIntersectionTypesWithBounds(Atomic $type_part): array
+    private static function getIntersectionTypesWithBounds(Atomic $type_part, bool $is_intersected = false): array
     {
+        $is_intersected = $is_intersected || $type_part->extra_types;
         $intersection_types = self::getIntersectionTypes($type_part);
 
         foreach ($intersection_types as $key => $type) {
             // in an intersection, a template that is only a part of the bound is not one of its types
-            if (!$type instanceof TTemplateParam || ($type_part->extra_types && !$type->as->isSingleAtomic())) {
+            if (!$type instanceof TTemplateParam || ($is_intersected && !$type->as->isSingleAtomic())) {
                 continue;
             }
 
             foreach ($type->as->getAtomicTypes() as $as_atomic_type) {
                 if ($as_atomic_type instanceof TTemplateParam) {
                     $intersection_types[$key] = $type->replaceAs($as_atomic_type->as);
-                    $intersection_types += self::getIntersectionTypesWithBounds($as_atomic_type);
+                    $intersection_types += self::getIntersectionTypesWithBounds($as_atomic_type, $is_intersected);
 
                     break;
                 }
