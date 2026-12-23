@@ -174,6 +174,7 @@ final class AtomicPropertyFetchAnalyzer
         $override_property_visibility = false;
 
         $has_magic_getter = false;
+        $getter_nodes = [];
 
         $codebase = $statements_analyzer->codebase;
 
@@ -378,6 +379,27 @@ final class AtomicPropertyFetchAnalyzer
             if ($mixin !== null) {
                 if ($class_storage->is_interface) {
                     $get_method_id = new MethodIdentifier($mixin['storage']->name, '__get');
+                } elseif (!$in_assignment
+                    && $statements_analyzer->taint_flow_graph
+                    && PropertyAccessAnalyzer::callsMagicMethod(
+                        $statements_analyzer,
+                        $stmt,
+                        $context,
+                        $fq_class_name,
+                        $prop_name,
+                        $naive_property_exists,
+                        $stmt_var_id,
+                        $get_method_id,
+                        false,
+                    )
+                ) {
+                    $getter_nodes = self::getNodesOfDocumentedGetterCall(
+                        $statements_analyzer,
+                        $stmt,
+                        $context,
+                        $lhs_type_part,
+                        $prop_name,
+                    );
                 }
 
                 ['type' => $lhs_type_part, 'storage' => $class_storage] = $mixin;
@@ -477,6 +499,12 @@ final class AtomicPropertyFetchAnalyzer
             $in_assignment,
             $has_valid_fetch_type,
         )) {
+            $stmt_type = $statements_analyzer->node_data->getType($stmt);
+
+            if ($getter_nodes !== [] && $stmt_type !== null) {
+                $statements_analyzer->node_data->setType($stmt, $stmt_type->addParentNodes($getter_nodes));
+            }
+
             return;
         }
 
@@ -698,7 +726,7 @@ final class AtomicPropertyFetchAnalyzer
         $has_valid_fetch_type = true;
         $statements_analyzer->node_data->setType(
             $stmt,
-            Type::combineUnionTypes($class_property_type, $stmt_type),
+            Type::combineUnionTypes($class_property_type, $stmt_type)->addParentNodes($getter_nodes),
         );
     }
 
@@ -751,10 +779,7 @@ final class AtomicPropertyFetchAnalyzer
         ClassLikeStorage $declaring_class_storage,
     ): void {
         if ($property_storage !== null
-            && $property_storage->is_virtual
-            && $property_storage->hook_set !== null
-            && $property_storage->hook_get === null
-            && !$property_storage->is_abstract
+            && PropertyAccessAnalyzer::isWriteOnly($property_storage)
             && !$declaring_class_storage->is_interface
         ) {
             IssueBuffer::maybeAdd(
@@ -955,6 +980,37 @@ final class AtomicPropertyFetchAnalyzer
         }
 
         return $statements_analyzer->node_data->getType($fake_method_call);
+    }
+
+    /**
+     * What flows out of the `__get()` of $lhs_type_part for a property its mixin documents. The read is checked as one
+     * of that property, not as a call: the issues and the effects of the call are dropped.
+     *
+     * @return array<string, DataFlowNode>
+     */
+    private static function getNodesOfDocumentedGetterCall(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\PropertyFetch $stmt,
+        Context $context,
+        TNamedObject $lhs_type_part,
+        string $prop_name,
+    ): array {
+        $call_context = clone $context;
+        $call_context->inside_type_only_call = true;
+
+        $edits_before = IssueBuffer::startDiscardedRecording();
+
+        try {
+            return self::analyzeMagicGetterCall(
+                $statements_analyzer,
+                $stmt,
+                $call_context,
+                $lhs_type_part,
+                $prop_name,
+            )->parent_nodes ?? [];
+        } finally {
+            IssueBuffer::stopDiscardedRecording($edits_before);
+        }
     }
 
     /**
