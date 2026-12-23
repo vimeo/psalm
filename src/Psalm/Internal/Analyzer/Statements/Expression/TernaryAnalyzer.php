@@ -392,7 +392,12 @@ final class TernaryAnalyzer
             return;
         }
 
-        IfElseAnalyzer::addClausesOfEveryBranch($context, $if_scope->end_contexts, $pre_cond_clauses);
+        IfElseAnalyzer::addClausesOfEveryBranch(
+            $context,
+            $if_scope->end_contexts,
+            $pre_cond_clauses,
+            $statements_analyzer,
+        );
 
         if (in_array($if_conditional_scope->if_context, $if_scope->end_contexts, true)) {
             IfElseAnalyzer::addConditionallyDefinedVarClauses(
