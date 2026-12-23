@@ -716,6 +716,57 @@ final class ReturnTypeTest extends TestCase
                         }
                     }',
             ],
+            'gotoIntoAnotherBranch' => [
+                'code' => '<?php
+                    function f(int $i): int {
+                        if ($i > 3) {
+                            again:
+                            $i = random_int(0, 9);
+                        } elseif ($i > 1) {
+                            goto again;
+                        }
+                        return $i;
+                    }',
+            ],
+            'gotoIntoAnotherBranchThatReturns' => [
+                'code' => '<?php
+                    function f(int $i): int {
+                        if ($i > 3) {
+                            again:
+                            return random_int(0, 9);
+                        } elseif ($i > 1) {
+                            goto again;
+                        } else {
+                            return 1;
+                        }
+                    }',
+            ],
+            'gotoBackToALabelNothingElseReaches' => [
+                'code' => '<?php
+                    function f(): int {
+                        goto b;
+                        a:
+                        return 1;
+                        b:
+                        goto a;
+                    }',
+            ],
+            'infiniteLoopInATryWhoseFinallyReturns' => [
+                'code' => '<?php
+                    function f(): int {
+                        try {
+                            while (true) {
+                                if (random_int(0, 1)) {
+                                    throw new Exception();
+                                }
+                            }
+                        } finally {
+                            return 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
+            ],
             'infiniteLoopWithAGotoInAClosure' => [
                 'code' => '<?php
                     function f(): int {

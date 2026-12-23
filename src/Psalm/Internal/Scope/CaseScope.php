@@ -63,7 +63,7 @@ final class CaseScope
     public array $parent_remove_vars_at_breaks = [];
 
     /**
-     * Whether the case reaches a nested switch every case of which leaves it, or a loop only left by a `break` of more
+     * Whether the case reaches a nested switch every case of which leaves it, or a loop only left by a jump of more
      * levels, so that only its breaks leave the switch
      */
     public bool $has_nested_statement_leaving_it = false;
