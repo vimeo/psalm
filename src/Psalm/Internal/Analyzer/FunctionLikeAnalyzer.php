@@ -4813,6 +4813,48 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * The abstract constructor that binds every constructor below it, even when a parent implements it,
+     * unless an interface declares it first: ClassAnalyzer compares with that one
+     *
+     * @psalm-capabilities read-props
+     * @return array<string, MethodIdentifier>
+     */
+    private static function getFirstAbstractConstructor(Codebase $codebase, string $fq_class_name): array
+    {
+        $constructor_id = null;
+        $interfaces = [];
+
+        // the closest parent comes first
+        foreach ($codebase->classlike_storage_provider->get($fq_class_name)->parent_classes as $parent_class) {
+            if (!$codebase->classlike_storage_provider->has($parent_class)) {
+                continue;
+            }
+
+            $parent_storage = $codebase->classlike_storage_provider->get($parent_class);
+            $parent_constructor_id = $parent_storage->declaring_method_ids['__construct'] ?? null;
+
+            if ($parent_constructor_id !== null && $codebase->methods->getStorage($parent_constructor_id)->abstract) {
+                $constructor_id = $parent_constructor_id;
+                $interfaces = $parent_storage->class_implements;
+            }
+        }
+
+        if ($constructor_id === null) {
+            return [];
+        }
+
+        foreach ($interfaces as $interface) {
+            if ($codebase->classlike_storage_provider->has($interface)
+                && isset($codebase->classlike_storage_provider->get($interface)->methods['__construct'])
+            ) {
+                return [];
+            }
+        }
+
+        return [$constructor_id->fq_class_name => $constructor_id];
+    }
+
+    /**
      * Compares the method, as the one the class has under the name of $method_id, with those of that name it overrides
      *
      * @param MethodIdentifier $real_method_id The method of the class or trait declaring it
@@ -4826,14 +4868,20 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         ?ClassMethod $stmt = null,
     ): void {
         $classlike_storage_provider = $codebase->classlike_storage_provider;
+        $overridden_method_ids = $codebase->methods->getOverriddenMethodIds($method_id);
 
-        foreach ($codebase->methods->getOverriddenMethodIds($method_id) as $overridden_method_id) {
+        if ($method_id->method_name === '__construct') {
+            $overridden_method_ids += self::getFirstAbstractConstructor($codebase, $method_id->fq_class_name);
+        }
+
+        foreach ($overridden_method_ids as $overridden_method_id) {
             $parent_method_storage = $codebase->methods->getStorage($overridden_method_id);
             $parent_storage = $classlike_storage_provider->get($overridden_method_id->fq_class_name);
 
             if ($method_id->method_name === '__construct'
                 && !$parent_storage->preserve_constructor_signature
                 && !$parent_method_storage->abstract
+                && !$parent_method_storage->final
             ) {
                 continue;
             }

@@ -213,6 +213,23 @@ final class OverrideTest extends TestCase
                     }
                 ',
             ],
+            'finalPrivateMethodOfATraitRedeclaredByChildIsNotAnOverride' => [
+                'code' => '<?php
+                    trait T {
+                        final private function f(): void {}
+
+                        public function bar(): void { $this->f(); }
+                    }
+
+                    class A { use T; }
+
+                    class B extends A {
+                        public function f(): void {}
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => ['PrivateFinalMethod'],
+            ],
             'privateAliasOfATraitMethodRedeclaredByChildIsNotAnOverride' => [
                 'code' => '<?php
                     trait T {
