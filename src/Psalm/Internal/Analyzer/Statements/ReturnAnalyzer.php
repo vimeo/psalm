@@ -429,14 +429,16 @@ final class ReturnAnalyzer
         Context $context,
     ): void {
         $codebase = $statements_analyzer->codebase;
+        $source = $statements_analyzer->getSource();
         $name_param = $storage->params[0] ?? null;
 
         if ($context->self === null
             || $name_param === null
             || $inferred_type->hasMixed()
             || strtolower($storage->cased_name ?? '') !== '__get'
-            // a name assigned to is not the one the property is fetched by
-            || isset($context->possibly_assigned_var_ids['$' . $name_param->name])
+            // a name assigned to anywhere in the body may not be the one the property is fetched by
+            || !$source instanceof FunctionLikeAnalyzer
+            || $source->isParamReassigned($name_param->name)
             || !($name_type = $context->vars_in_scope['$' . $name_param->name] ?? null)?->isSingleStringLiteral()
         ) {
             return;
@@ -458,7 +460,19 @@ final class ReturnAnalyzer
             $statements_analyzer->getParentFQCLN(),
         );
 
-        if (!UnionTypeComparator::isContainedBy($codebase, $inferred_type, $property_type)) {
+        $comparison_result = new TypeComparisonResult();
+
+        if (!UnionTypeComparator::isContainedBy(
+            $codebase,
+            $inferred_type,
+            $property_type,
+            $inferred_type->ignore_nullable_issues,
+            $inferred_type->ignore_falsable_issues,
+            $comparison_result,
+        )
+            // as for a return type, a value only of a mixed part is not reported here
+            && !$comparison_result->type_coerced_from_mixed
+        ) {
             IssueBuffer::maybeAdd(
                 new MagicReturnTypeMismatch(
                     'The type \'' . $inferred_type->getId() . '\' returned by ' . $cased_method_id

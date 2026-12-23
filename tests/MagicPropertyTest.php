@@ -1836,6 +1836,127 @@ final class MagicPropertyTest extends TestCase
                         }
                     }',
             ],
+            'magicGetReturnOfAnIgnoredNullOrFalseIsNotReported' => [
+                'code' => '<?php
+                    final class Source {
+                        /** @psalm-ignore-nullable-return */
+                        public function get(): ?string {
+                            return rand(0, 1) ? "a" : null;
+                        }
+
+                        /** @psalm-ignore-falsable-return */
+                        public function getOrFalse(): string|false {
+                            return rand(0, 1) ? "a" : false;
+                        }
+                    }
+
+                    /**
+                     * @property string $n
+                     * @property string $m
+                     */
+                    final class Magic {
+                        public function __construct(private Source $source) {}
+
+                        public function __get(string $name): mixed {
+                            if ($name === "n") {
+                                return $this->source->get();
+                            }
+
+                            if ($name === "m") {
+                                return $this->source->getOrFalse();
+                            }
+
+                            return null;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'magicGetReturnOfAValueOnlyItsMixedPartsMayNotMatchIsNotReported' => [
+                'code' => '<?php
+                    /**
+                     * @property string[] $list
+                     */
+                    final class Magic {
+                        /** @var array */
+                        private array $raw = [];
+
+                        public function __get(string $name): mixed {
+                            if ($name === "list") {
+                                return $this->raw;
+                            }
+
+                            return null;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'magicGetReturnForANameAssignedToInAnEnclosingBlockIsNotChecked' => [
+                'code' => '<?php
+                    /**
+                     * @property string $alias
+                     * @property int $id
+                     */
+                    final class Magic {
+                        private bool $flag = false;
+
+                        public function __get(string $name): mixed {
+                            if ($name === "alias") {
+                                $name = "id";
+
+                                if ($this->flag) {
+                                    return "text";
+                                }
+
+                                return "text";
+                            }
+
+                            return null;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'magicGetReturnForANameAssignedToBeforeAnIfOrASwitchIsNotChecked' => [
+                'code' => '<?php
+                    /**
+                     * @property int $id
+                     */
+                    final class WithIf {
+                        public function __get(string $name): mixed {
+                            $name = strtolower($name);
+
+                            if ($name === "id") {
+                                return "text";
+                            }
+
+                            return null;
+                        }
+                    }
+
+                    /**
+                     * @property int $id
+                     */
+                    final class WithSwitch {
+                        public function __get(string $name): mixed {
+                            $name = strtolower($name);
+
+                            switch ($name) {
+                                case "id":
+                                    return "text";
+                            }
+
+                            return null;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'magicGetNameKeepsItsClassStringType' => [
                 'code' => '<?php
                     interface MakeMe {
