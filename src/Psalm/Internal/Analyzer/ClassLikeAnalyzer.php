@@ -8,6 +8,7 @@ use Closure;
 use InvalidArgumentException;
 use Override;
 use PhpParser;
+use PhpParser\NodeFinder;
 use Psalm\Aliases;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
@@ -216,8 +217,15 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             && strtolower($called_method_id->fq_class_name) === strtolower($this->fq_class_name);
 
         if ($called_method_id === null || $is_own_method) {
-            $this->getFunctionLikeAnalyzer($actual_method_name)
-                ?->analyze($context, new NodeDataProvider(), null, true);
+            $method_analyzer = $this->getFunctionLikeAnalyzer($actual_method_name);
+
+            // nothing is reported in an ignored file: only what the method initialises matters
+            if ($method_analyzer !== null
+                && !($codebase->config->mustBeIgnored($this->getFilePath())
+                    && self::neverReachesThis($method_analyzer->getFunctionLikeNode()))
+            ) {
+                $method_analyzer->analyze($context, new NodeDataProvider(), null, true);
+            }
         }
 
         if (!$is_own_method) {
@@ -235,6 +243,20 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         }
 
         $context->strict_types = $strict_types;
+    }
+
+    /**
+     * Whether nothing in the method can initialise a property of the object it is called on
+     */
+    private static function neverReachesThis(PhpParser\Node\FunctionLike $method): bool
+    {
+        return (new NodeFinder())->findFirst(
+            $method->getStmts() ?? [],
+            // a method called statically gets `$this` if it is not static
+            static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\StaticCall
+                || $node instanceof PhpParser\Node\Expr\Include_
+                || ($node instanceof PhpParser\Node\Expr\Variable && $node->name === 'this'),
+        ) === null;
     }
 
     /**
