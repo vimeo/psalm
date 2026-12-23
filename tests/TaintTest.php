@@ -42429,6 +42429,50 @@ final class TaintTest extends TestCase
                     echo Values::$value;',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintMixedAssignedToAStaticPropertyOfOneOfSeveralClasses' => [
+                'code' => '<?php
+                    final class First {
+                        public static mixed $value = "";
+                    }
+
+                    final class Second {
+                        public static mixed $value = "";
+                    }
+
+                    /**
+                     * @param First::class|Second::class $class
+                     * @psalm-suppress MixedAssignment
+                     */
+                    function store(string $class, mixed $value): void {
+                        $class::$value = $value;
+                    }
+
+                    store(First::class, $_GET["value"]);
+                    echo (string) First::$value;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintMixedAssignedToAStaticPropertyOfTheOtherOfSeveralClasses' => [
+                'code' => '<?php
+                    final class First {
+                        public static mixed $value = "";
+                    }
+
+                    final class Second {
+                        public static mixed $value = "";
+                    }
+
+                    /**
+                     * @param First::class|Second::class $class
+                     * @psalm-suppress MixedAssignment
+                     */
+                    function store(string $class, mixed $value): void {
+                        $class::$value = $value;
+                    }
+
+                    store(First::class, $_GET["value"]);
+                    echo (string) Second::$value;',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintHeaderInTheCurlHttpHeaderOption' => [
                 'code' => '<?php // --taint-analysis
                     $curl = curl_init("https://example.com/");

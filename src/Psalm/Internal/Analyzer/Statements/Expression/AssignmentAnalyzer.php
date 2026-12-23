@@ -1995,7 +1995,7 @@ final class AssignmentAnalyzer
             $assign_value,
             $assign_value_type,
             $context,
-        ) !== false;
+        );
     }
 
     /**
@@ -2966,6 +2966,13 @@ final class AssignmentAnalyzer
                     );
                 }
             }
+
+            StaticPropertyAssignmentAnalyzer::addAssignedTypeToAliases(
+                $statements_analyzer,
+                $stmt,
+                $context,
+                $by_ref_out_type,
+            );
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\ArrayDimFetch) {
@@ -2989,10 +2996,6 @@ final class AssignmentAnalyzer
                     $by_ref_type,
                     declared_type: $declared_type,
                 );
-            }
-
-            if ($stmt instanceof PhpParser\Node\Expr\StaticPropertyFetch) {
-                StaticPropertyAssignmentAnalyzer::forgetAliasesOfStaticProperty($codebase, $context, $var_id);
             }
 
             if (!$context->hasVariable($var_id)) {
