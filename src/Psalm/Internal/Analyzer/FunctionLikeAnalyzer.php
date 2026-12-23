@@ -309,6 +309,13 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     private ?array $foreach_values = null;
 
     /**
+     * The variables the body passes by reference to a call, as its analysis finds them
+     *
+     * @var array<string, true>
+     */
+    private array $vars_passed_by_reference = [];
+
+    /**
      * The docblock types of the parameters as written, or their native types, lazily computed.
      *
      * @var array<string, list<string>>|null
@@ -4133,13 +4140,24 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
     /**
      * Whether the body may give the parameter another value than the argument: by assigning,
-     * incrementing or unsetting it, iterating into it, or capturing it by reference.
+     * incrementing or unsetting it, iterating into it, or capturing it by reference. A call taking it
+     * by reference counts once its analysis got to it.
      */
     public function isParamReassigned(string $param_name): bool
     {
         $this->findAssignments();
 
-        return isset($this->reassigned_params[$param_name]) || isset($this->foreach_values[$param_name]);
+        return isset($this->reassigned_params[$param_name])
+            || isset($this->foreach_values[$param_name])
+            || isset($this->vars_passed_by_reference[$param_name]);
+    }
+
+    /**
+     * @psalm-external-mutation-free
+     */
+    public function markPassedByReference(string $var_name): void
+    {
+        $this->vars_passed_by_reference[$var_name] = true;
     }
 
     /**
@@ -4271,6 +4289,19 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 || $node instanceof PhpParser\Node\ClosureUse
             ) {
                 $targets[] = $node->var;
+
+                // writing the reference writes the variable it refers into, not the keys it names
+                if ($node instanceof PhpParser\Node\Expr\AssignRef) {
+                    $referenced = $node->expr;
+
+                    while ($referenced instanceof PhpParser\Node\Expr\ArrayDimFetch
+                        || $referenced instanceof PhpParser\Node\Expr\PropertyFetch
+                    ) {
+                        $referenced = $referenced->var;
+                    }
+
+                    $targets[] = $referenced;
+                }
             }
         }
 
