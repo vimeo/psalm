@@ -5389,7 +5389,7 @@ final class AssertionReconciler extends Reconciler
      *
      * @psalm-capabilities read-props|write-props
      */
-    private static function canBeIntersected(
+    public static function canBeIntersected(
         Codebase $codebase,
         TNamedObject $existing_type_part,
         TNamedObject $new_type_part,
