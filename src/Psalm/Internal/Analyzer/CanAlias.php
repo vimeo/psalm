@@ -144,7 +144,7 @@ trait CanAlias
 
         $new_short_name = ClassLikes::getShortName($new_fq_class_name);
         $other_new_names = $this->aliased_classes_flipped_replaceable;
-        $namespace = (string) $this->getNamespace();
+        $namespace = $this->aliases->namespace ?? '';
         $namespace_prefix = $namespace === '' ? '' : strtolower($namespace) . '\\';
 
         foreach ($written_names->declared_classes as $class_name => $_) {
