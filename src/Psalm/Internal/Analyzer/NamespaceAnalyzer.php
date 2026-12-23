@@ -8,7 +8,7 @@ use InvalidArgumentException;
 use Override;
 use PhpParser;
 use PhpParser\Node\Stmt\Namespace_;
-use Psalm\Internal\PhpVisitor\DocblockReferencesMigrator;
+use Psalm\Internal\PhpVisitor\ClassReferencesMigrator;
 use Psalm\Type;
 use Psalm\Type\Union;
 
@@ -99,7 +99,7 @@ final class NamespaceAnalyzer extends SourceAnalyzer
         }
 
         if ($analyze_statements && $this->getCodebase()->class_transforms) {
-            DocblockReferencesMigrator::migrate($this->getCodebase(), $this, $this->namespace->stmts);
+            ClassReferencesMigrator::migrate($this->getCodebase(), $this, $this->namespace->stmts);
         }
 
         if ($leftover_stmts && $analyze_statements) {
