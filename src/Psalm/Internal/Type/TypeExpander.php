@@ -66,6 +66,7 @@ use Psalm\Type\Atomic\TTemplateIndexedAccess;
 use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
+use Psalm\Type\Atomic\TTemplatePropertiesOf;
 use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\Atomic\TTypeVariable;
@@ -2676,6 +2677,12 @@ final class TypeExpander
             );
         }
         $type = new Union(TypeCombiner::combineSharingKey($type_atomics, $this->codebase));
+
+        // the properties of a template are known once it is
+        if (array_any($type_atomics, static fn(Atomic $atomic): bool => $atomic instanceof TTemplatePropertiesOf)) {
+            return [$return_type];
+        }
+
         if ($return_type instanceof TKeyOf) {
             $new_return_types = TKeyOf::getArrayKeyType($type);
         } else {

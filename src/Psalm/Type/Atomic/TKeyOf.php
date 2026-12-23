@@ -87,6 +87,7 @@ final class TKeyOf extends TArrayKey
                 && !$type instanceof TKeyedArray
                 && !$type instanceof TShapeWithConstantKeys
                 && !$type instanceof TPropertiesOf
+                && !$type instanceof TTemplatePropertiesOf
                 && !$type instanceof TTypeAlias
                 && !$type instanceof TIndexedAccess
             ) {
@@ -110,6 +111,9 @@ final class TKeyOf extends TArrayKey
                 $array_key_atomics = $atomic_type->type_params[0];
             } elseif ($atomic_type instanceof TKeyedArray) {
                 $array_key_atomics = $atomic_type->getGenericKeyType();
+            } elseif ($atomic_type instanceof TTemplatePropertiesOf) {
+                // the class is not known yet
+                $array_key_atomics = new Union([new TNonEmptyString()]);
             } elseif ($atomic_type instanceof TTemplateParam) {
                 if ($keep_template_params) {
                     $array_key_atomics = new Union([$atomic_type]);

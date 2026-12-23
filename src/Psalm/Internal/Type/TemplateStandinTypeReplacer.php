@@ -35,6 +35,7 @@ use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TIndexedAccess;
 use Psalm\Type\Atomic\TIntersection;
 use Psalm\Type\Atomic\TIterable;
+use Psalm\Type\Atomic\TKeyOf;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralFloat;
@@ -54,6 +55,7 @@ use Psalm\Type\Atomic\TTemplatePropertiesOf;
 use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Atomic\TTypeVariable;
+use Psalm\Type\Atomic\TValueOf;
 use Psalm\Type\MutableUnion;
 use Psalm\Type\Union;
 
@@ -1104,7 +1106,21 @@ final class TemplateStandinTypeReplacer
                     $codebase,
                 );
             } elseif (isset($template_result->template_types[$atomic_type->param_name][$atomic_type->defining_class])) {
-                $template_type = $template_result->template_types[$atomic_type->param_name][$atomic_type->defining_class];
+                // no argument binds the template: it is its bound, of what the templates there are bound to
+                $template_type = self::replace(
+                    $template_result->template_types[$atomic_type->param_name][$atomic_type->defining_class],
+                    $template_result,
+                    $codebase,
+                    $statements_analyzer,
+                    null,
+                    $input_arg_offset,
+                    $calling_class,
+                    $calling_function,
+                    true,
+                    false,
+                    null,
+                    $depth + 1,
+                );
             }
 
             if ($template_type) {
@@ -1158,14 +1174,15 @@ final class TemplateStandinTypeReplacer
                 ?? null;
 
             $argument_type = $lower_bounds !== null ? self::getReadTypeFromBounds($lower_bounds, $codebase) : null;
+            // a template no argument has bound yet is its bound
+            $type = $argument_type ?? $declared_bound;
 
             // an argument that is not known to be of a class (mixed, a template) leaves the classes of the bound, or
             // what properties-of gives for it where the bound has none
             return self::getPropertiesOfClasses($atomic_type, $argument_type)
                 ?? self::getPropertiesOfClasses($atomic_type, $declared_bound)
-                ?? (($argument_type
-                    ? TemplateInferredTypeReplacer::getPropertiesOfTypes($atomic_type, $argument_type)
-                    : []) ?: [$atomic_type]);
+                ?? (($type ? TemplateInferredTypeReplacer::getPropertiesOfTypes($atomic_type, $type) : [])
+                    ?: [$atomic_type]);
         }
 
         if ($atomic_type instanceof TIntersection) {
@@ -1190,6 +1207,19 @@ final class TemplateStandinTypeReplacer
             }
 
             return [$atomic_type->setTypes($intersected_types)];
+        }
+
+        if ($atomic_type instanceof TKeyOf || $atomic_type instanceof TValueOf) {
+            return [self::replaceKeyOrValueOf(
+                $atomic_type,
+                $template_result,
+                $codebase,
+                $statements_analyzer,
+                $calling_class,
+                $calling_function,
+                $replace,
+                $depth,
+            )];
         }
 
         if (Type::isIntersectionType($atomic_type)
@@ -1229,6 +1259,44 @@ final class TemplateStandinTypeReplacer
             $was_single,
             $had_template,
         );
+    }
+
+    /**
+     * `key-of<properties-of<T>>` of what T is: the templates in the type are read, never inferred from a key or value
+     * given for them
+     */
+    private static function replaceKeyOrValueOf(
+        TKeyOf|TValueOf $atomic_type,
+        TemplateResult $template_result,
+        Codebase $codebase,
+        ?StatementsAnalyzer $statements_analyzer,
+        ?string $calling_class,
+        ?string $calling_function,
+        bool $replace,
+        int $depth,
+    ): TKeyOf|TValueOf {
+        $type = self::replace(
+            $atomic_type->type,
+            $template_result,
+            $codebase,
+            $statements_analyzer,
+            null,
+            null,
+            $calling_class,
+            $calling_function,
+            $replace,
+            false,
+            null,
+            $depth + 1,
+        );
+
+        if ($type === $atomic_type->type) {
+            return $atomic_type;
+        }
+
+        return $atomic_type instanceof TKeyOf
+            ? new TKeyOf($type, $atomic_type->from_docblock)
+            : new TValueOf($type, $atomic_type->from_docblock);
     }
 
     /**

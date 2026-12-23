@@ -148,6 +148,33 @@ final class AtomicTypeComparator
                 && $container_type_part->defining_class === $input_type_part->defining_class;
         }
 
+        // like key-of<T> (see below): what the properties of a template are is known once the template is
+        if (($container_type_part instanceof TKeyOf || $container_type_part instanceof TValueOf)
+            && self::holdsPropertiesOfATemplate($container_type_part->type)
+        ) {
+            return ($container_type_part instanceof TKeyOf
+                    ? $input_type_part instanceof TKeyOf
+                    : $input_type_part instanceof TValueOf)
+                && UnionTypeComparator::isContainedBy($codebase, $input_type_part->type, $container_type_part->type);
+        }
+
+        if (($input_type_part instanceof TKeyOf || $input_type_part instanceof TValueOf)
+            && self::holdsPropertiesOfATemplate($input_type_part->type)
+        ) {
+            $bound = $input_type_part instanceof TKeyOf
+                ? TKeyOf::getArrayKeyType($input_type_part->type)
+                : TValueOf::getValueType($input_type_part->type, $codebase);
+
+            return $bound !== null && self::isEveryContainedBy(
+                $codebase,
+                $bound->getAtomicTypes(),
+                $container_type_part,
+                $allow_interface_equality,
+                $allow_float_int_equality,
+                $atomic_comparison_result?->stopRecordingReasons(),
+            );
+        }
+
         if ($input_type_part instanceof Scalar && $container_type_part instanceof Scalar) {
             return ScalarTypeComparator::isContainedBy(
                 $codebase,
@@ -2206,6 +2233,17 @@ final class AtomicTypeComparator
         }
 
         return $primary->setIntersectionTypes($extra_types);
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function holdsPropertiesOfATemplate(Union $type): bool
+    {
+        return array_any(
+            $type->getAtomicTypes(),
+            static fn(Atomic $atomic): bool => $atomic instanceof TTemplatePropertiesOf,
+        );
     }
 
     /**
