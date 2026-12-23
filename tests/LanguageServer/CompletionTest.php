@@ -1830,6 +1830,16 @@ final class CompletionTest extends TestCase
             'array<array-key, mixed>',
             ['array_map', 1, ' [0]'],
         ];
+        yield 'the first array of a call with several' => [
+            "array_map('inner', |[1], [1.0])",
+            'array<array-key, mixed>',
+            ['array_map', 1, ' [1]'],
+        ];
+        yield 'the first array of a call with a callable array' => [
+            "array_map([new ArrayObject([1]), 'offsetExists'], |[0], [1])",
+            'array<array-key, mixed>',
+            ['array_map', 1, ' [0]'],
+        ];
         yield 'a first-class callable' => [
             'array_filter([1], |inner(...))',
             'callable[impure](mixed, array-key=):mixed',

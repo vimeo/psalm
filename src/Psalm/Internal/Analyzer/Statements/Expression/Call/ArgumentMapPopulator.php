@@ -14,7 +14,6 @@ use PhpToken;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 
-use function array_last;
 use function strlen;
 use function substr;
 
@@ -40,7 +39,10 @@ final class ArgumentMapPopulator
 
         if ($callee instanceof Class_) {
             // the arguments of an anonymous class are inside its node, after its attributes
-            $position = array_last($callee->attrGroups)?->getEndFilePos() ?? $callee->getStartFilePos() - 1;
+            $position = $callee->getStartFilePos() - 1;
+            foreach ($callee->attrGroups as $attr_group) {
+                $position = $attr_group->getEndFilePos();
+            }
         } else {
             $position = $callee->getEndFilePos();
         }
@@ -53,15 +55,16 @@ final class ArgumentMapPopulator
 
         $file_path = $statements_analyzer->getFilePath();
         $file_contents = $codebase->file_provider->getContents($file_path);
+        $call_end = $stmt->getEndFilePos() + 1;
         $argument_start = null;
         $argument_number = 0;
 
         // only the code around the arguments is tokenized, theirs can have commas and parentheses
         foreach ([...$stmt->getArgs(), null] as $next_argument) {
-            $gap_end = $next_argument?->getStartFilePos() ?? $stmt->getEndFilePos() + 1;
+            $gap_end = $next_argument?->getStartFilePos() ?? $call_end;
 
-            // a call made up by Psalm, whose arguments aren't written after its name
-            if ($gap_end < $position) {
+            // a call made up by Psalm, whose arguments aren't written in it, after its name
+            if ($gap_end < $position || $gap_end > $call_end) {
                 return;
             }
 
