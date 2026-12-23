@@ -306,7 +306,7 @@ final class GlobalAnalyzer
                 }
 
                 $atomics[$key] = $atomic->withItems($properties, $fallback_params);
-            } elseif ($atomic instanceof TArray && !$atomic->isEmptyArray()) {
+            } elseif ($atomic instanceof TArray) {
                 $atomics[$key] = $atomic->setTypeParams([
                     $atomic->type_params[0],
                     self::forgetInitialItem($atomic->type_params[1]),
