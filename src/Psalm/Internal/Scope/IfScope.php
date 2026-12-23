@@ -100,6 +100,14 @@ final class IfScope
     public array $elseif_cond_assigned_var_ids = [];
 
     /**
+     * The variables the conditions of the elseifs assigned that nothing defined before the if, nor its condition: each
+     * branch from there on has all that its paths give them
+     *
+     * @var array<string, true>
+     */
+    public array $vars_defined_by_elseif_conds = [];
+
+    /**
      * The variables the conditions of the elseifs changed without assigning them (a property a call writes, an
      * argument that may be passed by reference): the else starts with the type the condition left
      *

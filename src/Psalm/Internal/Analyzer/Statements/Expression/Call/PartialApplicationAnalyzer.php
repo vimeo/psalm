@@ -695,17 +695,13 @@ final class PartialApplicationAnalyzer
             }
         }
 
-        if ($root instanceof StaticPropertyFetch
-            && ($root_var_id = ExpressionIdentifier::getExtendedVarId(
-                $root,
-                $statements_analyzer->getFQCLN(),
+        if ($root instanceof StaticPropertyFetch) {
+            StaticPropertyAssignmentAnalyzer::addAssignedTypeToAliases(
                 $statements_analyzer,
-            )) !== null
-        ) {
-            StaticPropertyAssignmentAnalyzer::forgetAliasesOfStaticProperty(
-                $statements_analyzer->codebase,
+                $root,
                 $context,
-                $root_var_id,
+                $root === $location ? $type : Type::getMixed(),
+                is_written_later: true,
             );
         }
 

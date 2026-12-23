@@ -7657,6 +7657,74 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'closureCallableOrIterableAloneBesideTheBareTemplateOfAMethod' => [
+                'code' => '<?php
+                    final class Record {}
+
+                    /** @template TValue */
+                    final class Coll
+                    {
+                        /**
+                         * @param (callable(TValue): bool)|TValue $key
+                         * @return TValue
+                         */
+                        public function find(mixed $key): mixed {
+                            throw new Exception();
+                        }
+
+                        /**
+                         * @param iterable<TValue>|TValue $items
+                         * @return static<TValue>
+                         */
+                        public function with(mixed $items): static {
+                            throw new Exception();
+                        }
+
+                        /**
+                         * @template T
+                         * @param T|(Closure(): T) $v
+                         * @return T
+                         */
+                        public function value(mixed $v): mixed {
+                            throw new Exception();
+                        }
+                    }
+
+                    final class Plain
+                    {
+                        /**
+                         * @template T
+                         * @param (Closure(): T)|T $v
+                         * @return T
+                         */
+                        public function value(mixed $v): mixed {
+                            throw new Exception();
+                        }
+                    }
+
+                    /**
+                     * @param Coll<Record> $records
+                     * @param Closure(Record): bool $closure
+                     * @param callable(Record): bool $callable
+                     * @param list<Record> $list
+                     * @param Closure(): int $lazy
+                     */
+                    function run(Coll $records, Closure $closure, callable $callable, array $list, Closure $lazy, Plain $plain): void {
+                        $_byClosure = $records->find($closure);
+                        /** @psalm-check-type-exact $_byClosure = Record */
+                        $_byCallable = $records->find($callable);
+                        /** @psalm-check-type-exact $_byCallable = Record */
+                        $_withList = $records->with($list);
+                        /** @psalm-check-type-exact $_withList = Coll<Record> */
+                        $_generic = $records->value($lazy);
+                        /** @psalm-check-type-exact $_generic = int */
+                        $_plain = $plain->value($lazy);
+                        /** @psalm-check-type-exact $_plain = int */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'templateOrGenericObjectOrAnotherContainerOfItBindsWhatEachHolds' => [
                 'code' => '<?php
                     /** @template-covariant T */
@@ -7709,7 +7777,7 @@ final class FunctionTemplateTest extends TestCase
                     $list = orList(taskOrListOrBool());',
                 'assertions' => [
                     '$iterable===' => 'int|string',
-                    '$closure===' => 'string',
+                    '$closure===' => 'float|string',
                     '$list===' => 'bool|int|string',
                 ],
                 'ignored_issues' => [],
@@ -7738,6 +7806,127 @@ final class FunctionTemplateTest extends TestCase
                 'assertions' => [
                     '$value===' => 'Countable',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'templateOrIterableOrClosureOfItKeepsWhatTheBareTemplateTakes' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|iterable<T> $items
+                     * @return list<T>
+                     */
+                    function toList(mixed $items): array {
+                        return [];
+                    }
+
+                    /**
+                     * @template T
+                     * @param list<(Closure(): T)|T> $items
+                     * @return list<T>
+                     */
+                    function resolve(array $items): array {
+                        return [];
+                    }
+
+                    final class Resolver {
+                        /**
+                         * @template T
+                         * @param list<(Closure(): T)|T> $items
+                         * @return list<T>
+                         */
+                        public static function statically(array $items): array {
+                            return [];
+                        }
+
+                        /**
+                         * @template T
+                         * @param T|iterable<T> $items
+                         * @return list<T>
+                         */
+                        public function toList(mixed $items): array {
+                            return [];
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param iterable<T>|T $items
+                     * @return T
+                     */
+                    function first(mixed $items): mixed {
+                        throw new Exception();
+                    }
+
+                    function empty_input(): void {
+                        $empty = first([]);
+                        /** @psalm-check-type-exact $empty = array<never, never> */;
+                    }
+
+                    /** @return list<string>|int */
+                    function listOrInt(): array|int {
+                        return 1;
+                    }
+
+                    /** @return Closure(): string */
+                    function name(): Closure {
+                        return static fn(): string => "a";
+                    }
+
+                    $iterable = toList(listOrInt());
+                    $method = (new Resolver())->toList(listOrInt());
+                    $closure = resolve([12, name()]);
+                    $reversed = resolve([name(), 12]);
+                    $static = Resolver::statically([12, name()]);
+                    $only_closures = resolve([name()]);
+                    $only_iterables = toList([1, 2]);
+                    $required_param = resolve([12, static fn(int $i): int => $i]);',
+                'assertions' => [
+                    '$iterable===' => 'list<int|string>',
+                    '$method===' => 'list<int|string>',
+                    '$closure===' => 'list<12|string>',
+                    '$reversed===' => 'list<12|string>',
+                    '$static===' => 'list<12|string>',
+                    '$only_closures===' => 'list<string>',
+                    '$only_iterables===' => 'list<1|2>',
+                    '$required_param===' => 'list<12|Closure[pure](int):int>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'templateOrCallableOfItKeepsAStringThatIsNotKnownToBeCallable' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param (callable(): T)|T $item
+                     * @return T
+                     */
+                    function resolve(mixed $item): mixed {
+                        throw new Exception();
+                    }
+
+                    /** @param string|int $value */
+                    function run(string|int $value): void {
+                        $resolved = resolve($value);
+                        /** @psalm-check-type-exact $resolved = int|string */;
+                    }
+
+                    $name = resolve("strlen");
+
+                    /**
+                     * @param callable-string|int $string
+                     * @param callable-array|int $array
+                     * @param callable-object|int $object
+                     */
+                    function keep($string, $array, $object): void {
+                        $a = resolve($string);
+                        /** @psalm-check-type-exact $a = callable-string|int */;
+                        $b = resolve($array);
+                        /** @psalm-check-type-exact $b = callable-array|int */;
+                        $c = resolve($object);
+                        /** @psalm-check-type-exact $c = callable-object|int */;
+                    }',
+                'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],

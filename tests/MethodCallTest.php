@@ -7962,6 +7962,228 @@ final class MethodCallTest extends TestCase
                         }
                     }',
             ],
+            'privateMethodOfTheCallingClassOnAnObjectOfASubclass' => [
+                'code' => <<<'PHP'
+                    <?php
+                    abstract class Shape {
+                        private function area(): int { return 1; }
+                        private function me(): static { return $this; }
+
+                        /** @return array{int, int, int, int, Square} */
+                        public static function test(Square $square, SmallSquare $small): array {
+                            return [
+                                $square->area(),
+                                $small->area(),
+                                (fn() => $square->area())(),
+                                $square->area(...)(),
+                                $square->me(),
+                            ];
+                        }
+                    }
+
+                    class Square extends Shape {}
+                    final class SmallSquare extends Square {}
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'privateMethodOfTheCallingClassWinsOverTheOneOfASubclass' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class Shape {
+                        private function area(): int { return 1; }
+                        private function name(): int { return 1; }
+                        private static function count(): int { return 1; }
+
+                        /** @return array{int, int, int} */
+                        public static function test(Square $square): array {
+                            return [$square->area(), $square->name(), $square->count()];
+                        }
+                    }
+
+                    final class Square extends Shape {
+                        private function area(): string { return "a"; }
+                        public function name(): string { return $this->area(); }
+                        public static function count(): string { return "a"; }
+                    }
+                    PHP,
+            ],
+            'privateStaticMethodOfTheCallingClassThroughASubclass' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class Shape {
+                        private static function count(): int { return 1; }
+                        /** @return static|null */
+                        private static function find() { return null; }
+                        private static function name(): int { return 1; }
+
+                        /** @return array{int, int, int, ?Square, ?Square, ?Square, string} */
+                        public static function test(Square $square): array {
+                            return [
+                                $square::count(),
+                                Square::count(),
+                                Square::count(...)(),
+                                $square::find(),
+                                Square::find(),
+                                Square::find(...)(),
+                                Square::name(),
+                            ];
+                        }
+                    }
+
+                    final class Square extends Shape {
+                        public static function name(): string { return "a"; }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'staticInAPrivateMethodOfTheCallingClassIsTheSubclass' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class Shape {
+                        /** @param static $other */
+                        private static function compare(self $other): void {}
+
+                        /** @param callable(static): void $callback */
+                        private static function each(callable $callback): void {}
+
+                        /** @param callable(static): void $callback */
+                        private function all(callable $callback): void {}
+
+                        public static function test(Square $square): void {
+                            Square::compare($square);
+                            Square::each(function (Square $square): void {});
+                            $square::each(function (Square $square): void {});
+                            $square->all(function (Square $square): void {});
+                        }
+                    }
+
+                    final class Square extends Shape {}
+                    PHP,
+            ],
+            'privateStaticMethodOfAGenericCallingClassThroughAGenericSubclass' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @template T */
+                    class Box {
+                        /** @return ?T */
+                        private static function find(): mixed { return null; }
+
+                        /** @param SubBox<string> $box */
+                        public static function test(SubBox $box): ?string { return $box::find(); }
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Box<T>
+                     */
+                    final class SubBox extends Box {}
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticPropertyWrittenByAPrivateStaticMethodCalledThroughASubclass' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class Counter {
+                        public static ?int $count = null;
+                        private static function fill(): void { static::$count = 1; }
+
+                        public static function test(): void {
+                            SubCounter::$count = null;
+                            SubCounter::fill();
+                            if (SubCounter::$count !== null) {
+                                echo SubCounter::$count;
+                            }
+                        }
+                    }
+
+                    final class SubCounter extends Counter {
+                        public static ?int $count = null;
+                    }
+                    PHP,
+            ],
+            'privateMethodOfTheCallingClassWinsOverMagicMethods' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class Shape {
+                        private function area(): int { return 1; }
+                        private static function count(): int { return 1; }
+
+                        /** @return array{int, int, int} */
+                        public static function test(Square $square): array {
+                            return [$square->area(), $square::count(), Square::count()];
+                        }
+                    }
+
+                    final class Square extends Shape {
+                        public function __call(string $name, array $args): string { return $name; }
+                        public static function __callStatic(string $name, array $args): string { return $name; }
+                    }
+                    PHP,
+            ],
+            'privateTraitMethodOfTheCallingClassWinsOverTheOneOfASubclass' => [
+                'code' => <<<'PHP'
+                    <?php
+                    trait HasArea {
+                        private function area(): int { return 1; }
+                        public function size(): int { return 1; }
+                    }
+
+                    class Shape {
+                        use HasArea { size as private; }
+
+                        /** @return array{int, int} */
+                        public static function test(Square $square): array {
+                            return [$square->area(), $square->size()];
+                        }
+                    }
+
+                    final class Square extends Shape {
+                        public function area(): string { return "a"; }
+                        public function size(): string { return "a"; }
+                    }
+                    PHP,
+            ],
+            'privateMethodOfAGenericCallingClassOnAnObjectOfASubclass' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @template T */
+                    abstract class Box {
+                        /** @param T $value */
+                        public function __construct(private mixed $value) {}
+
+                        /** @return T */
+                        private function get(): mixed { return $this->value; }
+
+                        public static function test(NameBox $box): string { return $box->get(); }
+                    }
+
+                    /** @extends Box<string> */
+                    final class NameBox extends Box {}
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'protectedMethodOfASubclassIsCalledFromTheParent' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class Shape {
+                        protected function area(): ?int { return null; }
+
+                        public static function test(Square $square): int { return $square->area(); }
+                    }
+
+                    final class Square extends Shape {
+                        protected function area(): int { return 1; }
+                    }
+                    PHP,
+            ],
             'inferredFinalMethod' => [
                 'code' => '<?php
                     class PropertyClass {
@@ -8914,7 +9136,7 @@ final class MethodCallTest extends TestCase
                     /** @var array<string, int>|object $y */
                     $c = Collection::wrap($y);',
                 'assertions' => [
-                    '$c===' => 'Collection<int>',
+                    '$c===' => 'Collection<int|object>',
                 ],
                 'ignored_issues' => ['UnusedVariable', 'UnusedParam', 'MissingParamType'],
                 'php_version' => '8.0',
@@ -12714,6 +12936,89 @@ final class MethodCallTest extends TestCase
                     (new Foo())->$m();
                 PHP,
                 'error_message' => 'InaccessibleMethod',
+            ],
+            'privateMethodOfAParentOnAnObjectOfASubclassOutsideTheParent' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class Shape {
+                        private function area(): int { return 1; }
+                    }
+
+                    final class Square extends Shape {}
+
+                    echo (new Square())->area();
+                    PHP,
+                'error_message' => 'UndefinedMethod',
+            ],
+            'privateMethodOfAGrandparentCalledFromTheParent' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class Shape {
+                        private function area(): int { return 1; }
+                    }
+
+                    class Square extends Shape {
+                        public static function test(SmallSquare $square): int { return $square->area(); }
+                    }
+
+                    final class SmallSquare extends Square {}
+                    PHP,
+                'error_message' => 'UndefinedMethod',
+            ],
+            'privateStaticMethodOfASubclassCalledFromAParentWithAPrivateOne' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class Shape {
+                        private static function count(): int { return 1; }
+                        public static function test(SmallSquare $square): int { return $square::count(); }
+                    }
+
+                    class Square extends Shape {
+                        private static function count(): int { return 2; }
+                        public static function run(): int { return self::count(); }
+                    }
+
+                    final class SmallSquare extends Square {}
+                    PHP,
+                'error_message' => 'UndefinedMethod',
+            ],
+            'privateInstanceMethodOfTheCallingClassCalledStaticallyOnASubclass' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class Shape {
+                        private function area(): int { return 1; }
+                        public function test(): int { return Square::area(); }
+                    }
+
+                    final class Square extends Shape {}
+                    PHP,
+                'error_message' => 'InvalidStaticInvocation',
+            ],
+            'argumentOfAPrivateMethodOfTheCallingClassOnAnObjectOfASubclass' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class Shape {
+                        private function scale(int $by): int { return $by; }
+                        public static function test(Square $square): int { return $square->scale("a"); }
+                    }
+
+                    final class Square extends Shape {
+                        public function scale(string $by): string { return $by; }
+                    }
+                    PHP,
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'privateConstantOfTheCallingClassThroughASubclass' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class Shape {
+                        private const SIDES = 1;
+                        public static function test(): int { return Square::SIDES; }
+                    }
+
+                    final class Square extends Shape {}
+                    PHP,
+                'error_message' => 'UndefinedConstant',
             ],
             'staticCallOfAnInstanceMethodNamedByALiteral' => [
                 'code' => <<<'PHP'

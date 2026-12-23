@@ -2381,6 +2381,79 @@ final class TypeAlgebraTest extends TestCase
                         }
                     }',
             ],
+            'aConditionTestedAgainOnANewValueInTheBodyNarrowsIt' => [
+                'code' => '<?php
+                    function g(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function inElseif(?string $a, bool $b, bool $c): int {
+                        if ($b) {
+                            return 1;
+                        } elseif ($a !== null && $c) {
+                            $a = g();
+                            if ($a !== null) {
+                                return strlen($a);
+                            }
+                        }
+                        return 2;
+                    }
+
+                    /** @return list{?string, int}|null */
+                    function inTernary(?string $a, bool $c): ?array {
+                        return $a !== null && $c ? [$a = g(), $a !== null ? strlen($a) : 0] : null;
+                    }',
+            ],
+            'aValueComparedWithAVariableAnElseifReassignsIsNoParadox' => [
+                'code' => '<?php
+                    function f(?string $a, string $b, string $d, bool $c): int {
+                        if ($a !== $b) {
+                            return 1;
+                        } elseif (($b = $d) === "x") {
+                            return 2;
+                        } elseif ($c && $a !== $b) {
+                            return 3;
+                        }
+                        return 4;
+                    }',
+            ],
+            'aValueComparedWithAPropertyAnElseifWritesThroughACallIsNoParadox' => [
+                'code' => '<?php
+                    final class C {
+                        public string $s = "";
+
+                        public function write(): bool {
+                            $this->s = rand(0, 1) ? "a" : "b";
+                            return $this->s === "a";
+                        }
+
+                        public function onThis(string $a, bool $c, bool $d): int {
+                            if ($c && $a !== $this->s) {
+                                return 1;
+                            } elseif ($d && $this->write()) {
+                                return 2;
+                            } elseif ($c && $a !== $this->s) {
+                                return 3;
+                            }
+                            return 4;
+                        }
+                    }
+
+                    function write(C $o): bool {
+                        return $o->write();
+                    }
+
+                    function byArgument(C $o, string $a, bool $c): int {
+                        if ($c && $a !== $o->s) {
+                            return 1;
+                        } elseif (write($o)) {
+                            return 2;
+                        } elseif ($c && $a !== $o->s) {
+                            return 3;
+                        }
+                        return 4;
+                    }',
+            ],
             'anElseifNarrowingAKeyTestsTheSameItem' => [
                 'code' => '<?php
                     function takesInt(int $i): bool {
@@ -10394,6 +10467,20 @@ final class TypeAlgebraTest extends TestCase
                         return "c";
                     }',
                 'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:49',
+            ],
+            'conditionRepeatedInTheBodyOfAnElseIfIsRedundant' => [
+                'code' => '<?php
+                    function f(int $a, bool $b, bool $c): int {
+                        if ($b) {
+                            return 1;
+                        } elseif ($a > 5 && $c) {
+                            if ($a > 5) {
+                                return 2;
+                            }
+                        }
+                        return 3;
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:33',
             ],
             'deadOperandOfAnElseIfAssigningAnotherVariableIsParadoxical' => [
                 'code' => '<?php

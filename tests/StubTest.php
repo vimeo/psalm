@@ -4468,7 +4468,7 @@ final class StubTest extends DeferredAnalyzerTestCase
     public function testLibraryStubIndexIsMadeAgainWhenAStubChanges(): void
     {
         $stub_path = self::writeLibraryStub('namespace LibraryStubCache; class Client {}');
-        $parser_cache_provider = new class () extends ParserCacheProvider {
+        $parser_cache_provider = new class extends ParserCacheProvider {
             /** @var list<string> */
             public array $loaded_hashes = [];
 

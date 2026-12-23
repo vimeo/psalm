@@ -1639,6 +1639,34 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingReturnType'],
                 'safe_types' => true,
             ],
+            'addMissingNonEmptyArrayReturnTypeFromCall71' => [
+                'input' => '<?php
+                    /** @return non-empty-array<string, int> */
+                    function foo(): array {
+                        return ["a" => 1];
+                    }
+
+                    function bar() {
+                        return foo();
+                    }',
+                'output' => '<?php
+                    /** @return non-empty-array<string, int> */
+                    function foo(): array {
+                        return ["a" => 1];
+                    }
+
+                    /**
+                     * @return int[]
+                     *
+                     * @psalm-return non-empty-array<string, int>
+                     */
+                    function bar(): array {
+                        return foo();
+                    }',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
             'addMissingDocblockStringArrayReturnTypeFromCall71' => [
                 'input' => '<?php
                     /** @return string[] */
