@@ -1728,8 +1728,6 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
 
     public function testTheLanguageServerDoesNotReportUnusedVariablesTurnedOffInTheConfig(): void
     {
-        $this->skipWithoutFork();
-
         $file = $this->initPsalmWithoutUnusedVariables();
 
         // checks that the file has no diagnostics
@@ -1824,6 +1822,8 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
      */
     private function startLanguageServer(?string $file, string $text): array
     {
+        $this->skipWithoutFork();
+
         $root = (string) realpath(self::$tmpDir);
         $process = proc_open(
             [PHP_BINARY, __DIR__ . '/../../psalm-language-server', '--root=' . $root],
