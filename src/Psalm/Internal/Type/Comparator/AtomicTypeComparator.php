@@ -2147,6 +2147,10 @@ final class AtomicTypeComparator
                     if ($atomic_comparison_result) {
                         $atomic_comparison_result->addTypeVariableBounds($part_comparison_result);
 
+                        if ($part_comparison_result->to_string_cast) {
+                            $atomic_comparison_result->to_string_cast = true;
+                        }
+
                         // the params the part is widened to, with the other parts kept
                         $replacement = $part_comparison_result->replacement_atomic_type;
 
