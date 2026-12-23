@@ -455,10 +455,14 @@ final class BinaryOpAnalyzer
 
         if (!$call instanceof PhpParser\Node\Expr\FuncCall
             || !$call->name instanceof PhpParser\Node\Name
-            || $call->name->getParts() !== ['substr']
             || $call->isPartialFunctionApplication()
             || !$stmt_right_type
             || !$stmt_right_type->hasLiteralString()
+            || $statements_analyzer->codebase->functions->getCalledFunctionAmong(
+                $call->name,
+                $statements_analyzer,
+                ['substr'],
+            ) === null
         ) {
             return;
         }

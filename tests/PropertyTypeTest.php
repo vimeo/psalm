@@ -8111,6 +8111,30 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'unsetOfTheLastElementWithImportedFunctionsKeepsAPropertyAList' => [
+                'code' => '<?php
+                    namespace App;
+
+                    use function array_key_last as lastKey;
+                    use function count as size;
+
+                    final class Registry {
+                        /** @var list<int> */
+                        public array $types = [];
+
+                        public function removeLast(): void {
+                            if ($this->types) {
+                                unset($this->types[size($this->types) - 1]);
+                            }
+                        }
+
+                        public function removeLastKey(): void {
+                            if ($this->types) {
+                                unset($this->types[lastKey($this->types)]);
+                            }
+                        }
+                    }',
+            ],
             'unsetOfTheLastElementOfAListPropertyKeepsItAList' => [
                 'code' => '<?php
                     final class Registry {
@@ -15380,6 +15404,25 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'PropertyTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:35',
+            ],
+            'unsetOfTheElementAFunctionNamedCountGivesLeavesAHoleInAListProperty' => [
+                'code' => '<?php
+                    namespace App;
+
+                    /** @param list<int> $values */
+                    function count(array $values): int { return \count($values) > 3 ? 2 : 1; }
+
+                    final class Registry {
+                        /** @var list<int> */
+                        public array $types = [];
+
+                        public function remove(): void {
+                            if ($this->types) {
+                                unset($this->types[count($this->types) - 1]);
+                            }
+                        }
+                    }',
+                'error_message' => 'PropertyTypeCoercion',
             ],
             'unsetOfTheLastElementMayEmptyANonEmptyListProperty' => [
                 'code' => '<?php

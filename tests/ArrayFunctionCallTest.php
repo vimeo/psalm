@@ -2942,6 +2942,36 @@ final class ArrayFunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'arrayFilterFirstClassCallableKeepsTheCasingOfItsName' => [
+                'code' => '<?php
+                    namespace Lib {
+                        /** @psalm-assert-if-true string $value */
+                        function isText(mixed $value): bool { return \is_string($value); }
+                    }
+
+                    namespace App {
+                        use Lib as L;
+                        use function Lib\isText as hasText;
+
+                        /** @psalm-assert-if-true int $value */
+                        function isNumber(mixed $value): bool { return \is_int($value); }
+
+                        /** @var list<int|string> $values */
+                        $values = [];
+                        $ofTheNamespace = array_filter($values, isNumber(...));
+                        $imported = array_filter($values, hasText(...));
+                        $qualified = array_filter($values, L\isText(...));
+                        $fullyQualified = array_filter($values, \Lib\isText(...));
+                    }',
+                'assertions' => [
+                    '$ofTheNamespace' => 'array<int<0, max>, int>',
+                    '$imported' => 'array<int<0, max>, string>',
+                    '$qualified' => 'array<int<0, max>, string>',
+                    '$fullyQualified' => 'array<int<0, max>, string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'arrayFilterCallbackReturnedByACall' => [
                 'code' => '<?php
                     final class Filters {
