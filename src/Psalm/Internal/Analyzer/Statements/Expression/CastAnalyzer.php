@@ -1468,7 +1468,8 @@ final class CastAnalyzer
             foreach ($storage->appearing_property_ids as $name => $property_id) {
                 $property_storage = $codebase->properties->getStorage($property_id);
 
-                if ($property_storage->is_static) {
+                // a virtual property has no value to list, unlike to give to get_object_vars()
+                if ($property_storage->is_static || $property_storage->is_virtual) {
                     continue;
                 }
 

@@ -745,6 +745,32 @@ final class CastTest extends TestCase
             'ignored_issues' => [],
             'php_version' => '8.2',
         ];
+        yield 'arrayCastOfAnObjectHasNoKeyForItsVirtualProperties' => [
+            'code' => <<<'PHP'
+                <?php
+                final class Person {
+                    public string $first = "a";
+                    public string $backed = "b" { get => $this->backed . "?"; }
+                    public string $full { get => $this->first . "!"; }
+                }
+
+                interface HasName {
+                    public string $name { get; }
+                }
+
+                function f(Person $p, HasName $h): void {
+                    $a = (array) $p;
+                    /** @psalm-check-type-exact $a = array{backed: string, first: string} */
+                    $b = (array) $h;
+                    /** @psalm-check-type-exact $b = array<array-key, mixed> */
+                    $vars = get_object_vars($p);
+                    /** @psalm-check-type-exact $vars = array{backed: string, first: string, full: string} */
+                }
+                PHP,
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.4',
+        ];
         yield 'castIntRangeToString' => [
             'code' => '<?php
                 /** @var int<-5, 3> */
