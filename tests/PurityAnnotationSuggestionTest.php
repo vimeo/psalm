@@ -279,6 +279,52 @@ final class PurityAnnotationSuggestionTest extends TestCase
         );
     }
 
+    #[DataProvider('providerTracksTaints')]
+    public function testReadingAPropertyOfAMixinIsNotCheckedAsACallOfTheGetter(bool $tracks_taints): void
+    {
+        $file_path = $this->addSuggestionFile(
+            '<?php
+                final class Data {
+                    public string $name = "";
+                }
+
+                /** @mixin Data */
+                final class Proxy {
+                    /** @deprecated */
+                    public function __get(string $name): string {
+                        echo "read";
+                        return $name;
+                    }
+                }
+
+                function name(Proxy $proxy): string {
+                    return $proxy->name;
+                }',
+        );
+
+        if ($tracks_taints) {
+            $this->project_analyzer->trackTaintedInputs();
+        }
+
+        $suggestions = $this->getPureSuggestions($file_path);
+
+        self::assertCount(1, $suggestions);
+        self::assertStringStartsWith('name could be marked @psalm-capabilities read-props', $suggestions[0]);
+        self::assertNotContains(
+            'DeprecatedMethod',
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'),
+        );
+    }
+
+    /**
+     * @return array<string, array{bool}>
+     * @psalm-pure
+     */
+    public static function providerTracksTaints(): array
+    {
+        return ['with taints' => [true], 'without taints' => [false]];
+    }
+
     private function addSuggestionFile(string $code): string
     {
         $this->testConfig->throw_exception = false;
