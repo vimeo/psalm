@@ -606,7 +606,7 @@ final class ArrayFunctionCallTest extends TestCase
                     '$a===' => "non-empty-list<'b'|int<0, max>>",
                     '$b===' => "non-empty-list<'x'|int<0, max>>",
                     '$c===' => "array{k: 'x', l: int<0, max>}",
-                    '$d===' => "non-empty-array<'k'|int, 'x'|int<0, max>>",
+                    '$d===' => "non-empty-array<'k'|int<0, max>, 'x'|int<0, max>>",
                 ],
             ],
             'arrayMapOfAFirstClassCallableOfAFunctionWithATypeComputedFromItsTemplates' => [
@@ -8785,6 +8785,18 @@ final class ArrayFunctionCallTest extends TestCase
                     '$a===' => 'list<string>',
                     '$b===' => "array<'k'|int<0, max>, string>",
                     '$c===' => 'array<string, string>',
+                ],
+            ],
+            'arrayMultisortRenumbersTheIntKeysOfShapes' => [
+                'code' => '<?php
+                    $c = [5 => "b", 7 => "a"];
+                    /** @var array{a: string, ...<int<5, max>, string>} $a */
+                    /** @var array{a: int, ...<string, int>} $b */
+                    array_multisort($a, $b, $c);',
+                'assertions' => [
+                    '$a===' => 'array{a: string, ...<int<0, max>, string>}',
+                    '$b===' => 'array{a: int, ...<string, int>}',
+                    '$c===' => "non-empty-list<'a'|'b'>",
                 ],
             ],
             'arrayMultisortUnpackedArgumentsAfterAShape' => [
