@@ -1430,6 +1430,36 @@ final class IntersectionTypeTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedMethodCall'],
             ],
+            'intersectedShapeCallableObjectOrClosureFitsAnotherItContains' => [
+                'code' => '<?php
+                    interface Marker {}
+                    class Row { public string $name = ""; }
+
+                    /** @param Marker&object{id: int} $o */
+                    function takesId(object $o): void {}
+                    /** @param Row&object{id: int, name: string} $o */
+                    function takesIdAndName(object $o): void {}
+                    /** @param Marker&callable-object(int): scalar $o */
+                    function takesCallableObject(object $o): void {}
+                    /** @param Marker&callable-object $o */
+                    function takesAnyCallableObject(object $o): void {}
+                    /** @param Marker&Closure(int): scalar $o */
+                    function takesClosure(object $o): void {}
+
+                    /**
+                     * @param Marker&object{id: 1, name: string} $shape
+                     * @param Row&object{id: int} $row
+                     * @param Marker&callable-object(scalar): int $callable
+                     * @param Marker&Closure(scalar): int $closure
+                     */
+                    function pass(object $shape, object $row, object $callable, object $closure): void {
+                        takesId($shape);
+                        takesIdAndName($row);
+                        takesCallableObject($callable);
+                        takesAnyCallableObject($callable);
+                        takesClosure($closure);
+                    }',
+            ],
             'staticIsTheClassOfTheObjectInWhatAShapeIsIntersectedWith' => [
                 'code' => '<?php
                     /** @template T */
@@ -1877,6 +1907,58 @@ final class IntersectionTypeTest extends TestCase
 
                     takesRow(new Row());',
                 'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'anIntersectedShapeIsNotAnotherShape' => [
+                'code' => '<?php
+                    interface Marker {}
+
+                    /** @param Marker&object{id: string} $o */
+                    function takes(object $o): void {}
+
+                    /** @param Marker&object{id: int} $o */
+                    function pass(object $o): void {
+                        takes($o);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'anIntersectedShapeWithoutAPropertyIsNotAShapeWithIt' => [
+                'code' => '<?php
+                    interface Marker {}
+
+                    /** @param Marker&object{id: int, name: string} $o */
+                    function takes(object $o): void {}
+
+                    /** @param Marker&object{id: int} $o */
+                    function pass(object $o): void {
+                        takes($o);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'anIntersectedCallableObjectIsNotOneOfAnotherSignature' => [
+                'code' => '<?php
+                    interface Marker {}
+
+                    /** @param Marker&callable-object(string): string $o */
+                    function takes(object $o): void {}
+
+                    /** @param Marker&callable-object(int): int $o */
+                    function pass(object $o): void {
+                        takes($o);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'anIntersectedClosureIsNotOneOfAnotherSignature' => [
+                'code' => '<?php
+                    interface Marker {}
+
+                    /** @param Marker&Closure(string): string $o */
+                    function takes(object $o): void {}
+
+                    /** @param Marker&Closure(int): int $o */
+                    function pass(object $o): void {
+                        takes($o);
+                    }',
+                'error_message' => 'InvalidArgument',
             ],
             'staticIntersectedWithAnObjectShapeIsNotReturnedByAClassWithoutItsProperties' => [
                 'code' => '<?php

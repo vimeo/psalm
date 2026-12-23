@@ -6,6 +6,7 @@ namespace Psalm\Tests;
 
 use Closure;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\MismatchReasonPrinter;
 use Psalm\Internal\Perf\Collector;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
@@ -23,11 +24,13 @@ use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyLowercaseString;
 use Psalm\Type\Atomic\TNonEmptyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNonFalsyString;
 use Psalm\Type\Atomic\TNumericString;
+use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TPropertiesOf;
 use Psalm\Type\Atomic\TSingleLetter;
 use Psalm\Type\Atomic\TString;
@@ -59,6 +62,39 @@ final class TypeComparatorTest extends TestCase
                 $type_2,
             ),
         );
+    }
+
+    /**
+     * @param array<string, TNamedObject|TObjectWithProperties> $input_extra_types
+     */
+    #[DataProvider('checkedMethodsCases')]
+    public function testCheckedMethodsOfAnIntersection(array $input_extra_types, bool $is_contained): void
+    {
+        $this->addFile('somefile.php', '<?php interface A {} interface B { public function run(): void; } interface C {}');
+        $this->analyzeFile('somefile.php', new Context());
+
+        $this->assertSame($is_contained, UnionTypeComparator::isContainedBy(
+            $this->project_analyzer->getCodebase(),
+            new Union([new TNamedObject('A', false, false, $input_extra_types)]),
+            new Union([new TNamedObject('A', false, false, [
+                'object' => new TObjectWithProperties([], ['run' => 'object::run']),
+            ])]),
+        ));
+    }
+
+    /**
+     * @return iterable<string, array{array<string, TNamedObject|TObjectWithProperties>, bool}>
+     */
+    public static function checkedMethodsCases(): iterable
+    {
+        yield 'declared by the second type' => [['B' => new TNamedObject('B')], true];
+        yield 'not declared' => [['C' => new TNamedObject('C')], false];
+        yield 'checked too' => [[
+            'object' => new TObjectWithProperties([], ['run' => 'object::run', 'foo' => 'object::foo']),
+        ], true];
+        yield 'another one checked' => [[
+            'object' => new TObjectWithProperties([], ['foo' => 'object::foo']),
+        ], false];
     }
 
     public function testDecompositionRestrictsMixedArrayKeys(): void
