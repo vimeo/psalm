@@ -1755,10 +1755,15 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
     /**
      * Whether a docblock type written in this file has the name of the class, qualified or imported
+     *
+     * @psalm-capabilities read-props
      */
     private function namesClass(string $docblock_type, string $fq_class_name): bool
     {
-        preg_match_all('/[\w\\\\]+/', $docblock_type, $names);
+        if (!preg_match_all('/[\w\\\\]+/', $docblock_type, $names)) {
+            return false;
+        }
+
         $aliases = $this->getAliases();
 
         return array_any(
