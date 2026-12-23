@@ -675,8 +675,8 @@ final class IfElseAnalyzer
     }
 
     /**
-     * After `if (!preg_match('/^[a-z]+$/D', $x)) { $x = ''; }`, no branch leaves in `$x` what it held before the if with
-     * all its taints. As the check doesn't change the type, only the data flow of the branches tells it.
+     * After `if (!preg_match('/^[a-z]+$/D', $x)) { $x = ''; }`, no branch leaves in `$x` what it held before the if
+     * with all its taints. As the check doesn't change the type, only the data flow of the branches tells it.
      */
     private static function keepTaintsNarrowedInTheBranches(Context $context, IfScope $if_scope): void
     {
