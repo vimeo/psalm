@@ -2247,15 +2247,15 @@ final class DoTest extends TestCase
                     function mx(): mixed {
                         return json_decode("[]");
                     }
-                    function f(): void {
+                    function f(): int {
                         do {
                             /** @var mixed $row */
                             $row = mx();
                         } while (!isset($row["id"]));
-                        var_dump($row["id"]);
+                        return $row["id"];
                     }
                     PHP,
-                'error_message' => 'MixedArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:',
+                'error_message' => 'MixedReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
