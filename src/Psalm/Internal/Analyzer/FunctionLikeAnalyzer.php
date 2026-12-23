@@ -2086,6 +2086,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         foreach ($class_storage->declaring_method_ids as $method_name_lc => $declaring_method_id) {
             if ($method_name_lc === $trait_method_id->method_name
                 || strtolower((string) $declaring_method_id) !== strtolower((string) $trait_method_id)
+                || !self::hasMethodOfItsOwn($class_storage, $method_name_lc)
             ) {
                 continue;
             }
@@ -4634,71 +4635,21 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 }
             }
 
-            if ($overridden_method_ids
-                && !$context->collect_initializations
-            ) {
-                foreach ($overridden_method_ids as $overridden_method_id) {
-                    $parent_method_storage = $codebase->methods->getStorage($overridden_method_id);
-
-                    $overridden_fq_class_name = $overridden_method_id->fq_class_name;
-
-                    $parent_storage = $classlike_storage_provider->get($overridden_fq_class_name);
-
-                    if ($this->function->name->name === '__construct'
-                        && !$parent_storage->preserve_constructor_signature
-                        && !$parent_method_storage->abstract
-                    ) {
-                        continue;
-                    }
-
-                    $implementer_visibility = $storage->visibility;
-
-                    $implementer_appearing_method_id = $codebase->methods->getAppearingMethodId($method_id);
-                    $implementer_declaring_method_id = $real_method_id;
-
-                    $declaring_class_storage = $appearing_class_storage;
-
-                    if ($implementer_appearing_method_id
-                        && $implementer_appearing_method_id !== $implementer_declaring_method_id
-                    ) {
-                        $appearing_fq_class_name = $implementer_appearing_method_id->fq_class_name;
-                        $appearing_method_name = $implementer_appearing_method_id->method_name;
-
-                        $declaring_fq_class_name = $implementer_declaring_method_id->fq_class_name;
-
-                        $appearing_class_storage = $classlike_storage_provider->get(
-                            $appearing_fq_class_name,
-                        );
-
-                        $declaring_class_storage = $classlike_storage_provider->get(
-                            $declaring_fq_class_name,
-                        );
-
-                        if (isset($appearing_class_storage->trait_visibility_map[$appearing_method_name])) {
-                            $implementer_visibility
-                                = $appearing_class_storage->trait_visibility_map[$appearing_method_name];
-                        }
-                    }
-
-                    // we've already checked this in the class checker
-                    if (!isset($appearing_class_storage->class_implements[strtolower($overridden_fq_class_name)])) {
-                        MethodComparator::compare(
-                            $codebase,
-                            count($overridden_method_ids) === 1 ? $this->function : null,
-                            $declaring_class_storage,
-                            $parent_storage,
-                            $storage,
-                            $parent_method_storage,
-                            $fq_class_name,
-                            $implementer_visibility,
-                            $codeLocation,
-                            $storage->suppressed_issues,
-                        );
-                    }
-                }
-            }
-
             if (!$context->collect_initializations) {
+                $this->compareWithOverriddenMethods(
+                    $codebase,
+                    $storage,
+                    $method_id,
+                    $real_method_id,
+                    $codeLocation,
+                    count($overridden_method_ids) === 1 ? $this->function : null,
+                );
+
+                // the body of a trait method is analysed once, under one of the names the class gives it
+                foreach (self::getOtherNamesOfTraitMethod($codebase, $method_id, $real_method_id) as $alias_id) {
+                    $this->compareWithOverriddenMethods($codebase, $storage, $alias_id, $real_method_id, $codeLocation);
+                }
+
                 $this->compareWithParentPseudoMethod(
                     $codebase,
                     $storage,
@@ -4859,6 +4810,104 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         }
 
         return Type::combineUnionTypeArray($path_types, $codebase);
+    }
+
+    /**
+     * Compares the method, as the one the class has under the name of $method_id, with those of that name it overrides
+     *
+     * @param MethodIdentifier $real_method_id The method of the class or trait declaring it
+     */
+    private function compareWithOverriddenMethods(
+        Codebase $codebase,
+        MethodStorage $storage,
+        MethodIdentifier $method_id,
+        MethodIdentifier $real_method_id,
+        CodeLocation $code_location,
+        ?ClassMethod $stmt = null,
+    ): void {
+        $classlike_storage_provider = $codebase->classlike_storage_provider;
+
+        foreach ($codebase->methods->getOverriddenMethodIds($method_id) as $overridden_method_id) {
+            $parent_method_storage = $codebase->methods->getStorage($overridden_method_id);
+            $parent_storage = $classlike_storage_provider->get($overridden_method_id->fq_class_name);
+
+            if ($method_id->method_name === '__construct'
+                && !$parent_storage->preserve_constructor_signature
+                && !$parent_method_storage->abstract
+            ) {
+                continue;
+            }
+
+            $appearing_method_id = $codebase->methods->getAppearingMethodId($method_id) ?? $method_id;
+            $appearing_class_storage = $classlike_storage_provider->get($appearing_method_id->fq_class_name);
+
+            // we've already checked this in the class checker
+            if (isset($appearing_class_storage->class_implements[strtolower($overridden_method_id->fq_class_name)])) {
+                continue;
+            }
+
+            MethodComparator::compare(
+                $codebase,
+                $stmt,
+                $classlike_storage_provider->get($real_method_id->fq_class_name),
+                $parent_storage,
+                $storage,
+                $parent_method_storage,
+                $method_id->fq_class_name,
+                $appearing_class_storage->trait_visibility_map[$appearing_method_id->method_name]
+                    ?? $storage->visibility,
+                $code_location,
+                $storage->suppressed_issues,
+            );
+        }
+    }
+
+    /**
+     * The names, other than the one of $method_id, the class has the trait method $trait_method_id under and overrides
+     * a method with
+     *
+     * @return list<MethodIdentifier>
+     * @psalm-capabilities read-props
+     */
+    private static function getOtherNamesOfTraitMethod(
+        Codebase $codebase,
+        MethodIdentifier $method_id,
+        MethodIdentifier $trait_method_id,
+    ): array {
+        if (!$codebase->classlike_storage_provider->get($trait_method_id->fq_class_name)->is_trait) {
+            return [];
+        }
+
+        $class_storage = $codebase->classlike_storage_provider->get($method_id->fq_class_name);
+        $names = [];
+
+        foreach ($class_storage->overridden_method_ids as $method_name_lc => $_) {
+            $declaring_method_id = $class_storage->declaring_method_ids[$method_name_lc] ?? null;
+
+            if ($method_name_lc !== $method_id->method_name
+                && $declaring_method_id?->method_name === $trait_method_id->method_name
+                && strtolower($declaring_method_id->fq_class_name) === strtolower($trait_method_id->fq_class_name)
+                && self::hasMethodOfItsOwn($class_storage, $method_name_lc)
+            ) {
+                $names[] = new MethodIdentifier($class_storage->name, $method_name_lc);
+            }
+        }
+
+        return $names;
+    }
+
+    /**
+     * Whether the class has the method by itself or from a trait it uses, not from its parent
+     *
+     * @param lowercase-string $method_name_lc
+     * @psalm-mutation-free
+     */
+    private static function hasMethodOfItsOwn(ClassLikeStorage $class_storage, string $method_name_lc): bool
+    {
+        $appearing_method_id = $class_storage->appearing_method_ids[$method_name_lc] ?? null;
+
+        return $appearing_method_id !== null
+            && strtolower($appearing_method_id->fq_class_name) === strtolower($class_storage->name);
     }
 
     /**
