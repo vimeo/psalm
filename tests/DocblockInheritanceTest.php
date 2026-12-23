@@ -346,6 +346,60 @@ final class DocblockInheritanceTest extends TestCase
                 'ignored_issues' => ['MixedAssignment'],
                 'php_version' => '8.3',
             ],
+            'aVariadicParameterReplacingParametersOfDifferentTypesBindsTheTemplateOfTheFirstOne' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    interface P {
+                        /**
+                         * @template T of object
+                         * @param class-string<T> $class
+                         * @param int $n
+                         * @return T
+                         */
+                        public function make($class, $n = 0);
+
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @param int $n
+                         * @return T
+                         */
+                        public function id($value, $n = 0);
+
+                        /**
+                         * @param ?string $id
+                         * @param int $n
+                         * @return ($id is null ? list<string> : string)
+                         */
+                        public function find($id, $n = 0);
+                    }
+
+                    abstract class Q implements P {
+                        #[Override]
+                        abstract public function make(...$args);
+
+                        #[Override]
+                        abstract public function id(...$args);
+
+                        #[Override]
+                        abstract public function find(...$args);
+                    }
+
+                    /** @return array{Foo, string, string} */
+                    function f(Q $q): array {
+                        $made = $q->make(Foo::class);
+                        /** @psalm-check-type-exact $made = Foo */
+                        $id = $q->id("x");
+                        /** @psalm-check-type-exact $id = "x" */
+                        $found = $q->find("x");
+                        /** @psalm-check-type-exact $found = string */
+                        return [$made, $id, $found];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'aVariadicParameterInheritsTheTypeOfAVariadicParameter' => [
                 'code' => '<?php
                     class P {
