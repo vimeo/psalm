@@ -994,7 +994,7 @@ class Reconciler
             $key_parts = self::breakUpPathIntoParts($key);
             $offset_possibly_unset = false;
 
-            if ($type_changed || $failed_reconciliation) {
+            if ($type_changed || $failed_reconciliation === self::RECONCILIATION_EMPTY) {
                 $changed_var_ids[$key] = true;
 
                 if (!$has_inverted_isset
@@ -3595,7 +3595,7 @@ class Reconciler
         int &$failed_reconciliation,
     ): Union {
         if ($redundant || $result === null) {
-            if ($report && $key && $code_location) {
+            if ($report && $key !== null && $code_location) {
                 self::triggerIssueForImpossible(
                     $existing_var_type,
                     $existing_var_type->getId(),
