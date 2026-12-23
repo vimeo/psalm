@@ -492,6 +492,64 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['InvalidReturnType'],
                 'safe_types' => true,
             ],
+            'keepTheBulletsAndTheIndentationOfADescription' => [
+                'input' => '<?php
+                    /**
+                     * Counts:
+                     * * the users
+                     *   * and their groups
+                     *
+                     *     if ($users) {
+                     *         count($users);
+                     *     }
+                     *
+                     * @return int
+                     */
+                    function foo() {
+                        return "hello";
+                    }',
+                'output' => '<?php
+                    /**
+                     * Counts:
+                     * * the users
+                     *   * and their groups
+                     *
+                     *     if ($users) {
+                     *         count($users);
+                     *     }
+                     *
+                     * @return string
+                     *
+                     * @psalm-return \'hello\'
+                     */
+                    function foo() {
+                        return "hello";
+                    }',
+                'php_version' => '5.6',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => true,
+            ],
+            'keepADescriptionThatIsZero' => [
+                'input' => '<?php
+                    /**
+                     * 0
+                     *
+                     * @return int
+                     */
+                    function foo(): string {
+                        return (string) rand();
+                    }',
+                'output' => '<?php
+                    /**
+                     * 0
+                     */
+                    function foo(): string {
+                        return (string) rand();
+                    }',
+                'php_version' => '7.0',
+                'issues_to_fix' => ['MismatchingDocblockReturnType'],
+                'safe_types' => true,
+            ],
             'addLessSpecificArrayReturnType71' => [
                 'input' => '<?php
                     namespace A\B {
