@@ -446,6 +446,7 @@ final class FunctionCallReturnTypeFetcher
                     $stmt->getArgs(),
                     new CodeLocation($statements_analyzer, $stmt),
                     $stmt_type,
+                    $context,
                 );
             }
         }
@@ -918,6 +919,7 @@ final class FunctionCallReturnTypeFetcher
             $node_location,
             $specialization_location,
             $stmt_type,
+            $context,
         );
 
         self::taintCallableByRefParams(
@@ -3127,6 +3129,7 @@ final class FunctionCallReturnTypeFetcher
             $node_location,
             $specialization_location,
             $stmt_type,
+            $context,
         );
 
         return $function_call_node;
@@ -3150,6 +3153,7 @@ final class FunctionCallReturnTypeFetcher
         CodeLocation $call_location,
         ?CodeLocation $specialization_location,
         Union $stmt_type,
+        ?Context $context = null,
     ): Union {
         // the stores (`static::$data`) and the statements of a method may depend on the object or the class it is
         // called on, which a callable doesn't tell
@@ -3174,6 +3178,7 @@ final class FunctionCallReturnTypeFetcher
                 $args,
                 $call_location,
                 $stmt_type,
+                $context,
             );
         }
 
