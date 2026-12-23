@@ -12285,6 +12285,105 @@ final class TaintTest extends TestCase
                     }
                     echo "<div>" . $sort . "</div>";',
             ],
+            'anchoredPatternWhereTheOtherBranchAssignsADefault' => [
+                'code' => '<?php
+                    $id = (string) $_GET["id"];
+                    if (!preg_match("/^[a-zA-Z0-9]+$/D", $id)) {
+                        $id = "";
+                    }
+                    unlink("/tmp/" . $id);',
+            ],
+            'anchoredPatternWhereTheElseAssignsADefault' => [
+                'code' => '<?php
+                    $id = (string) $_GET["id"];
+                    if (preg_match("/^[a-zA-Z0-9]+$/D", $id)) {
+                        $length = strlen($id);
+                    } else {
+                        $id = "";
+                        $length = 0;
+                    }
+                    unlink("/tmp/" . $id);
+                    echo $length;',
+            ],
+            'anchoredPatternOfAnElseifWhereTheOtherBranchesAssignADefault' => [
+                'code' => '<?php
+                    $id = (string) $_GET["id"];
+                    if (strlen($id) > 10) {
+                        $id = "long";
+                    } elseif (!preg_match("/^[a-zA-Z0-9]+$/D", $id)) {
+                        $id = "";
+                    }
+                    unlink("/tmp/" . $id);',
+            ],
+            'anchoredPatternOfANonEmptyString' => [
+                'code' => '<?php
+                    $id = (string) $_GET["id"];
+                    if ($id !== "" && !preg_match("/^[a-zA-Z0-9]+$/D", $id)) {
+                        exit;
+                    }
+                    unlink("/tmp/" . $id);',
+            ],
+            'anchoredPatternOfATruthyString' => [
+                'code' => '<?php
+                    $id = (string) $_GET["id"];
+                    if ($id && !preg_match("/^[a-zA-Z0-9]+$/D", $id)) {
+                        exit;
+                    }
+                    unlink("/tmp/" . $id);',
+            ],
+            'anchoredPatternOfAStringThatIsNotEmpty' => [
+                'code' => '<?php
+                    if (rand(0, 1)) {
+                        $id = (string) $_GET["id"];
+                    }
+                    if (!empty($id) && !preg_match("/^[a-zA-Z0-9]+$/D", $id)) {
+                        exit;
+                    }
+                    unlink("/tmp/" . ($id ?? ""));',
+            ],
+            'anchoredPatternOfAPossiblyUndefinedString' => [
+                'code' => '<?php
+                    if (rand(0, 1)) {
+                        $id = (string) $_GET["id"];
+                    }
+                    if (isset($id) && !preg_match("/^[a-zA-Z0-9]+$/D", $id)) {
+                        exit;
+                    }
+                    unlink("/tmp/" . ($id ?? ""));',
+            ],
+            'anchoredPatternInAnIfNestedInTheCheckOfAnEmptyString' => [
+                'code' => '<?php
+                    $id = (string) $_GET["id"];
+                    if ($id !== "") {
+                        if (!preg_match("/^[a-zA-Z0-9]+$/D", $id)) {
+                            exit;
+                        }
+                    }
+                    unlink("/tmp/" . $id);',
+            ],
+            'anchoredPatternOfANonEmptyStringWhereTheBranchAssignsADefault' => [
+                'code' => '<?php
+                    class Base {
+                        protected string $id = "";
+                        public function setId(string $id): void {
+                            $this->id = $id;
+                        }
+                    }
+                    final class Storage extends Base {
+                        public function setId(string $id): void {
+                            if ($id !== "" && !preg_match("/^[a-zA-Z0-9,-]{1,246}$/D", $id)) {
+                                $id = "";
+                            }
+                            parent::setId($id);
+                        }
+                        public function destroy(): void {
+                            unlink("/tmp/" . $this->id . ".sess");
+                        }
+                    }
+                    $storage = new Storage();
+                    $storage->setId((string) $_GET["id"]);
+                    $storage->destroy();',
+            ],
             'anchoredPatternMatchedThroughAStringCast' => [
                 'code' => '<?php
                     function show(?string $page): void {
@@ -29477,6 +29576,82 @@ final class TaintTest extends TestCase
                         $xpath->query("//user[@a=\'" . $condition . "\']");
                     }',
                 'error_message' => 'TaintedXpath',
+            ],
+            'patternCheckedInOnlyOneOfTheBranches' => [
+                'code' => '<?php
+                    $id = (string) $_GET["id"];
+                    if (rand(0, 1)) {
+                        if (!preg_match("/^[a-zA-Z0-9]+$/D", $id)) {
+                            exit;
+                        }
+                    }
+                    unlink("/tmp/" . $id);',
+                'error_message' => 'TaintedFile',
+            ],
+            'anchoredPatternWhereTheOtherBranchAssignsInput' => [
+                'code' => '<?php
+                    $id = (string) $_GET["id"];
+                    if (!preg_match("/^[a-zA-Z0-9]+$/D", $id)) {
+                        $id = (string) $_GET["other"];
+                    }
+                    unlink("/tmp/" . $id);',
+                'error_message' => 'TaintedFile',
+            ],
+            'anchoredPatternWhereTheOtherBranchKeepsTheValue' => [
+                'code' => '<?php
+                    $id = (string) $_GET["id"];
+                    if (!preg_match("/^[a-zA-Z0-9]+$/D", $id)) {
+                        error_log("invalid");
+                    }
+                    unlink("/tmp/" . $id);',
+                'error_message' => 'TaintedFile',
+            ],
+            'anchoredPatternOrAStringThatIsNotEmpty' => [
+                'code' => '<?php
+                    $id = (string) $_GET["id"];
+                    if ($id === "" && !preg_match("/^[a-zA-Z0-9]+$/D", $id)) {
+                        exit;
+                    }
+                    unlink("/tmp/" . $id);',
+                'error_message' => 'TaintedFile',
+            ],
+            'anchoredPatternCheckedInALoopThatMayNotRun' => [
+                'code' => '<?php
+                    /** @param list<string> $names */
+                    function remove(array $names): void {
+                        $id = (string) $_GET["id"];
+                        foreach ($names as $_) {
+                            if (!preg_match("/^[a-zA-Z0-9]+$/D", $id)) {
+                                $id = "";
+                            }
+                        }
+                        unlink("/tmp/" . $id);
+                    }',
+                'error_message' => 'TaintedFile',
+            ],
+            'inputWrittenThroughAReferenceWhereThePatternMatches' => [
+                'code' => '<?php
+                    $id = (string) $_GET["id"];
+                    $reference = &$id;
+                    if (preg_match("/^[a-zA-Z0-9]+$/D", $id)) {
+                        $reference = (string) $_GET["other"];
+                    } else {
+                        $id = "";
+                    }
+                    unlink("/tmp/" . $id);',
+                'error_message' => 'TaintedFile',
+            ],
+            'inputAssignedAfterAnAnchoredPattern' => [
+                'code' => '<?php
+                    $id = (string) $_GET["id"];
+                    if (!preg_match("/^[a-zA-Z0-9]+$/D", $id)) {
+                        $id = "";
+                    }
+                    if (rand(0, 1)) {
+                        $id = (string) $_GET["other"];
+                    }
+                    unlink("/tmp/" . $id);',
+                'error_message' => 'TaintedFile',
             ],
             'valueAfterAClosedXpathStringLiteral' => [
                 'code' => '<?php
