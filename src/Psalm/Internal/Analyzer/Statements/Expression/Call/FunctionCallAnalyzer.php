@@ -789,7 +789,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $statements_analyzer,
             $stmt,
             $real_stmt,
-            $function_call_info->callable_ids !== [],
+            array_keys($function_call_info->callable_ids),
         );
 
         FunctionCallReturnTypeFetcher::taintUnknownClosureParams(
@@ -1067,13 +1067,14 @@ final class FunctionCallAnalyzer extends CallAnalyzer
      * the closure holds: what the closures it may be return (see ClosureAnalyzer::analyzeExpression()). Other callable
      * values hold more than what calling them gives, as the object of a callable array.
      *
-     * @param bool $calls_known whether some of what the callee may be is known
+     * @param list<string> $callable_ids the callables the callee may be that are known. The closure of a method may
+     *                                   hold more too: its object.
      */
     private static function taintCallOfUnknownCallable(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\FuncCall $stmt,
         PhpParser\Node\Expr $real_stmt,
-        bool $calls_known,
+        array $callable_ids,
     ): void {
         $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
 
@@ -1091,7 +1092,14 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $callable_type->getAtomicTypes(),
                 static fn(Atomic $atomic): bool => $atomic instanceof TClosure,
             )
-            || ($calls_known && !FunctionCallReturnTypeFetcher::mayBeUnknownCallable($callable_type))
+            || ($callable_ids !== [] && !FunctionCallReturnTypeFetcher::mayBeUnknownCallable($callable_type))
+            || array_any(
+                $callable_ids,
+                static fn(string $callable_id): bool => FunctionCallReturnTypeFetcher::isMethodHeldWithItsObject(
+                    $statements_analyzer,
+                    $callable_id,
+                ),
+            )
         ) {
             return;
         }
