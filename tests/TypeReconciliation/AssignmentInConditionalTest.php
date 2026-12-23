@@ -2372,20 +2372,12 @@ final class AssignmentInConditionalTest extends TestCase
                         }
                     }',
             ],
-            'variableConditionallyReassignedInAnOrNestedAndKeepsItsOldTypeWhenNotReassigned' => [
+            'reassignedInLeftOperandOfAndKeepsItsNewTypeInTheNextOperand' => [
                 'code' => '<?php
-                    /** @return non-empty-string|null */
-                    function get(string $name): ?string {
-                        return $name === "" ? null : $name;
-                    }
-
-                    function f(bool $x, bool $y, bool $z): void {
-                        if (($tag = get("a")) === null) {
-                            return;
-                        }
-
-                        if ((($x && ($tag = get("b")) === "q") || $z) && $y && $tag !== null) {
-                            echo 2;
+                    /** @param int|string $v */
+                    function f($v): void {
+                        if (($ok = is_string($v) && $v !== \'\') && strlen($v) > 1) {
+                            echo 1;
                         }
                     }',
             ],

@@ -167,14 +167,23 @@ final class AndAnalyzer
             }
         }
 
-        // a clause the left side's assignments made stale is about the variable's old value
-        $left_context_clauses = array_values(array_filter(
-            $left_context->clauses,
-            static fn(Clause $c): bool => count(self::removeAssignedVarIds(
-                array_fill_keys(array_keys($c->possibilities), true),
-                $left_assigned_var_ids,
-            )) === count($c->possibilities),
-        ));
+        $left_context_clauses = $left_context->clauses;
+
+        if ($left_assigned_var_ids) {
+            // a clause from before the left side that it made stale is about the variable's old value;
+            // the clauses the left side itself produced are about the new one
+            $pre_clause_hashes = array_flip(array_map(
+                static fn(Clause $c): string => $c->hash,
+                $context->clauses,
+            ));
+
+            $left_context_clauses = array_values(array_filter(
+                $left_context->clauses,
+                static fn(Clause $c): bool => !isset($pre_clause_hashes[$c->hash])
+                    || count(self::removeAssignedVarIds($c->possibilities, $left_assigned_var_ids))
+                        === count($c->possibilities),
+            ));
+        }
 
         $context_clauses = array_merge($left_context_clauses, $left_clauses);
 
