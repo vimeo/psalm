@@ -3506,7 +3506,13 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     $this->getFilePath(),
                     $type_suppressed_issues,
                 )) {
-                    $this->addOrUpdateParamType($project_analyzer, $function_param->name, $var_type, true);
+                    $this->addOrUpdateParamType(
+                        $project_analyzer,
+                        $function_param->name,
+                        $var_type,
+                        true,
+                        true,
+                    );
 
                     continue;
                 }
@@ -3754,6 +3760,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         string $param_name,
         Union $inferred_return_type,
         bool $docblock_only = false,
+        bool $is_all_arguments_type = false,
     ): void {
         $codebase = $project_analyzer->getCodebase();
         $inferred_return_type = TemplateInferredTypeReplacer::getWritableType($inferred_return_type, $codebase);
@@ -3802,6 +3809,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 true,
             ),
             $inferred_return_type->canBeFullyExpressedInPhp($codebase->analysis_php_version_id),
+            $is_all_arguments_type,
         );
     }
 
@@ -4157,7 +4165,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $doc_comment = $this->function->getDocComment();
 
             if ($doc_comment !== null) {
-                $parsed_docblock = DocComment::parsePreservingLength($doc_comment);
+                $parsed_docblock = DocComment::parsePreservingLength($doc_comment, true);
 
                 foreach (['psalm-param', 'phpstan-param', 'param'] as $tag) {
                     foreach ($parsed_docblock->tags[$tag] ?? [] as $param_block) {
