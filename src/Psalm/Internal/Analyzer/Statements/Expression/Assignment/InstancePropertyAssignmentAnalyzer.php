@@ -2033,7 +2033,7 @@ final class InstancePropertyAssignmentAnalyzer
         $override_property_visibility = false;
 
         $class_exists = false;
-        $interface_setter = false;
+        $declaring_part = null;
 
         $is_recovered_by_self = static fn(string $class_name): bool => PropertyAccessAnalyzer::isPropertyOfSelfOnChild(
             $statements_analyzer,
@@ -2048,12 +2048,6 @@ final class InstancePropertyAssignmentAnalyzer
             $class_exists = true;
 
             if ($intersection_types !== []
-                && !array_any(
-                    [$lhs_type_part, ...$intersection_types],
-                    static fn(Atomic $type_part): bool => $type_part instanceof TNamedObject
-                        && $codebase->classExists($type_part->value)
-                        && $codebase->classlike_storage_provider->get($type_part->value)->final,
-                )
                 && !$codebase->propertyExists(
                     $lhs_type_part->value . '::$' . $prop_name,
                     false,
@@ -2062,19 +2056,12 @@ final class InstancePropertyAssignmentAnalyzer
                 )
                 && !$is_recovered_by_self($lhs_type_part->value)
             ) {
-                $hook_interface = AtomicPropertyFetchAnalyzer::findInterfaceWithPropertyHook(
+                $declaring_part = PropertyAccessAnalyzer::findPartDeclaringProperty(
                     $codebase,
-                    $lhs_type_part,
+                    [$lhs_type_part, ...$intersection_types],
                     $prop_name,
                     true,
                 );
-
-                if ($hook_interface !== null) {
-                    $interface_setter = true;
-                    $fq_class_name = $hook_interface->value;
-                    $lhs_type_part = $hook_interface;
-                    $class_exists = false;
-                }
             }
         } elseif ($codebase->interfaceExists($lhs_type_part->value, null, $context)) {
             $interface_storage = $codebase->classlike_storage_provider->get(
@@ -2083,38 +2070,26 @@ final class InstancePropertyAssignmentAnalyzer
 
             $override_property_visibility = $interface_storage->override_property_visibility;
 
-            // of the classes the interface is intersected with, the one that declares the property wins,
-            // then an interface with a matching hook, then any other class
-            $hook_interface = AtomicPropertyFetchAnalyzer::findInterfaceWithPropertyHook(
+            $declaring_part = PropertyAccessAnalyzer::findPartDeclaringProperty(
                 $codebase,
-                $lhs_type_part,
+                [$lhs_type_part, ...$intersection_types],
                 $prop_name,
                 true,
             );
 
-            foreach ([true, false] as $declaring_only) {
+            if ($declaring_part === null || !$codebase->classExists($declaring_part->value)) {
                 foreach ($intersection_types as $intersection_type) {
                     if ($intersection_type instanceof TNamedObject
                         && $codebase->classExists($intersection_type->value, null, $context)
-                        && ($declaring_only
-                            ? isset($codebase->classlike_storage_provider->get($intersection_type->value)
-                                ->declaring_property_ids[$prop_name])
-                            : $hook_interface === null
-                                || $codebase->classlike_storage_provider->get($intersection_type->value)->final
-                                || $is_recovered_by_self($intersection_type->value))
+                        && ($declaring_part === null || $is_recovered_by_self($intersection_type->value))
                     ) {
-                        $fq_class_name = $intersection_type->value;
-                        $class_exists = true;
-                        break 2;
+                        $declaring_part = $intersection_type;
+                        break;
                     }
                 }
             }
 
-            if ($hook_interface !== null && !$class_exists) {
-                $interface_setter = true;
-                $fq_class_name = $hook_interface->value;
-                $lhs_type_part = $hook_interface;
-            } elseif (!$class_exists) {
+            if ($declaring_part === null) {
                 // a property an isset() found is there: it is the object that has it, not the interface
                 if ($var_id !== null
                     && InstancePropertyFetchAnalyzer::isUndeclaredInterfacePropertyOf(
@@ -2167,7 +2142,7 @@ final class InstancePropertyAssignmentAnalyzer
                 return null;
             }
 
-            $declaring_class = AtomicPropertyFetchAnalyzer::findClassWithProperty(
+            $declaring_part = PropertyAccessAnalyzer::findClassWithProperty(
                 $codebase,
                 $intersection_types,
                 $prop_name,
@@ -2179,18 +2154,22 @@ final class InstancePropertyAssignmentAnalyzer
             );
 
             // nothing is known of the properties of a class `class_exists()` found
-            if ($declaring_class === null) {
+            if ($declaring_part === null) {
                 if ($var_id !== null) {
                     $context->vars_in_scope[$var_id] = $assignment_value_type;
                 }
 
                 return null;
             }
-
-            $lhs_type_part = $declaring_class;
-            $fq_class_name = $declaring_class->value;
-            $class_exists = true;
         }
+
+        if ($declaring_part !== null) {
+            $lhs_type_part = $declaring_part;
+            $fq_class_name = $declaring_part->value;
+            $class_exists = $codebase->classExists($fq_class_name);
+        }
+
+        $interface_setter = $declaring_part !== null && !$class_exists;
 
         $property_id = $fq_class_name . '::$' . $prop_name;
         $class_storage = $codebase->classlike_storage_provider->get($fq_class_name);
@@ -2236,20 +2215,61 @@ final class InstancePropertyAssignmentAnalyzer
             return null;
         }
 
-        if ((!$property_exists
-                || PropertyAccessAnalyzer::isInaccessibleFromOutside(
-                    $statements_analyzer,
-                    $stmt,
-                    $context,
-                    $property_id,
-                    $fq_class_name,
-                    $lhs_var_id,
-                    true,
-                ))
-            && ($has_pseudo_property_without_magic_setter
-                || PropertyAccessAnalyzer::magicMethodExists($statements_analyzer, $stmt, $context, $set_method_id))
+        if ($has_pseudo_property_without_magic_setter
+            || PropertyAccessAnalyzer::callsMagicMethod(
+                $statements_analyzer,
+                $stmt,
+                $context,
+                $fq_class_name,
+                $prop_name,
+                $property_exists,
+                $lhs_var_id,
+                $set_method_id,
+                true,
+            )
         ) {
             $has_magic_setter = true;
+            $mixin = null;
+
+            if (!isset($class_storage->pseudo_property_set_types['$' . $prop_name])) {
+                if ($assignment_value) {
+                    self::analyzeSetCall(
+                        $var_id,
+                        $context,
+                        $statements_analyzer,
+                        $stmt,
+                        $lhs_type_part,
+                        $possible_name_arg ?? new VirtualString($prop_name, $stmt->name->getAttributes()),
+                        // a foreach assigns an item of the expression, not its value, and the value of a write under
+                        // several names is analysed once
+                        $possible_name_arg === null
+                            && $statements_analyzer->node_data->getType($assignment_value) === $assignment_value_type
+                            ? $assignment_value
+                            : new VirtualPipeValue($assignment_value_type, $assignment_value->getAttributes()),
+                    );
+                } elseif (isset($class_storage->declaring_method_ids['__set'])) {
+                    DynamicPropertyTaints::taintMagicAssignment(
+                        $statements_analyzer,
+                        $stmt,
+                        $lhs_type_part,
+                        $prop_name,
+                        $assignment_value_type,
+                        $context,
+                    );
+                }
+
+                // the `__set()` of the class writes the property its mixin documents, unless the class documents it as
+                // one to read only
+                $mixin = $class_exists && !isset($class_storage->pseudo_property_get_types['$' . $prop_name])
+                    ? PropertyAccessAnalyzer::findMixinWithProperty($codebase, $lhs_type_part, $prop_name, true)
+                    : null;
+
+                if ($mixin !== null) {
+                    ['type' => $lhs_type_part, 'storage' => $class_storage] = $mixin;
+                    $fq_class_name = $class_storage->name;
+                    $property_id = $fq_class_name . '::$' . $prop_name;
+                }
+            }
 
             if (isset($class_storage->pseudo_property_set_types['$' . $prop_name])) {
                 $has_regular_setter = true;
@@ -2279,41 +2299,11 @@ final class InstancePropertyAssignmentAnalyzer
                 );
             }
 
-            if ($assignment_value
-                && (!$has_pseudo_property_without_magic_setter || isset($class_storage->declaring_method_ids['__set']))
-            ) {
-                self::analyzeSetCall(
-                    $var_id,
-                    $context,
-                    $statements_analyzer,
-                    $stmt,
-                    $lhs_type_part,
-                    $possible_name_arg ?? new VirtualString($prop_name, $stmt->name->getAttributes()),
-                    // a foreach assigns an item of the expression, not its value, and the value of a write under
-                    // several names is analysed once
-                    $possible_name_arg === null
-                        && $statements_analyzer->node_data->getType($assignment_value) === $assignment_value_type
-                        ? $assignment_value
-                        : new VirtualPipeValue($assignment_value_type, $assignment_value->getAttributes()),
-                );
-            } elseif ($assignment_value === null
-                && isset($class_storage->declaring_method_ids['__set'])
-            ) {
-                DynamicPropertyTaints::taintMagicAssignment(
-                    $statements_analyzer,
-                    $stmt,
-                    $lhs_type_part,
-                    $prop_name,
-                    $assignment_value_type,
-                    $context,
-                );
-            }
-
             /*
              * If we have an explicit list of all allowed magic properties on the class, and we're
              * not in that list, fall through
              */
-            if (!$class_storage->hasSealedProperties($codebase->config)) {
+            if ($mixin === null && !$class_storage->hasSealedProperties($codebase->config)) {
                 if ($tracks_taints) {
                     self::taintProperty(
                         $statements_analyzer,

@@ -630,7 +630,7 @@ final class InstancePropertyFetchAnalyzer
 
                 if (isset($codebase->classlike_storage_provider->get($part->value)
                         ->declaring_property_ids[$property_name])
-                    || AtomicPropertyFetchAnalyzer::findMixinWithProperty($codebase, $part, $property_name) !== null
+                    || PropertyAccessAnalyzer::findMixinWithProperty($codebase, $part, $property_name, false) !== null
                 ) {
                     return false;
                 }
@@ -722,8 +722,10 @@ final class InstancePropertyFetchAnalyzer
                 );
             }
 
+            $parent_nodes = [];
+
             foreach ($object_types as $object_type) {
-                $stmt_type = self::checkScopedPropertyOf(
+                $parent_nodes += self::checkScopedPropertyOf(
                     $statements_analyzer,
                     $stmt,
                     $context,
@@ -733,14 +735,12 @@ final class InstancePropertyFetchAnalyzer
                     $stmt_var_type,
                     $stmt_type,
                     $in_assignment,
-                );
+                )->parent_nodes;
             }
-        }
 
-        // the type in scope keeps where the value came from, the read itself is still a source, also of what a
-        // reference to the property takes
-        if (!$in_assignment && $statements_analyzer->taint_flow_graph) {
-            $stmt_type = self::addDeclaredSources($statements_analyzer, $stmt, $context, $stmt_var_id, $stmt_type);
+            if ($object_types !== []) {
+                $stmt_type = $stmt_type->setParentNodes($parent_nodes, true);
+            }
         }
 
         $statements_analyzer->node_data->setType($stmt, $stmt_type);
@@ -828,33 +828,81 @@ final class InstancePropertyFetchAnalyzer
         bool $in_assignment,
     ): Union {
         $codebase = $statements_analyzer->codebase;
-        $override_property_visibility = false;
+        $is_class = $codebase->classExists($object_type->value, null, $context);
 
-        if (!$codebase->classExists($object_type->value, null, $context)) {
-            if (!$codebase->interfaceExists($object_type->value, null, $context)) {
-                return $stmt_type;
-            }
+        if (!$is_class && !$codebase->interfaceExists($object_type->value, null, $context)) {
+            return $stmt_type;
+        }
 
-            $interface_storage = $codebase->classlike_storage_provider->get($object_type->value);
+        $class_storage = $codebase->classlike_storage_provider->get($object_type->value);
+        $override_property_visibility = !$is_class && $class_storage->override_property_visibility;
+        $property_id = $object_type->value . '::$' . $prop_name;
 
-            // the property of an interface that neither declares it nor is intersected with a shape that has it is the
-            // one of its mixin
-            if (isset($interface_storage->declaring_property_ids[$prop_name])
-                || AtomicPropertyFetchAnalyzer::findShapeWithProperty(
-                    $object_type->getIntersectionTypes(),
+        $property_exists = $codebase->propertyExists(
+            $property_id,
+            true,
+            $statements_analyzer,
+            $context,
+            $codebase->collect_locations ? new CodeLocation($statements_analyzer, $stmt) : null,
+        );
+
+        $is_read_by_getter = PropertyAccessAnalyzer::callsMagicMethod(
+            $statements_analyzer,
+            $stmt,
+            $context,
+            $object_type->value,
+            $prop_name,
+            $property_exists,
+            $stmt_var_id,
+            new MethodIdentifier($object_type->value, '__get'),
+            false,
+        );
+
+        if (!$property_exists
+            && PropertyAccessAnalyzer::isPropertyOfSelfOnChild(
+                $statements_analyzer,
+                $stmt,
+                $context,
+                $object_type->value,
+                $prop_name,
+                false,
+            )
+        ) {
+            $property_id = $context->self . '::$' . $prop_name;
+        } elseif (!$is_class || !$property_exists || $is_read_by_getter) {
+            $intersection_types = $object_type->getIntersectionTypes();
+            $receiver = null;
+
+            // a shape only narrows the type
+            if (AtomicPropertyFetchAnalyzer::findShapeWithProperty($intersection_types, $prop_name) === null) {
+                $receiver = PropertyAccessAnalyzer::findPartDeclaringProperty(
+                    $codebase,
+                    $is_class ? $intersection_types : [$object_type, ...$intersection_types],
                     $prop_name,
-                ) !== null
-            ) {
-                return $stmt_type;
+                    false,
+                );
+
+                if ($receiver === null
+                    && (!$property_exists || $is_read_by_getter)
+                    && !isset($class_storage->pseudo_property_get_types['$' . $prop_name])
+                ) {
+                    $receiver = PropertyAccessAnalyzer::findMixinWithProperty(
+                        $codebase,
+                        $object_type,
+                        $prop_name,
+                        false,
+                    )['type'] ?? null;
+                }
             }
 
-            $object_type = AtomicPropertyFetchAnalyzer::findMixinWithProperty($codebase, $object_type, $prop_name);
-
-            if ($object_type === null || !$codebase->classExists($object_type->value, null, $context)) {
+            if ($receiver !== null) {
+                $object_type = $receiver;
+                $class_storage = $codebase->classlike_storage_provider->get($object_type->value);
+                $property_id = $object_type->value . '::$' . $prop_name;
+                $is_read_by_getter = !$codebase->propertyExists($property_id, true, $statements_analyzer, $context);
+            } elseif (!$is_class && !$property_exists) {
                 return $stmt_type;
             }
-
-            $override_property_visibility = $interface_storage->override_property_visibility;
         }
 
         // the dynamic property holds what was assigned to it and what the object holds under its name
@@ -867,9 +915,6 @@ final class InstancePropertyFetchAnalyzer
             )->parent_nodes);
         }
 
-        $property_id = $object_type->value . '::$' . $prop_name;
-        $class_storage = $codebase->classlike_storage_provider->get($object_type->value);
-
         AtomicPropertyFetchAnalyzer::processTaints(
             $statements_analyzer,
             $stmt,
@@ -879,39 +924,6 @@ final class InstancePropertyFetchAnalyzer
             $in_assignment,
             $context,
         );
-
-        $property_exists = $codebase->propertyExists(
-            $property_id,
-            true,
-            $statements_analyzer,
-            $context,
-            $codebase->collect_locations ? new CodeLocation($statements_analyzer, $stmt) : null,
-        );
-
-        $is_read_by_getter = ($property_exists
-                ? PropertyAccessAnalyzer::isInaccessibleFromOutside(
-                    $statements_analyzer,
-                    $stmt,
-                    $context,
-                    $property_id,
-                    $object_type->value,
-                    $stmt_var_id,
-                    false,
-                )
-                : !PropertyAccessAnalyzer::isPropertyOfSelfOnChild(
-                    $statements_analyzer,
-                    $stmt,
-                    $context,
-                    $object_type->value,
-                    $prop_name,
-                    false,
-                ))
-            && PropertyAccessAnalyzer::magicMethodExists(
-                $statements_analyzer,
-                $stmt,
-                $context,
-                new MethodIdentifier($object_type->value, '__get'),
-            );
 
         // a property read through __get() holds what the call returns, whatever narrowed its type
         if ($is_read_by_getter
@@ -952,6 +964,18 @@ final class InstancePropertyFetchAnalyzer
 
             $declaring_class_storage = $codebase->classlike_storage_provider->get($declaring_property_class);
             $property_storage = $declaring_class_storage->properties[$prop_name] ?? null;
+
+            // the read is a source of its own, also of what a reference to the property takes
+            if (!$in_assignment) {
+                $stmt_type = AtomicPropertyFetchAnalyzer::addDeclaredSource(
+                    $statements_analyzer,
+                    $stmt,
+                    $stmt_type,
+                    $class_storage,
+                    $prop_name,
+                    $context,
+                );
+            }
 
             AtomicPropertyFetchAnalyzer::checkWriteOnlyVirtualPropertyRead(
                 $statements_analyzer,
@@ -1016,92 +1040,6 @@ final class InstancePropertyFetchAnalyzer
             $class_storage,
             false,
         );
-
-        return $stmt_type;
-    }
-
-    /**
-     * Adds the sources of the declared properties a read of a property in scope reads (`@psalm-taint-source`), not of
-     * those an object reads through __get() instead
-     */
-    private static function addDeclaredSources(
-        StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Expr\PropertyFetch $stmt,
-        Context $context,
-        ?string $stmt_var_id,
-        Union $stmt_type,
-    ): Union {
-        $prop_name = self::getPropertyName($statements_analyzer, $stmt);
-        $stmt_var_type = $statements_analyzer->node_data->getType($stmt->var);
-
-        if ($prop_name === null || $stmt_var_type === null) {
-            return $stmt_type;
-        }
-
-        $codebase = $statements_analyzer->codebase;
-        $lhs_type_parts = [];
-
-        foreach (self::getObjects($stmt_var_type) as $object_type) {
-            // of an intersection, the read is of the class declaring the property, as in
-            // AtomicPropertyFetchAnalyzer::analyze(), or else of the first type declaring it
-            $members = [$object_type, ...$object_type->getIntersectionTypes()];
-            $lhs_type_part = AtomicPropertyFetchAnalyzer::findClassWithProperty($codebase, $members, $prop_name);
-
-            foreach ($lhs_type_part === null ? $members : [] as $member) {
-                if (!$member instanceof TNamedObject) {
-                    continue;
-                }
-
-                $member_storage = $codebase->classlikes->getStorageFor($member->value);
-
-                if (isset($member_storage->declaring_property_ids[$prop_name])) {
-                    $lhs_type_part = $member;
-                    break;
-                }
-            }
-
-            $lhs_type_parts[] = $lhs_type_part ?? $object_type;
-        }
-
-        foreach ($lhs_type_parts as $lhs_type_part) {
-            if (!($class_storage = $codebase->classlikes->getStorageFor($lhs_type_part->value))) {
-                continue;
-            }
-
-            // an interface without the property has it through its mixin
-            if ($class_storage->is_interface && !isset($class_storage->declaring_property_ids[$prop_name])) {
-                $mixin = AtomicPropertyFetchAnalyzer::findMixinWithProperty($codebase, $lhs_type_part, $prop_name);
-                $class_storage = $mixin !== null ? $codebase->classlikes->getStorageFor($mixin->value) : null;
-
-                if ($class_storage === null) {
-                    continue;
-                }
-            }
-
-            if (isset($class_storage->declaring_method_ids['__get'])
-                && isset($class_storage->declaring_property_ids[$prop_name])
-                && PropertyAccessAnalyzer::isInaccessibleFromOutside(
-                    $statements_analyzer,
-                    $stmt,
-                    $context,
-                    $class_storage->name . '::$' . $prop_name,
-                    $class_storage->name,
-                    $stmt_var_id,
-                    false,
-                )
-            ) {
-                continue;
-            }
-
-            $stmt_type = AtomicPropertyFetchAnalyzer::addDeclaredSource(
-                $statements_analyzer,
-                $stmt,
-                $stmt_type,
-                $class_storage,
-                $prop_name,
-                $context,
-            );
-        }
 
         return $stmt_type;
     }
