@@ -151,10 +151,10 @@ final class ExistingAtomicStaticCallAnalyzer
         }
 
         if ($inferred_template_result) {
-            $template_result->lower_bounds += array_diff_key(
+            $template_result->addMissingLowerBounds(array_diff_key(
                 $inferred_template_result->lower_bounds,
                 $class_template_fallbacks,
-            );
+            ));
         }
 
         $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);

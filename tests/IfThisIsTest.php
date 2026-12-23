@@ -394,6 +394,75 @@ final class IfThisIsTest extends TestCase
                 ],
                 'ignored_issues' => ['LessSpecificReturnType'],
             ],
+            'ifThisIsTemplateNamedAsTheTemplateOfAnOverriddenMethod' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Unwrap {
+                        /** @return mixed */
+                        public function unwrap();
+                    }
+
+                    /**
+                     * @template U
+                     * @implements Unwrap<string>
+                     */
+                    final class Box implements Unwrap {
+                        /** @param U $value */
+                        public function __construct(public mixed $value) {}
+
+                        /**
+                         * @template T
+                         * @psalm-if-this-is Box<list<T>>
+                         * @return T
+                         */
+                        public function unwrap() {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @param Box<list<int>> $box */
+                    function test(Box $box): void {
+                        $value = $box->unwrap();
+                        /** @psalm-check-type-exact $value = int */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingReturnType'],
+                'php_version' => '8.0',
+            ],
+            'ifThisIsTemplateNamedAsTheTemplateOfAnOverriddenMethodWithoutReturnType' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Unwrap {
+                        public function unwrap();
+                    }
+
+                    /**
+                     * @template U
+                     * @implements Unwrap<string>
+                     */
+                    final class Box implements Unwrap {
+                        /** @param U $value */
+                        public function __construct(public mixed $value) {}
+
+                        /**
+                         * @template T
+                         * @psalm-if-this-is Box<list<T>>
+                         * @return T
+                         */
+                        public function unwrap() {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @param Box<list<int>> $box */
+                    function test(Box $box): void {
+                        $value = $box->unwrap();
+                        /** @psalm-check-type-exact $value = int */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingReturnType'],
+                'php_version' => '8.0',
+            ],
             'ifThisIsKeepsThisLateStatic' => [
                 'code' => '<?php
                     /** @template T */

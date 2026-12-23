@@ -488,6 +488,18 @@ final class TypeComparatorTest extends TestCase
             'callable-string',
             'lowercase-string',
         ];
+        yield 'lowercaseStringIntoEmptyLiteral' => [
+            "''",
+            'lowercase-string',
+        ];
+        yield 'classStringIntoNonFalsyLowercaseString' => [
+            'non-falsy-string&lowercase-string',
+            'class-string',
+        ];
+        yield 'classStringIntoLiteral' => [
+            "'Foo'",
+            'class-string',
+        ];
         yield 'literalStringIntoClassStringAmongLiterals' => [
             "'a'|'b'|class-string",
             "'Foo'",
@@ -504,6 +516,43 @@ final class TypeComparatorTest extends TestCase
             'ArrayObject<int, mixed>',
             'ArrayObject<int, *>',
         ];
+    }
+
+    #[DataProvider('getImpossibleComparisons')]
+    public function testTypeIsNotCoercible(string $parent_type_string, string $child_type_string): void
+    {
+        $result = new TypeComparisonResult();
+
+        $this->assertFalse(UnionTypeComparator::isContainedBy(
+            $this->project_analyzer->getCodebase(),
+            Type::parseString($child_type_string),
+            Type::parseString($parent_type_string),
+            false,
+            false,
+            $result,
+        ));
+        $this->assertNotTrue($result->type_coerced);
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function getImpossibleComparisons(): iterable
+    {
+        yield 'nonEmptyStringIntoEmptyLiteral' => ["''", 'non-empty-string'];
+        yield 'nonFalsyStringIntoFalsyLiterals' => ["''|'0'", 'non-falsy-string'];
+        yield 'numericStringIntoNonNumericLiteral' => ["'a'", 'numeric-string'];
+        yield 'nonEmptyLowercaseStringIntoUppercaseLiteral' => ["'A'", 'non-empty-lowercase-string'];
+        yield 'callableStringIntoNumericLiteral' => ["'1'", 'callable-string'];
+        yield 'callableStringIntoNumericString' => ['numeric-string', 'callable-string'];
+        yield 'classStringIntoLowercaseString' => ['lowercase-string', 'class-string'];
+        yield 'classStringIntoNumericLiteral' => ["'1'", 'class-string'];
+        yield 'classStringIntoNonFalsyNumericString' => ['non-falsy-string&numeric-string', 'class-string'];
+        yield 'decimalIntStringIntoClassString' => ['class-string', 'decimal-int-string'];
+        yield 'decimalIntStringIntoNumericLiteral' => ["'1.5'", 'decimal-int-string'];
+        yield 'literalOfAnotherNameIntoLiteralClassString' => ['Foo::class', "'Bar'"];
+        yield 'otherLiteralIntoLiteralClassString' => ["'Foo'", 'Bar::class'];
     }
 
     /**
@@ -691,6 +740,18 @@ final class TypeComparatorTest extends TestCase
             'nonDecimalIntStringAcceptsClassString' => [
                 'non-decimal-int-string',
                 'class-string',
+            ],
+            'nonDecimalIntStringAcceptsCallableString' => [
+                'non-decimal-int-string',
+                'callable-string',
+            ],
+            'literalStringAcceptsTheClassStringOfTheSameName' => [
+                "'Foo'|'Bar'",
+                'Foo::class',
+            ],
+            'intRangeWithoutBoundsAcceptsInt' => [
+                'int<min, 5>|int<6, max>',
+                'int',
             ],
             'lowercaseNumericStringAcceptsDecimalIntString' => [
                 'lowercase-string&numeric-string',

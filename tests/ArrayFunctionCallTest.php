@@ -2118,6 +2118,133 @@ final class ArrayFunctionCallTest extends TestCase
                     '$e' => 'array<string, int<0, 10>|null>',
                 ],
             ],
+            'arrayFilterWithoutACallbackKeepsLiteralKeys' => [
+                'code' => '<?php
+                    /**
+                     * @param array<"a"|"b", ?int> $strings
+                     * @param array<1|2, ?int> $ints
+                     */
+                    function f(array $strings, array $ints): void {
+                        $byString = array_filter($strings);
+                        /** @psalm-check-type-exact $byString = array<"a"|"b", int> */;
+                        $byInt = array_filter($ints);
+                        /** @psalm-check-type-exact $byInt = array<1|2, int> */;
+                    }',
+            ],
+            'arrayFilterWithoutACallbackKeepsTheKnownKeysOfAnUnsealedShape' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a: ?int, b: 5, c: null, ...<string, ?string>} $shape
+                     * @param array{a: ?int, ...<string, null>} $onlyKnown
+                     * @param array{a: null, ...<string, ?string>} $onlyOthers
+                     * @param non-empty-list<?int> $list
+                     */
+                    function f(array $shape, array $onlyKnown, array $onlyOthers, array $list): void {
+                        $filtered = array_filter($shape);
+                        /** @psalm-check-type-exact $filtered = array{a?: int, b: 5, ...<string, non-falsy-string>} */;
+                        $known = array_filter($onlyKnown);
+                        /** @psalm-check-type-exact $known = array{a?: int} */;
+                        $others = array_filter($onlyOthers);
+                        /** @psalm-check-type-exact $others = array<string, non-falsy-string> */;
+                        $ofList = array_filter($list);
+                        /** @psalm-check-type-exact $ofList = array<int<0, max>, int> */;
+                    }',
+            ],
+            'arrayFilterThatKeepsNoValueIsEmpty' => [
+                'code' => '<?php
+                    /** @var array<string, null> $nulls */
+                    $nulls = [];
+                    $filtered = array_filter($nulls);',
+                'assertions' => [
+                    '$filtered===' => 'array<never, never>',
+                ],
+            ],
+            'arrayFilterOfATemplateKeepsWhatItsBoundHolds' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, ?int>
+                     * @param T $map
+                     */
+                    function f(array $map): void {
+                        $filtered = array_filter($map);
+                        /** @psalm-check-type-exact $filtered = array<string, int> */;
+                        $ints = array_filter($map, "is_int");
+                        /** @psalm-check-type-exact $ints = array<string, int> */;
+                    }',
+            ],
+            'arrayFilterWithANullCallbackKeepsTheTruthyValues' => [
+                'code' => '<?php
+                    /** @param array<string, ?int> $map */
+                    function f(array $map): void {
+                        $filtered = array_filter($map, null);
+                        /** @psalm-check-type-exact $filtered = array<string, int> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['NullArgument'],
+                'php_version' => '8.0',
+            ],
+            'arrayFilterWithAModeOf0NarrowsTheValues' => [
+                'code' => '<?php
+                    /** @param array<string, int|string|null> $map */
+                    function f(array $map, int $mode): void {
+                        $named = array_filter($map, "is_int", 0);
+                        /** @psalm-check-type-exact $named = array<string, int> */;
+                        $arrow = array_filter($map, fn($value) => $value !== null, 0);
+                        /** @psalm-check-type-exact $arrow = array<string, int|string> */;
+                        $unknown = array_filter($map, "is_int", $mode);
+                        /** @psalm-check-type-exact $unknown = array<string, int|string|null> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArgument'],
+            ],
+            'arrayFilterWithANamedCallbackNarrowsTheValuesOfAnUnknownArray' => [
+                'code' => '<?php
+                    /** @psalm-suppress UndefinedFunction, MixedArgument */
+                    $strings = array_filter(unknown(), "is_string");',
+                'assertions' => [
+                    '$strings===' => 'array<array-key, string>',
+                ],
+            ],
+            'arrayFilterDoesNotTakeAnotherArgumentForTheArray' => [
+                'code' => '<?php
+                    final class C {
+                        /** @var list<int|string> */
+                        public array $values = [];
+
+                        public static function accepts(mixed $value): bool {
+                            return $value !== 1;
+                        }
+
+                        /** @return "accepts" */
+                        public function getMethod(): string {
+                            $this->values[] = 1;
+                            return "accepts";
+                        }
+
+                        public function filter(): void {
+                            $named = array_filter(
+                                callback: [self::class, $this->getMethod()],
+                                array: $this->values,
+                            );
+                            /** @psalm-check-type-exact $named = array<int<0, max>, int|string> */;
+                        }
+                    }
+
+                    /**
+                     * @param list<mixed> $args
+                     * @param array<string, ?int> $map
+                     * @param list<callable(?int):bool> $callbacks
+                     */
+                    function f(array $args, array $map, array $callbacks): void {
+                        $unpacked = array_filter(...$args);
+                        /** @psalm-check-type-exact $unpacked = array<array-key, mixed> */;
+                        $callback = array_filter($map, ...$callbacks);
+                        /** @psalm-check-type-exact $callback = array<string, int|null> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument', 'InvalidArgument'],
+                'php_version' => '8.0',
+            ],
             'arrayFilterObject' => [
                 'code' => '<?php
                     $e = array_filter(
@@ -2868,6 +2995,40 @@ final class ArrayFunctionCallTest extends TestCase
                     '$a===' => 'array<\'a\'|5, int|string>',
                     '$b===' => 'array<5, string>',
                 ],
+            ],
+            'arrayFilterUseKeyKeepsTheClassNamesOfAShape' => [
+                'code' => '<?php
+                    class Foo {}
+                    class Bar {}
+
+                    $map = [Foo::class => 1, Bar::class => "x"];
+                    $a = array_filter($map, fn(string $k): bool => $k !== Bar::class, ARRAY_FILTER_USE_KEY);
+                    $b = array_filter($map, fn(string $k): bool => rand(0, 1) === 1, ARRAY_FILTER_USE_KEY);
+                    $c = array_filter($map);',
+                'assertions' => [
+                    '$a===' => 'array<Foo::class, 1>',
+                    '$b===' => 'array<Bar::class|Foo::class, \'x\'|1>',
+                    '$c===' => 'array{Bar::class: \'x\', Foo::class: 1}',
+                ],
+            ],
+            'arrayFilterKeepsTheTypeOfAParameterTheCallbackWritesAnItemOf' => [
+                'code' => '<?php
+                    /** @param list<array{a: int}|null> $list */
+                    function f(array $list): void {
+                        /** @psalm-suppress RedundantConditionGivenDocblockType */
+                        $filtered = array_filter($list, fn(?array $x): bool => ($x["a"] = 5) && $x !== null);
+                        /** @psalm-check-type-exact $filtered = array<int<0, max>, array{a: int}|null> */;
+                    }',
+            ],
+            'arrayFilterKeepsTheShapesBesideAnEmptyArrayApart' => [
+                'code' => '<?php
+                    /** @param array{a: 5, b: 1}|array{c: 5, d: 1}|array{} $shape */
+                    function f(array $shape): void {
+                        $filtered = array_filter($shape);
+                        if (isset($filtered["a"])) {
+                            /** @psalm-check-type-exact $filtered = array{a: 5, b: 1} */;
+                        }
+                    }',
             ],
             'arrayKeysNonEmpty' => [
                 'code' => '<?php
@@ -4347,7 +4508,7 @@ final class ArrayFunctionCallTest extends TestCase
                         $found = in_array($needle, $a, true);
                         /** @psalm-check-type-exact $found = bool */;
                         $filtered = array_filter($a);
-                        /** @psalm-check-type-exact $filtered = array<array-key, non-empty-mixed> */;
+                        /** @psalm-check-type-exact $filtered = array<int<0, max>|string, int|non-falsy-string> */;
                         /** @psalm-suppress MixedAssignment */
                         $key = array_rand($a);
                         /** @psalm-check-type-exact $key = mixed */;
@@ -7998,7 +8159,7 @@ final class ArrayFunctionCallTest extends TestCase
                     $replaced_numeric = array_replace(["1.5" => 1, 5 => 2], $numeric);',
                 'assertions' => [
                     '$merged===' => 'array{a: 1|string, b: int, ...<string, string>}',
-                    '$replaced===' => 'array{5: 2, a: 1|string, b?: int, ...<string, string>}',
+                    '$replaced===' => 'array{5: 2|string, a: 1|string, b?: int, ...<string, string>}',
                     '$merged_ints===' => 'array{0: 2, a: 1, b: int, ...<int, string>}',
                     '$replaced_ints===' => 'array{5: 2|string, a: 1, b: int, ...<int, string>}',
                     '$replaced_keys===' => 'array{5: 2|string, a: 1|string, b: int, ...<array-key, string>}',
@@ -8040,6 +8201,124 @@ final class ArrayFunctionCallTest extends TestCase
                     '$merged_non_numeric===' => 'array{id: 1, tag: bool, ...<int|numeric-string, string>}',
                     '$merged_uppercase===' => 'array{ID: 1, tag: bool, ...<lowercase-string, string>}',
                 ],
+            ],
+            'arrayMergeOfAGenericArrayKeepsTheKnownKeysItCannotHold' => [
+                'code' => '<?php
+                    /**
+                     * @param array<int, string> $ints
+                     * @param array<string, string> $strings
+                     * @param array<lowercase-string, string> $lowercase
+                     * @param array<"x"|"y", string> $literals
+                     * @param array<array-key, string> $any
+                     */
+                    function f(array $ints, array $strings, array $lowercase, array $literals, array $any): void {
+                        $merged_ints = array_merge(["id" => 1], $ints);
+                        /** @psalm-check-type-exact $merged_ints = array{id: 1, ...<int, string>} */;
+                        $merged_list = array_merge([1, 2], $ints);
+                        /** @psalm-check-type-exact $merged_list = list{1, 2, ...<string>} */;
+                        $merged_list_and_strings = array_merge([1], $strings);
+                        /** @psalm-check-type-exact $merged_list_and_strings = array{0: 1, ...<string, string>} */;
+                        $merged_lowercase = array_merge(["ID" => 1, "id" => 2], $lowercase);
+                        /** @psalm-check-type-exact $merged_lowercase = array{ID: 1, id: 2|string, ...<lowercase-string, string>} */;
+                        $merged_literals = array_merge(["id" => 1, "x" => 2], $literals);
+                        /** @psalm-check-type-exact $merged_literals = array{id: 1, x: 2|string, ...<"x"|"y", string>} */;
+                        $merged_any = array_merge([1, "id" => 2], $any);
+                        /** @psalm-check-type-exact $merged_any = array{0: 1, id: 2|string, ...<array-key, string>} */;
+
+                        $replaced_ints = array_replace(["id" => 1, 5 => 2], $ints);
+                        /** @psalm-check-type-exact $replaced_ints = array{5: 2|string, id: 1, ...<int, string>} */;
+                        $replaced_strings = array_replace(["id" => 1, 5 => 2], $strings);
+                        /** @psalm-check-type-exact $replaced_strings = array{5: 2|string, id: 1|string, ...<string, string>} */;
+                    }
+
+                    /** @param array<int<1, 5>|string, string> $ints_and_strings */
+                    function hiddenIntKey(string $key, array $ints_and_strings): void {
+                        $replaced = array_replace([7 => 2], [$key => "x"]);
+                        if ($replaced[7] === "x") {
+                        }
+
+                        $replaced_mixed = array_replace([7 => 2], $ints_and_strings);
+                        /** @psalm-check-type-exact $replaced_mixed = array{7: 2|string, ...<int<1, 5>|string, string>} */;
+                    }
+
+                    /**
+                     * @template TKey as int
+                     * @param array<TKey, string> $ints
+                     */
+                    function template(array $ints): void {
+                        $merged = array_merge(["id" => 1], $ints);
+                        /** @psalm-check-type-exact $merged = array{id: 1, ...<TKey, string>} */;
+                    }
+
+                    /**
+                     * @param array<int, string> $ints
+                     * @param array{id?: int} $optional
+                     */
+                    function recursive(array $ints, array $optional): void {
+                        $replaced_ints = array_replace_recursive($ints, $optional);
+                        /** @psalm-check-type-exact $replaced_ints = array{id?: int, ...<int, string>} */;
+                        $replaced = array_replace_recursive(["id" => 1, 5 => 2], $ints);
+                        /** @psalm-check-type-exact $replaced = array{5: 2|string, id: 1, ...<int, string>} */;
+                    }',
+            ],
+            'arrayMergeOfAGenericArrayRenumbersItsIntKeys' => [
+                'code' => '<?php
+                    /**
+                     * @param array<positive-int, string> $positive
+                     * @param array<5|"a", string> $literals
+                     * @param array{b: int, ...<int<5, 10>, string>} $open
+                     */
+                    function f(array $positive, array $literals, array $open): void {
+                        $merged = array_merge(["id" => 1], $positive);
+                        /** @psalm-check-type-exact $merged = array{id: 1, ...<int<0, max>, string>} */;
+                        foreach ($merged as $key => $_) {
+                            if ($key === 0) {
+                            }
+                        }
+
+                        $merged_literals = array_merge($literals);
+                        /** @psalm-check-type-exact $merged_literals = array<"a"|int<0, max>, string> */;
+                        $merged_open = array_merge($open);
+                        /** @psalm-check-type-exact $merged_open = array{b: int, ...<int<0, max>, string>} */;
+                        $replaced = array_replace(["id" => 1], $positive);
+                        /** @psalm-check-type-exact $replaced = array{id: 1, ...<int<1, max>, string>} */;
+                    }',
+            ],
+            'arrayMergeOfAShapeThatMayHaveOtherStringKeysIsNotAList' => [
+                'code' => '<?php
+                    /**
+                     * @param array{0: int, ...<string, float>} $strings
+                     * @param array{0: int, ...<array-key, float>} $any
+                     */
+                    function f(array $strings, array $any): void {
+                        $merged_strings = array_merge($strings);
+                        /** @psalm-check-type-exact $merged_strings = array{0: int, ...<string, float>} */;
+                        if (array_is_list($merged_strings)) {
+                        }
+
+                        $merged_any = array_merge($any, ["x"]);
+                        /** @psalm-check-type-exact $merged_any = non-empty-array<array-key, "x"|float|int> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'arrayMergeOfANonEmptyArrayIsNotEmpty' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a?: int, b?: int} $optional
+                     * @param non-empty-array<string, int> $non_empty
+                     * @param non-empty-array{a?: int, c?: int} $non_empty_shape
+                     * @param list<non-empty-array<string, int>> $possibly_none
+                     */
+                    function f(array $optional, array $non_empty, array $non_empty_shape, array $possibly_none): void {
+                        $merged = array_merge($optional, $non_empty);
+                        /** @psalm-check-type-exact $merged = non-empty-array{a?: int, b?: int, ...<string, int>} */;
+                        $merged_shape = array_merge($optional, $non_empty_shape);
+                        /** @psalm-check-type-exact $merged_shape = non-empty-array{a?: int, b?: int, c?: int} */;
+                        $merged_none = array_merge($optional, ...$possibly_none);
+                        /** @psalm-check-type-exact $merged_none = array{a?: int, b?: int, ...<string, int>} */;
+                    }',
             ],
             'arrayMergeKeepsTheValuesOfAGenericArrayUnderTheOptionalKeysOfAShape' => [
                 'code' => '<?php
@@ -9798,7 +10077,7 @@ final class ArrayFunctionCallTest extends TestCase
                         $shape_and_list = array_merge_recursive(["k" => ["a" => 1]], ["k" => $a]);
                         /** @psalm-check-type-exact $shape_and_list = array{k: array{a: 1, ...<int, int>}} */;
                         $unknown_int_keys = array_merge_recursive(["a" => 1], $int_keys);
-                        /** @psalm-check-type-exact $unknown_int_keys = array{a: list{1, int}|string, ...<int, string>} */;
+                        /** @psalm-check-type-exact $unknown_int_keys = array{a: list{1, int}, ...<int, string>} */;
                         $unknown_int_keys_first = array_merge_recursive(["k" => $int_keys], ["k" => $a]);
                         /** @psalm-check-type-exact $unknown_int_keys_first = array<"k", array<array-key, mixed>> */;
                     }',
@@ -10615,6 +10894,14 @@ final class ArrayFunctionCallTest extends TestCase
                 'error_message' => 'InvalidArgument',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'arrayFilterWithAModeOf0AndAVoidClosure' => [
+                'code' => '<?php
+                    /** @param array<string, int> $ints */
+                    function f(array $ints): void {
+                        array_filter($ints, function (int $i): void { echo $i; }, 0);
+                    }',
+                'error_message' => 'InvalidReturnType',
             ],
             'arrayFilterThirdArgInvalidBehavesLike0' => [
                 'code' => '<?php

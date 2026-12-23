@@ -10,6 +10,7 @@ use Psalm\Exception\IncorrectDocblockException;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Scanner\ParsedDocblock;
+use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\Storage\TemplateVariance;
 
 use function array_shift;
@@ -217,38 +218,18 @@ final class TemplateTagParser
      */
     private static function findDefaultSeparator(string $rest): ?int
     {
-        $depth = 0;
-        $quote = null;
-        $escaped = false;
+        $equals = TypeTokenizer::findTopLevelOperator($rest, '=');
 
-        for ($i = 0, $l = strlen($rest); $i < $l; $i++) {
-            $char = $rest[$i];
-
-            if ($quote !== null) {
-                if ($escaped) {
-                    $escaped = false;
-                } elseif ($char === $quote) {
-                    $quote = null;
-                } elseif ($char === '\\' && in_array($rest[$i + 1] ?? '', [$quote, '\\'], true)) {
-                    $escaped = true;
-                }
-            } elseif ($char === '\'' || $char === '"') {
-                $quote = $char;
-            } elseif ($char === '(' || $char === '<' || $char === '{' || $char === '[') {
-                $depth++;
-            } elseif ($char === ')' || $char === '>' || $char === '}' || $char === ']') {
-                $depth--;
-            } elseif ($char === '=' && $depth === 0) {
-                $bound = trim(substr($rest, 0, $i));
-
-                try {
-                    return $bound !== '' && count(CommentAnalyzer::splitDocLine($bound)) === 1 ? $i : null;
-                } catch (DocblockParseException) {
-                    return null;
-                }
-            }
+        if ($equals === null) {
+            return null;
         }
 
-        return null;
+        $bound = trim(substr($rest, 0, $equals));
+
+        try {
+            return $bound !== '' && count(CommentAnalyzer::splitDocLine($bound)) === 1 ? $equals : null;
+        } catch (DocblockParseException) {
+            return null;
+        }
     }
 }

@@ -263,23 +263,9 @@ final class StringRefinement
     /**
      * @psalm-pure
      */
-    private static function isNameString(TString $type): bool
+    public static function isNameString(TString $type): bool
     {
         return $type instanceof TCallableString || $type instanceof TClassString || $type instanceof TTraitString;
-    }
-
-    /**
-     * Whether a string type is one of those only the refinements model, which the rest of Psalm compares and
-     * combines through them
-     *
-     * @psalm-pure
-     */
-    public static function isCombinedRefinement(TString $type): bool
-    {
-        return $type instanceof TNonFalsyLowercaseString
-            || $type instanceof TNonFalsyNonspecificLiteralString
-            || $type instanceof TNonFalsyNumericString
-            || $type instanceof TLowercaseNumericString;
     }
 
     /**
