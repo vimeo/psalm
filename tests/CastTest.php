@@ -713,6 +713,38 @@ final class CastTest extends TestCase
             'ignored_issues' => [],
             'php_version' => '8.1',
         ];
+        yield 'arrayCastOfAnExceptionHasThePropertiesOfTheBuiltInClassItExtends' => [
+            'code' => <<<'PHP'
+                <?php
+                final class AppException extends RuntimeException {
+                    private int $status = 500;
+                }
+
+                function f(AppException $e): void {
+                    $a = (array) $e;
+                    /** @psalm-check-type-exact $a = array{"\0*\0code": int, "\0*\0file": string, "\0*\0line": int, "\0*\0message": string, "\0AppException\0status": int, "\0Exception\0previous": Throwable|null, "\0Exception\0string": string, "\0Exception\0trace": array<array-key, mixed>, ...<array-key, mixed>} */
+                }
+                PHP,
+        ];
+        yield 'arrayCastOfAnObjectOfAClassAllowingDynamicPropertiesMayHaveOtherKeys' => [
+            'code' => <<<'PHP'
+                <?php
+                #[AllowDynamicProperties]
+                class Base {}
+
+                final class Taxonomy extends Base {
+                    public string $name = "";
+                }
+
+                function f(Taxonomy $t): void {
+                    $a = (array) $t;
+                    /** @psalm-check-type-exact $a = array{name: string, ...<array-key, mixed>} */
+                }
+                PHP,
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.2',
+        ];
         yield 'castIntRangeToString' => [
             'code' => '<?php
                 /** @var int<-5, 3> */
