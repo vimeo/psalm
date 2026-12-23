@@ -4043,6 +4043,26 @@ final class ClosureTest extends TestCase
                     '$i===' => 'int',
                 ],
             ],
+            'arrayCapturedByReferenceIsNoListAfterAnUnsetAndStaysNonEmpty' => [
+                'code' => '<?php
+                    function append(): void {
+                        $a = [1, 1, 1];
+                        unset($a[2]);
+                        $f = function () use (&$a): void {
+                            $a[] = "x";
+                            /** @psalm-check-type-exact $a = array{0: int, 1: int, ...<int<0, max>, "x">} */;
+                        };
+                        $f();
+                    }
+
+                    /** @param non-empty-array{a?: 1, b?: 2} $a */
+                    function f(array $a): void {
+                        $f = function () use (&$a): void {
+                            /** @psalm-check-type-exact $a = non-empty-array{a?: int, b?: int} */;
+                        };
+                        $f();
+                    }',
+            ],
             'closureByRefWriteOfAnIntToACapturedLiteralIsKept' => [
                 'code' => '<?php
                     $count = 0;
