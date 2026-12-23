@@ -65,7 +65,7 @@ trait CanAlias
      */
     public function visitUse(
         PhpParser\Node\Stmt\Use_|PhpParser\Node\Stmt\GroupUse $stmt,
-        array $scope_stmts,
+        array $scope_stmts = [],
     ): void {
         $use_prefix = $stmt instanceof PhpParser\Node\Stmt\GroupUse ? $stmt->prefix->toString() . '\\' : '';
         $codebase = $this->getCodebase();
