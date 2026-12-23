@@ -215,7 +215,8 @@ final class GenericTypeComparator
                 $allow_float_int_equality,
             );
 
-            if (!$fits && !$input_is_star) {
+            // a `mixed` argument is only what its template allows, but another one wider than the bound is a mismatch
+            if (!$fits && !$input_is_star && ($contravariant || $input_param->isMixed())) {
                 $narrowed_param = self::narrowToBound(
                     $codebase,
                     $container_type_part,
@@ -340,7 +341,11 @@ final class GenericTypeComparator
             $all_types_contain = false;
         }
 
-        if ($atomic_comparison_result && $replacement && $replacement_type_params) {
+        if ($atomic_comparison_result
+            && $replacement
+            && $replacement_type_params !== null
+            && $replacement_type_params !== []
+        ) {
             /** @psalm-suppress ArgumentTypeCoercion Psalm bug */
             $atomic_comparison_result->replacement_atomic_type = $replacement
                 ->setProjections(array_diff_key($replacement->getProjections(), $settled_offsets))
@@ -792,8 +797,9 @@ final class GenericTypeComparator
 
     /**
      * Whether the input fits an invariant param by its literals, which stand for their type: `Box<'a'|int>` is a
-     * `Box<string|int>`, and `Box<Suit::Hearts>` a `Box<Suit>`, but not a `Box<Suit::Hearts|Suit::Spades>`. The other
-     * parts have to match: `Box<Dog|false>` is no `Box<Animal|false>`
+     * `Box<string|int>`, and `Box<Suit::Hearts>` a `Box<Suit>`, but not a `Box<Suit::Hearts|Suit::Spades>`. The parts
+     * without a literal have to match: `Box<Dog|false>` is no `Box<Animal|false>`. A part holding one deeper
+     * (`array{a: 1, b: Dog}`) counts as a literal
      */
     private static function isKnownByLiterals(Codebase $codebase, Union $input_param, Union $container_param): bool
     {
@@ -824,7 +830,18 @@ final class GenericTypeComparator
             return $literals !== [];
         }
 
-        foreach ($container_param->getAtomicTypes() as $container_atomic) {
+        // it holds the literals, but is the type of none
+        if ($container_param->isMixed()) {
+            return false;
+        }
+
+        $input_atomics = $input_param->getAtomicTypes();
+
+        foreach ($container_param->getAtomicTypes() as $key => $container_atomic) {
+            if (isset($input_atomics[$key]) && $input_atomics[$key]->getId() === $container_atomic->getId()) {
+                continue;
+            }
+
             $container_part = new Union([$container_atomic]);
 
             foreach ($literals as $literal) {
