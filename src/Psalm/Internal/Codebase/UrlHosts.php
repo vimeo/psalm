@@ -189,7 +189,6 @@ final class UrlHosts
      * The assertion that the URL the subject is the host of has a server of the list of hosts the pattern matches
      *
      * @return ?array{string, MatchesPattern} the id of the variable holding the URL and the assertion
-     * @psalm-capabilities read-props
      */
     public static function getAssertion(
         StatementsAnalyzer $statements_analyzer,
@@ -203,7 +202,7 @@ final class UrlHosts
         // a variable only holds a host once assigned one (see recordAssignment())
         if ($graph === null || $subject_type === null || $subject_type->parent_nodes === []
             || !self::matchesAListOfHosts($pattern)
-            || !($subject instanceof Expr\Variable || self::isOnlyAHost($subject))
+            || !($subject instanceof Expr\Variable || self::isOnlyAHost($statements_analyzer, $subject))
         ) {
             return null;
         }

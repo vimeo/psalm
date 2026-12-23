@@ -1389,7 +1389,7 @@ abstract class CallAnalyzer
             }
 
             return [
-                $statements_analyzer->codebase->functions->getCalledFunctionId($callable->name, $statements_analyzer),
+                $statements_analyzer->codebase->functions->getCalledFunctionName($callable->name, $statements_analyzer),
             ];
         }
 

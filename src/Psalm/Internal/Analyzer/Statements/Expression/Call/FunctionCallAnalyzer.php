@@ -416,7 +416,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         $set_inside_conditional = false;
         $arguments_analyzed = true;
         $was_inside_assert = $context->inside_assert;
-        $is_assert = $function_name instanceof PhpParser\Node\Name && $function_name->toLowerString() === 'assert';
+        $is_assert = $function_name instanceof PhpParser\Node\Name
+            && strtolower((string) $function_call_info->function_id) === 'assert';
 
         if ($is_assert) {
             $context->inside_assert = true;
