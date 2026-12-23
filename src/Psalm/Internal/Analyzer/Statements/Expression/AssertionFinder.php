@@ -3446,7 +3446,8 @@ final class AssertionFinder
     /**
      * What the receivers of the nullsafe links of a chain are where the chain is set: not null, or set when the
      * receiver is a variable that may be undefined or an item that the array may not have (as for `isset($a)`). A
-     * receiver that cannot be null has none.
+     * receiver that cannot be null has none, nor has one that the chain reassigns once it read it
+     * (`isset($a?->b($a = c())->d)`).
      *
      * @return array<string, Assertion>
      */
@@ -3466,7 +3467,15 @@ final class AssertionFinder
 
             $receiver_id = self::getNullsafeChainVarId($receiver, $this_class_name, $source);
 
-            if ($receiver_id !== null) {
+            if ($receiver_id !== null
+                && !FormulaGenerator::mayReassign(
+                    self::getOperandsEvaluatedAfter($receiver, $chain),
+                    $receiver_id,
+                    $this_class_name,
+                    $source,
+                    $source instanceof StatementsAnalyzer ? $source->node_data : null,
+                )
+            ) {
                 $assertions[$receiver_id] = $state === NullsafeReceiverState::Undefined
                     ? new IsIsset
                     : new IsNotType(new TNull());
@@ -3474,6 +3483,37 @@ final class AssertionFinder
         }
 
         return $assertions;
+    }
+
+    /**
+     * The arguments, offsets and computed names that the chain evaluates once it read the receiver of one of its links
+     *
+     * @psalm-capabilities read-props
+     * @return list<PhpParser\Node>
+     */
+    private static function getOperandsEvaluatedAfter(PhpParser\Node\Expr $receiver, PhpParser\Node\Expr $chain): array
+    {
+        $operands = [];
+
+        while ($chain !== $receiver) {
+            if ($chain instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+                $operands[] = $chain->dim;
+            } elseif ($chain instanceof PhpParser\Node\Expr\MethodCall
+                || $chain instanceof PhpParser\Node\Expr\NullsafeMethodCall
+            ) {
+                $operands = [...$operands, $chain->name, ...$chain->args];
+            } elseif ($chain instanceof PhpParser\Node\Expr\PropertyFetch
+                || $chain instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+            ) {
+                $operands[] = $chain->name;
+            } else {
+                break;
+            }
+
+            $chain = $chain->var;
+        }
+
+        return array_values(array_filter($operands));
     }
 
     /**
@@ -5323,6 +5363,11 @@ final class AssertionFinder
             return [];
         }
 
+        // the type of the values has one `bool` for the two
+        if (isset($always_held_values['true'], $always_held_values['false'])) {
+            $always_held_values['bool'] = true;
+        }
+
         $held_types = [];
         $assertions = [];
         $needle_can_be_any_value = true;
@@ -5333,9 +5378,7 @@ final class AssertionFinder
             }
 
             $held_types[] = $atomic_value_type;
-            $assertions[] = $atomic_value_type instanceof TFalse
-                || $atomic_value_type instanceof TTrue
-                || $atomic_value_type instanceof TNull
+            $assertions[] = $atomic_value_type instanceof TBool || $atomic_value_type instanceof TNull
                 ? new IsType($atomic_value_type)
                 : new IsIdentical($atomic_value_type);
             $needle_can_be_any_value = $needle_can_be_any_value
@@ -5658,45 +5701,17 @@ final class AssertionFinder
                 : null;
 
             if ($array_root && isset($args[0])) {
-                if ($first_var_name === null) {
-                    $first_arg = $args[0];
-
-                    if ($first_arg->value instanceof PhpParser\Node\Scalar\String_) {
-                        $string_to_int = ArrayAnalyzer::getLiteralArrayKeyInt($first_arg->value->value);
-                        $first_var_name = $string_to_int === false
-                            ? ExpressionIdentifier::quoteOffset($first_arg->value->value)
-                            : (string) $string_to_int;
-                    } elseif ($first_arg->value instanceof PhpParser\Node\Scalar\LNumber) {
-                        $first_var_name = (string)$first_arg->value->value;
-                    }
-                }
-
-                if ($args[0]->value instanceof PhpParser\Node\Expr\ClassConstFetch
-                    && $args[0]->value->name instanceof PhpParser\Node\Identifier
-                    && $args[0]->value->name->toLowerString() !== 'class'
+                if ($args[0]->value instanceof PhpParser\Node\Scalar\String_
+                    || $args[0]->value instanceof PhpParser\Node\Scalar\Int_
+                    || $args[0]->value instanceof PhpParser\Node\Expr\ConstFetch
+                    || $args[0]->value instanceof PhpParser\Node\Expr\ClassConstFetch
                 ) {
-                    $const_type = null;
-
-                    if ($source instanceof StatementsAnalyzer) {
-                        $const_type = $source->node_data->getType($args[0]->value);
-                    }
-
-                    if ($const_type) {
-                        if ($const_type->isSingleStringLiteral()) {
-                            $string_to_int = ArrayAnalyzer::getLiteralArrayKeyInt(
-                                $const_type->getSingleStringLiteral()->value,
-                            );
-                            $first_var_name = $string_to_int === false
-                                ? ExpressionIdentifier::quoteOffset($const_type->getSingleStringLiteral()->value)
-                                : (string) $string_to_int;
-                        } elseif ($const_type->isSingleIntLiteral()) {
-                            $first_var_name = (string)$const_type->getSingleIntLiteral()->value;
-                        } else {
-                            $first_var_name = null;
-                        }
-                    } else {
-                        $first_var_name = null;
-                    }
+                    $first_var_name = ExpressionIdentifier::getOffsetId(
+                        $args[0]->value,
+                        $args[1]->value,
+                        $this_class_name,
+                        $source,
+                    );
                 } elseif (($args[0]->value instanceof PhpParser\Node\Expr\Variable
                         || $args[0]->value instanceof PhpParser\Node\Expr\PropertyFetch
                         || $args[0]->value instanceof PhpParser\Node\Expr\StaticPropertyFetch
@@ -5706,11 +5721,9 @@ final class AssertionFinder
                 ) {
                     // only one key is known to exist: it is not any of the keys of a union
                     if ($first_var_type->isSingleStringLiteral()) {
-                        $array_literal_type = $first_var_type->getSingleStringLiteral();
-                        $string_to_int = ArrayAnalyzer::getLiteralArrayKeyInt($array_literal_type->value);
-                        $literal_key = $string_to_int === false
-                            ? ExpressionIdentifier::quoteOffset($array_literal_type->value)
-                            : $string_to_int;
+                        $literal_key = ExpressionIdentifier::getLiteralOffsetId(
+                            $first_var_type->getSingleStringLiteral()->value,
+                        );
                         $if_types[$array_root . "[" . $literal_key . "]"] = [[new ArrayKeyExists()]];
                     } elseif ($first_var_type->isSingleIntLiteral()) {
                         $array_literal_type = $first_var_type->getSingleIntLiteral();

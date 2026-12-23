@@ -246,10 +246,10 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
 
         $template_result = new TemplateResult([], $class_template_params ?: []);
         $template_result->receiver_bindings = $class_template_params ?? [];
-        $template_result->lower_bounds += $method_template_params;
+        $template_result->addMissingLowerBounds($method_template_params);
 
         if ($inferred_template_result) {
-            $template_result->lower_bounds += $inferred_template_result->lower_bounds;
+            $template_result->addMissingLowerBounds($inferred_template_result->lower_bounds);
         }
         if ($method_storage && $method_storage->template_types) {
             $template_result->template_types += $template_result->bindReceiverTemplatesInBounds(
@@ -329,6 +329,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             false,
             $overload,
             $intersection_method_ids,
+            $class_storage,
         );
 
         // the arguments are evaluated before the body runs: `$this->init($this->p)` reads the property before `init()`

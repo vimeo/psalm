@@ -7,6 +7,8 @@ namespace Psalm\Tests\FileManipulation;
 use Override;
 use Psalm\Tests\TestConfig;
 
+use function str_replace;
+
 /**
  * @psalm-immutable
  */
@@ -939,6 +941,131 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'php_version' => '5.6',
                 'issues_to_fix' => ['InvalidReturnType'],
                 'safe_types' => false,
+            ],
+            'fixInvalidReturnTypePreserveNotesOnSeveralLines' => [
+                'input' => '<?php
+                    /**
+                     * @return string some
+                     *                description
+                     *
+                     * after the tags
+                     */
+                    function foo() {
+                        return new stdClass();
+                    }',
+                'output' => '<?php
+                    /**
+                     * @return stdClass some
+                     *                description
+                     *
+                     * after the tags
+                     */
+                    function foo() {
+                        return new stdClass();
+                    }',
+                'php_version' => '5.6',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => true,
+            ],
+            'fixInvalidVoidReturnTypePreserveNotes' => [
+                'input' => '<?php
+                    /**
+                     * @return string some description
+                     */
+                    function foo() {
+                        echo "a";
+                    }',
+                'output' => '<?php
+                    /**
+                     * @return void some description
+                     */
+                    function foo() {
+                        echo "a";
+                    }',
+                'php_version' => '5.6',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => true,
+            ],
+            'fixInvalidPrefixedReturnType' => [
+                'input' => '<?php
+                    /**
+                     * @return string
+                     * @psalm-return non-empty-string some description
+                     */
+                    function foo() {
+                        return new stdClass();
+                    }
+
+                    /**
+                     * @phpstan-return non-empty-string
+                     */
+                    function bar() {
+                        return new stdClass();
+                    }',
+                'output' => '<?php
+                    /**
+                     * @return stdClass some description
+                     */
+                    function foo() {
+                        return new stdClass();
+                    }
+
+                    /**
+                     * @return stdClass
+                     */
+                    function bar() {
+                        return new stdClass();
+                    }',
+                'php_version' => '5.6',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => true,
+            ],
+            'keepTheDescriptionOfAPrefixedReturnType' => [
+                'input' => '<?php
+                    /**
+                     * @return stdClass
+                     * @psalm-return ArrayObject the created object
+                     */
+                    function foo() {
+                        return new stdClass();
+                    }',
+                'output' => '<?php
+                    /**
+                     * @return stdClass the created object
+                     */
+                    function foo() {
+                        return new stdClass();
+                    }',
+                'php_version' => '5.6',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => true,
+            ],
+            'fixInvalidReturnTypeWithWindowsLineEndings' => [
+                'input' => str_replace("\n", "\r\n", '<?php
+                    /**
+                     * Foo
+                     *
+                     * bar
+                     *
+                     * @return string
+                     */
+                    function foo() {
+                        return new stdClass();
+                    }'),
+                'output' => str_replace("\n", "\r\n", '<?php
+                    /**
+                     * Foo
+                     *
+                     * bar
+                     *
+                     * @return stdClass
+                     */
+                    function foo() {
+                        return new stdClass();
+                    }'),
+                'php_version' => '5.6',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => true,
             ],
             'fixInvalidNullableReturnTypePreserveNotes' => [
                 'input' => '<?php

@@ -56,6 +56,7 @@ use function array_diff_key;
 use function array_fill_keys;
 use function array_filter;
 use function array_flip;
+use function array_intersect;
 use function array_intersect_key;
 use function array_keys;
 use function array_map;
@@ -184,6 +185,7 @@ final class LoopAnalyzer
             $stmts,
             $statements_analyzer->node_data,
             [],
+            is_analysed: false,
         );
 
         $does_always_break = $final_actions === [ScopeAnalyzer::ACTION_BREAK];
@@ -205,7 +207,7 @@ final class LoopAnalyzer
             $assignment_depth = 1;
         }
 
-        if ($assignment_depth === 0 || $does_always_break) {
+        if ($assignment_depth === 0 || $does_always_break || $loop_scope->runs_once) {
             $statements_analyzer->resumeAnalysis();
 
             $continue_context = clone $loop_context;
@@ -1213,7 +1215,7 @@ final class LoopAnalyzer
             $written_item_types = [];
 
             // a loop is left once its deciding condition is false, and then both operands of an `||` ran
-            if (!$is_do && !$does_sometimes_break) {
+            if (!$does_sometimes_break) {
                 $written_when_false_var_ids = $loop_scope->condition_always_written_var_ids;
                 $assigned_types = [];
 
@@ -1233,6 +1235,16 @@ final class LoopAnalyzer
                     }
 
                     // what only the right operand of the `||` assigns is not in scope once the condition is evaluated
+                    if ($is_do) {
+                        $type = $inner_do_context->vars_in_scope[$var_id] ?? $assigned_types[$var_id] ?? null;
+
+                        if ($inner_do_context && $type !== null && self::isLoopVar($var_id)) {
+                            $inner_do_context->vars_in_scope[$var_id] = $type->setPossiblyUndefined(false);
+                        }
+
+                        continue;
+                    }
+
                     $type = $loop_parent_context->vars_in_scope[$var_id]
                         ?? $condition_written_var_ids[$var_id]
                         ?? $assigned_types[$var_id]
@@ -1303,17 +1315,6 @@ final class LoopAnalyzer
                 $always_assigned_unmodified_vars,
                 is_left_after_an_iteration: $pre_conditions === [],
             );
-
-            // a loop entered at least once whose body always returns or throws never goes on after it; a call of a
-            // function that never returns is only known to do so once the body was analysed
-            if ($pre_conditions === []
-                && ScopeAnalyzer::getControlActions($stmts, $statements_analyzer->node_data, []) === [
-                    ScopeAnalyzer::ACTION_END,
-                ]
-                && !ScopeAnalyzer::containsGoto($stmts)
-            ) {
-                $loop_parent_context->has_returned = true;
-            }
         }
 
         $loop_parent_context->releaseKeysReleasedOn(
@@ -1589,13 +1590,30 @@ final class LoopAnalyzer
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr $condition,
     ): bool {
+        return self::getLiteralConditionType($statements_analyzer, $condition)?->isAlwaysTruthy() ?? false;
+    }
+
+    /**
+     * Whether a loop condition is a literal that is always falsy (`false`, `0`): a do-while then runs only once
+     */
+    public static function isAlwaysFalsyCondition(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $condition,
+    ): bool {
+        return self::getLiteralConditionType($statements_analyzer, $condition)?->isAlwaysFalsy() ?? false;
+    }
+
+    private static function getLiteralConditionType(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $condition,
+    ): ?Union {
         return SimpleTypeInferer::infer(
             $statements_analyzer->codebase,
             new NodeDataProvider(),
             $condition,
             $statements_analyzer->getAliases(),
             $statements_analyzer,
-        )?->isAlwaysTruthy() ?? false;
+        );
     }
 
     /**
@@ -1634,6 +1652,9 @@ final class LoopAnalyzer
         array $pre_conditions,
         array $post_expressions,
     ): void {
+        // read by ScopeAnalyzer::getControlActions()
+        $stmt->setAttribute('alwaysEntered', false);
+
         // the variables the condition is first evaluated with
         $entry_vars_in_scope = $context->vars_in_scope;
         $vars_possibly_in_scope_before_loop = $context->vars_possibly_in_scope;
@@ -1693,6 +1714,8 @@ final class LoopAnalyzer
                 $vars_possibly_in_scope_before_loop,
             );
 
+        $stmt->setAttribute('alwaysEntered', $always_enters_loop);
+
         if ($always_enters_loop) {
             self::keepReferencesReleasedOnEveryPath(
                 $context,
@@ -1727,12 +1750,41 @@ final class LoopAnalyzer
             self::addVarsWrittenByTheExitingCondition($context, $loop_scope);
         }
 
-        $for_context->loop_scope = null;
+        self::leaveLoop(
+            $statements_analyzer,
+            $context,
+            $inner_loop_context,
+            $loop_scope,
+            $stmt,
+            $entry_vars_in_scope,
+            $vars_possibly_in_scope_before_loop,
+            is_only_left_by_break: $while_true,
+            is_ever_left: $can_leave_loop,
+        );
+    }
 
-        if ($can_leave_loop) {
+    /**
+     * Gives the context after the loop what the loop may define, throw or leave unchecked
+     *
+     * @param array<string, Union> $entry_vars_in_scope the variables before the loop
+     * @param array<string, bool> $vars_possibly_in_scope_before_loop
+     * @param bool $is_only_left_by_break whether the loop is only left by a break (`while (true)`)
+     */
+    public static function leaveLoop(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        Context $inner_loop_context,
+        LoopScope $loop_scope,
+        PhpParser\Node\Stmt\Foreach_|PhpParser\Node\Stmt\For_|PhpParser\Node\Stmt\While_|PhpParser\Node\Stmt\Do_ $stmt,
+        array $entry_vars_in_scope,
+        array $vars_possibly_in_scope_before_loop,
+        bool $is_only_left_by_break = false,
+        bool $is_ever_left = true,
+    ): void {
+        if ($is_ever_left) {
             $context->vars_possibly_in_scope = [
                 ...$context->vars_possibly_in_scope,
-                ...$for_context->vars_possibly_in_scope,
+                ...$loop_scope->loop_context->vars_possibly_in_scope,
             ];
 
             self::addVarsPossiblyDefinedInLoop(
@@ -1740,7 +1792,7 @@ final class LoopAnalyzer
                 $inner_loop_context,
                 $loop_scope,
                 $vars_possibly_in_scope_before_loop,
-                $while_true,
+                $is_only_left_by_break,
             );
 
             self::addVarsDefinedByTheLoop($context, $entry_vars_in_scope, $stmt);
@@ -1754,21 +1806,38 @@ final class LoopAnalyzer
             $context->check_variables = false;
         }
 
-        // nothing after the loop runs if no break leaves it, or if it is always entered and its body always returns or
-        // throws; a goto may leave it either way
-        if ((!$can_leave_loop
-                || ($always_enters_loop
-                    && ScopeAnalyzer::getControlActions($stmt->stmts, $statements_analyzer->node_data, []) === [
-                        ScopeAnalyzer::ACTION_END,
-                    ]))
-            && !ScopeAnalyzer::containsGoto($stmt->stmts)
-        ) {
-            $context->has_returned = true;
+        if ($context->collect_exceptions) {
+            $context->mergeExceptions($loop_scope->loop_context);
+            $context->mergeExceptions($inner_loop_context);
         }
 
-        if ($context->collect_exceptions) {
-            $context->mergeExceptions($for_context);
-            $context->mergeExceptions($inner_loop_context);
+        // a call of a function that never returns is only known to do so once the body was analysed
+        $control_actions = ScopeAnalyzer::getControlActions(
+            [$stmt],
+            $statements_analyzer->node_data,
+            $context->break_types,
+        );
+
+        if (in_array(ScopeAnalyzer::ACTION_NONE, $control_actions, true)) {
+            return;
+        }
+
+        $leaves_switch = in_array(ScopeAnalyzer::ACTION_LEAVE_SWITCH, $control_actions, true);
+
+        // what makes the type of a condition always true may be changed out of sight (`while ($this->running)`, by a
+        // signal handler): the code after the loop is still analysed
+        if ($is_only_left_by_break
+            || $leaves_switch
+            || !array_intersect(
+                ScopeAnalyzer::getControlActions($stmt->stmts, $statements_analyzer->node_data, []),
+                [ScopeAnalyzer::ACTION_NONE, ScopeAnalyzer::ACTION_CONTINUE],
+            )
+        ) {
+            $context->has_returned = true;
+
+            if ($leaves_switch && $context->case_scope) {
+                $context->case_scope->has_nested_statement_leaving_it = true;
+            }
         }
     }
 
@@ -1780,7 +1849,7 @@ final class LoopAnalyzer
      *
      * @param array<string, Union> $entry_vars_in_scope
      */
-    public static function addVarsDefinedByTheLoop(
+    private static function addVarsDefinedByTheLoop(
         Context $context,
         array $entry_vars_in_scope,
         PhpParser\Node\Stmt $stmt,
@@ -2142,12 +2211,12 @@ final class LoopAnalyzer
      *                                                                 no known type keep none
      * @param bool $is_only_left_by_break whether the loop is only left by a break (`while (true)`)
      */
-    public static function addVarsPossiblyDefinedInLoop(
+    private static function addVarsPossiblyDefinedInLoop(
         Context $context,
         Context $inner_context,
         LoopScope $loop_scope,
         array $vars_possibly_in_scope_before_loop,
-        bool $is_only_left_by_break = false,
+        bool $is_only_left_by_break,
     ): void {
         $is_left_after_an_iteration = !$is_only_left_by_break
             && $loop_scope->final_actions !== [ScopeAnalyzer::ACTION_BREAK];

@@ -15,6 +15,7 @@ use Symfony\Component\Process\Process;
 use function array_column;
 use function array_diff_key;
 use function array_filter;
+use function array_map;
 use function array_values;
 use function assert;
 use function basename;
@@ -26,11 +27,13 @@ use function file_put_contents;
 use function fwrite;
 use function getenv;
 use function getmypid;
+use function in_array;
 use function json_decode;
 use function json_encode;
 use function ltrim;
 use function microtime;
 use function mkdir;
+use function preg_match;
 use function preg_replace;
 use function proc_close;
 use function proc_get_status;
@@ -43,6 +46,7 @@ use function str_contains;
 use function str_repeat;
 use function str_replace;
 use function strlen;
+use function substr;
 use function substr_count;
 use function symlink;
 use function time;
@@ -55,6 +59,7 @@ use const DIRECTORY_SEPARATOR;
 use const JSON_THROW_ON_ERROR;
 use const PHP_BINARY;
 use const PHP_EOL;
+use const PREG_OFFSET_CAPTURE;
 
 /**
  * Tests some of the most important use cases of the psalm command,
@@ -397,6 +402,80 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
             (string) file_get_contents($output_file),
             (string) file_get_contents($error_file),
         );
+    }
+
+    public function testTheLanguageServerKeepsADuplicateClassOfTheProjectScanForTheFileOpenedSecond(): void
+    {
+        $this->runPsalmInit(1);
+        $root = (string) realpath(self::$tmpDir);
+        $code = "<?php\nfinal class Foo {}\n";
+        file_put_contents($root . '/src/A.php', $code);
+        file_put_contents($root . '/src/B.php', $code);
+
+        $uri = 'file:///' . ltrim(str_replace('\\', '/', $root), '/');
+        $input = new InputStream();
+        $send = static function (array $message) use ($input): void {
+            $body = json_encode($message + ['jsonrpc' => '2.0'], JSON_THROW_ON_ERROR);
+            $input->write('Content-Length: ' . strlen($body) . "\r\n\r\n" . $body);
+        };
+        $open = static fn(string $file_name): array => ['method' => 'textDocument/didOpen', 'params' => [
+            'textDocument' => ['uri' => $uri . '/src/' . $file_name, 'languageId' => 'php', 'version' => 1, 'text' => $code],
+        ]];
+        $send(['id' => 1, 'method' => 'initialize', 'params' => [
+            'processId' => getmypid(),
+            'rootUri' => $uri,
+            'capabilities' => (object) [],
+        ]]);
+        $send(['method' => 'initialized', 'params' => (object) []]);
+        $send($open('A.php'));
+
+        $server = self::newProcess(
+            [PHP_BINARY, __DIR__ . '/../../psalm-language-server', '--root=' . $root],
+            $root,
+            self::agentEnvVarsToUnset(),
+        );
+        $server->setInput($input);
+        $server->start();
+        $output = '';
+        foreach (['A.php', 'B.php'] as $file_name) {
+            if ($file_name === 'B.php') {
+                $send($open('B.php'));
+            }
+            $server->waitUntil(static function (string $_, string $text) use (&$output, $file_name): bool {
+                $output .= $text;
+                return isset(self::publishedIssueTypes($output)[$file_name]);
+            });
+        }
+        $server->stop(0);
+
+        $this->assertContains('DuplicateClass', self::publishedIssueTypes($output)['B.php'], $output);
+    }
+
+    /**
+     * @return array<string, list<string>> the issue types last published for each file
+     * @psalm-pure
+     */
+    private static function publishedIssueTypes(string $output): array
+    {
+        $issue_types = [];
+        $offset = 0;
+        while (preg_match('/Content-Length: (\d+)\r\n\r\n/', $output, $matches, PREG_OFFSET_CAPTURE, $offset)) {
+            $start = $matches[0][1] + strlen($matches[0][0]);
+            $offset = $start + (int) $matches[1][0];
+            if (strlen($output) < $offset) {
+                break;
+            }
+            /** @var object{method?: string, params?: object{uri?: string, diagnostics?: list<object{data?: object{type?: string}}>}} $message */
+            $message = json_decode(substr($output, $start, $offset - $start), flags: JSON_THROW_ON_ERROR);
+            if (($message->method ?? null) === 'textDocument/publishDiagnostics' && isset($message->params)) {
+                $issue_types[basename($message->params->uri ?? '')] = array_map(
+                    static fn(object $diagnostic): string => $diagnostic->data->type ?? '',
+                    $message->params->diagnostics ?? [],
+                );
+            }
+        }
+
+        return $issue_types;
     }
 
     public function testExplainIgnoresTheProjectInTheCurrentDirectory(): void
@@ -1934,6 +2013,41 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         }
     }
 
+    #[RequiresPhpExtension('pcntl')]
+    #[RequiresPhpExtension('posix')]
+    public function testAPurityAnnotationIsSuggestedForATraitThatOnlyWorkersSawUsed(): void
+    {
+        $this->runPsalmInit(1);
+        file_put_contents(self::$tmpDir . '/psalm.xml', str_replace(
+            '<psalm',
+            '<psalm runTaintAnalysis="false" suggestPurityAnnotations="true"',
+            (string) file_get_contents(self::$tmpDir . '/psalm.xml'),
+        ));
+        unlink(self::$tmpDir . '/src/FileWithErrors.php');
+
+        file_put_contents(self::$tmpDir . '/src/T.php', "<?php\ntrait T\n{\n    public function one(): int\n    {\n        return 1;\n    }\n}\n");
+        file_put_contents(self::$tmpDir . '/src/Unused.php', "<?php\ntrait Unused\n{\n    public function two(): int\n    {\n        return 2;\n    }\n}\n");
+        foreach (['A', 'B', 'C'] as $class) {
+            file_put_contents(self::$tmpDir . "/src/$class.php", "<?php\nfinal class $class\n{\n    use T;\n}\n");
+        }
+
+        foreach (['--threads=1', '--threads=2'] as $threads) {
+            $process = $this->runPsalmInTheProject(['--no-cache', $threads, '--output-format=json']);
+
+            /** @var list<array{type: string, file_name: string}> $issues */
+            $issues = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+            $traits = [];
+            foreach ($issues as $issue) {
+                $file_name = basename($issue['file_name']);
+                if ($issue['type'] === 'MissingImmutableAnnotation' && in_array($file_name, ['T.php', 'Unused.php'], true)) {
+                    $traits[] = $file_name;
+                }
+            }
+            // the methods of a trait that no class uses are not analysed, so nothing is known of them
+            $this->assertSame(['T.php'], $traits, $threads);
+        }
+    }
+
     public function testSetBaselineIsAnErrorWhenTheConfigForbidsAddingBaselineEntries(): void
     {
         $this->runPsalmInit(1);
@@ -2119,6 +2233,119 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringContainsString('UndefinedFunction: Function clamp ', $process->getOutput());
         $this->assertStringContainsString('RoundingMode is not defined', $process->getOutput());
         $this->assertSame(2, $process->getExitCode());
+    }
+
+    /**
+     * @psalm-pure
+     * @return iterable<string, array{array<string, string>, list<string>}>
+     */
+    public static function providerPolyfillsOfTheConfigAutoloader(): iterable
+    {
+        $register = static fn(string $vendor_dir, string $class, string $path): string => "<?php\n"
+            . '$loader = new \Composer\Autoload\ClassLoader(' . $vendor_dir . ");\n"
+            . '$loader->addClassMap([\'' . $class . '\' => __DIR__ . \'/' . $path . "']);\n"
+            . "\$loader->register(true);\n";
+
+        yield 'class map' => [
+            [
+                'autoload.php' => $register('__DIR__', 'DateInvalidTimeZoneException', 'polyfill/Exception.php'),
+                'polyfill/Exception.php' => '<?php class DateInvalidTimeZoneException extends Exception {}',
+            ],
+            ['RoundingMode'],
+        ];
+
+        yield 'class map of a loader without a vendor directory' => [
+            [
+                'autoload.php' => $register('', 'DateInvalidTimeZoneException', 'polyfill/Exception.php'),
+                'polyfill/Exception.php' => '<?php class DateInvalidTimeZoneException extends Exception {}',
+            ],
+            ['RoundingMode'],
+        ];
+
+        yield 'package in a vendor directory outside the root' => [
+            [
+                'autoload.php' => $register(
+                    "__DIR__ . '/app/vendor'",
+                    'DateInvalidTimeZoneException',
+                    'app/vendor/composer/../symfony/polyfill-php83/Exception.php',
+                ),
+                'app/vendor/symfony/polyfill-php83/Exception.php' =>
+                    '<?php class DateInvalidTimeZoneException extends Exception {}',
+                'app/vendor/composer/installed.php' => "<?php return ['root' => ['name' => 'acme/app'], 'versions' => ["
+                    . "'symfony/polyfill-php83' => ['install_path' => __DIR__ . '/../symfony/polyfill-php83']]];",
+            ],
+            ['RoundingMode'],
+        ];
+
+        // symfony/polyfill-php84, which Psalm requires, ships RoundingMode too
+        yield 'class that a package of Psalm polyfills too' => [
+            [
+                'autoload.php' => $register('__DIR__', 'RoundingMode', 'polyfill/RoundingMode.php'),
+                'polyfill/RoundingMode.php' => '<?php class RoundingMode {}',
+            ],
+            ['DateInvalidTimeZoneException', 'DateInvalidTimeZoneException'],
+        ];
+
+        yield 'no polyfill' => [
+            ['autoload.php' => '<?php'],
+            ['DateInvalidTimeZoneException', 'DateInvalidTimeZoneException', 'RoundingMode'],
+        ];
+    }
+
+    /**
+     * @param array<string, string> $files
+     * @param list<string> $undefined_classes
+     */
+    #[DataProvider('providerPolyfillsOfTheConfigAutoloader')]
+    public function testTheClassLoadersOfTheConfigAutoloaderProvidePolyfills(
+        array $files,
+        array $undefined_classes,
+    ): void {
+        $project_dir = TemporaryDirectory::create('PsalmEndToEndConfigAutoloader_');
+
+        try {
+            $files += [
+                'psalm.xml' => '<?xml version="1.0"?>'
+                    . '<psalm errorLevel="1" autoloader="autoload.php" runTaintAnalysis="false" findUnusedCode="false">'
+                    . '<projectFiles><directory name="src"/></projectFiles></psalm>',
+                'src/a.php' => <<<'PHP'
+                    <?php
+                    /** @throws DateInvalidTimeZoneException */
+                    function fail(): void {
+                        throw new DateInvalidTimeZoneException('x');
+                    }
+                    echo RoundingMode::HalfEven->name;
+                    PHP,
+            ];
+            foreach ($files as $path => $contents) {
+                if (!file_exists(dirname($project_dir . '/' . $path))) {
+                    mkdir(dirname($project_dir . '/' . $path), 0777, true);
+                }
+                file_put_contents($project_dir . '/' . $path, $contents);
+            }
+
+            $analysis = self::newProcess(
+                [
+                    PHP_BINARY,
+                    $this->psalm,
+                    '--no-cache',
+                    '--no-progress',
+                    '--php-version=8.1',
+                    '--output-format=json',
+                ],
+                $project_dir,
+                self::agentEnvVarsToUnset(),
+            );
+            $analysis->run();
+        } finally {
+            self::recursiveRemoveDirectory($project_dir);
+        }
+
+        $output = $analysis->getOutput() . $analysis->getErrorOutput();
+        /** @var list<array{selected_text: string}> $issues */
+        $issues = json_decode($analysis->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame($undefined_classes, array_column($issues, 'selected_text'), $output);
+        $this->assertSame(2, $analysis->getExitCode(), $output);
     }
 
     /*
@@ -2587,6 +2814,20 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         yield 'with the ini defaults' => [['--use-ini-defaults']];
     }
 
+    public function testPsalterPrintsTheNoticeOfAThreadCountThatPsalmChanged(): void
+    {
+        $this->runPsalmInit(1);
+
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalter, '--issues=all', '--dry-run', '--threads=1%'],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $this->assertStringContainsString('Warning: Using 1 thread', $process->getOutput() . $process->getErrorOutput());
+    }
+
     /**
      * @param list<string> $args
      */
@@ -2612,12 +2853,13 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
      */
     public static function provideInvalidThreadsArguments(): iterable
     {
-        $message = ' expects a positive integer or "auto"';
+        $message = ' must be a positive integer, "auto", "-N" or "N%", got ';
 
-        yield 'psalm --threads=abc' => ['psalm', ['--threads=abc'], '--threads' . $message];
-        yield 'psalm --threads=0' => ['psalm', ['--threads=0'], '--threads' . $message];
-        yield 'psalm --scan-threads=-1' => ['psalm', ['--scan-threads=-1'], '--scan-threads' . $message];
-        yield 'psalter --threads=abc' => ['psalter', ['--issues=all', '--threads=abc'], '--threads' . $message];
+        yield 'psalm --threads=abc' => ['psalm', ['--threads=abc'], '--threads' . $message . '"abc"'];
+        yield 'psalm --threads=0' => ['psalm', ['--threads=0'], '--threads' . $message . '"0"'];
+        yield 'psalm --threads=101%' => ['psalm', ['--threads=101%'], '--threads' . $message . '"101%"'];
+        yield 'psalm --scan-threads=12.5%' => ['psalm', ['--scan-threads=12.5%'], '--scan-threads' . $message . '"12.5%"'];
+        yield 'psalter --threads=abc' => ['psalter', ['--issues=all', '--threads=abc'], '--threads' . $message . '"abc"'];
     }
 
     /**
@@ -2865,6 +3107,7 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         yield 'paths' => ['', ['src/Typed.php']];
         yield '--no-cache' => ['', ['--no-cache']];
         yield '--no-reference-cache' => ['', ['--no-reference-cache']];
+        yield '--read-only-cache' => ['', ['--read-only-cache']];
         yield 'noCache in the config' => ['noCache="true"', []];
     }
 
