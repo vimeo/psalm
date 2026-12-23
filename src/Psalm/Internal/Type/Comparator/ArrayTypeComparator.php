@@ -166,7 +166,7 @@ final class ArrayTypeComparator
     }
 
     /**
-     * Whether an array that declares no key fits a shape, by the rules of an unsealed shape
+     * Whether an array that declares no key fits a shape
      */
     private static function isArrayContainedByShape(
         Codebase $codebase,
@@ -211,21 +211,11 @@ final class ArrayTypeComparator
             return false;
         }
 
-        $requires_a_key = array_any(
-            $container->properties,
-            static fn(Union $property): bool => !$property->possibly_undefined,
-        );
-
-        // the array may have keys the shape doesn't declare: their values are those of its other items
-        $container_array = $container->fallback_params !== null && !$requires_a_key
-            ? $container->getGenericArrayTypeHolding($container->fallback_params[1])
-            : $container->getGenericArrayType();
-
         if (!self::isArrayContainedByArray(
             $codebase,
             $input,
             null,
-            $container_array,
+            $container->getGenericArrayType(),
             $allow_interface_equality,
             $atomic_comparison_result,
             $allow_float_int_equality,
@@ -234,7 +224,7 @@ final class ArrayTypeComparator
         }
 
         // the array isn't known to have the keys the shape requires
-        if ($requires_a_key) {
+        if (array_any($container->properties, static fn(Union $property): bool => !$property->possibly_undefined)) {
             if ($atomic_comparison_result) {
                 $atomic_comparison_result->type_coerced = true;
             }
@@ -248,8 +238,14 @@ final class ArrayTypeComparator
 
         $all_types_contain = true;
 
-        foreach ($container->properties as $key => $_) {
-            if (!KeyedArrayComparator::isUndeclaredKeyContainedBy(
+        foreach ($container->properties as $key => $property) {
+            // the array may be a shape written to under an unknown key, whose types are combined: only a value that
+            // is never one of the key is a mismatch
+            if (!UnionTypeComparator::canExpressionTypesBeIdentical(
+                $codebase,
+                $input->type_params[1],
+                $property,
+            ) && !KeyedArrayComparator::isUndeclaredKeyContainedBy(
                 $codebase,
                 $input->type_params,
                 $key,
@@ -267,6 +263,8 @@ final class ArrayTypeComparator
 
     /**
      * The shape of an array whose keys are all known
+     *
+     * @psalm-capabilities read-props
      */
     private static function getShapeOfLiteralKeys(TArray $array): ?TKeyedArray
     {
@@ -302,6 +300,9 @@ final class ArrayTypeComparator
         return $array instanceof TArray && !$array instanceof TNonEmptyArray && $array->isEmptyArray();
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private static function getArrayOfMap(TClassStringMap $map): TArray
     {
         return new TArray([$map->getStandinKeyParam(), $map->value_param]);
