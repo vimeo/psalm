@@ -8045,6 +8045,78 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'templateOrStringTakesTheObjectsThatHaveAToString' => [
+                'code' => '<?php
+                    /**
+                     * @template T of Throwable
+                     * @param T|string|Closure(): T $e
+                     * @return T
+                     */
+                    function resolve($e): Throwable {
+                        throw $e instanceof Throwable ? $e : new Exception();
+                    }
+
+                    /**
+                     * @template T of Throwable
+                     * @param T|string|iterable<T> $e
+                     * @return T
+                     */
+                    function first($e): Throwable {
+                        throw $e instanceof Throwable ? $e : new Exception();
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param T|string $o
+                     * @return T
+                     */
+                    function objectOf($o): object {
+                        return is_object($o) ? $o : throw new Exception();
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param class-string<T>|T|string $o
+                     * @return T
+                     */
+                    function make($o): object {
+                        return is_object($o) ? $o : throw new Exception();
+                    }
+
+                    /**
+                     * @template T
+                     * @param T|scalar $v
+                     * @return T
+                     */
+                    function notScalar($v) {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @param RuntimeException|Closure(): RuntimeException $same
+                     * @param RuntimeException|Closure(): LogicException $closure
+                     * @param RuntimeException|list<LogicException> $list
+                     * @param RuntimeException|ArrayObject<int, int> $object
+                     * @param RuntimeException|class-string<LogicException> $class
+                     */
+                    function run($same, $closure, $list, $object, $class): void {
+                        $a = resolve($same);
+                        /** @psalm-check-type-exact $a = RuntimeException */;
+                        $b = resolve($closure);
+                        /** @psalm-check-type-exact $b = LogicException|RuntimeException */;
+                        $c = first($list);
+                        /** @psalm-check-type-exact $c = LogicException|RuntimeException */;
+                        $d = objectOf($object);
+                        /** @psalm-check-type-exact $d = ArrayObject<int, int>|RuntimeException */;
+                        $e = make($class);
+                        /** @psalm-check-type-exact $e = LogicException|RuntimeException */;
+                        $f = notScalar($object);
+                        /** @psalm-check-type-exact $f = ArrayObject<int, int>|RuntimeException */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'templateOrCallableOfItKeepsAStringThatIsNotKnownToBeCallable' => [
                 'code' => '<?php
                     /**
@@ -14687,6 +14759,28 @@ final class FunctionTemplateTest extends TestCase
                     ids(1, 1.5);',
                 'error_message' => 'InvalidScalarArgument',
                 'error_levels' => [],
+            ],
+            'objectOutsideTheBoundOfATemplateBesideAStringIsStillCastToAString' => [
+                'code' => '<?php
+                    final class Name {
+                        public function __toString(): string {
+                            return "a";
+                        }
+                    }
+
+                    /**
+                     * @template T of int
+                     * @param T|string $v
+                     */
+                    function intOrString($v): void {}
+
+                    /** @param int|Name $v */
+                    function run($v): void {
+                        intOrString($v);
+                    }',
+                'error_message' => 'ImplicitToStringCast',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'templateBoundedByTemplateBoundedByNativeParamType' => [
                 'code' => '<?php
