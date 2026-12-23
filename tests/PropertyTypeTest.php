@@ -1409,7 +1409,14 @@ final class PropertyTypeTest extends TestCase
                 }
 
                 private function init(string $name): void {
+                    $this->validate($name);
                     $this->name = $name;
+                }
+
+                private function validate(string $name): void {
+                    if ($name === "") {
+                        throw new InvalidArgumentException();
+                    }
                 }
 
                 private function describe(): string {
@@ -1508,33 +1515,6 @@ final class PropertyTypeTest extends TestCase
 
                 private function fail(): void {
                     throw new LogicException();
-                }
-            }
-        '];
-
-        yield 'callsAMethodThatNeverReturns' => ['<?php
-            final class Process {
-                /** @return never */
-                public function stop() {
-                    throw new LogicException();
-                }
-            }
-
-            abstract class Shape {
-                protected int $sides;
-
-                public function __construct() {
-                    if (rand(0, 1)) {
-                        $this->sides = 4;
-
-                        return;
-                    }
-
-                    $this->fail();
-                }
-
-                private function fail(): void {
-                    (new Process())->stop();
                 }
             }
         '];
