@@ -1958,7 +1958,7 @@ final class ClassLikes
 
             $resolved_name = ClassLikeAnalyzer::getFQCLNFromNameObject($type, $source->getAliases());
 
-            if ($resolved_name === 'self' && $context->self) {
+            if ($resolved_name === 'self' && $context->self !== null) {
                 $resolved_name = $context->self;
             } elseif ($resolved_name === 'parent') {
                 $resolved_name = $source->getParentFQCLN() ?? $resolved_name;
