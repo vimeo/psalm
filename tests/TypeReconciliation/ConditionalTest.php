@@ -1955,6 +1955,74 @@ final class ConditionalTest extends TestCase
                         echo $x;
                     }',
             ],
+            'varAssignedUnderConditionIsDefinedUnderTheSameConditionAfterAnOrAssignment' => [
+                'code' => '<?php
+                    function f(bool $b, bool $c, int $i): void {
+                        if ($b) {
+                            $x = 1;
+                        }
+                        if (!$b && !$c) {
+                            return;
+                        }
+                        $d = $c || $i > 0;
+                        if ($d) {
+                            if ($b) {
+                                echo $x;
+                            }
+                        }
+                    }',
+            ],
+            'varAssignedUnderConditionIsDefinedUnderTheSameConditionAfterAnIfWithAnOrCondition' => [
+                'code' => '<?php
+                    function f(bool $b, bool $c, int $i): void {
+                        if ($b) {
+                            $x = 1;
+                        }
+                        if (!$b && !$c) {
+                            return;
+                        }
+                        if ($c || $i > 0) {
+                            echo $i;
+                        }
+                        if ($i > 1) {
+                            if ($b) {
+                                echo $x;
+                            }
+                        }
+                    }',
+            ],
+            'varAssignedUnderConditionIsDefinedUnderTheSameConditionInAnElseifAfterAnOrCondition' => [
+                'code' => '<?php
+                    function f(bool $b, bool $c, int $i, int $j): void {
+                        if ($b) {
+                            $x = 1;
+                        }
+                        if (!$b && !$c) {
+                            return;
+                        }
+                        if (($c || $i > 0) && $j > 3) {
+                            echo $i;
+                        } elseif ($j > 1) {
+                            if ($b) {
+                                echo $x;
+                            }
+                        }
+                    }',
+            ],
+            'varNarrowedUnderAConditionIsNarrowedAfterAnOrAssignment' => [
+                'code' => '<?php
+                    function g(?string $a, ?string $z, int $i): void {
+                        if ($a === null && $z === null) {
+                            return;
+                        }
+                        $d = $a === null || $i > 0;
+                        if ($d) {
+                            if ($a === null) {
+                                echo strlen($z);
+                            }
+                        }
+                    }',
+            ],
             'getClassComparedToAClassStringConstantNarrowsToItsBound' => [
                 'code' => <<<'PHP'
                     <?php
@@ -13244,6 +13312,22 @@ final class ConditionalTest extends TestCase
                             $x = 1;
                         }
                         if ($c) {
+                            echo $x;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'varAssignedUnderConditionIsPossiblyUndefinedUnderAnotherConditionAfterAnOrAssignment' => [
+                'code' => '<?php
+                    function f(bool $b, bool $c, int $i): void {
+                        if ($b) {
+                            $x = 1;
+                        }
+                        if (!$b && !$c) {
+                            return;
+                        }
+                        $d = $c || $i > 0;
+                        if ($d) {
                             echo $x;
                         }
                     }',
