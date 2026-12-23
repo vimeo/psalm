@@ -48,7 +48,6 @@ use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
-use Psalm\Internal\Type\TypeVariableTracker;
 use Psalm\Internal\TypeVisitor\ClassStringMapBoundReplacer;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
@@ -2100,7 +2099,7 @@ final class ForeachAnalyzer
         }
 
         // the type variables of an object built in this function stand for what was put into it
-        $held_type = TypeVariableTracker::resolveTypeVariables($held_type, $codebase);
+        $held_type = TypeVariableResolver::resolveTopLevel($held_type, $codebase);
 
         if ($held_type->isMixed() || $held_type->isNullable()) {
             return $returned_type;

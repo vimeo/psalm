@@ -5211,6 +5211,15 @@ final class ForeachTest extends TestCase
                     }
                     PHP,
             ],
+            'iteratorToArrayOfABuiltEmptyIterator' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $a = iterator_to_array(new ArrayIterator([]));
+                    PHP,
+                'assertions' => [
+                    '$a===' => 'array<never, never>',
+                ],
+            ],
             'foreachOverANullableIteratorTakesItsKeyAndValue' => [
                 'code' => <<<'PHP'
                     <?php
