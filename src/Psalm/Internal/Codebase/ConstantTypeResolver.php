@@ -42,7 +42,6 @@ use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
-use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TString;
@@ -255,17 +254,6 @@ final class ConstantTypeResolver
         );
 
         return $result_type ?? Type::getMixed();
-    }
-
-    /**
-     * For the versions of psalm/plugin-symfony that don't use Codebase::getAttributeArgType() yet; Psalm uses
-     * resolveUnion()
-     */
-    public static function resolve(ClassLikes $classlikes, UnresolvedConstantComponent $c): Atomic
-    {
-        $type = self::resolveUnion($classlikes, $c);
-
-        return $type->isSingleAtomic() ? $type->getSingleAtomic() : new TMixed();
     }
 
     /**
