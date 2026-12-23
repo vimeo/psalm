@@ -3736,6 +3736,25 @@ final class TryCatchTest extends TestCase
                         /** @psalm-check-type-exact $x = "a"|"b" */;
                     }',
             ],
+            'finallyWriteThroughReferenceOnBreakOutOfASwitch' => [
+                'code' => '<?php
+                    function takesString(string $s): void { echo $s; }
+
+                    function f(int $i): void {
+                        $a = null;
+                        $r = &$a;
+                        switch ($i) {
+                            default:
+                                try {
+                                    break;
+                                } finally {
+                                    $r = "x";
+                                }
+                        }
+                        takesString($a);
+                        echo $r;
+                    }',
+            ],
         ];
     }
 
