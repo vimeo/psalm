@@ -627,6 +627,8 @@ class FileAnalyzer extends SourceAnalyzer
 
         $class_analyzer_to_examine->getMethodMutations($method_name, $call_context);
 
+        $this_context->has_returned = $this_context->has_returned || $call_context->has_returned;
+
         foreach ($call_context->vars_possibly_in_scope as $var => $_) {
             $this_context->vars_possibly_in_scope[$var] = true;
         }
