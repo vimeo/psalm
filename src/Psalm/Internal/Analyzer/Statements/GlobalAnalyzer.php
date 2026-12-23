@@ -144,14 +144,18 @@ final class GlobalAnalyzer
 
             // at file scope, the variable already is the global
             $scope_context = $context->is_global ? $context : $global_context;
-            $held_type = $declared_type
-                ?? $types_bound_around[$var_id]
-                ?? self::getTypeHeldInFileScope($codebase, $scope_context, $var_id);
+            $held_type = $declared_type ?? $types_bound_around[$var_id] ?? null;
+
+            if ($held_type === null) {
+                $held_type = self::getTypeHeldInFileScope($codebase, $scope_context, $var_id);
+
+                // the function may be called after another value is assigned
+                if (!$context->is_global) {
+                    $held_type = self::getTypeWritableByCalls($codebase, $var_id, $held_type);
+                }
+            }
 
             if (!$context->is_global) {
-                // the function may be called after another value is assigned
-                $held_type = $declared_type ?? self::getTypeWritableByCalls($codebase, $var_id, $held_type);
-
                 AssignmentAnalyzer::releaseVariable(
                     $statements_analyzer,
                     $context,
@@ -261,16 +265,18 @@ final class GlobalAnalyzer
     /**
      * What a function may find in a global without a declared type, when it starts or after a call: a value of the
      * type the file scope holds, $held_type. null, false and an empty array only are what the global is initialized
-     * to.
+     * to, and the literals of a docblock are all the values it may hold.
      */
     private static function getTypeWritableByCalls(
         Codebase $codebase,
         string $var_id,
         Union $held_type,
     ): Union {
-        return $held_type->isNull() || $held_type->isFalse() || $held_type->isEmptyArray()
-            ? VariableFetchAnalyzer::getGlobalType($var_id, $codebase->analysis_php_version_id)
-            : ClosureAnalyzer::widenLiterals($held_type);
+        if ($held_type->isNull() || $held_type->isFalse() || $held_type->isEmptyArray()) {
+            return VariableFetchAnalyzer::getGlobalType($var_id, $codebase->analysis_php_version_id);
+        }
+
+        return $held_type->from_docblock ? $held_type : ClosureAnalyzer::widenLiterals($held_type);
     }
 
     /**
