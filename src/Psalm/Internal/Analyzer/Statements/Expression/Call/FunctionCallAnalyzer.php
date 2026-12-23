@@ -110,7 +110,6 @@ use UnexpectedValueException;
 use function array_all;
 use function array_any;
 use function array_filter;
-use function array_find;
 use function array_key_first;
 use function array_keys;
 use function array_map;
@@ -1944,13 +1943,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         if ($type instanceof TObjectWithProperties || $type instanceof TIterable) {
-            $callable_object = array_find(
-                $type->extra_types,
-                static fn(Atomic $extra_type): bool => $extra_type instanceof TCallableObject
-                    || $extra_type instanceof TClosure,
-            );
+            $callable = $type->getCallableMember();
 
-            return $callable_object === null ? null : [[$callable_object], []];
+            return $callable === null ? null : [[$callable], []];
         }
 
         $callable = $type instanceof TClosure || $type instanceof TCallable ? null : self::getGenericCallableOf($type);
@@ -1972,10 +1967,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             } elseif ($type instanceof TCallableObject) {
                 $type = $type->callable;
             } elseif ($type !== null && Type::isIntersectionType($type)) {
-                $type = array_find(
-                    $type->extra_types,
-                    static fn(Atomic $extra_type): bool => $extra_type instanceof TCallableObject,
-                );
+                $type = $type->getCallableMember();
             } else {
                 return null;
             }
