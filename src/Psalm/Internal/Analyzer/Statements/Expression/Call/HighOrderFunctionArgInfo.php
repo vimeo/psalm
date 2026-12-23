@@ -58,7 +58,7 @@ final class HighOrderFunctionArgInfo
                     new TClosure(
                         $storage->params,
                         $storage->return_type,
-                        $capabilities ?? $storage->capabilities,
+                        $capabilities ?? $storage->getWorstCaseCapabilities(),
                         callable_id: $callable_id,
                     ),
                 ]),
