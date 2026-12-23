@@ -1491,6 +1491,35 @@ final class ArrayFunctionCallTest extends TestCase
                 'ignored_issues' => ['UnusedClosureParam'],
                 'php_version' => '8.0',
             ],
+            'arrayWalkWithCallbacksRequiringNoMoreArgumentsThanTheyGet' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param list<string> $list
+                     * @param list<list<string>> $nested
+                     */
+                    function visit(array $list, array $nested): void {
+                        array_walk($list, static function (string $value, int $key, string $optional = ""): void {});
+                        array_walk($list, static function (string $value, int $key, string ...$rest): void {});
+                        array_walk($list, static function (string $value, int $key, ?string $extra): void {}, null);
+                        array_walk(
+                            callback: static function (string $value, int $key, string $extra): void {},
+                            arg: "extra",
+                            array: $list,
+                        );
+                        array_walk_recursive($nested, static function (string $v, int $k, string $x): void {}, "x");
+
+                        // never called
+                        $empty = [];
+                        array_walk($empty, static function (string $value, int $key, string $extra): void {});
+                        $nested_empty = [[]];
+                        array_walk_recursive($nested_empty, static function (string $v, int $k, string $x): void {});
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => ['UnusedClosureParam'],
+                'php_version' => '8.0',
+            ],
             'arrayWalkRecursivePassesOnlyTheKeysOfValuesItDoesNotDescendInto' => [
                 'code' => <<<'PHP'
                     <?php
@@ -12232,6 +12261,42 @@ final class ArrayFunctionCallTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'Parameter 1 of closure passed to function array_walk expects int, but string provided',
+            ],
+            'arrayWalkWithACallbackRequiringAnArgumentItDoesNotGet' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param list<int> $values */
+                    function visit(array $values): void {
+                        array_walk($values, function (int $value, int $key, string $prefix): void {});
+                    }
+                    PHP,
+                'error_message' => 'TooFewArguments - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - The callable passed to array_walk will be called with 2 arguments, expecting 3',
+            ],
+            'arrayWalkWithACallbackRequiringMoreThanTheExtraArgument' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function visit(int $value, int $key, string $prefix, string $suffix): void {}
+
+                    /** @param list<int> $values */
+                    function visitAll(array $values): void {
+                        array_walk($values, "visit", "prefix");
+                    }
+                    PHP,
+                'error_message' => 'The callable passed to array_walk will be called with 3 arguments, expecting 4',
+            ],
+            'arrayWalkRecursiveWithAMethodRequiringAnArgumentItDoesNotGet' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class Visitor {
+                        public function visit(int $value, int $key, string $prefix): void {}
+                    }
+
+                    /** @param list<list<int>> $values */
+                    function visitAll(array $values): void {
+                        array_walk_recursive($values, [new Visitor(), "visit"]);
+                    }
+                    PHP,
+                'error_message' => 'The callable passed to array_walk_recursive will be called with 2 arguments, expecting 3',
             ],
             'arrayWalkWithACallbackNotTakingTheShapeOfTheValues' => [
                 'code' => <<<'PHP'
