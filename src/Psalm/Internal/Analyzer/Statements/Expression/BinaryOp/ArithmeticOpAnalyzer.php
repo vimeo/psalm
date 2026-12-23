@@ -1279,8 +1279,15 @@ final class ArithmeticOpAnalyzer
         $max_int = null;
         $has_float = false;
 
-        for ($left = $dividend->min_bound; $left <= $dividend->max_bound; $left++) {
-            for ($right = $divisor->min_bound; $right <= $divisor->max_bound; $right++) {
+        $dividend_span = $dividend->max_bound - $dividend->min_bound;
+        $divisor_span = $divisor->max_bound - $divisor->min_bound;
+
+        // offsets from the lower bounds, as incrementing the largest int would give a float
+        for ($i = 0; $i <= $dividend_span; $i++) {
+            for ($j = 0; $j <= $divisor_span; $j++) {
+                $left = $dividend->min_bound + $i;
+                $right = $divisor->min_bound + $j;
+
                 // a division by zero throws
                 if ($right === 0) {
                     continue;
