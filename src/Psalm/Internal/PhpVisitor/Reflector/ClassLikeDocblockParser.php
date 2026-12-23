@@ -86,9 +86,7 @@ final class ClassLikeDocblockParser
 
         if (isset($parsed_docblock->combined_tags['extends'])) {
             foreach ($parsed_docblock->combined_tags['extends'] as $template_line) {
-                $doc_line_parts = CommentAnalyzer::splitDocLine($template_line);
-                $doc_line_parts[0] = CommentAnalyzer::sanitizeDocblockType($doc_line_parts[0]);
-                $info->template_extends[] = $doc_line_parts[0];
+                $info->template_extends[] = self::getTagType($template_line);
             }
         }
 
@@ -97,7 +95,7 @@ final class ClassLikeDocblockParser
             ?? [];
 
         if (count($extension_requirements) > 0) {
-            $info->extension_requirement = CommentAnalyzer::sanitizeDocblockType(
+            $info->extension_requirement = self::getTagType(
                 $extension_requirements[array_key_first($extension_requirements)],
             );
         }
@@ -107,23 +105,17 @@ final class ClassLikeDocblockParser
             ?? [];
 
         foreach ($implementation_requirements as $implementation_requirement) {
-            $info->implementation_requirements[] = CommentAnalyzer::sanitizeDocblockType(
-                $implementation_requirement,
-            );
+            $info->implementation_requirements[] = self::getTagType($implementation_requirement);
         }
 
         if (isset($parsed_docblock->combined_tags['implements'])) {
             foreach ($parsed_docblock->combined_tags['implements'] as $template_line) {
-                $doc_line_parts = CommentAnalyzer::splitDocLine($template_line);
-                $doc_line_parts[0] = CommentAnalyzer::sanitizeDocblockType($doc_line_parts[0]);
-                $info->template_implements[] = $doc_line_parts[0];
+                $info->template_implements[] = self::getTagType($template_line);
             }
         }
 
         if (isset($parsed_docblock->tags['psalm-yield'])) {
-            $yield = (string) reset($parsed_docblock->tags['psalm-yield']);
-
-            $info->yield = CommentAnalyzer::sanitizeDocblockType($yield);
+            $info->yield = self::getTagType((string) reset($parsed_docblock->tags['psalm-yield']));
         }
 
         if (isset($parsed_docblock->tags['deprecated'])) {
@@ -154,9 +146,7 @@ final class ClassLikeDocblockParser
 
         if (isset($parsed_docblock->tags['mixin'])) {
             foreach ($parsed_docblock->tags['mixin'] as $rawMixin) {
-                $mixin = trim($rawMixin);
-                $doc_line_parts = CommentAnalyzer::splitDocLine($mixin);
-                $mixin = CommentAnalyzer::sanitizeDocblockType($doc_line_parts[0]);
+                $mixin = self::getTagType(trim($rawMixin));
 
                 if ($mixin) {
                     $info->mixins[] = $mixin;
@@ -184,9 +174,7 @@ final class ClassLikeDocblockParser
 
         if (isset($parsed_docblock->combined_tags['psalm-inheritors'])) {
             foreach ($parsed_docblock->combined_tags['psalm-inheritors'] as $template_line) {
-                $doc_line_parts = CommentAnalyzer::splitDocLine($template_line);
-                $doc_line_parts[0] = CommentAnalyzer::sanitizeDocblockType($doc_line_parts[0]);
-                $info->inheritors = $doc_line_parts[0];
+                $info->inheritors = self::getTagType($template_line);
             }
         }
 
@@ -302,14 +290,10 @@ final class ClassLikeDocblockParser
             }
 
             foreach ($parsed_docblock->combined_tags['method'] as $offset => $method_entry) {
-                /** @var Doc $node_doc_comment */
-                $node_doc_comment = $node->getDocComment();
-
                 $method_node = PseudoMethodParser::parse(
                     $codebase,
                     $aliases,
                     $node,
-                    $node_doc_comment,
                     $comment,
                     $method_entry,
                     $offset,
@@ -352,6 +336,17 @@ final class ClassLikeDocblockParser
         self::addMagicPropertyToInfo($comment, $info, $parsed_docblock->tags, 'psalm-property-write');
 
         return $info;
+    }
+
+    /**
+     * The type a tag gives, without the description after it
+     *
+     * @throws DocblockParseException
+     * @psalm-pure
+     */
+    public static function getTagType(string $tag_text): string
+    {
+        return CommentAnalyzer::sanitizeDocblockType(CommentAnalyzer::splitDocLine($tag_text)[0]);
     }
 
     /**

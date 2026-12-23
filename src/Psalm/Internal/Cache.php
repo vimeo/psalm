@@ -36,11 +36,13 @@ use function fread;
 use function fseek;
 use function fstat;
 use function fwrite;
+use function get_loaded_extensions;
 use function hash;
 use function hash_file;
 use function hash_final;
 use function hash_init;
 use function hash_update;
+use function implode;
 use function ini_get;
 use function intdiv;
 use function is_dir;
@@ -170,8 +172,10 @@ final class Cache
         hash_update($hash, "\0");
         hash_update($hash, $this->serializer->serialize($this->serializer));
         hash_update($hash, "\0");
-        // what function_exists() finds, which the code of the project may depend on
+        // what function_exists() and class_exists() find, which the code of the project may depend on
         hash_update($hash, (string) ini_get('disable_functions'));
+        hash_update($hash, "\0");
+        hash_update($hash, implode(',', get_loaded_extensions()));
         hash_update($hash, "\0");
         hash_update($hash, self::LAYOUT_VERSION);
         hash_update($hash, "\0");
@@ -488,6 +492,14 @@ final class Cache
             . hash('xxh128', $payload, true)
             . $hash
             . $key;
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    public function writesToDisk(): bool
+    {
+        return $this->persistent && !$this->read_only;
     }
 
     /**

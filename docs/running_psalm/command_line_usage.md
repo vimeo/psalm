@@ -72,6 +72,12 @@ Type coverage is the number in Psalm's summary line and on [Shepherd](#shepherd)
 
 Only full runs are checked: the option can't be combined with file paths, `--set-baseline` or `--update-baseline`, and the config attribute is skipped on such runs.
 
+With `--overlay` or `--overlays-from` the exit statuses differ: `0` no new error, `2` new errors, `255` no answer.
+
+## Overlay analysis
+
+`--overlay=ORIGINAL=REPLACEMENT` (repeatable) and `--overlays-from=FILE|-` report the issues that would be new if files had other contents, without changing anything on disk or in the cache. They need a reference index, written by a normal run with `--record-references`. `--overlay-timeout=SECONDS` limits the run from its start. See [Overlay analysis](overlays.md). Overlay analysis is experimental: these options and the JSON output may change in any release, but the exit statuses keep their meaning.
+
 ## Shepherd
 
 [Shepherd](https://shepherd.dev) is a free service for public GitHub projects that stores the results of your CI Psalm runs and shows your type coverage over time, with README badges.
@@ -124,6 +130,18 @@ A run reads the index of a consolidated cache and then only the entries it needs
 Entries written by later runs are stored as separate files again, so consolidate after the last run before saving the cache.
 With `ext-zstd` the consolidated cache is compressed with a dictionary made from its entries, which makes it about a third smaller than the separate entries.
 With another compressor it takes more disk space than the separate files, because each entry stays compressed on its own.
+
+### Reading the cache without writing to it
+
+`--read-only-cache` reads the cache of an earlier run and writes nothing to the cache directory, for example in CI jobs that restore a cache they must not change:
+
+```bash
+vendor/bin/psalm                                      # writes the cache
+vendor/bin/psalm --read-only-cache                    # reads it
+vendor/bin/psalm --read-only-cache --error-level=3    # has no cache with this error level: scans every file, and says so
+```
+
+Under `--read-only-cache`, `Config::getCacheDirectory()` returns `null`, so plugins have no directory to write to.
 
 ## Reviewing issues in your IDE of choice
 

@@ -60,7 +60,7 @@ final class ArrayFillKeysReturnTypeProvider implements FunctionReturnTypeProvide
         ) {
             $array = $first_arg_type->getArray();
             if ($array instanceof TArray && $array->isEmptyArray()) {
-                return $first_arg_type;
+                return $first_arg_type->setTypes([$array->setNextKey(null)]);
             } elseif ($array instanceof TKeyedArray && !$array->fallback_params) {
                 $is_list = $array->is_list;
                 $array = $array->properties;

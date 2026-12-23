@@ -1831,6 +1831,294 @@ final class ClassLikeStringTest extends TestCase
                         }
                     }',
             ],
+            'isANarrowsEachClassStringOfAUnion' => [
+                'code' => '<?php
+                    interface HasName {
+                        public static function name(): string;
+                    }
+                    abstract class Base {}
+
+                    /** @param class-string<HasName|Base> $class */
+                    function isA(string $class): string {
+                        if (is_a($class, HasName::class, true)) {
+                            /** @psalm-check-type-exact $class = class-string<HasName>|class-string<Base&HasName> */;
+                            return $class::name();
+                        }
+
+                        return "";
+                    }
+
+                    /** @param class-string<HasName|Base> $class */
+                    function isSubclassOf(string $class): string {
+                        return is_subclass_of($class, HasName::class) ? $class::name() : "";
+                    }',
+            ],
+            'isANarrowsAUnionOfClassStringsNoneOfWhichIsOfTheInterface' => [
+                'code' => '<?php
+                    interface HasName {
+                        public static function name(): string;
+                    }
+                    class A {}
+                    class B {}
+
+                    /** @param class-string<A>|class-string<B>|null $class */
+                    function f(?string $class): string {
+                        if (is_a($class, HasName::class, true)) {
+                            /** @psalm-check-type-exact $class = class-string<A&HasName>|class-string<B&HasName> */;
+                            return $class::name();
+                        }
+
+                        return "";
+                    }',
+            ],
+            'isARemovesTheClassStringsOfAUnionThatCannotBeOfTheClass' => [
+                'code' => '<?php
+                    interface HasName {
+                        public static function name(): string;
+                    }
+                    class A {}
+                    final class FinalB {}
+                    interface Named extends HasName {}
+                    class Other {}
+
+                    /** @param class-string<A>|class-string<FinalB> $class */
+                    function finalClass(string $class): string {
+                        if (is_a($class, HasName::class, true)) {
+                            /** @psalm-check-type-exact $class = class-string<A&HasName> */;
+                            return $class::name();
+                        }
+
+                        return "";
+                    }
+
+                    /** @param class-string<Named>|class-string<FinalB> $class */
+                    function finalClassNextToAChild(string $class): void {
+                        if (is_a($class, HasName::class, true)) {
+                            /** @psalm-check-type-exact $class = class-string<Named> */;
+                        }
+                    }
+
+                    /** @param class-string<A>|class-string<HasName> $class */
+                    function unrelatedClass(string $class): void {
+                        if (is_a($class, Other::class, true)) {
+                            /** @psalm-check-type-exact $class = class-string<HasName&Other> */;
+                        }
+                    }',
+            ],
+            'isAKeepsTheClassStringsOfAUnionThatAreOfTheInterface' => [
+                'code' => '<?php
+                    interface Animal {}
+                    interface Cat extends Animal {
+                        public static function sound(): string;
+                    }
+                    interface Dog extends Animal {
+                        public static function sound(): string;
+                    }
+
+                    /** @param class-string<Cat>|class-string<Dog> $class */
+                    function f(string $class): string {
+                        if (is_a($class, Animal::class, true)) {
+                            /** @psalm-check-type-exact $class = class-string<Cat>|class-string<Dog> */;
+                            return $class::sound();
+                        }
+
+                        return "";
+                    }',
+            ],
+            'isANarrowsLiteralClassStringsNextToAClassString' => [
+                'code' => '<?php
+                    interface HasName {
+                        public static function name(): string;
+                    }
+                    class A {}
+                    final class FinalB {}
+                    final class Impl implements HasName {
+                        public static function name(): string {
+                            return "impl";
+                        }
+                    }
+
+                    /** @param Impl::class|FinalB::class $class */
+                    function literals(string $class): void {
+                        if (is_a($class, HasName::class, true)) {
+                            /** @psalm-check-type-exact $class = Impl::class */;
+                        }
+                    }
+
+                    /** @param Impl::class|FinalB::class|class-string<A> $class */
+                    function literalsAndClassString(string $class): string {
+                        if (is_a($class, HasName::class, true)) {
+                            /** @psalm-check-type-exact $class = class-string<A&HasName>|class-string<Impl> */;
+                            return $class::name();
+                        }
+
+                        return "";
+                    }',
+            ],
+            'isANarrowsAClassStringOfATemplateNextToAnother' => [
+                'code' => '<?php
+                    interface HasName {
+                        public static function name(): string;
+                    }
+                    class A {}
+                    class B {}
+
+                    /**
+                     * @template T of B
+                     * @param class-string<T>|class-string<A> $class
+                     */
+                    function classStringOfT(string $class): string {
+                        return is_a($class, HasName::class, true) ? $class::name() : "";
+                    }
+
+                    /**
+                     * @template T of class-string<A>|class-string<B>
+                     * @param T $class
+                     */
+                    function templateOfClassStrings(string $class): string {
+                        return is_a($class, HasName::class, true) ? $class::name() : "";
+                    }',
+            ],
+            'isARemovesAClassStringOfATemplateThatCannotBeOfTheClass' => [
+                'code' => '<?php
+                    interface HasName {}
+                    class A {
+                        public static function a(): void {}
+                    }
+                    final class FinalB {}
+
+                    /**
+                     * @template T of FinalB
+                     * @param class-string<T>|class-string<A> $class
+                     */
+                    function nextToAClassString(string $class): void {
+                        if (is_a($class, HasName::class, true)) {
+                            /** @psalm-check-type-exact $class = class-string<A&HasName> */;
+                            $class::a();
+                        }
+                    }
+
+                    /**
+                     * @template T of A
+                     * @template U of FinalB
+                     * @param class-string<T>|class-string<U> $class
+                     */
+                    function nextToATemplate(string $class): void {
+                        if (is_a($class, HasName::class, true)) {
+                            $class::a();
+                        }
+                    }',
+            ],
+            'isAKeepsClassStringsOfTemplatesNoneOfWhichCanBeOfTheClass' => [
+                'code' => '<?php
+                    interface HasName {
+                        public static function name(): string;
+                    }
+                    final class A {}
+                    final class B {}
+
+                    /**
+                     * @template T of A
+                     * @template U of B
+                     * @param class-string<T>|class-string<U> $class
+                     */
+                    function f(string $class): string {
+                        return is_a($class, HasName::class, true) ? $class::name() : "";
+                    }',
+            ],
+            'isANarrowsTheObjectsAndEachClassStringOfAUnion' => [
+                'code' => '<?php
+                    interface HasName {
+                        public static function name(): string;
+                    }
+                    class A {}
+                    class B {}
+
+                    /** @param A|class-string<A>|class-string<B> $value */
+                    function f($value): string {
+                        if (is_a($value, HasName::class, true)) {
+                            /** @psalm-check-type-exact $value = A&HasName|class-string<A&HasName>|class-string<B&HasName> */;
+                            return $value::name();
+                        }
+
+                        return "";
+                    }',
+            ],
+            'isAOfAnyStringOrClassStringNextToAClassString' => [
+                'code' => '<?php
+                    interface HasName {
+                        public static function name(): string;
+                    }
+                    class A {}
+
+                    /** @param string|class-string<A> $class */
+                    function anyString(string $class): void {
+                        if (is_a($class, HasName::class, true)) {
+                            /** @psalm-check-type-exact $class = class-string<HasName> */;
+                        }
+                    }
+
+                    /** @param class-string|class-string<A> $class */
+                    function anyClass(string $class): void {
+                        if (is_a($class, HasName::class, true)) {
+                            /** @psalm-check-type-exact $class = class-string<HasName> */;
+                        }
+                    }',
+            ],
+            'failedIsAOfAUnionOfClassStringsKeepsTheOthers' => [
+                'code' => '<?php
+                    interface HasName {
+                        public static function name(): string;
+                    }
+                    class A {
+                        public static function a(): void {}
+                    }
+                    class B {
+                        public static function a(): void {}
+                    }
+
+                    /** @param class-string<A>|class-string<B> $class */
+                    function f(string $class): void {
+                        if (!is_a($class, HasName::class, true)) {
+                            /** @psalm-check-type-exact $class = class-string<A>|class-string<B> */;
+                            $class::a();
+                        }
+
+                        $class::a();
+                    }',
+            ],
+            'isAOfAnUnknownInterfaceIsPossibleForEachClassStringOfAUnion' => [
+                'code' => '<?php
+                    class A {}
+                    class B {}
+
+                    /** @param class-string<A>|class-string<B> $class */
+                    function f(string $class): void {
+                        if (is_a($class, Missing::class, true)) {
+                            /** @psalm-check-type-exact $class = class-string<A&Missing>|class-string<B&Missing> */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedClass', 'UndefinedDocblockClass'],
+            ],
+            'isANarrowsEachGenericClassStringOfAUnion' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {}
+                    /**
+                     * @template T
+                     * @extends Box<T>
+                     */
+                    interface NamedBox extends Box {}
+                    class A {}
+
+                    /** @param class-string<Box<int>>|class-string<A> $class */
+                    function f(string $class): void {
+                        if (is_a($class, NamedBox::class, true)) {
+                            /** @psalm-check-type-exact $class = class-string<NamedBox<int>>|class-string<A&NamedBox> */;
+                        }
+                    }',
+            ],
             'failedInstanceofOfOneOfSeveralClassNamesKeepsTheType' => [
                 'code' => '<?php
                     class Cat {
@@ -2770,7 +3058,7 @@ final class ClassLikeStringTest extends TestCase
                 'assertions' => [
                     '$from_both_classes===' => 'list<AA|BB>',
                     '$from_a_string===' => 'list<A|B>',
-                    '$box===' => 'Box<A|B>',
+                    '$box' => 'Box<A|B>',
                     '$from_a_method===' => 'list<A|B>',
                     '$from_a_static_method===' => 'list<A|B>',
                     '$from_a_class===' => 'list<AA>',
@@ -2975,6 +3263,23 @@ final class ClassLikeStringTest extends TestCase
                         return $name === "Nope";
                     }',
                 'error_message' => 'DocblockTypeContradiction',
+            ],
+            'isADoesNotGiveAClassStringOfAUnionTheMethodsOfAnother' => [
+                'code' => '<?php
+                    interface HasName {}
+                    class A {
+                        public static function a(): void {}
+                    }
+                    class B {}
+
+                    /** @param class-string<A>|class-string<B> $class */
+                    function f(string $class): void {
+                        if (is_a($class, HasName::class, true)) {
+                            $class::a();
+                        }
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:11:29 - Method B::a does not exist',
             ],
             'boundedTemplateClassStringIsNeverAnUnrelatedClass' => [
                 'code' => '<?php

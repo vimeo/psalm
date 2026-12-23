@@ -76,7 +76,7 @@ nullable ones included (`$money == null` is reported). `DateTimeInterface`, `Dat
 
 ## Forbidden functions and methods
 
-`<forbiddenFunctions>` reports each call of a listed function as `ForbiddenCode`. A method is written
+`<forbiddenFunctions>` reports each call and first-class callable (`dd(...)`) of a listed function as `ForbiddenCode`. A method is written
 `Class::method`; it matches calls on that class and on subclasses that inherit the method, `new` for
 `Class::__construct`, and first-class callables. A subclass that overrides the method needs its own entry. `message`
 replaces the default issue message. Calls Psalm cannot resolve to a declared method (`__call`, `call_user_func()`,
@@ -104,5 +104,6 @@ replaces the default issue message. Calls Psalm cannot resolve to a declared met
 | `maxShapedArraySize` | `100` | most keys of an array shape built from an array literal, `array_fill()` with literal arguments or a `count()` check on a list; past it, the remaining items get the generic type. Also the most keys of a shape `array_merge()` / `array_replace()` return when they add no item under a new int key |
 | `maxDisjointShapes` | `8` | most array shapes a union keeps apart, so that a check of a tag key narrows it to one; past it, the shapes combine into one whose keys hold the types of all of them |
 | `hoistConstants` | `false` | constants count as defined from the start of their file: no `UndefinedConstant` for a use before the `const` |
+| `ignoreIncludeSideEffects` | `false` | `true`: the top-level code of included files is not analysed at the include. A variable set before counts as used, and an empty array may have been filled there |
 
 `issueHandlers` and baselines: [fixing.md](fixing.md).

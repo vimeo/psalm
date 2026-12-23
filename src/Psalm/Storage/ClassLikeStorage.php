@@ -209,6 +209,10 @@ final class ClassLikeStorage implements HasAttributesInterface
 
     public bool $final_from_docblock = false;
 
+    /**
+     * Whether this process analysed a class using the trait. Only kept for plugins: Psalm reads what all the processes
+     * found, in Analyzer::$used_traits.
+     */
     public bool $trait_used = false;
 
     /**
@@ -845,6 +849,21 @@ final class ClassLikeStorage implements HasAttributesInterface
         }
 
         return $mixins;
+    }
+
+    /**
+     * @internal
+     * @return 'interface'|'trait'|'enum'|'class'
+     * @psalm-mutation-free
+     */
+    public function getKind(): string
+    {
+        return match (true) {
+            $this->is_interface => 'interface',
+            $this->is_trait => 'trait',
+            $this->is_enum => 'enum',
+            default => 'class',
+        };
     }
 
     /**

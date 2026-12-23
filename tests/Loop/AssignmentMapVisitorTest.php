@@ -24,15 +24,30 @@ final class AssignmentMapVisitorTest extends TestCase
         $stmts = (new ParserFactory)->createForNewestSupportedVersion()->parse('<?php ' . $body);
         self::assertNotNull($stmts);
 
-        $visitor = new AssignmentMapVisitor(null, collects_feeding_var_ids: true);
-        $traverser = new NodeTraverser;
-        $traverser->addVisitor($visitor);
-        $traverser->traverse($stmts);
+        $visitor = AssignmentMapVisitor::collect($stmts, null, collects_feeding_var_ids: true);
 
         $feeding = array_keys($visitor->getFeedingVarIds());
         sort($feeding);
 
         self::assertSame($expected_feeding, $feeding);
+    }
+
+    /**
+     * psalm/plugin-symfony finds the properties a `#[Required]` method initializes this way
+     */
+    public function testAssignmentMapFromAnotherTraverser(): void
+    {
+        $stmts = (new ParserFactory)->createForNewestSupportedVersion()->parse(
+            '<?php $this->a = $a; if ($b) { $this->b = $b; } $c = $this->d;',
+        );
+        self::assertNotNull($stmts);
+
+        $visitor = new AssignmentMapVisitor(null);
+        $traverser = new NodeTraverser();
+        $traverser->addVisitor($visitor);
+        $traverser->traverse($stmts);
+
+        self::assertSame(['$this->a', '$this->b', '$c'], array_keys($visitor->getAssignmentMap()));
     }
 
     /**
@@ -51,6 +66,8 @@ final class AssignmentMapVisitorTest extends TestCase
             => ['$p->q->b = 1; $p->q = f(); $p->a = $p->q->b;', ['$p->q', '$p->q->b']];
         yield 'propertyOfAnObjectReassignedInTheReadingExpressionFeeds'
             => ['$p->b = 1; $x = [$p = f(), $p->b];', ['$p', '$p->b']];
+        yield 'propertyOfAnObjectReassignedByTheConditionReadingItFeeds'
+            => ['$p->b = 1; $a[($p = f()) ? ($p->b ? 1 : 2) : 0]++;', ['$p', '$p->b']];
         yield 'propertyOfAForeachValueFeeds'
             => ['$p->b = 1; foreach (f() as $p) { $p->a = $p->b; }', ['$p', '$p->b']];
         yield 'propertyOfAnObjectPassedToACallFeeds' => ['$p->b = 1; f($p); $p->a = $p->b;', ['$p', '$p->b']];

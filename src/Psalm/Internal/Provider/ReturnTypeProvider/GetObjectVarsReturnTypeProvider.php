@@ -25,7 +25,6 @@ use Psalm\Type\Union;
 use UnitEnum;
 use stdClass;
 
-use function explode;
 use function reset;
 use function strtolower;
 
@@ -138,7 +137,7 @@ final class GetObjectVarsReturnTypeProvider implements FunctionReturnTypeProvide
                                 $codebase,
                                 $property_type,
                                 $declaring_storage,
-                                explode('::$', $property_id)[0],
+                                $property_id,
                                 $object_type,
                                 $class_storage->final,
                             );

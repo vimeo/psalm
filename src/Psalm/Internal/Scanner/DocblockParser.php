@@ -153,7 +153,7 @@ final class DocblockParser
                 // Strip the leading *, if present.
                 // technically only need to preg_replace('/^ *\*/', '', $lines[$k], 1)
                 // however it's slower and removing all spaces and * is fine
-                $lines[$k] = ltrim($lines[$k], ' *');
+                $lines[$k] = ltrim($line, ' *');
             }
 
             $line_offset += $original_line_length + 1;
@@ -258,7 +258,7 @@ final class DocblockParser
     public static function handlePsalmInternal(ParsedDocblock $parsed_docblock): array
     {
         if (isset($parsed_docblock->tags['psalm-internal'])) {
-            $psalm_internal = array_map("trim", $parsed_docblock->tags['psalm-internal']);
+            $psalm_internal = array_map(self::getFirstWord(...), $parsed_docblock->tags['psalm-internal']);
 
             if ($psalm_internal !== array_filter($psalm_internal)) {
                 throw new DocblockParseException('psalm-internal annotation used without specifying namespace');

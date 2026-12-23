@@ -24,6 +24,31 @@ final class SwitchTypeTest extends TestCase
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
 
+    public function testRepeatedEmptyCaseIsTheOnlyRedundantOne(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                function f(int $x): void {
+                    switch ($x) {
+                        case 1:
+                            echo "a";
+                        case 1:
+                        case 2:
+                            echo "b";
+                            break;
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $this->assertSame([6], array_column(IssueBuffer::getIssuesDataForFile($file_path), 'line_from'));
+    }
+
     public function testVariablesAreDefinedAfterASwitchWithAnImpossibleDefault(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
@@ -462,6 +487,23 @@ final class SwitchTypeTest extends TestCase
                         if (isset($s) && $s === 1) {}
                     }',
             ],
+            'variableDefinedBeforeANestedBreakOfACaseThatReturnsKeepsItsType' => [
+                'code' => '<?php
+                    function g(int $i): void {
+                        switch ($i) {
+                            case 1:
+                                if (rand(0, 1)) {
+                                    $s = "a";
+                                    break;
+                                }
+                                return;
+                        }
+
+                        /** @psalm-check-type-exact $s? = \'a\' */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedVariable'],
+            ],
             'variablePossiblyDefinedWithNoTypeBeforeTheSwitchStaysUntyped' => [
                 'code' => '<?php
                     function f(int $n): void {
@@ -757,6 +799,123 @@ final class SwitchTypeTest extends TestCase
                         /** @psalm-check-type-exact $x = 1|null */;
                     }',
             ],
+            'emptyCasesAfterACaseFallingThroughItsStatementsDoNotRunThem' => [
+                'code' => '<?php
+                    /** @param 1 $x */
+                    function one(int $x): void {}
+
+                    function f(int $x): void {
+                        switch ($x) {
+                            case 1:
+                                one($x);
+                            case 2:
+                            case 3:
+                            case 4:
+                                /** @psalm-check-type-exact $x = 1|2|3|4 */;
+                                break;
+                        }
+                    }',
+            ],
+            'groupedCasesOnAConditionThatWritesEvaluateItOnce' => [
+                'code' => '<?php
+                    function post(int $i): void {
+                        switch ($i++) {
+                            case 1:
+                                echo "a";
+                            case 2:
+                                echo "b";
+                                break;
+                        }
+                    }
+
+                    function pre(int $i): void {
+                        switch (--$i) {
+                            case 1:
+                                echo "a";
+                            case 2:
+                                echo "b";
+                                /** @psalm-check-type-exact $i = 1|2 */;
+                                break;
+                        }
+                    }
+
+                    function add(int $i): void {
+                        switch ($i += 2) {
+                            case 1:
+                                echo "a";
+                            case 2:
+                                echo "b";
+                                /** @psalm-check-type-exact $i = 1|2 */;
+                                break;
+                        }
+                    }
+
+                    function assign(): void {
+                        switch ($x = rand(0, 5)) {
+                            case 1:
+                                echo "a";
+                            case 2:
+                                echo "b";
+                                /** @psalm-check-type-exact $x = 1|2 */;
+                                break;
+                        }
+                    }
+
+                    function nested(int $i): void {
+                        switch ($i++ % 5) {
+                            case 1:
+                                echo "a";
+                            case 2:
+                                echo "b";
+                                break;
+                        }
+                    }',
+            ],
+            'caseOnAPostIncrementedVariableNarrowsIt' => [
+                'code' => '<?php
+                    function post(int $i): void {
+                        switch ($i++) {
+                            case 1:
+                                /** @psalm-check-type-exact $i = 2 */;
+                                break;
+                        }
+                    }',
+            ],
+            'defaultFallingThroughInAPureFunction' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function f(int $i): int {
+                        switch ($i) {
+                            default:
+                            case 1:
+                                return 1;
+                            case 2:
+                                return 2;
+                        }
+                    }',
+            ],
+            'switchOnABoolWithBothValues' => [
+                'code' => '<?php
+                    function f(bool $b): int {
+                        switch ($b) {
+                            case true:
+                                return 1;
+                            case false:
+                                return 2;
+                        }
+                    }
+
+                    function g(?bool $b): int {
+                        switch ($b) {
+                            case null:
+                                return 0;
+                            case false:
+                                return 1;
+                            case true:
+                                return 2;
+                        }
+                    }',
+            ],
             'groupedCasesOnAPropertyAnOffsetOrACall' => [
                 'code' => '<?php
                     final class P {
@@ -911,6 +1070,149 @@ final class SwitchTypeTest extends TestCase
                             case $v->f() > 1:
                                 echo "y";
                         }
+                    }',
+            ],
+            'caseEndingWithAnInfiniteForThatLeavesTheSwitch' => [
+                'code' => '<?php
+                    function f(int $m): string {
+                        switch ($m) {
+                            case 1:
+                                for (;;) {
+                                    if (random_int(0, 1)) {
+                                        $x = "a";
+                                        break 2;
+                                    }
+                                    $x = 5;
+                                }
+                            case 2:
+                                $x = "b";
+                                break;
+                            default:
+                                $x = "c";
+                        }
+                        return $x;
+                    }',
+            ],
+            'caseEndingWithAnInfiniteWhileThatLeavesTheSwitch' => [
+                'code' => '<?php
+                    function f(int $m): string {
+                        switch ($m) {
+                            case 1:
+                                while (true) {
+                                    if (random_int(0, 1)) {
+                                        $x = "a";
+                                        break 2;
+                                    }
+                                    $x = 5;
+                                }
+                            case 2:
+                                $x = "b";
+                                break;
+                            default:
+                                $x = "c";
+                        }
+                        return $x;
+                    }',
+            ],
+            'caseEndingWithAnInfiniteDoWhileThatLeavesTheSwitch' => [
+                'code' => '<?php
+                    function f(int $m): string {
+                        switch ($m) {
+                            case 1:
+                                do {
+                                    if (random_int(0, 1)) {
+                                        $x = "a";
+                                        break 2;
+                                    }
+                                    $x = 5;
+                                } while (true);
+                            case 2:
+                                $x = "b";
+                                break;
+                            default:
+                                $x = "c";
+                        }
+                        return $x;
+                    }',
+            ],
+            'caseEndingWithAnInfiniteLoopThatLeavesTheSwitchOrReturns' => [
+                'code' => '<?php
+                    function f(int $m): string {
+                        switch ($m) {
+                            case 1:
+                                for (;;) {
+                                    if (random_int(0, 1)) {
+                                        $y = "a";
+                                        break 2;
+                                    }
+                                    if (random_int(0, 1)) {
+                                        return "z";
+                                    }
+                                }
+                            default:
+                                $y = "c";
+                        }
+                        return $y;
+                    }',
+            ],
+            'caseEndingWithAnInfiniteLoopThatLeavesTheSwitchByAContinue' => [
+                'code' => '<?php
+                    function f(int $m): string {
+                        switch ($m) {
+                            case 1:
+                                for (;;) {
+                                    if (random_int(0, 1)) {
+                                        $y = "a";
+                                        continue 2;
+                                    }
+                                }
+                            default:
+                                $y = "c";
+                        }
+                        return $y;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ContinueTargetingSwitch'],
+            ],
+            'caseEndingWithALoopTrueByItsTypeThatLeavesTheSwitch' => [
+                'code' => '<?php
+                    function f(int $m, stdClass $o): string {
+                        switch ($m) {
+                            case 1:
+                                for (; $o;) {
+                                    if (random_int(0, 1)) {
+                                        $y = "a";
+                                        break 2;
+                                    }
+                                }
+                            default:
+                                $y = "c";
+                        }
+                        return $y;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantCondition'],
+            ],
+            'caseWithAnInfiniteLoopThatLeavesTheSwitchInAnIf' => [
+                'code' => '<?php
+                    /** @return "a"|"b"|"c" */
+                    function f(int $m, bool $b): string {
+                        switch ($m) {
+                            case 1:
+                                if ($b) {
+                                    while (true) {
+                                        $y = "a";
+                                        if (random_int(0, 1)) {
+                                            break 2;
+                                        }
+                                    }
+                                }
+                                $y = "b";
+                                break;
+                            default:
+                                $y = "c";
+                        }
+                        return $y;
                     }',
             ],
             'caseOfASwitchTrueIsComparedWhereTheCasesBeforeItDidNotMatch' => [
@@ -3452,6 +3754,101 @@ final class SwitchTypeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'variableUnsetBeforeABreakOfACaseThatReturnsIsPossiblyUndefined' => [
+                'code' => '<?php
+                    function f(int $i, bool $c): void {
+                        $x = 1;
+                        switch ($i) {
+                            case 1:
+                                if ($c) {
+                                    unset($x);
+                                    break;
+                                }
+                                return;
+                        }
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'openArrayShapeACaseReplacesKeepsTheTypesOfTheCasesThatLeaveItAlone' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a: int, ...<string, string>} $a
+                     * @param array{b: float, ...} $b
+                     */
+                    function f(string $s, array $a, array $b): void {
+                        switch ($s) {
+                            case "1":
+                                break;
+                            case "2":
+                                $a = $b;
+                                break;
+                            case "3":
+                                break;
+                            case "4":
+                                break;
+                            case "5":
+                                break;
+                        }
+
+                        /** @psalm-trace $a */
+                        echo "end";
+                    }',
+                'error_message' => 'Trace - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:22:25 - $a: non-empty-array{a?: int|mixed|string, b?: float|string',
+            ],
+            'impossibleCaseOfAnOffsetTheConditionAssigns' => [
+                'code' => '<?php
+                    /** @return "a"|"b" */
+                    function get(): string {
+                        return "a";
+                    }
+
+                    /** @param ArrayObject<string, string> $o */
+                    function f(ArrayObject $o): void {
+                        switch ($o["k"] = get()) {
+                            case "a":
+                                echo 1;
+                                break;
+                            case "d":
+                                echo 2;
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'impossibleDefaultAssigningTheVariable' => [
+                'code' => '<?php
+                    /** @param "a"|"b" $s */
+                    function f(string $s): string {
+                        switch ($s) {
+                            case "a":
+                                break;
+                            case "b":
+                                break;
+                            default:
+                                $s = "c";
+                        }
+
+                        return $s;
+                    }',
+                'error_message' => 'ParadoxicalCondition',
+            ],
+            'repeatedLastValueOfABool' => [
+                'code' => '<?php
+                    function f(bool $b): void {
+                        switch ($b) {
+                            case true:
+                                echo 1;
+                                break;
+                            case false:
+                                echo 2;
+                                break;
+                            case false:
+                                echo 3;
+                        }
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:34',
+            ],
             'variableACaseOnlyReadsStaysUndefinedAfterTheSwitch' => [
                 'code' => '<?php
                     function g(int $i): void {
