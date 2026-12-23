@@ -2610,19 +2610,7 @@ final class AssertionReconciler extends Reconciler
             return $filtered_atomic_type;
         }
 
-        // a non-empty array that is a list has a first item
-        if ($iterable instanceof TNonEmptyArray
-            && $filtered_atomic_type->is_list
-            && $filtered_atomic_type->fallback_params !== null
-            && !$filtered_atomic_type->isNonEmpty()
-        ) {
-            $properties = $filtered_atomic_type->properties;
-            $properties[0] = ($properties[0] ?? $filtered_atomic_type->fallback_params[1])
-                ->setPossiblyUndefined(false);
-            $filtered_atomic_type = $filtered_atomic_type->setProperties($properties);
-        }
-
-        return $filtered_atomic_type;
+        return $iterable instanceof TNonEmptyArray ? $filtered_atomic_type->setNonEmpty() : $filtered_atomic_type;
     }
 
     /**
