@@ -493,7 +493,7 @@ final class NegatedAssertionReconciler extends Reconciler
                 $ignored_failed_reconciliation = Reconciler::RECONCILIATION_OK;
                 $result_type = self::reconcile(
                     $statements_analyzer,
-                    $held_type instanceof TNull || $held_type instanceof TTrue || $held_type instanceof TFalse
+                    $held_type instanceof TNull || $held_type instanceof TBool
                         ? new IsNotType($held_type)
                         : new IsNotIdentical($held_type),
                     $result_type,
