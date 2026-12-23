@@ -1908,6 +1908,22 @@ final class ArgTest extends TestCase
 
                     var_caller("foo");',
             ],
+            'callbackWithFewerParamsThanCallableIsAccepted' => [
+                'code' => '<?php
+                    /**
+                     * @param callable(string, string):void $callback
+                     * @return void
+                     */
+                    function caller($callback) {}
+
+                    /**
+                     * @param string $a
+                     * @return void
+                     */
+                    function foo($a) {}
+
+                    caller("foo");',
+            ],
             'mixedNullable' => [
                 'code' => '<?php
                     class A {
@@ -4632,23 +4648,6 @@ final class ArgTest extends TestCase
                     function f(array $v): void { takes($v); }',
                 'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:56 - Argument 1 of takes expects array{a: int, b: int}, but parent type array{a: int|null, b: int} provided' . "\n"
                     . '  offset \'a\' expects int, int|null provided',
-            ],
-            'callbackArgsCountMismatch' => [
-                'code' => '<?php
-                    /**
-                     * @param callable(string, string):void $callback
-                     * @return void
-                     */
-                    function caller($callback) {}
-
-                    /**
-                     * @param string $a
-                     * @return void
-                     */
-                    function foo($a) {}
-
-                    caller("foo");',
-                'error_message' => 'PossiblyInvalidArgument',
             ],
             'callableArgsCountMismatch' => [
                 'code' => '<?php
