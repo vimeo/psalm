@@ -29,9 +29,13 @@ use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_any;
+use function array_filter;
 use function count;
 use function explode;
+use function implode;
+use function str_contains;
 use function strtolower;
 
 /**
@@ -81,7 +85,7 @@ final class ArrayReduceReturnTypeProvider implements FunctionReturnTypeProviderI
             $statements_analyzer,
             $event->getContext(),
             ArrayAnalyzer::getUnpackedType($codebase, $callback_type),
-            $array_atomic_type ? ArrayType::infer($array_atomic_type)?->value : null,
+            ($array_atomic_type ? ArrayType::infer($array_atomic_type)?->value : null) ?? Type::getMixed(),
         );
 
         if (!$callables) {
@@ -123,12 +127,12 @@ final class ArrayReduceReturnTypeProvider implements FunctionReturnTypeProviderI
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         Union $callback_type,
-        ?Union $item_type,
+        Union $item_type,
     ): array {
         $codebase = $statements_analyzer->codebase;
         $expected_callable = new TCallable([
             new FunctionLikeParameter('carry', false, Type::getMixed()),
-            new FunctionLikeParameter('item', false, $item_type ?? Type::getMixed()),
+            new FunctionLikeParameter('item', false, $item_type),
         ], Type::getMixed());
         $callables = [];
 
@@ -165,12 +169,9 @@ final class ArrayReduceReturnTypeProvider implements FunctionReturnTypeProviderI
 
         foreach ($callback_type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TLiteralString) {
-                $parts = explode('::', $atomic_type->value);
-                $class_name = count($parts) === 2 ? self::getRelativeClass($statements_analyzer, $parts[0]) : null;
-
-                $callbacks[] = $class_name === null
-                    ? $atomic_type
-                    : TLiteralString::make($class_name . '::' . $parts[1]);
+                $callbacks[] = str_contains($atomic_type->value, '::')
+                    ? self::resolveRelativeClass($statements_analyzer, $atomic_type)
+                    : $atomic_type;
             } elseif ($atomic_type instanceof TKeyedArray
                 && isset($atomic_type->properties[0], $atomic_type->properties[1])
                 && count($atomic_type->properties) === 2
@@ -180,12 +181,12 @@ final class ArrayReduceReturnTypeProvider implements FunctionReturnTypeProviderI
                         continue;
                     }
 
-                    $class_name = $receiver instanceof TLiteralString
-                        ? self::getRelativeClass($statements_analyzer, $receiver->value)
-                        : null;
-
                     $callbacks[] = TKeyedArray::make([
-                        new Union([$class_name === null ? $receiver : TLiteralString::make($class_name)]),
+                        new Union([
+                            $receiver instanceof TLiteralString
+                                ? self::resolveRelativeClass($statements_analyzer, $receiver)
+                                : $receiver,
+                        ]),
                         $atomic_type->properties[1],
                     ], null, null, true);
                 }
@@ -197,13 +198,28 @@ final class ArrayReduceReturnTypeProvider implements FunctionReturnTypeProviderI
         return $callbacks;
     }
 
-    private static function getRelativeClass(StatementsAnalyzer $statements_analyzer, string $class_name): ?string
-    {
-        return match (strtolower($class_name)) {
+    /**
+     * `self`, `static` or `parent`, alone or before `::`, replaced by the class it stands for
+     */
+    private static function resolveRelativeClass(
+        StatementsAnalyzer $statements_analyzer,
+        TLiteralString $name,
+    ): TLiteralString {
+        $parts = explode('::', $name->value, 2);
+
+        $class_name = match (strtolower($parts[0])) {
             'self', 'static' => $statements_analyzer->getFQCLN(),
             'parent' => $statements_analyzer->getParentFQCLN(),
             default => null,
         };
+
+        if ($class_name === null) {
+            return $name;
+        }
+
+        $parts[0] = $class_name;
+
+        return TLiteralString::make(implode('::', $parts));
     }
 
     /**
@@ -236,42 +252,39 @@ final class ArrayReduceReturnTypeProvider implements FunctionReturnTypeProviderI
             return;
         }
 
-        if (!$carry_param->type) {
+        $param_type = $carry_param->type;
+
+        if (!$param_type) {
             return;
         }
 
-        $is_valid = true;
-        $is_possibly_valid = true;
+        $rejected_types = array_filter(
+            [$initial_type, $return_type],
+            static fn(Union $type): bool => !$type->hasMixed()
+                && !UnionTypeComparator::isContainedBy($codebase, $type, $param_type),
+        );
 
-        foreach ([$initial_type, $return_type] as $carry_type) {
-            if ($carry_type->hasMixed()
-                || UnionTypeComparator::isContainedBy($codebase, $carry_type, $carry_param->type)
-            ) {
-                continue;
-            }
+        if (!$rejected_types) {
+            return;
+        }
 
-            $is_valid = false;
-            $is_possibly_valid = $is_possibly_valid && UnionTypeComparator::canBeContainedBy(
+        $issue_class = array_all(
+            $rejected_types,
+            static fn(Union $type): bool => UnionTypeComparator::canBeContainedBy(
                 $codebase,
-                $carry_type,
-                $carry_param->type,
+                $type,
+                $param_type,
                 true,
                 true,
                 coerced_parts_match: true,
-            );
-        }
-
-        if ($is_valid) {
-            return;
-        }
-
-        $issue_class = $is_possibly_valid ? PossiblyInvalidArgument::class : InvalidArgument::class;
+            ),
+        ) ? PossiblyInvalidArgument::class : InvalidArgument::class;
 
         IssueBuffer::maybeAdd(
             new $issue_class(
                 'The first param of the closure passed to array_reduce must take '
                     . Type::combineUnionTypes($return_type, $initial_type)
-                    . ' but only accepts ' . $carry_param->type,
+                    . ' but only accepts ' . $param_type,
                 // a named function may be declared in another file
                 $callback_arg instanceof PhpParser\Node\FunctionLike && $carry_param->type_location
                     ? $carry_param->type_location
