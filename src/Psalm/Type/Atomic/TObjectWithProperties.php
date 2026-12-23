@@ -225,12 +225,14 @@ final class TObjectWithProperties extends TObject
         $input_properties = $input_type instanceof self ? $input_type->properties : [];
 
         foreach ($this->properties as $offset => $property) {
+            $input_type_param = $input_properties[$offset] ?? null;
+
             $properties[$offset] = TemplateStandinTypeReplacer::replace(
                 $property,
                 $template_result,
                 $codebase,
                 $statements_analyzer,
-                $input_properties[$offset] ?? null,
+                $input_type_param,
                 $input_arg_offset,
                 $calling_class,
                 $calling_function,
