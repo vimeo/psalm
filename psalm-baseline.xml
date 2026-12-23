@@ -1100,23 +1100,6 @@
       <code><![CDATA[$method_id_parts[1]]]></code>
     </PossiblyUndefinedIntArrayOffset>
   </file>
-  <file src="src/Psalm/Internal/PhpVisitor/PartialParserVisitor.php">
-    <PossiblyUndefinedIntArrayOffset>
-      <code><![CDATA[$match[0]]]></code>
-      <code><![CDATA[$match[1]]]></code>
-      <code><![CDATA[$match[2]]]></code>
-    </PossiblyUndefinedIntArrayOffset>
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$this->parser->parse(
-                                    $hacky_class_fix,
-                                    $error_handler,
-                                )]]></code>
-      <code><![CDATA[$this->parser->parse(
-                            $fake_class,
-                            $error_handler,
-                        )]]></code>
-    </RiskyTruthyFalsyComparison>
-  </file>
   <file src="src/Psalm/Internal/PhpVisitor/Reflector/ClassLikeNodeScanner.php">
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$docblock_info->description]]></code>
@@ -1407,7 +1390,6 @@
       <code><![CDATA[self::$parsers]]></code>
     </ImpureStaticProperty>
     <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$existing_file_contents]]></code>
       <code><![CDATA[$existing_statements]]></code>
       <code><![CDATA[$file_changes]]></code>
       <code><![CDATA[$parser->parse($file_contents, $error_handler)]]></code>
