@@ -88,7 +88,7 @@ final class GetObjectVarsReturnTypeProvider implements FunctionReturnTypeProvide
                 }
 
                 if ([] === $class_storage->appearing_property_ids) {
-                    if ($class_storage->final) {
+                    if (!self::mayHaveUndeclaredProperties($codebase, $class_storage)) {
                         return Type::getEmptyArrayAtomic();
                     }
 
@@ -122,7 +122,7 @@ final class GetObjectVarsReturnTypeProvider implements FunctionReturnTypeProvide
                 }
 
                 if ([] === $properties) {
-                    if ($class_storage->final) {
+                    if (!self::mayHaveUndeclaredProperties($codebase, $class_storage)) {
                         return Type::getEmptyArrayAtomic();
                     }
 
@@ -132,7 +132,7 @@ final class GetObjectVarsReturnTypeProvider implements FunctionReturnTypeProvide
                 return TKeyedArray::make(
                     $properties,
                     null,
-                    $class_storage->final
+                    !self::mayHaveUndeclaredProperties($codebase, $class_storage)
                         || $class_storage->name === UnitEnum::class
                         || $codebase->interfaceExtends($class_storage->name, UnitEnum::class)
                             ? null
@@ -141,6 +141,18 @@ final class GetObjectVarsReturnTypeProvider implements FunctionReturnTypeProvide
             }
         }
         return self::$fallback;
+    }
+
+    /**
+     * Whether an object of the class may have properties its class doesn't declare: those of a subclass, or the
+     * dynamic ones `#[AllowDynamicProperties]` allows
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function mayHaveUndeclaredProperties(Codebase $codebase, ClassLikeStorage $class_storage): bool
+    {
+        return !$class_storage->final
+            || $class_storage->hasAttributeIncludingParents('AllowDynamicProperties', $codebase);
     }
 
     /**

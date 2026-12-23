@@ -256,6 +256,21 @@ final class GetObjectVarsTest extends TestCase
                 }',
         ];
 
+        yield 'propertiesOfAFinalClassAllowingDynamicPropertiesMayHaveOtherKeys' => [
+            'code' => '<?php
+                #[AllowDynamicProperties]
+                final class Taxonomy {
+                    public string $name = "";
+                }
+
+                $vars = get_object_vars(new Taxonomy);',
+            'assertions' => [
+                '$vars===' => 'array{name: string, ...<string, mixed>}',
+            ],
+            'ignored_issues' => [],
+            'php_version' => '8.2',
+        ];
+
         yield 'dynamicProperties' => [
             'code' => '<?php
                 class a {
