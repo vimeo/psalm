@@ -49,6 +49,7 @@ use Psalm\Internal\Codebase\UrlHosts;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
+use Psalm\Internal\Perf;
 use Psalm\Internal\ReferenceConstraint;
 use Psalm\Internal\Scanner\VarDocblockComment;
 use Psalm\Internal\Type\AtomicParts;
@@ -136,6 +137,7 @@ use function array_pop;
 use function array_push;
 use function array_shift;
 use function array_values;
+use function count;
 use function end;
 use function implode;
 use function is_int;
@@ -4455,6 +4457,13 @@ final class AssignmentAnalyzer
                     $codebase,
                 );
 
+                // the clauses stay in the context, compared with one another at every condition
+                if (count($cond_clauses) > Algebra::MAX_FORMULA_CLAUSES) {
+                    Perf\Collector::cap('assignment.too_many_clauses');
+
+                    return;
+                }
+
                 $right_clauses = Context::filterClauses(
                     $var_id,
                     self::forgetItemsOfMixedVars($cond_clauses, $mixed_vars, $cond_object_id),
@@ -4489,7 +4498,9 @@ final class AssignmentAnalyzer
                         ),
                     );
 
-                    if ($negated_clauses !== []) {
+                    if (count($negated_clauses) > Algebra::MAX_FORMULA_CLAUSES) {
+                        Perf\Collector::cap('assignment.too_many_clauses');
+                    } elseif ($negated_clauses !== []) {
                         $truthy = new Truthy();
 
                         $assignment_clauses = [
