@@ -121,6 +121,10 @@ final class AtomicPropertyFetchAnalyzer
             return;
         }
 
+        if ($lhs_type_part instanceof TNamedObject) {
+            $lhs_type_part = $statements_analyzer->getCodebase()->classlikes->withRequiredParentClass($lhs_type_part);
+        }
+
         if (!$lhs_type_part instanceof TNamedObject && !$lhs_type_part instanceof TObject) {
             // isset(), empty() and ?? give no warning for the property of a value that is not an object, but null
             if ($context->inside_isset) {
