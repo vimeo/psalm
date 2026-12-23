@@ -41,6 +41,7 @@ use function fread;
 use function fwrite;
 use function getenv;
 use function getmypid;
+use function is_dir;
 use function is_file;
 use function is_resource;
 use function json_decode;
@@ -1440,6 +1441,7 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         $this->initPsalm();
         $file = self::$tmpDir . '/src/FileWithErrors.php';
         $contents = str_replace("return 'bar';", 'return 12345;', (string) file_get_contents($file));
+        $report_path = sys_get_temp_dir() . '/psalm-mcp-0123456789abcdef/check-1.json';
         [$language_server, $pipes] = $this->startLanguageServer($file, $contents);
 
         try {
@@ -1451,7 +1453,6 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
             $client = SharedSession::connect($path);
             $this->assertNotNull($client);
 
-            $report_path = sys_get_temp_dir() . '/psalm-mcp-0123456789abcdef/check-1.json';
             // more than the socket holds
             for ($i = 0; $i < 20; $i++) {
                 $client->send(json_encode([
@@ -1470,13 +1471,17 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
             $this->assertStringContainsString('"id":2', $this->readFromLanguageServer($pipes[1], '"id":2'));
 
             $client->disconnect();
-            unlink($report_path);
-            rmdir(dirname($report_path));
         } finally {
             proc_terminate($language_server);
             fclose($pipes[0]);
             fclose($pipes[1]);
             proc_close($language_server);
+            // the checks still queued write the report again until the server stops, a check it started even after
+            $this->waitFor(static function () use ($report_path): bool {
+                @unlink($report_path);
+
+                return @rmdir(dirname($report_path)) || !is_dir(dirname($report_path));
+            });
         }
     }
 
