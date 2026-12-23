@@ -10124,6 +10124,85 @@ final class TaintTest extends TestCase
                         }
                     }',
             ],
+            'valueReturnedByTheGetterOfAClassWhoseMixinHasThePropertyIsNotTainted' => [
+                'code' => '<?php
+                    final class Data {
+                        public string $name = "";
+                    }
+
+                    /** @mixin Data */
+                    final class Proxy {
+                        public function __get(string $name): string {
+                            return "safe" . $name;
+                        }
+                    }
+
+                    function show(Proxy $proxy): void {
+                        echo $proxy->name;
+                    }',
+            ],
+            'escapedValueReturnedByTheGetterOfAClassWhoseMixinHasTheProperty' => [
+                'code' => '<?php
+                    final class Data {
+                        public string $name = "";
+                    }
+
+                    /** @mixin Data */
+                    final class Proxy {
+                        public function __get(string $name): string {
+                            return htmlspecialchars((string) $_GET[$name], ENT_QUOTES);
+                        }
+                    }
+
+                    function show(Proxy $proxy): void {
+                        echo $proxy->name;
+                    }',
+            ],
+            'propertyOfTheClassIsReadDirectlyNotThroughTheGetterItsMixinDocuments' => [
+                'code' => '<?php
+                    final class Data {
+                        public string $name = "";
+                    }
+
+                    /** @mixin Data */
+                    final class Proxy {
+                        public string $name = "";
+
+                        public function __get(string $name): string {
+                            return (string) $_GET[$name];
+                        }
+                    }
+
+                    function show(Proxy $proxy): void {
+                        echo $proxy->name;
+                    }',
+            ],
+            'propertyOfAMixinReadThroughTheGetterKeepsWhatIsKnownOfTheOthers' => [
+                'code' => '<?php
+                    final class Data {
+                        public ?string $title = null;
+                        public string $name = "";
+                    }
+
+                    /** @mixin Data */
+                    final class Proxy {
+                        /** @var array<string, string> */
+                        private array $read = [];
+
+                        public function __get(string $name): ?string {
+                            $this->read[$name] = $name;
+                            return $name;
+                        }
+                    }
+
+                    function show(Proxy $proxy): int {
+                        if ($proxy->title === null) {
+                            return 0;
+                        }
+                        $name = $proxy->name;
+                        return strlen($proxy->title) + strlen($name);
+                    }',
+            ],
             'taintFlowProxyKeepsCallSitesSeparate' => [
                 'code' => '<?php
                     /** @psalm-taint-specialize */
@@ -46934,6 +47013,81 @@ final class TaintTest extends TestCase
                         if ($proxy->name !== "") {
                             echo $proxy->name;
                         }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedInputReturnedByTheGetterOfAClassWhoseMixinHasTheProperty' => [
+                'code' => '<?php
+                    final class Data {
+                        public string $name = "";
+                    }
+
+                    /** @mixin Data */
+                    final class Proxy {
+                        public function __get(string $name): string {
+                            return (string) $_GET[$name];
+                        }
+                    }
+
+                    function show(Proxy $proxy): void {
+                        echo $proxy->name;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedInputReturnedByTheGetterOfAClassWhoseMixinDocumentsTheProperty' => [
+                'code' => '<?php
+                    /** @property string $name */
+                    final class Data {
+                        
+                    }
+
+                    /** @mixin Data */
+                    final class Proxy {
+                        public function __get(string $name): string {
+                            return (string) $_GET[$name];
+                        }
+                    }
+
+                    function show(Proxy $proxy): void {
+                        echo $proxy->name;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedInputReturnedByTheGetterOfAClassWhoseMixinHidesTheProperty' => [
+                'code' => '<?php
+                    final class Data {
+                        protected string $name = "";
+                    }
+
+                    /** @mixin Data */
+                    final class Proxy {
+                        public function __get(string $name): string {
+                            return (string) $_GET[$name];
+                        }
+                    }
+
+                    function show(Proxy $proxy): void {
+                        echo $proxy->name;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedInputReturnedByTheGetterForAnInaccessiblePropertyTheMixinHas' => [
+                'code' => '<?php
+                    final class Data {
+                        public string $name = "";
+                    }
+
+                    /** @mixin Data */
+                    final class Proxy {
+                        private string $name = "";
+
+                        public function __get(string $name): string {
+                            return $this->name . (string) $_GET[$name];
+                        }
+                    }
+
+                    function show(Proxy $proxy): void {
+                        echo $proxy->name;
                     }',
                 'error_message' => 'TaintedHtml',
             ],

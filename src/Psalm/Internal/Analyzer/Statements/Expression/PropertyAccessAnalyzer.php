@@ -170,7 +170,8 @@ final class PropertyAccessAnalyzer
     /**
      * The mixin of the class that has the property, real or `@property`. A `@property` is accessed through the
      * `__get()` or `__set()` of the class, or of the mixin for an interface. The first mixin with the property is the
-     * one accessed, also for a write it doesn't allow.
+     * one accessed, also for a write it doesn't allow. A property that can't be read on the mixin documents nothing of
+     * what the `__get()` of the class returns.
      *
      * @return array{type: TNamedObject, storage: ClassLikeStorage, ...}|null
      */
@@ -187,7 +188,7 @@ final class PropertyAccessAnalyzer
         $class_storage = $codebase->classlike_storage_provider->get($type->value);
         $magic_method = $is_write ? '__set' : '__get';
 
-        return MixinLookup::findMember(
+        $mixin = MixinLookup::findMember(
             $codebase,
             $class_storage,
             $type,
@@ -202,6 +203,22 @@ final class PropertyAccessAnalyzer
                 && isset(($class_storage->is_interface ? $mixin_storage : $class_storage)
                     ->declaring_method_ids[$magic_method])),
         );
+
+        if ($mixin === null
+            || $is_write
+            || $class_storage->is_interface
+            || !isset($class_storage->declaring_method_ids['__get'])
+            || isset($mixin['storage']->pseudo_property_get_types['$' . $prop_name])
+        ) {
+            return $mixin;
+        }
+
+        $property = $codebase->properties->findStorage($mixin['storage']->name . '::$' . $prop_name);
+
+        return $property !== null
+            && ($property->is_static || $property->visibility !== ClassLikeAnalyzer::VISIBILITY_PUBLIC)
+                ? null
+                : $mixin;
     }
 
     /**

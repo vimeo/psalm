@@ -174,6 +174,7 @@ final class AtomicPropertyFetchAnalyzer
         $override_property_visibility = false;
 
         $has_magic_getter = false;
+        $getter_nodes = [];
 
         $codebase = $statements_analyzer->codebase;
 
@@ -378,6 +379,28 @@ final class AtomicPropertyFetchAnalyzer
             if ($mixin !== null) {
                 if ($class_storage->is_interface) {
                     $get_method_id = new MethodIdentifier($mixin['storage']->name, '__get');
+                } elseif (!$in_assignment
+                    && $statements_analyzer->taint_flow_graph
+                    && PropertyAccessAnalyzer::callsMagicMethod(
+                        $statements_analyzer,
+                        $stmt,
+                        $context,
+                        $fq_class_name,
+                        $prop_name,
+                        $naive_property_exists,
+                        $stmt_var_id,
+                        $get_method_id,
+                        false,
+                    )
+                ) {
+                    // the mixin documents what the `__get()` of the class returns, and that reading it changes nothing
+                    $getter_nodes = self::analyzeMagicGetterCall(
+                        $statements_analyzer,
+                        $stmt,
+                        clone $context,
+                        $lhs_type_part,
+                        $prop_name,
+                    )->parent_nodes ?? [];
                 }
 
                 ['type' => $lhs_type_part, 'storage' => $class_storage] = $mixin;
@@ -477,6 +500,12 @@ final class AtomicPropertyFetchAnalyzer
             $in_assignment,
             $has_valid_fetch_type,
         )) {
+            $stmt_type = $statements_analyzer->node_data->getType($stmt);
+
+            if ($getter_nodes !== [] && $stmt_type !== null) {
+                $statements_analyzer->node_data->setType($stmt, $stmt_type->addParentNodes($getter_nodes));
+            }
+
             return;
         }
 
@@ -698,7 +727,7 @@ final class AtomicPropertyFetchAnalyzer
         $has_valid_fetch_type = true;
         $statements_analyzer->node_data->setType(
             $stmt,
-            Type::combineUnionTypes($class_property_type, $stmt_type),
+            Type::combineUnionTypes($class_property_type, $stmt_type)->addParentNodes($getter_nodes),
         );
     }
 
