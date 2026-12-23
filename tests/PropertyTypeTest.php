@@ -6624,6 +6624,124 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'propertyInitialisedBeforeReturnOfConstructorThatElseCallsAMethodWhoseReturnIsNotReached' => [
+                'code' => '<?php
+                    final class ReturnAfterTheCall {
+                        public int $a;
+
+                        public function __construct(bool $b) {
+                            if ($b) {
+                                $this->a = 1;
+
+                                return;
+                            }
+
+                            $this->fail();
+                        }
+
+                        private function fail(): int {
+                            $this->throwIt();
+
+                            return 1;
+                        }
+
+                        private function throwIt(): void {
+                            throw new Exception();
+                        }
+                    }
+
+                    final class ReturnOfTheCall {
+                        public int $a;
+
+                        public function __construct(bool $b) {
+                            if ($b) {
+                                $this->a = 1;
+
+                                return;
+                            }
+
+                            $this->fail();
+                        }
+
+                        private function fail(): int {
+                            return $this->throwIt();
+                        }
+
+                        private function throwIt(): int {
+                            throw new Exception();
+                        }
+                    }',
+            ],
+            'propertyInitialisedBeforeReturnOfConstructorThatElseCallsAMethodWhoseFinallyThrows' => [
+                'code' => '<?php
+                    final class A {
+                        public int $a;
+
+                        public function __construct(bool $b) {
+                            if ($b) {
+                                $this->a = 1;
+
+                                return;
+                            }
+
+                            $this->fail();
+                        }
+
+                        private function fail(): int {
+                            try {
+                                return 1;
+                            } finally {
+                                throw new Exception();
+                            }
+                        }
+                    }',
+            ],
+            'propertyInitialisedBeforeTheOnlyReachedReturnOfConstructor' => [
+                'code' => '<?php
+                    final class A {
+                        public int $a;
+
+                        public function __construct(bool $b) {
+                            if ($b) {
+                                $this->a = 1;
+
+                                return;
+                            }
+
+                            $this->throwIt();
+
+                            return;
+                        }
+
+                        private function throwIt(): void {
+                            throw new Exception();
+                        }
+                    }',
+            ],
+            'propertyInitialisedByAMethodOfATraitThatReturnsOrThrows' => [
+                'code' => '<?php
+                    trait Init {
+                        private function init(): void {
+                            if (random_int(0, 1) === 1) {
+                                $this->a = 1;
+
+                                return;
+                            }
+
+                            throw new Exception();
+                        }
+                    }
+
+                    final class A {
+                        use Init;
+
+                        public int $a;
+
+                        public function __construct() {
+                            $this->init();
+                        }
+                    }',
+            ],
             'propertyInitialisedByMethodBeforeReturnOfConstructor' => [
                 'code' => '<?php
                     final class A {
@@ -15704,6 +15822,29 @@ final class PropertyTypeTest extends TestCase
                             }
 
                             $this->log();
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+            ],
+            'notSetBeforeAReturnOfTheTraitMethodThatConstructorCalls' => [
+                'code' => '<?php
+                    trait Init {
+                        private function init(): void {
+                            if (random_int(0, 1) === 1) {
+                                return;
+                            }
+
+                            $this->a = 1;
+                        }
+                    }
+
+                    final class A {
+                        use Init;
+
+                        public int $a;
+
+                        public function __construct() {
+                            $this->init();
                         }
                     }',
                 'error_message' => 'PropertyNotSetInConstructor',
