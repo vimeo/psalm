@@ -3411,6 +3411,56 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'propertyInitialisedThroughACallableArrayOfThisCalledInTheConstructor' => [
+                'code' => '<?php
+                    final class ViaCallUserFunc {
+                        private int $prop;
+
+                        public function __construct(int $prop) {
+                            call_user_func([$this, "init"], $prop);
+                        }
+
+                        private function init(int $prop): void {
+                            $this->prop = $prop;
+                        }
+
+                        public function get(): int {
+                            return $this->prop;
+                        }
+                    }
+
+                    final class ViaCallUserFuncArray {
+                        private int $prop;
+
+                        public function __construct(int $prop) {
+                            call_user_func_array([$this, "init"], func_get_args());
+                        }
+
+                        private function init(int $prop): void {
+                            $this->prop = $prop;
+                        }
+
+                        public function get(): int {
+                            return $this->prop;
+                        }
+                    }
+
+                    final class ViaArrayCall {
+                        private int $prop;
+
+                        public function __construct(int $prop) {
+                            [$this, "init"]($prop);
+                        }
+
+                        private function init(int $prop): void {
+                            $this->prop = $prop;
+                        }
+
+                        public function get(): int {
+                            return $this->prop;
+                        }
+                    }',
+            ],
             'classInitialisesThePropertyThroughAPrivateMethodCalledFromTheConstructorOfItsTrait' => [
                 'code' => '<?php
                     interface H {}
@@ -11589,6 +11639,44 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'PropertyNotSetInConstructor',
+            ],
+            'propertyNotInitialisedThroughACallableArrayOfAnotherObject' => [
+                'code' => '<?php
+                    final class A {
+                        private int $prop;
+
+                        public function __construct(self $other, int $prop) {
+                            call_user_func([$other, "init"], $prop);
+                        }
+
+                        private function init(int $prop): void {
+                            $this->prop = $prop;
+                        }
+
+                        public function get(): int {
+                            return $this->prop;
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+            ],
+            'propertyReadInTheArgumentsOfACallableArrayOfThisBeforeItsMethodInitialisesIt' => [
+                'code' => '<?php
+                    final class A {
+                        private int $prop;
+
+                        public function __construct() {
+                            call_user_func([$this, "init"], $this->prop);
+                        }
+
+                        private function init(int $prop): void {
+                            $this->prop = $prop;
+                        }
+
+                        public function get(): int {
+                            return $this->prop;
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
             ],
             'initializationCheckInAMethodCalledAfterTheConstructor' => [
                 'code' => '<?php
