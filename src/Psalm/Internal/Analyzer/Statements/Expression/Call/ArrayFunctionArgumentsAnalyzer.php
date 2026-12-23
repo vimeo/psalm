@@ -1099,7 +1099,7 @@ final class ArrayFunctionArgumentsAnalyzer
      *
      * @psalm-external-mutation-free
      */
-    private static function renumberIntKeys(Atomic $type, int $max_shaped_array_size): Atomic
+    public static function renumberIntKeys(Atomic $type, int $max_shaped_array_size): Atomic
     {
         if (!$type instanceof TArray) {
             return $type;
