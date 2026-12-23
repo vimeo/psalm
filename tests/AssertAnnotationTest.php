@@ -5261,6 +5261,52 @@ final class AssertAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'assertIfTrueOnAMethodCallGivenParametersWrittenWithSpaces' => [
+                'code' => '<?php
+                    final class Store {
+                        /** @param array<string, array<string, string>> $values */
+                        public function __construct(private array $values) {}
+
+                        /** @psalm-capabilities read-props */
+                        public function get(string $ns, string $key): ?string {
+                            return $this->values[$ns][$key] ?? null;
+                        }
+
+                        /**
+                         * @psalm-capabilities read-props
+                         * @psalm-assert-if-true !null $this->get($ns, $key)
+                         */
+                        public function has(string $ns, string $key): bool {
+                            return isset($this->values[$ns][$key]);
+                        }
+
+                        /**
+                         * @psalm-capabilities read-props
+                         * @psalm-assert-if-true !null $this->get(\'my app\', $key)
+                         */
+                        public function hasInMyApp(string $key): bool {
+                            return isset($this->values["my app"][$key]);
+                        }
+                    }
+
+                    function getName(): string {
+                        return "a";
+                    }
+
+                    $s = new Store([]);
+                    $a = getName();
+                    $b = getName();
+                    $same = $s->has($a, $b) ? $s->get($a, $b) : "";
+                    $swapped = $s->has($a, $b) ? $s->get($b, $a) : "";
+                    $app = $s->hasInMyApp($b) ? $s->get("my app", $b) : "";',
+                'assertions' => [
+                    '$same===' => 'string',
+                    '$swapped===' => 'null|string',
+                    '$app===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'preventErrorWhenAssertingOnArrayUnion' => [
                 'code' => '<?php
                     /**

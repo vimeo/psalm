@@ -29,6 +29,7 @@ use function array_keys;
 use function array_shift;
 use function array_values;
 use function count;
+use function ctype_space;
 use function explode;
 use function implode;
 use function preg_last_error_msg;
@@ -475,7 +476,13 @@ final class FunctionLikeDocblockParser
      */
     private static function parseAssertion(string $assertion): array
     {
-        [$type, $target] = self::sanitizeAssertionLineParts(CommentAnalyzer::splitDocLine($assertion));
+        $line_parts = CommentAnalyzer::splitDocLine($assertion);
+
+        if (isset($line_parts[1]) && str_contains($line_parts[1], '(')) {
+            $line_parts[1] = self::getCallTarget($assertion, $line_parts[1]);
+        }
+
+        [$type, $target] = self::sanitizeAssertionLineParts($line_parts);
 
         if (self::isPhpSapiAssertionTarget($target)) {
             $target = self::PHP_SAPI_ASSERTION_TARGET;
@@ -484,6 +491,45 @@ final class FunctionLikeDocblockParser
         }
 
         return ['type' => $type, 'param_name' => $target];
+    }
+
+    /**
+     * The target of an assertion naming a call, which goes on to the first space outside of its parentheses and quotes
+     * (`$this->get($ns, 'my app')`): $start is its first word
+     *
+     * @psalm-pure
+     */
+    private static function getCallTarget(string $assertion, string $start): string
+    {
+        $offset = strpos($assertion, $start);
+
+        if ($offset === false) {
+            return $start;
+        }
+
+        $depth = 0;
+
+        for ($i = $offset, $l = strlen($assertion); $i < $l; ++$i) {
+            $char = $assertion[$i];
+
+            if ($char === '"' || $char === '\'') {
+                $quote_end = strpos($assertion, $char, $i + 1);
+
+                if ($quote_end === false) {
+                    break;
+                }
+
+                $i = $quote_end;
+            } elseif ($char === '(') {
+                ++$depth;
+            } elseif ($char === ')') {
+                --$depth;
+            } elseif ($depth === 0 && ctype_space($char)) {
+                break;
+            }
+        }
+
+        return substr($assertion, $offset, $i - $offset);
     }
 
     /**
