@@ -31,6 +31,7 @@ use function array_fill_keys;
 use function array_keys;
 use function array_pop;
 use function end;
+use function explode;
 use function in_array;
 use function preg_match;
 use function preg_match_all;
@@ -38,6 +39,7 @@ use function preg_replace;
 use function preg_replace_callback;
 use function preg_split;
 use function rtrim;
+use function str_ends_with;
 use function str_repeat;
 use function str_starts_with;
 use function strlen;
@@ -443,7 +445,7 @@ final class ClassReferencesMigrator extends NodeVisitorAbstract
         $storage = $class_storage_provider->get($fq_class_name);
         $new_fq_class_name = $this->codebase->class_transforms[strtolower($fq_class_name)] ?? null;
 
-        if (($may_be_text && $storage->name !== $fq_class_name)
+        if (($may_be_text && !$this->isWrittenLike($name, $storage->name))
             || ($new_fq_class_name === null && $this->isMovedWithItsFile($storage))
         ) {
             return;
@@ -490,7 +492,32 @@ final class ClassReferencesMigrator extends NodeVisitorAbstract
     }
 
     /**
+     * Whether $name has the case of the import it goes through and of the class
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private function isWrittenLike(string $name, string $fq_class_name): bool
+    {
+        $parts = explode('\\', $name, 2);
+        $import = $this->source->getAliases()->uses[strtolower($parts[0])] ?? null;
+
+        if ($import === null) {
+            $written_name = in_array(strtolower($parts[0]), ['', 'namespace'], true) ? $parts[1] ?? '' : $name;
+
+            return str_ends_with('\\' . $fq_class_name, '\\' . $written_name);
+        }
+
+        // of two imports of the same class, only the last alias is known as it is written
+        $alias = $this->source->getAliasedClassesFlipped()[strtolower($import)] ?? null;
+
+        return ($alias === $parts[0] || str_ends_with('\\' . $import, '\\' . $parts[0]))
+            && (!isset($parts[1]) || str_ends_with($fq_class_name, '\\' . $parts[1]));
+    }
+
+    /**
      * Whether the namespace that the class around the node declares, which its move renames, is the one of $storage too
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private function isMovedWithItsFile(ClassLikeStorage $storage): bool
     {
