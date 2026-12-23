@@ -5213,6 +5213,83 @@ final class IssetTest extends TestCase
                         $o->a = null;
                     }',
             ],
+            'propertyOfEqualShapesNarrowedInOneBranchIsForgotten' => [
+                'code' => '<?php
+                    /**
+                     * @param object{a: ?int, b: ?int} $o
+                     * @param object{a: int, b: ?int} $p
+                     */
+                    function mergeBranches(object $o, object $p, bool $b): void {
+                        if ($o->a === null) {
+                            return;
+                        }
+
+                        $q = $b ? $p : $o;
+                        change($q);
+                        /** @psalm-check-type-exact $q = object{a: ?int, b: ?int} */
+                    }
+
+                    function change(object $o): void {
+                        $o->a = null;
+                    }',
+            ],
+            'narrowedPropertyOfObjectShapeIsKeptWhenTheObjectItHoldsIsWritten' => [
+                'code' => '<?php
+                    final class Inner {
+                        public ?int $n = null;
+                    }
+
+                    function writeInner(Inner $inner): void {
+                        $inner->n = null;
+                    }
+
+                    /** @param object{x: ?Inner, y: ?int} $o */
+                    function byCall(object $o): void {
+                        if ($o->x === null) {
+                            return;
+                        }
+
+                        writeInner($o->x);
+                        needsInner($o);
+                    }
+
+                    /** @param object{x: ?Inner, y: ?int} $o */
+                    function byAssignment(object $o): void {
+                        if ($o->x === null) {
+                            return;
+                        }
+
+                        $o->x->n = null;
+                        needsInner($o);
+                    }
+
+                    /** @param object{x: Inner} $o */
+                    function needsInner(object $o): void {
+                        echo $o->x->n ?? 0;
+                    }',
+            ],
+            'narrowedShapeInAnObjectShapeIsKeptWhenAnotherPropertyIsWritten' => [
+                'code' => '<?php
+                    /** @param object{a: ?int, b: ?int} $o */
+                    function writeA(object $o): void {
+                        $o->a = null;
+                    }
+
+                    /** @param object{x: ?object{a: ?int, b: ?int}, y: ?int} $o */
+                    function shapeInShape(object $o): void {
+                        if ($o->x === null) {
+                            return;
+                        }
+
+                        writeA($o->x);
+                        needsX($o);
+                    }
+
+                    /** @param object{x: object{b: ?int}} $o */
+                    function needsX(object $o): void {
+                        echo $o->x->b ?? 0;
+                    }',
+            ],
             'narrowedPropertyOfObjectShapeIsKeptByAPureCall' => [
                 'code' => '<?php
                     /** @param object{a: ?int, b: ?int} $o */
@@ -8129,6 +8206,30 @@ final class IssetTest extends TestCase
                         echo $foo->bar;
                     }',
                 'error_message' => 'InvalidArgument',
+            ],
+            'forgottenPropertyOfAnAssertedObjectShapeIsStillDocblockDefined' => [
+                'code' => '<?php
+                    /** @param object{a: int|string|null, b: ?int} $o */
+                    function assertThen(object $o): void {
+                        if (!is_int($o->a)) {
+                            return;
+                        }
+
+                        hasA($o);
+                        change($o);
+
+                        if (is_string($o->a)) {
+                            echo 1;
+                        }
+                    }
+
+                    /** @psalm-assert object{a: ?int, c: int} $o */
+                    function hasA(object $o): void {}
+
+                    function change(object $o): void {
+                        $o->a = null;
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'typeNarrowingOfObjectShapePropertyIsForgottenAfterTheBranch' => [
                 'code' => '<?php
