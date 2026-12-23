@@ -16,6 +16,8 @@ use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type;
+use Psalm\Type\Atomic\TGenericObject;
+use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
@@ -232,7 +234,7 @@ final class MethodSignatureInheritor
 
                 $replacer = $replacers[(string) $method_id]
                     ??= $this->getReplacer($class_storage, $storage, $own_signature, $method_id);
-                $inherited_type = $replacer->replace($inherited_type);
+                $inherited_type = $this->addDefaultType($replacer->replace($inherited_type), $param);
 
                 // the template a conditional return type of the method makes of the parameter (see
                 // FunctionLikeDocblockScanner) is bounded by the parameter's type, as it is when the docblock
@@ -379,7 +381,7 @@ final class MethodSignatureInheritor
 
         return [
             $inherited_method_id,
-            $this->addDefaultType($inherited_type, $param),
+            $inherited_type,
             $documenting_params[$inherited_method_id->fq_class_name][1]->type_location,
         ];
     }
@@ -401,7 +403,7 @@ final class MethodSignatureInheritor
 
         foreach ($class_storage->overridden_method_ids[$method_name] ?? [] as $method_id) {
             $overridden_param = $methods->hasStorage($method_id)
-                ? self::getOverriddenParam($methods->getStorage($method_id), $param, $i)
+                ? self::getOverriddenParam($methods->getStorage($method_id), $param, $i, true)
                 : null;
 
             // a method that documents the parameter without a `@param-out` doesn't take the one of its ancestors
@@ -454,7 +456,7 @@ final class MethodSignatureInheritor
 
     /**
      * The parameter of an overridden method that takes the arguments of a parameter of the override: none for a
-     * variadic parameter that replaces parameters of different types
+     * variadic parameter that replaces parameters of different types (or `@param-out` types)
      *
      * @psalm-mutation-free
      */
@@ -462,6 +464,7 @@ final class MethodSignatureInheritor
         MethodStorage $overridden_storage,
         FunctionLikeParameter $param,
         int $i,
+        bool $for_out_type = false,
     ): ?FunctionLikeParameter {
         $overridden_params = $overridden_storage->params;
         $overridden_param = $overridden_params[$i]
@@ -474,9 +477,9 @@ final class MethodSignatureInheritor
 
         return $param->is_variadic && array_any(
             array_slice($overridden_params, $i + 1),
-            static fn(FunctionLikeParameter $other): bool
-                => $other->type?->getId() !== $overridden_param->type?->getId()
-                    || $other->out_type?->getId() !== $overridden_param->out_type?->getId(),
+            static fn(FunctionLikeParameter $other): bool => $for_out_type
+                ? $other->out_type?->getId() !== $overridden_param->out_type?->getId()
+                : $other->type?->getId() !== $overridden_param->type?->getId(),
         ) ? null : $overridden_param;
     }
 
@@ -609,9 +612,26 @@ final class MethodSignatureInheritor
 
         return $default_type === null
             || $default_type->hasMixed()
+            || $this->isObjectWithoutItsTypeArguments($default_type)
             || FunctionLikeAnalyzer::acceptsDefault($this->codebase, $default_type, $inherited_type)
                 ? $inherited_type
                 : Type::combineUnionTypes($inherited_type, $default_type, $this->codebase);
+    }
+
+    /**
+     * The scanner doesn't infer the type arguments of a `new` default value
+     *
+     * @psalm-capabilities read-props
+     */
+    private function isObjectWithoutItsTypeArguments(Union $type): bool
+    {
+        $atomic = $type->isSingleAtomic() ? $type->getSingleAtomic() : null;
+        $storage_provider = $this->codebase->classlike_storage_provider;
+
+        return $atomic instanceof TNamedObject
+            && !$atomic instanceof TGenericObject
+            && $storage_provider->has($atomic->value)
+            && ($storage_provider->get($atomic->value)->template_types ?? []) !== [];
     }
 
     /**

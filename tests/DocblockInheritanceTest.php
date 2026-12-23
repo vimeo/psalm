@@ -581,6 +581,122 @@ final class DocblockInheritanceTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'aGenericObjectAsTheDefaultValueDoesNotWidenTheInheritedParameterType' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    interface Shape {}
+                    final class Circle implements Shape {}
+                    final class Square implements Shape {}
+
+                    class P {
+                        /** @param Box<int> $box */
+                        public function box(Box $box): void {}
+
+                        /** @param Circle $shape */
+                        public function shape(Shape $shape): void {}
+                    }
+
+                    final class Q extends P {
+                        #[Override]
+                        public function box(Box $box = new Box(1)): void {
+                            /** @psalm-check-type-exact $box = Box<int> */
+                            echo $box->value;
+                        }
+
+                        #[Override]
+                        public function shape(Shape $shape = new Square()): void {
+                            /** @psalm-check-type-exact $shape = Circle|Square */
+                            echo $shape::class;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'aDefaultValueIsComparedWithTheBoundOfTheRedeclaredTemplate' => [
+                'code' => '<?php
+                    interface P {
+                        /**
+                         * @template T of object
+                         * @param T $value
+                         * @return T
+                         */
+                        public function f($value);
+                    }
+
+                    final class Q implements P {
+                        /**
+                         * @template T
+                         * @return T
+                         */
+                        #[Override]
+                        public function f($value = null) {
+                            return $value;
+                        }
+                    }
+
+                    function g(?string $s): ?string {
+                        $f = (new Q())->f($s);
+                        /** @psalm-check-type-exact $f = string|null */
+                        return $f;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'aVariadicByReferenceParameterInheritsTheTypeAndTheOutTypeSeparately' => [
+                'code' => '<?php
+                    class P {
+                        /**
+                         * @param list<int> $a
+                         * @param list<int> $b
+                         * @param-out string $b
+                         */
+                        public function sameType(array &$a, array &$b): void {
+                            $b = "b";
+                        }
+
+                        /**
+                         * @param int $a
+                         * @param-out string $a
+                         * @param list<int> $b
+                         * @param-out string $b
+                         */
+                        public function sameOutType(&$a, &$b): void {
+                            $a = "a";
+                            $b = "b";
+                        }
+                    }
+
+                    final class Q extends P {
+                        #[Override]
+                        public function sameType(array &...$lists): void {
+                            foreach ($lists as $list) {
+                                /** @psalm-check-type-exact $list = list<int> */
+                                echo count($list);
+                            }
+                        }
+
+                        /** @psalm-suppress MissingParamType */
+                        #[Override]
+                        public function sameOutType(&...$args): void {}
+                    }
+
+                    $a = 1;
+                    $b = [1];
+                    (new Q())->sameOutType($a, $b);',
+                'assertions' => [
+                    '$a' => 'string',
+                    '$b' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'aByReferenceParameterInheritsTheOutTypeOfTheNearestMethodDocumentingIt' => [
                 'code' => '<?php
                     interface I {
