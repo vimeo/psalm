@@ -2549,6 +2549,172 @@ final class ClassTemplateExtendsTest extends TestCase
                         return $property ? $property->mark() + strlen($property->name()) : 0;
                     }',
             ],
+            'extendedIntersectionWithATemplateIsReadFromAReceiver' => [
+                'code' => '<?php
+                    interface Marked {}
+
+                    class A {}
+
+                    /** @template T */
+                    abstract class Base {
+                        /** @return T */
+                        abstract public function get();
+
+                        /** @param T $value */
+                        abstract public function set($value): void;
+                    }
+
+                    /**
+                     * @template T of object
+                     * @extends Base<T&Marked>
+                     */
+                    abstract class Middle extends Base {}
+
+                    /**
+                     * @template U of object
+                     * @extends Middle<U>
+                     */
+                    abstract class Child extends Middle {}
+
+                    /**
+                     * @param Middle<A> $middle
+                     * @param Child<A> $child
+                     */
+                    function test(Middle $middle, Child $child, A&Marked $marked): void {
+                        $from_middle = $middle->get();
+                        /** @psalm-check-type-exact $from_middle = A&Marked */
+                        $from_child = $child->get();
+                        /** @psalm-check-type-exact $from_child = A&Marked */
+                        $middle->set($marked);
+                        $child->set($marked);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'extendedConstantKeepsTheArrayShapesNextToIt' => [
+                'code' => '<?php
+                    class A {
+                        const DEFAULTS = ["id" => 1];
+                    }
+
+                    /** @template T */
+                    abstract class Base {
+                        /** @return T */
+                        abstract public function get();
+
+                        /** @param T $value */
+                        abstract public function set($value): void;
+                    }
+
+                    /** @extends Base<A::DEFAULTS|array{name: string}> */
+                    abstract class Concrete extends Base {}
+
+                    /**
+                     * @template T
+                     * @extends Base<T|array{name: string}>
+                     */
+                    abstract class Generic extends Base {}
+
+                    /** @param Generic<array{id: int}> $generic */
+                    function test(Concrete $concrete, Generic $generic): void {
+                        $from_concrete = $concrete->get();
+                        /** @psalm-check-type-exact $from_concrete = array{id: 1}|array{name: string} */
+                        $from_generic = $generic->get();
+                        /** @psalm-check-type-exact $from_generic = array{id: int}|array{name: string} */
+                    }',
+            ],
+            'assertionOfAnOverriddenMethodWithoutReturnTypeHasTheTypeArgumentsOfTheReceiver' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Checker {
+                        /** @psalm-assert T $value */
+                        public function check(mixed $value);
+                    }
+
+                    /** @implements Checker<int> */
+                    class IntChecker implements Checker {
+                        public function check(mixed $value) {}
+                    }
+
+                    /**
+                     * @template V
+                     * @implements Checker<V>
+                     */
+                    class GenericChecker implements Checker {
+                        public function check(mixed $value) {}
+                    }
+
+                    /** @param GenericChecker<string> $generic */
+                    function test(IntChecker $ints, GenericChecker $generic, mixed $a, mixed $b): void {
+                        $ints->check($a);
+                        /** @psalm-check-type-exact $a = int */
+                        $generic->check($b);
+                        /** @psalm-check-type-exact $b = string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingReturnType'],
+                'php_version' => '8.0',
+            ],
+            'assertionOfAnOverriddenMethodWithoutReturnTypeInsideTheClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Checker {
+                        /** @psalm-assert T $value */
+                        public function check(mixed $value);
+                    }
+
+                    /**
+                     * @template V
+                     * @implements Checker<V>
+                     */
+                    class GenericChecker implements Checker {
+                        public function check(mixed $value) {}
+
+                        /** @return V */
+                        public function checked(mixed $value): mixed {
+                            $this->check($value);
+
+                            return $value;
+                        }
+                    }
+
+                    /** @extends GenericChecker<string> */
+                    class StringChecker extends GenericChecker {
+                        public function check(mixed $value) {}
+
+                        public function childChecked(mixed $value): void {
+                            $this->check($value);
+                            /** @psalm-check-type-exact $value = string */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingReturnType'],
+                'php_version' => '8.0',
+            ],
+            'missingTypeArgumentIsMixedInTheUnionOfAnExtendedClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Base {
+                        /** @return T */
+                        abstract public function get();
+                    }
+
+                    /**
+                     * @template A
+                     * @template B
+                     * @extends Base<B|null>
+                     */
+                    abstract class Pair extends Base {}
+
+                    /** @param Pair<int> $pair */
+                    function test(Pair $pair): void {
+                        $value = $pair->get();
+                        /** @psalm-check-type-exact $value = mixed */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingTemplateParam', 'MissingTypeArguments', 'MixedAssignment'],
+            ],
             'extendedIntersectionWithATemplateOfTwoParentsOfAnInterface' => [
                 'code' => '<?php
                     interface Marked {
