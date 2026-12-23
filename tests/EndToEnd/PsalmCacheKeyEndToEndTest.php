@@ -4,11 +4,18 @@ declare(strict_types=1);
 
 namespace Psalm\Tests\EndToEnd;
 
+use FilesystemIterator;
 use Override;
 use PHPUnit\Framework\TestCase;
 use Psalm\Config;
+use RecursiveDirectoryIterator;
+use RecursiveIteratorIterator;
+use SplFileInfo;
+use Symfony\Component\Filesystem\Filesystem;
 
 use function file_put_contents;
+use function hash_file;
+use function is_writable;
 use function json_decode;
 use function mkdir;
 use function sort;
@@ -27,6 +34,8 @@ final class PsalmCacheKeyEndToEndTest extends TestCase
     use PsalmRunnerTrait;
 
     private string $project;
+
+    private string $error_output = '';
 
     #[Override]
     public function setUp(): void
@@ -113,6 +122,71 @@ final class PsalmCacheKeyEndToEndTest extends TestCase
         $this->assertWarmIsCold([]);
     }
 
+    public function testReadOnlyCacheReadsTheCacheAndLeavesItAsItIs(): void
+    {
+        $this->writeConfig('<plugins><plugin filename="tools/Writer.php"/></plugins>');
+        mkdir($this->project . '/tools');
+        file_put_contents(
+            $this->project . '/tools/Writer.php',
+            <<<'PHP'
+                <?php
+
+                use Psalm\Plugin\EventHandler\AfterCodebasePopulatedInterface;
+                use Psalm\Plugin\EventHandler\Event\AfterCodebasePopulatedEvent;
+
+                final class Writer implements AfterCodebasePopulatedInterface
+                {
+                    public static function afterCodebasePopulated(AfterCodebasePopulatedEvent $event): void
+                    {
+                        $directory = $event->getCodebase()->config->getCacheDirectory();
+                        if ($directory !== null) {
+                            file_put_contents($directory . '/written-by-plugin', uniqid());
+                        }
+                    }
+                }
+                PHP,
+        );
+        file_put_contents($this->project . '/src/A.php', "<?php\n\nfinal class A {}\n");
+        $this->psalm([]);
+        $cache = $this->readCache();
+        file_put_contents($this->project . '/src/A.php', "<?php\n\nfinal class A extends B {}\n");
+
+        $this->assertWarmIsCold(['--read-only-cache']);
+
+        $this->assertStringNotContainsString('--read-only-cache found no cache', $this->error_output);
+        $this->assertEquals($cache, $this->readCache());
+    }
+
+    public function testReadOnlyCacheWithoutACacheCreatesNone(): void
+    {
+        $this->writeConfig();
+        file_put_contents($this->project . '/src/A.php', "<?php\n\nfinal class A extends B {}\n");
+
+        $this->assertWarmIsCold(['--read-only-cache']);
+
+        $this->assertStringContainsString('--read-only-cache found no cache for this run', $this->error_output);
+        $this->assertDirectoryDoesNotExist($this->project . '/cache');
+    }
+
+    public function testReadOnlyCacheNeedsNoPermissionToWrite(): void
+    {
+        $this->writeConfig();
+        file_put_contents($this->project . '/src/A.php', "<?php\n\nfinal class A extends B {}\n");
+        $this->psalm([]);
+
+        $filesystem = new Filesystem();
+        $filesystem->chmod($this->project . '/cache', 0o555, 0, true);
+        try {
+            if (is_writable($this->project . '/cache')) {
+                $this->markTestSkipped('This user can write to a read-only directory');
+            }
+
+            $this->assertWarmIsCold(['--read-only-cache']);
+        } finally {
+            $filesystem->chmod($this->project . '/cache', 0o755, 0, true);
+        }
+    }
+
     /**
      * @param list<string> $args
      * @param list<string> $php_options
@@ -120,6 +194,21 @@ final class PsalmCacheKeyEndToEndTest extends TestCase
     private function assertWarmIsCold(array $args, array $php_options = []): void
     {
         $this->assertSame($this->psalm([...$args, '--no-cache'], $php_options), $this->psalm($args, $php_options));
+    }
+
+    /** @return array<string, string|false> the hash of each file of the cache */
+    private function readCache(): array
+    {
+        $files = [];
+        $iterator = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator($this->project . '/cache', FilesystemIterator::SKIP_DOTS),
+        );
+        /** @var SplFileInfo $file */
+        foreach ($iterator as $file) {
+            $files[$file->getPathname()] = hash_file('xxh128', $file->getPathname());
+        }
+
+        return $files;
     }
 
     /** The file of a plugin directory, beside its entry file, that decides what the plugin does */
@@ -174,9 +263,10 @@ final class PsalmCacheKeyEndToEndTest extends TestCase
             self::agentEnvVarsToUnset(),
         );
         $process->run();
+        $this->error_output = $process->getErrorOutput();
 
         $output = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
-        $this->assertIsArray($output, $process->getErrorOutput());
+        $this->assertIsArray($output, $this->error_output);
 
         $issues = [];
         /** @var array{type: string, file_name: string, line_from: int, message: string} $issue */
