@@ -65,7 +65,7 @@ final class WrittenNamesVisitor extends NodeVisitorAbstract
     /**
      * What follows $prefix in the names it starts: `bar` for `Foo\Bar`
      *
-     * @return list<lowercase-string>
+     * @return list<string>
      * @psalm-mutation-free
      */
     public function getNamesUnder(string $prefix): array
@@ -124,9 +124,12 @@ final class WrittenNamesVisitor extends NodeVisitorAbstract
         return null;
     }
 
+    /** @psalm-capabilities read-props|write-this-props|write-refs */
     private function addDocblockNames(string $docblock): void
     {
-        preg_match_all('/(?<![\w\\\\$]|::)[a-z_]\w*(?:\\\\\w+)*/i', $docblock, $matches);
+        if (!preg_match_all('/(?<![\w\\\\$]|::)[a-z_]\w*(?:\\\\\w+)*/i', $docblock, $matches)) {
+            return;
+        }
 
         foreach ($matches[0] as $name) {
             if (str_contains($name, '\\')) {
