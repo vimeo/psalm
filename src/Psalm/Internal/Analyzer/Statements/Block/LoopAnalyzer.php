@@ -56,6 +56,7 @@ use function array_diff_key;
 use function array_fill_keys;
 use function array_filter;
 use function array_flip;
+use function array_intersect;
 use function array_intersect_key;
 use function array_keys;
 use function array_map;
@@ -1774,7 +1775,7 @@ final class LoopAnalyzer
         Context $context,
         Context $inner_loop_context,
         LoopScope $loop_scope,
-        PhpParser\Node\Stmt $stmt,
+        PhpParser\Node\Stmt\Foreach_|PhpParser\Node\Stmt\For_|PhpParser\Node\Stmt\While_|PhpParser\Node\Stmt\Do_ $stmt,
         array $entry_vars_in_scope,
         array $vars_possibly_in_scope_before_loop,
         bool $is_only_left_by_break = false,
@@ -1811,12 +1812,30 @@ final class LoopAnalyzer
         }
 
         // a call of a function that never returns is only known to do so once the body was analysed
-        $control_actions = ScopeAnalyzer::getControlActions([$stmt], $statements_analyzer->node_data, []);
+        $control_actions = ScopeAnalyzer::getControlActions(
+            [$stmt],
+            $statements_analyzer->node_data,
+            $context->break_types,
+        );
 
-        if (ScopeAnalyzer::leavesScope($control_actions)) {
+        if (in_array(ScopeAnalyzer::ACTION_NONE, $control_actions, true)) {
+            return;
+        }
+
+        $leaves_switch = in_array(ScopeAnalyzer::ACTION_LEAVE_SWITCH, $control_actions, true);
+
+        // what makes the type of a condition always true may be changed out of sight (`while ($this->running)`, by a
+        // signal handler): the code after the loop is still analysed
+        if ($is_only_left_by_break
+            || $leaves_switch
+            || !array_intersect(
+                ScopeAnalyzer::getControlActions($stmt->stmts, $statements_analyzer->node_data, []),
+                [ScopeAnalyzer::ACTION_NONE, ScopeAnalyzer::ACTION_CONTINUE],
+            )
+        ) {
             $context->has_returned = true;
 
-            if ($context->case_scope && in_array(ScopeAnalyzer::ACTION_BREAK, $control_actions, true)) {
+            if ($leaves_switch && $context->case_scope) {
                 $context->case_scope->has_nested_statement_leaving_it = true;
             }
         }

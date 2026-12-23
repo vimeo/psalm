@@ -9,13 +9,15 @@ use PhpParser\NodeFinder;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\NodeTypeProvider;
 
-use function array_diff_key;
 use function array_intersect_key;
 use function array_key_last;
+use function array_keys;
 use function count;
 use function in_array;
 use function reset;
 use function str_starts_with;
+use function strlen;
+use function substr;
 
 /**
  * @internal
@@ -29,10 +31,12 @@ final class ScopeAnalyzer
     public const ACTION_LEAVE_LOOP = 'LEAVE_LOOP';
     public const ACTION_NONE = 'NONE';
     public const ACTION_RETURN = 'RETURN';
-    /** the script ends or never goes on, without running any finally; the caller gets ACTION_END */
-    private const ACTION_STOP = 'STOP';
+    /** an exit, which runs no finally; the caller gets ACTION_END */
+    private const ACTION_EXIT = 'EXIT';
     /** with the name of the label, as `GOTO:end` */
     private const ACTION_GOTO = 'GOTO';
+    /** no way out, but the place of a label a goto may go to, as `LABEL:end` */
+    private const LABEL = 'LABEL';
 
     /**
      * Whether a goto is somewhere in the statements, whatever the place of its label
@@ -80,8 +84,26 @@ final class ScopeAnalyzer
     ): array {
         $actions = self::getActions($stmts, $nodes, count($break_types), $skip_impossible_else, $is_analysed);
 
-        if (isset($actions[self::ACTION_STOP])) {
-            unset($actions[self::ACTION_STOP]);
+        foreach ($actions as $action => $_) {
+            if (str_starts_with($action, self::ACTION_GOTO . ':')) {
+                // the label may be right after the statements
+                if (!isset($actions[self::LABEL . substr($action, strlen(self::ACTION_GOTO))])) {
+                    $actions[self::ACTION_NONE] = true;
+                }
+
+                unset($actions[$action]);
+            }
+        }
+
+        foreach ($actions as $action => $_) {
+            if (str_starts_with($action, self::LABEL . ':')) {
+                unset($actions[$action]);
+            }
+        }
+
+        // gotos that stay in the statements never end
+        if (!$actions || isset($actions[self::ACTION_EXIT])) {
+            unset($actions[self::ACTION_EXIT]);
             $actions[self::ACTION_END] = true;
         }
 
@@ -106,32 +128,16 @@ final class ScopeAnalyzer
             unset($actions[$break], $actions[$continue]);
         }
 
-        $control_actions = [];
-        $end_is_reached = false;
-
-        foreach ($actions as $action => $_) {
-            // the label may be right after the statements
-            if ($action === self::ACTION_NONE || str_starts_with($action, self::ACTION_GOTO . ':')) {
-                $end_is_reached = true;
-            } else {
-                $control_actions[] = $action;
-            }
-        }
-
-        if ($end_is_reached) {
-            $control_actions[] = self::ACTION_NONE;
-        }
-
-        return $control_actions;
+        return array_keys($actions);
     }
 
     /**
      * The ways out of the statements, with ACTION_NONE if their end is reached. A `break` or `continue` of one of the
-     * $depth loops and switches around them is `BREAK:n` or `CONTINUE:n`, 0 being the outermost one, and a `goto` to a
-     * label that is not directly in them is `GOTO:label`.
+     * $depth loops and switches around them is `BREAK:n` or `CONTINUE:n`, 0 being the outermost one. A goto is
+     * `GOTO:label`, and the labels are there too, as `LABEL:label`.
      *
      * @param array<PhpParser\Node> $stmts
-     * @return non-empty-array<string, true>
+     * @return array<string, true>
      */
     private static function getActions(
         array $stmts,
@@ -141,14 +147,13 @@ final class ScopeAnalyzer
         bool $is_analysed,
     ): array {
         $actions = [];
-        $passed_labels = [];
         $end_is_reached = true;
 
         foreach ($stmts as $stmt) {
             if ($stmt instanceof PhpParser\Node\Stmt\Label) {
-                $goto = self::ACTION_GOTO . ':' . $stmt->name->name;
-                $passed_labels[$goto] = true;
-                $end_is_reached = $end_is_reached || isset($actions[$goto]);
+                // a goto anywhere in the function may go to it
+                $end_is_reached = true;
+                $actions[self::LABEL . ':' . $stmt->name->name] = true;
             }
 
             if (!$end_is_reached) {
@@ -182,14 +187,11 @@ final class ScopeAnalyzer
             $actions += $stmt_actions;
         }
 
-        // a goto to one of them stays in the statements
-        $actions = array_diff_key($actions, $passed_labels);
-
         if ($end_is_reached) {
             $actions[self::ACTION_NONE] = true;
         }
 
-        return $actions ?: [self::ACTION_STOP => true];
+        return $actions;
     }
 
     /**
@@ -201,7 +203,7 @@ final class ScopeAnalyzer
         ?NodeDataProvider $nodes,
     ): array {
         if ($stmt->expr instanceof PhpParser\Node\Expr\Exit_) {
-            return [self::ACTION_STOP => true];
+            return [self::ACTION_EXIT => true];
         }
 
         // a call of a function that always exits is an exit itself
@@ -243,7 +245,7 @@ final class ScopeAnalyzer
     }
 
     /**
-     * @return non-empty-array<string, true>
+     * @return array<string, true>
      */
     private static function getIfActions(
         PhpParser\Node\Stmt\If_ $stmt,
@@ -272,7 +274,7 @@ final class ScopeAnalyzer
     }
 
     /**
-     * @return non-empty-array<string, true>
+     * @return array<string, true>
      */
     private static function getSwitchActions(
         PhpParser\Node\Stmt\Switch_ $stmt,
@@ -313,7 +315,7 @@ final class ScopeAnalyzer
     }
 
     /**
-     * @return non-empty-array<string, true>
+     * @return array<string, true>
      */
     private static function getLoopActions(
         PhpParser\Node\Stmt\Foreach_|PhpParser\Node\Stmt\For_|PhpParser\Node\Stmt\While_|PhpParser\Node\Stmt\Do_ $stmt,
@@ -343,7 +345,7 @@ final class ScopeAnalyzer
         }
 
         // a loop nothing leaves never ends
-        return $actions ?: [self::ACTION_STOP => true];
+        return $actions ?: [self::ACTION_END => true];
     }
 
     /**
@@ -372,7 +374,7 @@ final class ScopeAnalyzer
     }
 
     /**
-     * @return non-empty-array<string, true>
+     * @return array<string, true>
      */
     private static function getTryActions(
         PhpParser\Node\Stmt\TryCatch $stmt,
@@ -387,7 +389,7 @@ final class ScopeAnalyzer
             $actions += self::getActions($catch->stmts, $nodes, $depth, $skip_impossible_else, $is_analysed);
         }
 
-        if (!$stmt->finally || $actions === [self::ACTION_STOP => true]) {
+        if (!$stmt->finally || $actions === [self::ACTION_EXIT => true]) {
             return $actions;
         }
 
@@ -401,7 +403,7 @@ final class ScopeAnalyzer
 
         // a finally that always leaves replaces how the try and the catches leave
         if (!isset($finally_actions[self::ACTION_NONE])) {
-            return $finally_actions + array_intersect_key($actions, [self::ACTION_STOP => true]);
+            return $finally_actions + array_intersect_key($actions, [self::ACTION_EXIT => true]);
         }
 
         unset($finally_actions[self::ACTION_NONE]);
