@@ -16330,14 +16330,46 @@ final class TaintTest extends TestCase
                         }
                     }',
             ],
+            'itemOfAnObjectWrittenByAForeachByReferenceDoesNotTaintTheObject' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, array<string, string>> */
+                    final class Table implements ArrayAccess {
+                        /** @var array<string, array<string, string>> */
+                        public array $rows = [];
+
+                        public function offsetExists(mixed $offset): bool {
+                            return isset($this->rows[$offset]);
+                        }
+
+                        public function offsetGet(mixed $offset): array {
+                            return $this->rows[$offset] ?? [];
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function load(Table $table): void {
+                        foreach ($table["a"] as &$row) {
+                            $row = (string) $_GET["x"];
+                        }
+                        echo $table["a"]["b"] ?? "";
+                    }',
+            ],
             'itemOfAnArrayItemOverwrittenByAForeachByReferenceHasNoTaint' => [
                 'code' => '<?php // --taint-analysis
-                    $rows = ["a" => ["key" => ""], "b" => (string) $_GET["value"]];
-                    foreach ($rows["a"] as &$row) {
-                        $row = "safe";
+                    /** @param array{a: array<string, string>, b: string} $rows */
+                    function show(array $rows, string $value): void {
+                        $rows["b"] = (string) $_GET["value"];
+                        foreach ($rows["a"] as &$row) {
+                            $row = htmlspecialchars($value, ENT_QUOTES);
+                        }
+                        unset($row);
+                        echo $rows["a"]["key"] ?? "";
                     }
-                    unset($row);
-                    echo $rows["a"]["key"];',
+
+                    show(["a" => [], "b" => ""], (string) $_GET["value"]);',
             ],
             'dontTaintArrayItemsOverwrittenByAForeachByReference' => [
                 'code' => '<?php // --taint-analysis
@@ -42372,6 +42404,65 @@ final class TaintTest extends TestCase
                             echo $this->rows["key"];
                         }
                     }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintStaticPropertyWrittenByAForeachByReferenceInATrait' => [
+                'code' => '<?php
+                    trait Loads {
+                        public static function load(): void {
+                            foreach (self::$rows as &$row) {
+                                $row = (string) $_GET["x"];
+                            }
+                        }
+                    }
+
+                    final class Table {
+                        use Loads;
+
+                        /** @var array<string, string> */
+                        public static array $rows = ["a" => ""];
+                    }
+
+                    Table::load();
+                    echo Table::$rows["a"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintMixedPropertyItemWrittenByAForeachByReference' => [
+                'code' => '<?php
+                    final class Table {
+                        /** @var array<string, mixed> */
+                        public array $rows = [];
+
+                        public function load(): void {
+                            /** @psalm-suppress MixedAssignment */
+                            foreach ($this->rows["a"] as &$row) {
+                                $row = (string) $_GET["x"];
+                            }
+                        }
+                    }
+
+                    $table = new Table();
+                    $table->load();
+                    /** @psalm-suppress MixedArrayAccess, MixedArgument */
+                    echo $table->rows["a"]["b"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintPropertyItemOfAComputedKeyWrittenByAForeachByReference' => [
+                'code' => '<?php
+                    final class Table {
+                        /** @var array<string, array<string, string>> */
+                        public array $rows = [];
+
+                        public function load(string $name): void {
+                            foreach ($this->rows[$name . "s"] as &$row) {
+                                $row = (string) $_GET["x"];
+                            }
+                        }
+                    }
+
+                    $table = new Table();
+                    $table->load("a");
+                    echo $table->rows["as"]["b"];',
                 'error_message' => 'TaintedHtml',
             ],
             'taintStaticPropertyItemWrittenByAForeachByReference' => [
