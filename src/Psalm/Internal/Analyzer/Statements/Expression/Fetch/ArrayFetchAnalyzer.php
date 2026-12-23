@@ -2362,6 +2362,8 @@ final class ArrayFetchAnalyzer
             && !$hasMixed
             && !$in_assignment
             && !$context->inside_isset
+            // unsetting an offset an array doesn't have does nothing
+            && !$context->inside_unset
         ) {
             IssueBuffer::maybeAdd(
                 new EmptyArrayAccess(
