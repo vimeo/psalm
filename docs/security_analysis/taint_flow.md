@@ -125,6 +125,15 @@ a template) get the path along which a method returns what its object holds with
 `=`, `arrayvalue-fetch`, `arrayvalue-fetch-'key'` given the types of the arguments of a call with a literal key,
 `arraykey-fetch` or `return`, or null for a method returning none of it.
 
+A container is a mutable object that other variables and function-likes may hold too, so what it holds is also what
+any code holding a container of its family (`ArrayObject` and `ArrayIterator`, `SplFixedArray`, `SplObjectStorage`,
+`SplDoublyLinkedList`, `SplHeap`, `SplPriorityQueue`, with their subclasses) puts into it: a container passed to a
+function filling it, assigned to another variable, returned, stored or captured by a closure holds what is put into it
+there. Only the containers a function-like creates (`$c = new ArrayObject()`) and only uses through the variable
+holding them (to get or set an element, call a method, iterate over it, or check it with `isset()`, `empty()` or
+`instanceof`) hold just what is put into them through that variable. At file scope, variables are globals, which any
+function-like may get, so their containers hold what the containers of their family that code shares hold.
+
 ### Callable result to return value hint
 
 ```php
