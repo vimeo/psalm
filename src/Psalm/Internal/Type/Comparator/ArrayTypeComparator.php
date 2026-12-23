@@ -40,7 +40,7 @@ final class ArrayTypeComparator
         TArray|TKeyedArray $input_type_part,
         TKeyedArray $list,
         bool $allow_interface_equality,
-        bool $allow_float_int_equality = true,
+        bool $allow_float_int_equality,
     ): bool {
         if ($input_type_part instanceof TKeyedArray) {
             foreach ($input_type_part->properties as $key => $_) {
@@ -85,7 +85,7 @@ final class ArrayTypeComparator
         Atomic $container_type_part,
         bool $allow_interface_equality,
         ?TypeComparisonResult $atomic_comparison_result,
-        bool $allow_float_int_equality = true,
+        bool $allow_float_int_equality,
     ): bool {
         if ($input_type_part instanceof TClassStringMap
             && $container_type_part instanceof TClassStringMap
@@ -101,110 +101,27 @@ final class ArrayTypeComparator
             );
         }
 
-        $all_types_contain = true;
-
-        // an array whose values can't exist is empty, whatever its keys
-        $is_empty_array = $input_type_part instanceof TArray
-            && !$input_type_part instanceof TNonEmptyArray
-            && $input_type_part->type_params[1]->isNever();
-
-        if ($is_empty_array
-            && (($container_type_part instanceof TArray
-                    && !$container_type_part instanceof TNonEmptyArray)
-                || ($container_type_part instanceof TKeyedArray
-                    && !$container_type_part->isNonEmpty())
-            )
-        ) {
-            return true;
-        }
-
-        if ($container_type_part instanceof TKeyedArray
-            && $input_type_part instanceof TArray
-            && !$input_type_part->type_params[1]->isNever()
-        ) {
-            $all_string_int_literals = true;
-
-            $properties = [];
-
-            $value = $input_type_part->type_params[1]->setPossiblyUndefined(true);
-
-            foreach ($input_type_part->type_params[0]->getAtomicTypes() as $atomic_key_type) {
-                if ($atomic_key_type instanceof TLiteralString || $atomic_key_type instanceof TLiteralInt) {
-                    $properties[$atomic_key_type->value] = $value;
-                } else {
-                    $all_string_int_literals = false;
-                }
-            }
-
-            if ($all_string_int_literals && $properties) {
-                $shape = TKeyedArray::make($properties);
-                assert($shape instanceof TKeyedArray);
-
-                return KeyedArrayComparator::isContainedBy(
-                    $codebase,
-                    $input_type_part instanceof TNonEmptyArray ? $shape->setNonEmpty() : $shape,
-                    $container_type_part,
-                    $allow_interface_equality,
-                    $atomic_comparison_result,
-                    $allow_float_int_equality,
-                );
-            }
-        }
-
-        if ($container_type_part instanceof TKeyedArray
-            && $container_type_part->is_list
-            && !$is_empty_array
-            && $input_type_part instanceof TArray
-        ) {
-            if ($atomic_comparison_result
-                && self::canBeList(
-                    $codebase,
-                    $input_type_part,
-                    $container_type_part,
-                    $allow_interface_equality,
-                    $allow_float_int_equality,
-                )
-            ) {
-                $atomic_comparison_result->type_coerced = true;
-            }
-            return false;
-        }
-
-        if ($container_type_part instanceof TKeyedArray
-            && $container_type_part->is_list
-            && $input_type_part instanceof TClassStringMap
-        ) {
-            return false;
-        }
-
-        // a generic array isn't known to have the keys a shape requires
-        $lacks_required_key = false;
-
-        if ($container_type_part instanceof TKeyedArray) {
-            if ($input_type_part instanceof TArray) {
-                foreach ($container_type_part->properties as $property) {
-                    if (!$property->possibly_undefined) {
-                        $lacks_required_key = true;
-                        break;
-                    }
-                }
-            }
-
-            $container_type_part = $container_type_part->getGenericArrayType();
-        }
-
         if ($input_type_part instanceof TClassStringMap) {
-            $input_type_part = new TArray([
-                $input_type_part->getStandinKeyParam(),
-                $input_type_part->value_param,
-            ]);
+            $input_type_part = self::getArrayOfMap($input_type_part);
         }
 
         if ($container_type_part instanceof TClassStringMap) {
-            $container_type_part = new TArray([
-                $container_type_part->getStandinKeyParam(),
-                $container_type_part->value_param,
-            ]);
+            $container_type_part = self::getArrayOfMap($container_type_part);
+        }
+
+        if ($container_type_part instanceof TKeyedArray) {
+            return self::isArrayContainedByShape(
+                $codebase,
+                $input_type_part instanceof TKeyedArray ? $input_type_part->getGenericArrayType() : $input_type_part,
+                $container_type_part,
+                $allow_interface_equality,
+                $atomic_comparison_result,
+                $allow_float_int_equality,
+            );
+        }
+
+        if (self::isEmptyArray($input_type_part) && !$container_type_part instanceof TNonEmptyArray) {
+            return true;
         }
 
         $input_values = null;
@@ -236,6 +153,173 @@ final class ArrayTypeComparator
                 )
                 : $input_type_part->getGenericArrayType();
         }
+
+        return self::isArrayContainedByArray(
+            $codebase,
+            $input_type_part,
+            $input_values,
+            $container_type_part,
+            $allow_interface_equality,
+            $atomic_comparison_result,
+            $allow_float_int_equality,
+        );
+    }
+
+    /**
+     * Whether an array that declares no key fits a shape, by the rules of an unsealed shape
+     */
+    private static function isArrayContainedByShape(
+        Codebase $codebase,
+        TArray $input,
+        TKeyedArray $container,
+        bool $allow_interface_equality,
+        ?TypeComparisonResult $atomic_comparison_result,
+        bool $allow_float_int_equality,
+    ): bool {
+        $is_empty_array = self::isEmptyArray($input);
+
+        if ($is_empty_array && !$container->isNonEmpty()) {
+            return true;
+        }
+
+        $input_shape = self::getShapeOfLiteralKeys($input);
+
+        if ($input_shape !== null) {
+            return KeyedArrayComparator::isContainedBy(
+                $codebase,
+                $input_shape,
+                $container,
+                $allow_interface_equality,
+                $atomic_comparison_result,
+                $allow_float_int_equality,
+            );
+        }
+
+        if ($container->is_list && !$is_empty_array) {
+            if ($atomic_comparison_result
+                && self::canBeList(
+                    $codebase,
+                    $input,
+                    $container,
+                    $allow_interface_equality,
+                    $allow_float_int_equality,
+                )
+            ) {
+                $atomic_comparison_result->type_coerced = true;
+            }
+
+            return false;
+        }
+
+        $requires_a_key = array_any(
+            $container->properties,
+            static fn(Union $property): bool => !$property->possibly_undefined,
+        );
+
+        // the array may have keys the shape doesn't declare: their values are those of its other items
+        $container_array = $container->fallback_params !== null && !$requires_a_key
+            ? $container->getGenericArrayTypeHolding($container->fallback_params[1])
+            : $container->getGenericArrayType();
+
+        if (!self::isArrayContainedByArray(
+            $codebase,
+            $input,
+            null,
+            $container_array,
+            $allow_interface_equality,
+            $atomic_comparison_result,
+            $allow_float_int_equality,
+        )) {
+            return false;
+        }
+
+        // the array isn't known to have the keys the shape requires
+        if ($requires_a_key) {
+            if ($atomic_comparison_result) {
+                $atomic_comparison_result->type_coerced = true;
+            }
+
+            return false;
+        }
+
+        if ($container->fallback_params === null) {
+            return true;
+        }
+
+        $all_types_contain = true;
+
+        foreach ($container->properties as $key => $_) {
+            if (!KeyedArrayComparator::isUndeclaredKeyContainedBy(
+                $codebase,
+                $input->type_params,
+                $key,
+                $container,
+                $allow_interface_equality,
+                $atomic_comparison_result,
+                $allow_float_int_equality,
+            )) {
+                $all_types_contain = false;
+            }
+        }
+
+        return $all_types_contain;
+    }
+
+    /**
+     * The shape of an array whose keys are all known
+     */
+    private static function getShapeOfLiteralKeys(TArray $array): ?TKeyedArray
+    {
+        [$key_type, $value_type] = $array->type_params;
+
+        if ($value_type->isNever()) {
+            return null;
+        }
+
+        $properties = [];
+
+        foreach ($key_type->getAtomicTypes() as $atomic_key_type) {
+            if (!$atomic_key_type instanceof TLiteralString && !$atomic_key_type instanceof TLiteralInt) {
+                return null;
+            }
+
+            $properties[$atomic_key_type->value] = $value_type->setPossiblyUndefined(true);
+        }
+
+        $shape = TKeyedArray::make($properties);
+        assert($shape instanceof TKeyedArray);
+
+        return $array instanceof TNonEmptyArray ? $shape->setNonEmpty() : $shape;
+    }
+
+    /**
+     * An array whose values can't exist is empty, whatever its keys
+     *
+     * @psalm-pure
+     */
+    private static function isEmptyArray(TArray|TKeyedArray $array): bool
+    {
+        return $array instanceof TArray && !$array instanceof TNonEmptyArray && $array->isEmptyArray();
+    }
+
+    private static function getArrayOfMap(TClassStringMap $map): TArray
+    {
+        return new TArray([$map->getStandinKeyParam(), $map->value_param]);
+    }
+
+    /**
+     * @param ?non-empty-list<Union> $input_values the types of the values, when each is compared on its own
+     */
+    private static function isArrayContainedByArray(
+        Codebase $codebase,
+        TArray $input_type_part,
+        ?array $input_values,
+        TArray $container_type_part,
+        bool $allow_interface_equality,
+        ?TypeComparisonResult $atomic_comparison_result,
+        bool $allow_float_int_equality,
+    ): bool {
+        $all_types_contain = true;
 
         foreach ($input_type_part->type_params as $i => $input_param) {
             $container_param = $container_type_part->type_params[$i];
@@ -272,24 +356,22 @@ final class ArrayTypeComparator
                     $atomic_comparison_result?->mergeFailedPart($param_comparison_result);
 
                     if (!$param_comparison_result->type_coerced_from_as_mixed) {
+                        if (!$atomic_comparison_result) {
+                            return false;
+                        }
+
                         $all_types_contain = false;
                     }
-                } else {
-                    if ($atomic_comparison_result) {
-                        $atomic_comparison_result->to_string_cast
-                            = $atomic_comparison_result->to_string_cast === true
-                                || $param_comparison_result->to_string_cast === true;
-                    }
+                } elseif ($atomic_comparison_result) {
+                    $atomic_comparison_result->to_string_cast = $atomic_comparison_result->to_string_cast === true
+                        || $param_comparison_result->to_string_cast === true;
                 }
 
                 $atomic_comparison_result?->addTypeVariableBounds($param_comparison_result);
             }
         }
 
-        if ($lacks_required_key
-            || ($container_type_part instanceof TNonEmptyArray
-                && !$input_type_part instanceof TNonEmptyArray)
-        ) {
+        if ($container_type_part instanceof TNonEmptyArray && !$input_type_part instanceof TNonEmptyArray) {
             if ($all_types_contain && $atomic_comparison_result) {
                 $atomic_comparison_result->type_coerced = true;
             }
@@ -318,7 +400,7 @@ final class ArrayTypeComparator
         TClassStringMap $container,
         bool $allow_interface_equality,
         ?TypeComparisonResult $atomic_comparison_result,
-        bool $allow_float_int_equality = true,
+        bool $allow_float_int_equality,
     ): bool {
         // a name no map inside these can declare: it would otherwise hide the template, or be taken for it
         $shared_name = $input->param_name . '=' . $container->param_name;

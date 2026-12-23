@@ -159,20 +159,14 @@ final class KeyedArrayComparator
                 // container compares them as a whole below)
                 if ($container_fallback_params !== null
                     && $input_fallback_params !== null
-                    && UnionTypeComparator::isContainedBy(
+                    && !self::isUndeclaredKeyContainedBy(
                         $codebase,
-                        is_string($key) ? Type::getString($key) : Type::getInt(false, $key),
-                        $input_fallback_params[0],
-                    )
-                    && !self::isPartContainedBy(
-                        $codebase,
-                        $input_fallback_params[1],
-                        $container_property_type,
+                        $input_fallback_params,
+                        $key,
+                        $container_type_part,
                         $allow_interface_equality,
                         $atomic_comparison_result,
                         $allow_float_int_equality,
-                        named_shape: $container_type_part,
-                        key: $key,
                     )
                 ) {
                     $all_types_contain = false;
@@ -302,6 +296,37 @@ final class KeyedArrayComparator
         }
 
         return $all_types_contain;
+    }
+
+    /**
+     * Whether the value an array may hold under a key it doesn't declare fits what the container declares for it
+     *
+     * @param array{Union, Union} $input_params the types of the keys the array doesn't declare and of their values
+     */
+    public static function isUndeclaredKeyContainedBy(
+        Codebase $codebase,
+        array $input_params,
+        int|string $key,
+        TKeyedArray $container,
+        bool $allow_interface_equality,
+        ?TypeComparisonResult $atomic_comparison_result,
+        bool $allow_float_int_equality,
+    ): bool {
+        return !UnionTypeComparator::isContainedBy(
+            $codebase,
+            is_string($key) ? Type::getString($key) : Type::getInt(false, $key),
+            $input_params[0],
+        )
+            || self::isPartContainedBy(
+                $codebase,
+                $input_params[1],
+                $container->properties[$key],
+                $allow_interface_equality,
+                $atomic_comparison_result,
+                $allow_float_int_equality,
+                named_shape: $container,
+                key: $key,
+            );
     }
 
     /**
