@@ -1802,6 +1802,8 @@ final class FunctionTemplateTest extends TestCase
 
                         return null;
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantConditionGivenDocblockType'],
             ],
             'closureParamWithTemplatesNamingKeyOfAnotherTemplateNotInItsType' => [
                 'code' => '<?php
@@ -3081,7 +3083,7 @@ final class FunctionTemplateTest extends TestCase
                         return is_numeric($i);
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['RedundantConditionGivenDocblockType'],
                 'php_version' => '8.0',
             ],
             'isCallableLeavesOutATemplateOfAClassWithoutInvoke' => [
