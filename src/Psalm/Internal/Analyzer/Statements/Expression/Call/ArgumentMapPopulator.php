@@ -9,16 +9,16 @@ use PhpParser\Node\Expr\FuncCall;
 use PhpParser\Node\Expr\MethodCall;
 use PhpParser\Node\Expr\New_;
 use PhpParser\Node\Expr\StaticCall;
+use PhpParser\Node\Stmt\Class_;
+use PhpToken;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 
-use function array_reverse;
-use function array_shift;
-use function is_string;
-use function reset;
+use function array_last;
 use function strlen;
 use function substr;
-use function token_get_all;
+
+use const T_IMPLEMENTS;
 
 /**
  * @internal
@@ -26,6 +26,8 @@ use function token_get_all;
 final class ArgumentMapPopulator
 {
     /**
+     * Records the code of each argument, from the parenthesis or comma before it to the one after it
+     *
      * @param MethodCall|StaticCall|FuncCall|New_ $stmt
      */
     public static function recordArgumentPositions(
@@ -34,114 +36,69 @@ final class ArgumentMapPopulator
         Codebase $codebase,
         string $function_reference,
     ): void {
-        $file_content = $codebase->file_provider->getContents($statements_analyzer->getFilePath());
+        $callee = $stmt instanceof New_ ? $stmt->class : $stmt->name;
 
-        // Find opening paren
-        $first_argument = $stmt->getArgs()[0] ?? null;
-        $first_argument_character = $first_argument !== null
-            ? $first_argument->getStartFilePos()
-            : $stmt->getEndFilePos();
-        $method_name_and_first_paren_source_code_length = $first_argument_character - $stmt->getStartFilePos();
-        // FIXME: There are weird ::__construct calls in the AST for `extends`
-        if ($method_name_and_first_paren_source_code_length <= 0) {
-            return;
+        if ($callee instanceof Class_) {
+            // the arguments of an anonymous class are inside its node, after its attributes
+            $position = array_last($callee->attrGroups)?->getEndFilePos() ?? $callee->getStartFilePos() - 1;
+        } else {
+            $position = $callee->getEndFilePos();
         }
-        $method_name_and_first_paren_source_code = substr(
-            $file_content,
-            $stmt->getStartFilePos(),
-            $method_name_and_first_paren_source_code_length,
-        );
-        $method_name_and_first_paren_tokens = token_get_all('<?php ' . $method_name_and_first_paren_source_code);
-        $opening_paren_position = $first_argument_character;
-        foreach (array_reverse($method_name_and_first_paren_tokens) as $token) {
-            $token = is_string($token) ? $token : $token[1];
-            $opening_paren_position -= strlen($token);
+        ++$position;
 
-            if ($token === '(') {
-                break;
-            }
-        }
-
-        // New instances can be created without parens
-        if ($opening_paren_position < $stmt->getStartFilePos()) {
+        // a call made up by Psalm, whose name isn't in the file
+        if ($position <= $stmt->getStartFilePos()) {
             return;
         }
 
-        // Record ranges of the source code that need to be tokenized to find commas
-        /** @var array{0: int, 1: int}[] $ranges */
-        $ranges = [];
+        $file_path = $statements_analyzer->getFilePath();
+        $file_contents = $codebase->file_provider->getContents($file_path);
+        $argument_start = null;
+        $argument_number = 0;
 
-        // Add range between opening paren and first argument
-        $first_argument = $stmt->getArgs()[0] ?? null;
-        $first_argument_starting_position = $first_argument !== null
-            ? $first_argument->getStartFilePos()
-            : $stmt->getEndFilePos();
-        $first_range_starting_position = $opening_paren_position + 1;
-        if ($first_range_starting_position !== $first_argument_starting_position) {
-            $ranges[] = [$first_range_starting_position, $first_argument_starting_position];
-        }
+        // only the code around the arguments is tokenized, theirs can have commas and parentheses
+        foreach ([...$stmt->getArgs(), null] as $next_argument) {
+            $gap_end = $next_argument?->getStartFilePos() ?? $stmt->getEndFilePos() + 1;
 
-        // Add range between arguments
-        foreach ($stmt->getArgs() as $i => $argument) {
-            $range_start = $argument->getEndFilePos() + 1;
-            $next_argument = $stmt->getArgs()[$i + 1] ?? null;
-            $range_end = $next_argument !== null
-                ? $next_argument->getStartFilePos()
-                : $stmt->getEndFilePos();
-
-            if ($range_start !== $range_end) {
-                $ranges[] = [$range_start, $range_end];
+            // a call made up by Psalm, whose arguments aren't written after its name
+            if ($gap_end < $position) {
+                return;
             }
-        }
 
-        $commas = [];
-        foreach ($ranges as $range) {
-            $position = $range[0];
-            $length = $range[1] - $position;
+            $gap = substr($file_contents, $position, $gap_end - $position);
 
-            if ($length > 0) {
-                $range_source_code = substr($file_content, $position, $length);
-                $range_tokens = token_get_all('<?php ' . $range_source_code);
+            foreach (PhpToken::tokenize('<?php ' . $gap) as $token) {
+                $token_start = $position + $token->pos - strlen('<?php ');
 
-                array_shift($range_tokens);
+                if ($argument_start === null) {
+                    // the comma is that of `call_user_func('foo', $argument)`, recorded as a call of `foo`
+                    if ($token->is(['(', ','])) {
+                        $argument_start = $token_start + 1;
+                    } elseif ($token->is([T_IMPLEMENTS, '{'])) {
+                        // an anonymous class without arguments
+                        return;
+                    }
+                } elseif ($token->is([',', ')'])) {
+                    $codebase->analyzer->addNodeArgument(
+                        $file_path,
+                        $argument_start,
+                        $token_start,
+                        $function_reference,
+                        $argument_number,
+                    );
 
-                $current_position = $position;
-                foreach ($range_tokens as $token) {
-                    $token = is_string($token) ? $token : $token[1];
-
-                    if ($token === ',') {
-                        $commas[] = $current_position;
+                    if ($token->text === ')') {
+                        return;
                     }
 
-                    $current_position += strlen($token);
+                    ++$argument_number;
+                    $argument_start = $token_start + 1;
                 }
             }
+
+            if ($next_argument !== null) {
+                $position = $next_argument->getEndFilePos() + 1;
+            }
         }
-
-        $argument_start_position = $opening_paren_position + 1;
-        $argument_number = 0;
-        while ($commas !== []) {
-            $comma = reset($commas);
-            array_shift($commas);
-
-            $codebase->analyzer->addNodeArgument(
-                $statements_analyzer->getFilePath(),
-                $argument_start_position,
-                $comma,
-                $function_reference,
-                $argument_number,
-            );
-
-            ++$argument_number;
-            $argument_start_position = $comma + 1;
-        }
-
-        $codebase->analyzer->addNodeArgument(
-            $statements_analyzer->getFilePath(),
-            $argument_start_position,
-            $stmt->getEndFilePos(),
-            $function_reference,
-            $argument_number,
-        );
     }
 }
