@@ -318,7 +318,7 @@ final class CoalesceAnalyzer
 
     /**
      * Whether the variable, or the item of one, is known to be set and not null. A property may be uninitialized
-     * whatever its type says, and one used as a key may have changed since the item was read.
+     * whatever its type says, and one read in a key may have changed since the item was read.
      */
     private static function isAlwaysSet(
         StatementsAnalyzer $statements_analyzer,
@@ -327,14 +327,17 @@ final class CoalesceAnalyzer
     ): bool {
         $root = $operand;
 
-        while ($root instanceof PhpParser\Node\Expr\ArrayDimFetch
-            && !$root->dim instanceof PhpParser\Node\Expr\PropertyFetch
-            && !$root->dim instanceof PhpParser\Node\Expr\StaticPropertyFetch
-        ) {
+        while ($root instanceof PhpParser\Node\Expr\ArrayDimFetch) {
             $root = $root->var;
         }
 
-        if (!$root instanceof PhpParser\Node\Expr\Variable) {
+        if (!$root instanceof PhpParser\Node\Expr\Variable
+            || (new PhpParser\NodeFinder())->findFirst(
+                $operand,
+                static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\PropertyFetch
+                    || $node instanceof PhpParser\Node\Expr\StaticPropertyFetch,
+            ) !== null
+        ) {
             return false;
         }
 

@@ -5266,13 +5266,19 @@ final class BinaryOperationTest extends TestCase
                     /** @var array<string, int> $numbers */
                     $numbers = [];
                     echo $numbers[Keys::$current];
-                    $itemUnderAProperty = $numbers[Keys::$current] ?? "default";',
+                    $itemUnderAProperty = $numbers[Keys::$current] ?? "default";
+
+                    /** @var array<string, string> $names */
+                    $names = [];
+                    echo $numbers[$names[Keys::$current]];
+                    $itemUnderANestedProperty = $numbers[$names[Keys::$current]] ?? "default";',
                 'assertions' => [
                     '$call===' => 'int',
                     '$assignment===' => 'int',
                     '$void===' => "'default'",
                     '$item===' => 'int',
                     '$itemUnderAProperty===' => "'default'|int",
+                    '$itemUnderANestedProperty===' => "'default'|int",
                 ],
                 'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainNull', 'TypeDoesNotContainType'],
             ],
