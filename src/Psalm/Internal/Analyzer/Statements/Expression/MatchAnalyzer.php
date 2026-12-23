@@ -38,11 +38,11 @@ use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
-use function array_diff;
+use function array_all;
+use function array_any;
 use function array_map;
 use function array_reverse;
 use function array_slice;
-use function array_values;
 use function count;
 use function in_array;
 use function intdiv;
@@ -99,7 +99,7 @@ final class MatchAnalyzer
         $ternary = null;
 
         foreach ($stmt->arms as $arm) {
-            if ($arm->conds) {
+            if ($arm->conds !== null && $arm->conds !== []) {
                 $arms[] = [$arm->conds, $arm];
                 $all_conds = [...$all_conds, ...$arm->conds];
             } else {
@@ -139,7 +139,9 @@ final class MatchAnalyzer
         }
 
         // the arms narrow the subject for what follows the match, but its exhaustiveness is judged on the type it had
-        $subject_type_before_arms = $switch_var_id !== null ? ($context->vars_in_scope[$switch_var_id] ?? null) : null;
+        $subject_type_before_arms = $switch_var_id !== null && !$match_condition instanceof VirtualFuncCall
+            ? $context->vars_in_scope[$switch_var_id] ?? null
+            : null;
         $context_before_arms = $switch_var_id !== null && !$has_default ? clone $context : null;
 
         $v = ExpressionAnalyzer::analyze($statements_analyzer, $ternary, $context);
@@ -196,9 +198,7 @@ final class MatchAnalyzer
         Context $context,
     ): void {
         $codebase = $statements_analyzer->codebase;
-
         $attributes = $match_condition->getAttributes();
-        $suppressed_by_the_analysis = ['IntMaskComparison'];
 
         // an array of more values than the config allows is not a shape, and `in_array()` over it
         // says nothing of the values left out by its negation
@@ -212,29 +212,20 @@ final class MatchAnalyzer
                 $all_conds,
             );
             $all_match_condition = self::joinWithOr($analyzed_conditions, $attributes);
-
-            // each arm's comparison was checked already: checking every value against the subject again only repeats it
-            $suppressed_by_the_analysis = [
-                ...$suppressed_by_the_analysis,
-                'RedundantCondition',
-                'RedundantConditionGivenDocblockType',
-                'TypeDoesNotContainType',
-                'DocblockTypeContradiction',
-            ];
         } else {
             $all_match_condition = self::getConditionOfAllArms($all_conds, $match_condition, $attributes);
             $analyzed_conditions = [$all_match_condition];
         }
 
-        $analysis_suppressions = array_values(
-            array_diff($suppressed_by_the_analysis, $statements_analyzer->getSuppressedIssues()),
-        );
-
-        $statements_analyzer->addSuppressedIssues($analysis_suppressions);
+        // every condition was checked in its arm already, with what the arms before it leave
+        IssueBuffer::startRecording();
 
         foreach ($analyzed_conditions as $analyzed_condition) {
             ExpressionAnalyzer::analyze($statements_analyzer, $analyzed_condition, $context);
         }
+
+        IssueBuffer::clearRecordingLevel();
+        IssueBuffer::stopRecording();
 
         $clauses = FormulaGenerator::getFormula(
             spl_object_id($all_match_condition),
@@ -246,8 +237,6 @@ final class MatchAnalyzer
             false,
             false,
         );
-
-        $statements_analyzer->removeSuppressedIssues($analysis_suppressions);
 
         $reconcilable_types = Algebra::getTruthsFromFormula(
             FormulaGenerator::getNegatedFormula(
@@ -279,7 +268,9 @@ final class MatchAnalyzer
 
             $unhandled_type = $vars_in_scope_reconciled[$switch_var_id] ?? null;
 
-            if ($unhandled_type !== null && self::isUnhandledTypeReported($unhandled_type)) {
+            if ($unhandled_type !== null
+                && self::isUnhandledTypeReported($statements_analyzer, $unhandled_type, $all_conds)
+            ) {
                 IssueBuffer::maybeAdd(
                     new UnhandledMatchCondition(
                         'This match expression is not exhaustive - consider values ' . $unhandled_type->getId(),
@@ -293,13 +284,23 @@ final class MatchAnalyzer
 
     /**
      * A match can't list every value of an open type like `string`: null and booleans are only reported when nothing
-     * else is left
+     * else is left, and when no arm may match them through a value that is not known (`$a => 1, !$a => 2`)
      *
-     * @psalm-mutation-free
+     * @param non-empty-list<PhpParser\Node\Expr> $all_conds
      */
-    private static function isUnhandledTypeReported(Union $type): bool
-    {
-        $only_null_or_bool = true;
+    private static function isUnhandledTypeReported(
+        StatementsAnalyzer $statements_analyzer,
+        Union $type,
+        array $all_conds,
+    ): bool {
+        $only_null_or_bool = !$type->isUnionEmpty()
+            && array_all($all_conds, static function (PhpParser\Node\Expr $cond) use ($statements_analyzer): bool {
+                $cond_type = $statements_analyzer->node_data->getType($cond);
+
+                return $cond_type !== null
+                    && $cond_type->isSingleAtomic()
+                    && AtomicKind::isSingleValue($cond_type->getSingleAtomic());
+            });
 
         foreach ($type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TNull) {
@@ -350,13 +351,16 @@ final class MatchAnalyzer
             )
             && !$cond->isPartialFunctionApplication()
             && $cond->getArgs()
+            && !array_any(
+                array_slice($cond->getArgs(), 1),
+                static fn(PhpParser\Node\Arg $arg): bool =>
+                    self::isWriting($statements_analyzer, $arg->value, $context),
+            )
         ) {
             $args = $cond->getArgs();
             $first_arg = $args[0];
 
-            $arg_subject = self::getVariableHoldingValue($statements_analyzer, $first_arg->value, $context);
-
-            [$variable, $var_id] = $arg_subject
+            [$variable, $var_id] = self::getVariableHoldingValue($statements_analyzer, $first_arg->value, $context)
                 ?? self::keepInTemporaryVariable($statements_analyzer, $first_arg->value, $context);
 
             $args[0] = new VirtualArg(
@@ -367,7 +371,7 @@ final class MatchAnalyzer
                 $first_arg->name,
             );
 
-            return [new VirtualFuncCall($cond->name, $args, $cond->getAttributes()), $arg_subject ? null : $var_id];
+            return [new VirtualFuncCall($cond->name, $args, $cond->getAttributes()), $var_id];
         }
 
         $subject = self::keepInTemporaryVariable($statements_analyzer, $cond, $context);
@@ -397,12 +401,35 @@ final class MatchAnalyzer
         $variable = ExpressionIdentifier::getVariableHoldingValue($expr);
         $var_id = ExpressionIdentifier::getExtendedVarId($variable, null, $statements_analyzer);
 
-        // what an assignment to an offset of an object or to a magic property leaves there is not known
-        if ($var_id === null || ($variable !== $expr && !isset($context->vars_in_scope[$var_id]))) {
+        if ($var_id === null || self::isWriting($statements_analyzer, $variable, $context)) {
+            return null;
+        }
+
+        // an offset of an object or a magic property may not read what was assigned to it
+        if ($variable !== $expr
+            && !$variable instanceof PhpParser\Node\Expr\Variable
+            && ($context->vars_in_scope[$var_id] ?? null)?->getId()
+                !== $statements_analyzer->node_data->getType($expr)?->getId()
+        ) {
             return null;
         }
 
         return [$variable, $var_id];
+    }
+
+    /**
+     * Whether evaluating the expression again could give something else, as it writes a variable (`$a[$i++]`)
+     */
+    private static function isWriting(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+        Context $context,
+    ): bool {
+        return FormulaGenerator::getAssignedVarIds(
+            $expr,
+            $context->self,
+            $statements_analyzer->node_data,
+        ) !== [];
     }
 
     /**
