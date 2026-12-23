@@ -11,6 +11,7 @@ use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\CoalesceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\MethodCallAnalyzer;
@@ -79,10 +80,12 @@ use Psalm\Type\Atomic\TCallableString;
 use Psalm\Type\Atomic\TClassConstant;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClassStringMap;
+use Psalm\Type\Atomic\TClosedResource;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
+use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralFloat;
@@ -96,8 +99,10 @@ use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumeric;
+use Psalm\Type\Atomic\TNumericString;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
+use Psalm\Type\Atomic\TResource;
 use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TSingleLetter;
 use Psalm\Type\Atomic\TString;
@@ -1362,7 +1367,14 @@ final class ArrayFetchAnalyzer
                     $has_valid_expected_offset,
                 );
 
-                if ($type !== $accessed_type) {
+                if ($type !== $accessed_type
+                    // the array a write makes is not one of the template: its shapes replace it
+                    || ($in_assignment
+                        && $key_values
+                        && $original_type instanceof TTemplateParam
+                        && $type instanceof TKeyedArray
+                        && $type->disjoint_shapes !== null)
+                ) {
                     $changed = true;
                     unset($types[$type_string]);
                     $types[$type->getKey()] = $type;
@@ -1715,10 +1727,7 @@ final class ArrayFetchAnalyzer
         }
 
         foreach ($offsets as $offset) {
-            $int_offset = ArrayAnalyzer::getLiteralArrayKeyInt($offset->value);
-            $item_var_id = $array_var_id . '['
-                . ($int_offset === false ? ExpressionIdentifier::quoteOffset((string) $offset->value) : $int_offset)
-                . ']';
+            $item_var_id = $array_var_id . '[' . ExpressionIdentifier::getLiteralOffsetId($offset->value) . ']';
 
             if (!isset($context->vars_in_scope[$item_var_id])
                 || $context->vars_in_scope[$item_var_id]->possibly_undefined
@@ -1842,8 +1851,8 @@ final class ArrayFetchAnalyzer
     }
 
     /**
-     * The key a write gives the array: PHP casts a float offset to an int and null to an empty string, and throws
-     * for an object or an array, so those are not keys the array can get
+     * The key a write gives the array: PHP casts a float or resource offset to an int and null to an empty string, and
+     * throws for an object or an array, so those are not keys the array can get
      *
      * @psalm-pure
      */
@@ -1859,8 +1868,15 @@ final class ArrayFetchAnalyzer
                     ? new TInt($atomic_type->from_docblock)
                     : new TLiteralInt($int, $atomic_type->from_docblock);
                 $changed = true;
-            } elseif ($atomic_type instanceof TFloat) {
+            } elseif ($atomic_type instanceof TFloat
+                || $atomic_type instanceof TResource
+                || $atomic_type instanceof TClosedResource
+            ) {
                 $atomic_type = new TInt($atomic_type->from_docblock);
+                $changed = true;
+            } elseif ($atomic_type instanceof TNumeric) {
+                $atomic_types['int'] ??= new TInt($atomic_type->from_docblock);
+                $atomic_type = new TNumericString($atomic_type->from_docblock);
                 $changed = true;
             } elseif ($atomic_type instanceof TNull) {
                 $atomic_type = TLiteralString::make('', $atomic_type->from_docblock);
@@ -1869,6 +1885,7 @@ final class ArrayFetchAnalyzer
                 || $atomic_type instanceof TNamedObject
                 || $atomic_type instanceof TArray
                 || $atomic_type instanceof TKeyedArray
+                || $atomic_type instanceof TIterable
             ) {
                 $changed = true;
                 continue;
@@ -1908,7 +1925,10 @@ final class ArrayFetchAnalyzer
         $statements_analyzer->countMixed($context, true);
 
         // an item passed by reference was reported as accessed when the argument was read
-        if (!$context->inside_isset && !$by_reference) {
+        if (!$context->inside_isset
+            && !$by_reference
+            && $stmt->getAttribute(CoalesceAnalyzer::COALESCED_OFFSET_ATTRIBUTE) !== true
+        ) {
             if ($in_assignment) {
                 IssueBuffer::maybeAdd(
                     new MixedArrayAssignment(
@@ -2788,6 +2808,11 @@ final class ArrayFetchAnalyzer
                     $has_valid_offset,
                 );
                 $written_shapes[] = $shape;
+            }
+
+            // reading the array a nested write goes through leaves its shapes as they are
+            if ($written_shapes === $type->disjoint_shapes) {
+                return;
             }
 
             $written_type = TypeCombiner::combine($written_shapes, $codebase)->getSingleAtomic();

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\PhpVisitor;
 
+use Exception;
 use LogicException;
 use Override;
 use PhpParser;
@@ -356,13 +357,13 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         }
 
         if (ExpressionIdentifier::isVarWrite($node)) {
-            $this->recordPropertyMutation($node->var);
+            $this->recordWrite($node->var);
         } elseif ($node instanceof PhpParser\Node\Stmt\Foreach_) {
             if ($node->keyVar !== null) {
-                $this->recordPropertyMutation($node->keyVar);
+                $this->recordWrite($node->keyVar);
             }
 
-            $this->recordPropertyMutation($node->valueVar);
+            $this->recordWrite($node->valueVar);
         } elseif ($node instanceof PhpParser\Node\Stmt\Unset_) {
             foreach ($node->vars as $var) {
                 // unsetting a whole property of `$this` leaves it uninitialized: it is not assigned
@@ -370,12 +371,12 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
                     || ($var instanceof PhpParser\Node\Expr\PropertyFetch
                         && !$var->var instanceof PhpParser\Node\Expr\Variable)
                 ) {
-                    $this->recordPropertyMutation($var);
+                    $this->recordWrite($var);
                 }
             }
         }
 
-        $this->recordPropertiesWrittenByReference($node);
+        $this->recordWritesByReference($node);
         $this->recordExternalEffects($node);
         $this->recordCallbacks($node);
 
@@ -426,12 +427,20 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
 
     private function addTypeAliasesOfDocblock(PhpParser\Comment\Doc $comment, PhpParser\Node $node): void
     {
+        $report = function (Exception $e) use ($node): void {
+            $this->file_storage->docblock_issues[] = new InvalidDocblock(
+                $e->getMessage(),
+                new CodeLocation($this->file_scanner, $node, null, true),
+            );
+        };
+
         try {
             $type_aliases = ClassLikeNodeScanner::getTypeAliasesFromComment(
                 $comment,
                 $this->aliases,
                 $this->type_aliases,
                 null,
+                $report,
             );
 
             foreach ($type_aliases as $type_alias) {
@@ -441,10 +450,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
 
             $this->type_aliases += $type_aliases;
         } catch (DocblockParseException | TypeParseTreeException $e) {
-            $this->file_storage->docblock_issues[] = new InvalidDocblock(
-                $e->getMessage(),
-                new CodeLocation($this->file_scanner, $node, null, true),
-            );
+            $report($e);
         }
     }
 
@@ -493,8 +499,8 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
 
         foreach ($classlike_node_scanner->type_aliases as $type_alias) {
             // a recursive alias of the class itself is no import, and has no line
-            if ($type_alias instanceof LinkableTypeAlias && $type_alias->line_number !== 0) {
-                $this->file_storage->type_imports[] = $type_alias;
+            if ($storage && $type_alias instanceof LinkableTypeAlias && $type_alias->line_number !== 0) {
+                $this->file_storage->type_imports[$storage->name][] = $type_alias;
             }
         }
 
@@ -647,20 +653,14 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         // a docblock type overrides the declared value to make stub constants configurable
         $doc_comment = $node->getDocComment();
         if ($doc_comment && $this->codebase->register_stub_files) {
-            try {
-                foreach (CommentAnalyzer::getTypeFromComment(
-                    $this->codebase,
-                    $doc_comment,
-                    $this->file_scanner,
-                    $this->aliases,
-                ) as $var_comment) {
-                    // only check the first @var comment
-                    $var_type = $var_comment->type;
-                    break;
-                }
-            } catch (DocblockParseException) {
-                // do nothing
-            }
+            // only check the first @var comment
+            $var_type = CommentAnalyzer::getTypeFromComment(
+                $this->codebase,
+                $doc_comment,
+                $this->file_scanner,
+                $this->aliases,
+                on_error: CommentAnalyzer::ignoreError(...),
+            )[0]->type;
         }
 
         $deprecated = $doc_comment !== null
@@ -903,18 +903,15 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         if (str_contains($text, 'var') || str_contains($text, 'taint-escape')) {
             $classlike_storage = $this->classlike_node_scanners ? end($this->classlike_node_scanners)->storage : null;
 
-            try {
-                $var_comments = CommentAnalyzer::getTypeFromComment(
-                    $this->codebase,
-                    $doc_comment,
-                    $this->file_scanner,
-                    $this->aliases,
-                    ($classlike_storage->template_types ?? []) + $this->getVisibleFunctionLikeTemplates(),
-                    $this->type_aliases,
-                );
-            } catch (DocblockParseException) {
-                // do nothing
-            }
+            $var_comments = CommentAnalyzer::getTypeFromComment(
+                $this->codebase,
+                $doc_comment,
+                $this->file_scanner,
+                $this->aliases,
+                ($classlike_storage->template_types ?? []) + $this->getVisibleFunctionLikeTemplates(),
+                $this->type_aliases,
+                CommentAnalyzer::ignoreError(...),
+            );
         }
 
         foreach ($var_comments as $var_comment) {
@@ -1151,10 +1148,11 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     }
 
     /**
-     * Records the properties that $node binds to a reference, or passes to a builtin function that writes them. Those
-     * passed to other function-likes are in FunctionLikeStorage::$param_calls: their parameters are not known yet.
+     * Records the properties and the globals that $node binds to a reference, or passes to a builtin function that
+     * writes them. Those passed to other function-likes are in FunctionLikeStorage::$param_calls: their parameters are
+     * not known yet.
      */
-    private function recordPropertiesWrittenByReference(PhpParser\Node $node): void
+    private function recordWritesByReference(PhpParser\Node $node): void
     {
         $targets = [];
 
@@ -1185,7 +1183,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         }
 
         foreach ($targets as $target) {
-            $this->recordPropertyMutation($target);
+            $this->recordWrite($target);
         }
     }
 
@@ -1210,9 +1208,9 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     }
 
     /**
-     * Records the property, or those of a destructuring, that the function-like being scanned writes
+     * Records the property or the global, or those of a destructuring, that the function-like being scanned writes
      */
-    private function recordPropertyMutation(PhpParser\Node\Expr $target): void
+    private function recordWrite(PhpParser\Node\Expr $target): void
     {
         $storage = $this->getFunctionLikeStorage();
 
@@ -1223,7 +1221,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         if ($target instanceof PhpParser\Node\Expr\List_ || $target instanceof PhpParser\Node\Expr\Array_) {
             foreach ($target->items as $item) {
                 if ($item !== null) {
-                    $this->recordPropertyMutation($item->value);
+                    $this->recordWrite($item->value);
                 }
             }
 
@@ -1232,6 +1230,27 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
 
         self::recordThisPropertyMutation($target, $storage);
         self::recordStaticPropertyMutation($target, $storage);
+        self::recordGlobalWrite($target, $storage);
+    }
+
+    /**
+     * Records that the function-like being scanned writes a global through `$GLOBALS['name']`, or an item of what it
+     * holds (see FunctionLikeStorage::$global_variables)
+     */
+    private static function recordGlobalWrite(PhpParser\Node\Expr $target, FunctionLikeStorage $storage): void
+    {
+        while ($target instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+            if ($target->var instanceof PhpParser\Node\Expr\Variable
+                && $target->var->name === 'GLOBALS'
+                && $target->dim instanceof PhpParser\Node\Scalar\String_
+                && $target->dim->value !== 'argv'
+                && $target->dim->value !== 'argc'
+            ) {
+                $storage->global_variables['$' . $target->dim->value] = true;
+            }
+
+            $target = $target->var;
+        }
     }
 
     /**

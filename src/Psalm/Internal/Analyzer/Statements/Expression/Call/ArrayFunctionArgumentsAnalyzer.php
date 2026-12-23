@@ -342,7 +342,7 @@ final class ArrayFunctionArgumentsAnalyzer
     /**
      * The type of the values `...` passes to a function from an argument of this type
      */
-    private static function getUnpackedValueType(Codebase $codebase, Union $arg_type): Union
+    public static function getUnpackedValueType(Codebase $codebase, Union $arg_type): Union
     {
         $value_type = null;
 
@@ -651,6 +651,8 @@ final class ArrayFunctionArgumentsAnalyzer
             } finally {
                 $node_data->unmarkEvaluated($evaluated_operands);
             }
+
+            ArrayAssignmentAnalyzer::forgetClausesOfWrittenLocation($statements_analyzer, $array_arg, $context);
 
             // the arguments are checked with the array the call was given
             if ($array_arg_type_before_call) {
@@ -1097,7 +1099,7 @@ final class ArrayFunctionArgumentsAnalyzer
      *
      * @psalm-external-mutation-free
      */
-    private static function renumberIntKeys(Atomic $type, int $max_shaped_array_size): Atomic
+    public static function renumberIntKeys(Atomic $type, int $max_shaped_array_size): Atomic
     {
         if (!$type instanceof TArray) {
             return $type;

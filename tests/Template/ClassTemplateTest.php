@@ -3869,7 +3869,7 @@ final class ClassTemplateTest extends TestCase
                         public function fromInstance() { return self::id($this->value); }
 
                         /** @return T */
-                        public static function fromSelf() { return self::id(self::make()); }
+                        public static function fromSelf() { return self::id(static::make()); }
 
                         /** @return T */
                         public static function fromStatic() { return static::id(static::make()); }
@@ -7775,6 +7775,185 @@ final class ClassTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'objectFitsAKeyArgumentWiderThanArrayKey' => [
+                'code' => '<?php
+                    final class Raw extends ArrayObject {}
+
+                    /** @extends ArrayObject<array-key, mixed> */
+                    final class Typed extends ArrayObject {}
+
+                    /** @return ArrayObject<mixed, mixed> */
+                    function raw(): ArrayObject {
+                        return new Raw();
+                    }
+
+                    /** @return ArrayObject<mixed, mixed> */
+                    function typed(): ArrayObject {
+                        return new Typed();
+                    }
+
+                    /**
+                     * @param ArrayObject<array-key, mixed> $object
+                     * @return ArrayObject<mixed, mixed>
+                     */
+                    function generic(ArrayObject $object): ArrayObject {
+                        return $object;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ImmutableDependency', 'InvalidTemplateParam', 'MissingTemplateParam'],
+            ],
+            'objectFitsAnArgumentWiderThanTheBound' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T of Animal */
+                    class Box {
+                        /** @var T */
+                        public $value;
+
+                        /** @param T $value */
+                        public function __construct($value) {
+                            $this->value = $value;
+                        }
+                    }
+
+                    /** @extends Box<Animal> */
+                    final class AnimalBox extends Box {}
+
+                    /** @param Box<mixed> $_box */
+                    function takesMixed(Box $_box): void {}
+
+                    /** @param Box<object> $_box */
+                    function takesObject(Box $_box): void {}
+
+                    /** @param Box<Animal> $box */
+                    function give(AnimalBox $animals, Box $box): void {
+                        takesMixed($animals);
+                        takesObject($animals);
+                        takesMixed($box);
+                        takesObject($box);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidTemplateParam'],
+            ],
+            'objectFitsAnArgumentWiderThanABoundNamingAnotherTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template K of array-key
+                     * @template V of K
+                     */
+                    abstract class Pair {}
+
+                    /** @extends Pair<int, int> */
+                    final class IntPair extends Pair {}
+
+                    /** @extends Pair<array-key, array-key> */
+                    final class KeyPair extends Pair {}
+
+                    /** @param Pair<int, mixed> $_pair */
+                    function takesInt(Pair $_pair): void {}
+
+                    /** @param Pair<mixed, mixed> $_pair */
+                    function takesAny(Pair $_pair): void {}
+
+                    function give(IntPair $ints, KeyPair $keys): void {
+                        takesInt($ints);
+                        takesAny($keys);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidTemplateParam'],
+            ],
+            'nestedObjectFitsAKeyArgumentWiderThanArrayKey' => [
+                'code' => '<?php
+                    /** @param ArrayObject<int, ArrayObject<mixed, mixed>> $_object */
+                    function takesMixed(ArrayObject $_object): void {}
+
+                    /** @param ArrayObject<int, ArrayObject<array-key, mixed>> $_object */
+                    function takesKeys(ArrayObject $_object): void {}
+
+                    /**
+                     * @param ArrayObject<int, ArrayObject<array-key, mixed>> $keys
+                     * @param ArrayObject<int, ArrayObject<mixed, mixed>> $mixed
+                     */
+                    function give(ArrayObject $keys, ArrayObject $mixed): void {
+                        takesMixed($keys);
+                        takesKeys($mixed);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidTemplateParam'],
+            ],
+            'objectFitsAnArgumentWithTheTypesOfItsLiteralsAndItsOtherParts' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Box {
+                        /** @var T */
+                        public $value;
+
+                        /** @param T $value */
+                        public function __construct($value) {
+                            $this->value = $value;
+                        }
+                    }
+
+                    enum Suit {
+                        case Hearts;
+                        case Spades;
+                    }
+
+                    /** @param Box<Dog|bool> $_box */
+                    function takesDogOrBool(Box $_box): void {}
+
+                    /** @param Box<int|string> $_box */
+                    function takesIntOrString(Box $_box): void {}
+
+                    /** @param Box<Suit|null> $_box */
+                    function takesSuitOrNull(Box $_box): void {}
+
+                    /**
+                     * @param Box<Dog|false> $dog
+                     * @param Box<int|"a"> $int
+                     * @param Box<Suit::Hearts|null> $suit
+                     */
+                    function give(Box $dog, Box $int, Box $suit): void {
+                        takesDogOrBool($dog);
+                        takesIntOrString($int);
+                        takesSuitOrNull($suit);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'objectOfStaticFitsAnArgumentOfStatic' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Box {
+                        /** @var T */
+                        public $value;
+
+                        /** @param T $value */
+                        public function __construct($value) {
+                            $this->value = $value;
+                        }
+                    }
+
+                    class A {
+                        /** @param Box<static> $_box */
+                        protected function take(Box $_box): void {}
+
+                        /** @param Box<static> $box */
+                        public function give(Box $box): void {
+                            $this->take($box);
+                        }
+                    }',
+                'assertions' => [],
+            ],
             'classStringOfAGenericChildIsThatOfItsParentHoldingItsTemplate' => [
                 'code' => '<?php
                     /** @template T */
@@ -9860,6 +10039,247 @@ final class ClassTemplateTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:42',
+            ],
+            'narrowerObjectDoesNotFitAnArgumentWiderThanTheBound' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T of Animal */
+                    class Box {
+                        /** @var T */
+                        public $value;
+
+                        /** @param T $value */
+                        public function __construct($value) {
+                            $this->value = $value;
+                        }
+                    }
+
+                    /** @extends Box<Dog> */
+                    final class DogBox extends Box {}
+
+                    /** @param Box<mixed> $_box */
+                    function takesMixed(Box $_box): void {}
+
+                    function give(DogBox $box): void {
+                        takesMixed($box);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => ['InvalidTemplateParam'],
+            ],
+            'objectWithAnArgumentWiderThanTheBoundDoesNotFitTheBound' => [
+                'code' => '<?php
+                    class Animal {}
+                    class Plant {}
+
+                    /** @template T of Animal */
+                    interface Cage {}
+
+                    /** @param Cage<Animal> $_cage */
+                    function takesAnimal(Cage $_cage): void {}
+
+                    /** @param Cage<Animal|Plant> $cage */
+                    function give(Cage $cage): void {
+                        takesAnimal($cage);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => ['InvalidTemplateParam'],
+            ],
+            'narrowerKeyDoesNotFitAKeyArgumentWiderThanArrayKey' => [
+                'code' => '<?php
+                    /** @param ArrayObject<mixed, mixed> $_object */
+                    function takesMixed(ArrayObject $_object): void {}
+
+                    /** @param ArrayObject<int, mixed> $object */
+                    function give(ArrayObject $object): void {
+                        takesMixed($object);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => ['InvalidTemplateParam'],
+            ],
+            'valueDoesNotFitAMixedArgumentOfATemplateWithoutABound' => [
+                'code' => '<?php
+                    /** @param ArrayObject<mixed, mixed> $_object */
+                    function takesMixed(ArrayObject $_object): void {}
+
+                    /** @param ArrayObject<array-key, string> $object */
+                    function give(ArrayObject $object): void {
+                        takesMixed($object);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => ['InvalidTemplateParam'],
+            ],
+            'literalDoesNotLetAnotherPartOfAnArgumentBeNarrower' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Box {
+                        /** @var T */
+                        public $value;
+
+                        /** @param T $value */
+                        public function __construct($value) {
+                            $this->value = $value;
+                        }
+                    }
+
+                    /** @param Box<Animal|false> $_box */
+                    function takesAnimal(Box $_box): void {}
+
+                    /** @param Box<Dog|false> $box */
+                    function give(Box $box): void {
+                        takesAnimal($box);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'literalDoesNotLetAnArgumentHoldAnotherType' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Box {
+                        /** @var T */
+                        public $value;
+
+                        /** @param T $value */
+                        public function __construct($value) {
+                            $this->value = $value;
+                        }
+                    }
+
+                    /** @param Box<Dog|false|null> $_box */
+                    function takesNull(Box $_box): void {}
+
+                    /** @param Box<Dog|false> $box */
+                    function give(Box $box): void {
+                        takesNull($box);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'literalDoesNotLetAnArgumentBeMixed' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Box {
+                        /** @var T */
+                        public $value;
+
+                        /** @param T $value */
+                        public function __construct($value) {
+                            $this->value = $value;
+                        }
+                    }
+
+                    /** @param Box<mixed> $_box */
+                    function takesMixed(Box $_box): void {}
+
+                    /** @param Box<Dog|false> $box */
+                    function give(Box $box): void {
+                        takesMixed($box);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'objectOfStaticDoesNotFitAnArgumentOfStaticOrNull' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Box {
+                        /** @var T */
+                        public $value;
+
+                        /** @param T $value */
+                        public function __construct($value) {
+                            $this->value = $value;
+                        }
+                    }
+
+                    class A {
+                        /** @param Box<static|null> $_box */
+                        protected function take(Box $_box): void {}
+
+                        /** @param Box<static> $box */
+                        public function give(Box $box): void {
+                            $this->take($box);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'mixedArgumentDoesNotHideAnotherThatIsNotTheSame' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /**
+                     * @template K
+                     * @template V
+                     */
+                    interface Pair {}
+
+                    /** @param Pair<int, Animal> $_pair */
+                    function takesPair(Pair $_pair): void {}
+
+                    /** @param Pair<mixed, Dog> $pair */
+                    function give(Pair $pair): void {
+                        takesPair($pair);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'templateDoesNotFitAnArgumentWiderThanItsBound' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T of Animal */
+                    class Box {
+                        /** @var T */
+                        public $value;
+
+                        /** @param T $value */
+                        public function __construct($value) {
+                            $this->value = $value;
+                        }
+                    }
+
+                    /** @param Box<object> $_box */
+                    function takesObject(Box $_box): void {}
+
+                    /**
+                     * @template T of Animal
+                     * @param Box<T> $box
+                     */
+                    function give(Box $box): void {
+                        takesObject($box);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => ['InvalidTemplateParam'],
+            ],
+            'narrowerObjectDoesNotFitAnArgumentWiderThanABoundNamingAnotherTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template K of array-key
+                     * @template V of K
+                     */
+                    abstract class Pair {}
+
+                    /** @extends Pair<array-key, int> */
+                    final class IntPair extends Pair {}
+
+                    /** @param Pair<mixed, mixed> $_pair */
+                    function takesAny(Pair $_pair): void {}
+
+                    function give(IntPair $ints): void {
+                        takesAny($ints);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => ['InvalidTemplateParam'],
             ],
             'returnedThisDoesNotHaveOtherTypeArgumentsThanTheSelfOutType' => [
                 'code' => '<?php

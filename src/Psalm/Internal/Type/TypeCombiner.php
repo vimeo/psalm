@@ -1061,9 +1061,18 @@ final class TypeCombiner
         }
 
         $properties = [];
+        $narrowed_from = [];
 
         foreach (array_intersect_key($existing->properties, $type->properties) as $name => $property) {
             $properties[$name] = Type::combineUnionTypes($property, $type->properties[$name], $codebase);
+
+            if (isset($existing->narrowed_from[$name]) || isset($type->narrowed_from[$name])) {
+                $narrowed_from[$name] = Type::combineUnionTypes(
+                    $existing->narrowed_from[$name] ?? $property,
+                    $type->narrowed_from[$name] ?? $type->properties[$name],
+                    $codebase,
+                );
+            }
         }
 
         return new TObjectWithProperties(
@@ -1071,6 +1080,7 @@ final class TypeCombiner
             array_intersect_assoc($existing->methods, $type->methods),
             self::getSharedExtraTypes($existing->extra_types, $type->extra_types),
             $existing->from_docblock && $type->from_docblock,
+            $narrowed_from,
         );
     }
 
@@ -2908,6 +2918,50 @@ final class TypeCombiner
         }
 
         return $shapes;
+    }
+
+    /**
+     * Writes an item under a key that each disjoint shape of an array has. The other properties of the array stay as
+     * they are: they are those of the shapes, already combined.
+     *
+     * @return TKeyedArray|null null when the written shapes have to be combined
+     */
+    public static function writeItemOfEachShape(
+        TKeyedArray $array,
+        int|string $key,
+        Union $item_type,
+        Codebase $codebase,
+    ): ?TKeyedArray {
+        $item_type = $item_type->setPossiblyUndefined(false);
+        $written_shapes = [];
+        foreach ($array->getDisjointShapes() as $shape) {
+            if (!isset($shape->properties[$key])) {
+                return null;
+            }
+
+            $properties = $shape->properties;
+            $properties[$key] = $item_type;
+            $written_shape = $shape->setProperties($properties);
+            if (!$written_shape instanceof TKeyedArray) {
+                return null;
+            }
+
+            $written_shapes = self::addDisjointShape($written_shapes, $written_shape, $codebase);
+            if ($written_shapes === null) {
+                return null;
+            }
+        }
+
+        // shapes the write makes the same: the array is what they combine to
+        if (count($written_shapes) === 1) {
+            return null;
+        }
+
+        $properties = $array->properties;
+        $properties[$key] = $item_type;
+        $written_array = $array->setProperties($properties);
+
+        return $written_array instanceof TKeyedArray ? $written_array->setDisjointShapes($written_shapes) : null;
     }
 
     /**

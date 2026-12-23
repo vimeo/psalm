@@ -71,6 +71,24 @@ final class ScopeAnalyzerTest extends TestCase
     }
 
     #[Test]
+    public function testDefaultThatFallsThroughIntoALastCaseThatReturns(): void
+    {
+        self::assertSame(
+            [ScopeAnalyzer::ACTION_RETURN],
+            self::switchActions('default: ++$mode; case 1: return 1;'),
+        );
+    }
+
+    #[Test]
+    public function testDefaultThatLeavesTheLoopDoesNotReachTheEndOfTheSwitch(): void
+    {
+        self::assertEqualsCanonicalizing(
+            [ScopeAnalyzer::ACTION_RETURN, ScopeAnalyzer::ACTION_LEAVE_LOOP],
+            self::switchActions('case 0: return 1; default: break 2;'),
+        );
+    }
+
+    #[Test]
     public function testDeeplyNestedSwitchesDoNotDuplicateExitActions(): void
     {
         // A switch can return, break or continue an enclosing loop. Without deduplication,

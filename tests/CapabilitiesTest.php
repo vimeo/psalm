@@ -9174,6 +9174,18 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'ImpureStaticProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:25 - The context is write-globals but reading a static property requires read-globals',
             ],
+            'variableVariableAfterExtractNeedsReadProps' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-capabilities write-refs
+                     * @param array<string, mixed> $vars
+                     */
+                    function has(array $vars, string $name): bool {
+                        extract($vars);
+                        return isset($$name);
+                    }',
+                'error_message' => 'ImpureVariable',
+            ],
             'pureMethodCannotUseThis' => [
                 'code' => '<?php
                     final class Obj {
@@ -11430,6 +11442,22 @@ final class CapabilitiesTest extends TestCase
                         unset($v[0]);
                     }',
                 'error_message' => 'ImpureMethodCall',
+            ],
+            'writingAGlobalTheFileScopeBoundToAReturnedReferenceWritesAGlobal' => [
+                'code' => '<?php
+                    /** @return array<string, int> */
+                    function &store(): array {
+                        /** @var array<string, int> $store */
+                        static $store = [];
+                        return $store;
+                    }
+                    $g = &store();
+                    /** @psalm-capabilities read-globals|write-refs */
+                    function f(): void {
+                        global $g;
+                        $g["a"] = 1;
+                    }',
+                'error_message' => 'ImpureGlobalVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:',
             ],
             'unsettingAnElementOfAGlobalVariableWritesIt' => [
                 'code' => '<?php

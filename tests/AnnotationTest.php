@@ -15,6 +15,7 @@ use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_column;
+use function array_keys;
 use function array_map;
 
 use const DIRECTORY_SEPARATOR;
@@ -255,6 +256,248 @@ final class AnnotationTest extends TestCase
             ['MissingDocblockType'],
             array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'),
         );
+    }
+
+    /**
+     * @param list<string> $expected
+     */
+    #[DataProvider('providerVarDocblockIssues')]
+    public function testVarDocblockIssuesAreReportedOnce(string $code, array $expected): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile($file_path, '<?php ' . $code);
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            $expected,
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{string, list<string>}>
+     * @psalm-pure
+     */
+    public static function providerVarDocblockIssues(): iterable
+    {
+        yield 'malformedTypeAboveStatic' => [
+            'function f(): void {
+                /** @var array<int]> $a */
+                static $a = 1, $b = 2;
+            }',
+            ['InvalidDocblock: Invalid string array<int]> $a'],
+        ];
+        yield 'malformedTypeAboveGlobal' => [
+            'function f(): void {
+                /** @var array<int]> $argc */
+                global $argc, $argv;
+                echo $argc, count($argv);
+            }',
+            ['InvalidDocblock: Invalid string array<int]> $argc'],
+        ];
+        yield 'undefinedClassAboveStatic' => [
+            'function f(): void {
+                /** @var Undefined $a */
+                static $a, $b;
+            }',
+            [
+                'UndefinedDocblockClass: Docblock-defined class, interface or enum named Undefined does not exist',
+            ],
+        ];
+        yield 'unknownTagAndTypeAboveAssignment' => [
+            '/** @return mixed */
+            function m() { return 1; }
+            /**
+             * @psalm-foo
+             * @var int $a
+             */
+            $a = m();
+            /** @psalm-trace $a */
+            echo $a;',
+            ['InvalidDocblock: Unrecognised annotation @psalm-foo', 'Trace: $a: int'],
+        ];
+        yield 'malformedTypeAndAnotherAboveAssignment' => [
+            '/** @return array{mixed, mixed} */
+            function m() { return [1, 2]; }
+            /**
+             * @var array<int]> $a
+             * @var int $b
+             */
+            [$a, $b] = m();
+            /** @psalm-trace $b */
+            echo $b, gettype($a);',
+            [
+                'InvalidDocblock: Invalid string array<int]> $a',
+                'MixedAssignment: Unable to determine the type that $a is being assigned to',
+                'Trace: $b: int',
+            ],
+        ];
+        yield 'malformedTypeOfAReadonlyProperty' => [
+            'final class A {
+                /**
+                 * @readonly
+                 * @var array<int]>
+                 */
+                public int $p = 1;
+            }
+            (new A())->p = 2;',
+            ['InaccessibleProperty: A::$p is marked readonly', 'InvalidDocblock: Invalid string array<int]>'],
+        ];
+        yield 'malformedTypeOfAReadonlyPromotedProperty' => [
+            'final class A {
+                public function __construct(
+                    /**
+                     * @readonly
+                     * @var array<int]>
+                     */
+                    public int $p,
+                ) {}
+            }
+            (new A(1))->p = 2;',
+            [
+                'InaccessibleProperty: A::$p is marked readonly',
+                'InvalidDocblock: Invalid string array<int]> in docblock for A::__construct',
+            ],
+        ];
+        yield 'malformedTypeAndAnotherAboveForeach' => [
+            '/** @param list<mixed> $values */
+            function f(array $values): void {
+                /**
+                 * @var array<int]> $key
+                 * @var int $value
+                 */
+                foreach ($values as $value) {
+                    /** @psalm-trace $value */
+                    echo $value;
+                }
+            }',
+            ['InvalidDocblock: Invalid string array<int]> $key', 'Trace: $value: int'],
+        ];
+        yield 'unknownTagOfAClass' => [
+            '/**
+             * @psalm-foo
+             * @psalm-type Row = array{id: int}
+             * @property Row $row
+             */
+            final class A {
+                public function __get(string $name): mixed { return $name; }
+            }
+            $row = (new A())->row;
+            /** @psalm-trace $row */
+            echo $row["id"];',
+            ['Trace: $row: array{id: int}', 'InvalidDocblock: Unrecognised annotation @psalm-foo'],
+        ];
+        yield 'malformedMethodOfAClass' => [
+            '/**
+             * @method bad(int|array<int $x)
+             * @method int good()
+             */
+            final class A {
+                public function __call(string $name, array $args): mixed { return $name; }
+            }
+            $good = (new A())->good();
+            /** @psalm-trace $good */
+            echo $good;',
+            [
+                'Trace: $good: int',
+                'InvalidDocblock: bad(int|array<int $x) is not a valid method: Unterminated bracket in docblock for A',
+            ],
+        ];
+        yield 'malformedTagInADocblockWithAnImport' => [
+            '/** @psalm-type Row = array{id: int} */
+            final class Schema {}
+            /**
+             * @psalm-import-type Row from Schema
+             * @property array<int]> $p
+             */
+            /** The class */
+            final class A {
+                /** @return Row */
+                public function row(): array { return ["id" => 1]; }
+            }
+            $row = (new A())->row();
+            /** @psalm-trace $row */
+            echo $row["id"];',
+            ['Trace: $row: array{id: int}'],
+        ];
+        yield 'unknownTagOfAConstant' => [
+            'class A {
+                /**
+                 * @psalm-foo
+                 * @var list<int>
+                 */
+                public const P = [];
+            }
+            /** @param class-string<A> $class */
+            function f(string $class): void {
+                $p = $class::P;
+                /** @psalm-trace $p */
+                echo count($p);
+            }',
+            ['InvalidDocblock: Unrecognised annotation @psalm-foo', 'Trace: $p: list<int>'],
+        ];
+        yield 'unknownTagOfADeprecatedEnumCase' => [
+            'enum E {
+                /**
+                 * @psalm-foo
+                 * @deprecated
+                 */
+                case A;
+            }
+            echo E::A->name;',
+            [
+                'InvalidDocblock: Unrecognised annotation @psalm-foo',
+                'DeprecatedConstant: Enum Case E::A is marked as deprecated',
+            ],
+        ];
+        yield 'unknownTagOfAProperty' => [
+            'final class A {
+                /**
+                 * @psalm-foo
+                 * @var list<int>
+                 */
+                public array $p = [];
+            }
+            $p = (new A())->p;
+            /** @psalm-trace $p */
+            echo count($p);',
+            ['InvalidDocblock: Unrecognised annotation @psalm-foo', 'Trace: $p: list<int>'],
+        ];
+    }
+
+    public function testMalformedMethodDoesNotSealTheMethods(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @method int good() */
+                final class Sealed {}
+
+                /**
+                 * @method int good()
+                 * @method bad(int|array<int $x)
+                 */
+                final class Unreadable {}',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $storage_provider = $this->project_analyzer->getCodebase()->classlike_storage_provider;
+
+        self::assertTrue($storage_provider->get('Sealed')->sealed_methods);
+        self::assertNull($storage_provider->get('Unreadable')->sealed_methods);
+        self::assertSame(['good'], array_keys($storage_provider->get('Unreadable')->pseudo_methods));
     }
 
     public function testVariadicListAnnotationWithWrongValuesIsReportedOnce(): void
@@ -691,6 +934,25 @@ final class AnnotationTest extends TestCase
                     '$returned===' => 'array<array-key, mixed>',
                 ],
                 'ignored_issues' => ['InvalidDocblock', 'MixedAssignment'],
+            ],
+            'malformedTagLeavesTheOtherTagsOfTheDocblock' => [
+                'code' => '<?php
+                    /**
+                     * @param array<int, string> $names
+                     * @param array<int]> $other
+                     * @return list<string>
+                     * @throws
+                     */
+                    function values(array $names, array $other): array {
+                        return $other === [] ? array_values($names) : [];
+                    }
+
+                    $values = values(["a"], []);
+                    echo count($values);',
+                'assertions' => [
+                    '$values===' => 'list<string>',
+                ],
+                'ignored_issues' => ['InvalidDocblock', 'MissingDocblockType'],
             ],
             'duplicatedParamTagOfAMethodLeavesTheOtherTagsOfTheDocblock' => [
                 'code' => '<?php
@@ -5179,6 +5441,16 @@ final class AnnotationTest extends TestCase
                     function fooBar(): void {
                     }',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:21 - Badly-formatted @param',
+            ],
+            'returnInBraces' => [
+                'code' => '<?php
+                    /**
+                     * @return {array}
+                     */
+                    function fooBar(): array {
+                        return [];
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:21 - Badly-formatted @return',
             ],
             'invalidSlashWithString' => [
                 'code' => '<?php

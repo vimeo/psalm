@@ -10,7 +10,7 @@ use PhpParser\Node\Expr\PropertyFetch;
 use PhpParser\Node\Expr\Variable;
 use Psalm\CodeLocation;
 use Psalm\Context;
-use Psalm\Internal\Analyzer\InheritedMethodTaints;
+use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\MethodCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\UnsetAnalyzer;
@@ -22,7 +22,6 @@ use Psalm\Node\Expr\VirtualPipeValue;
 use Psalm\Node\Scalar\VirtualString;
 use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualIdentifier;
-use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TMixed;
@@ -74,9 +73,7 @@ final class DynamicPropertyTaints
         $name_args = [new VirtualArg($name)];
         $is_unset_target = $context->inside_unset && $stmt->getAttribute(UnsetAnalyzer::TARGET_ATTRIBUTE) === true;
 
-        $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
-        $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
-        $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
+        [$added_taints, $removed_taints] = $statements_analyzer->getHandlerTaints($stmt, $context);
 
         $object_path_types = [];
         $property_nodes = [];
@@ -167,8 +164,11 @@ final class DynamicPropertyTaints
     }
 
     /**
-     * Sets the properties $stmt can be, of an object of $object_type, to a value of $value_type, that of $value
-     * unless it is null
+     * Sets the properties $stmt can be, of an object of $object_type, to a value of $value_type
+     *
+     * @param ?Expr $value the expression assigned, or the one a foreach takes the value from, if any
+     * @param bool $is_indirect whether an element of the property is written, or a reference to it: PHP calls `__get`,
+     *                          not `__set`, and what `&__get` returns is written
      */
     public static function taintAssignment(
         StatementsAnalyzer $statements_analyzer,
@@ -178,6 +178,7 @@ final class DynamicPropertyTaints
         ?Expr $value,
         Union $value_type,
         Context $context,
+        bool $is_indirect = false,
     ): void {
         $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
 
@@ -186,19 +187,17 @@ final class DynamicPropertyTaints
         }
 
         $codebase = $statements_analyzer->codebase;
-        $object_types = self::getObjectTypes($object_type);
 
-        if ($value !== null) {
-            $args = [new VirtualArg($name), new VirtualArg($value)];
-
-            foreach ($object_types as $atomic) {
-                $class_storage = self::getClassStorage($statements_analyzer, $atomic);
-
-                if ($class_storage !== null && isset($class_storage->declaring_method_ids['__set'])) {
-                    self::callMagicMethod($statements_analyzer, $stmt, $atomic, '__set', $args, $context);
-                }
-            }
-        }
+        // a list, a loop, an element or a reference sets a value that no expression gives as it is. A `@var` may change
+        // the type of the expression assigned, not its nodes.
+        $value_arg = $value !== null
+            && $statements_analyzer->node_data->getType($value)?->parent_nodes === $value_type->parent_nodes
+            ? new VirtualArg($value)
+            : null;
+        $set_args = [
+            new VirtualArg($name),
+            $value_arg ?? new VirtualArg(new VirtualPipeValue($value_type, $stmt->getAttributes())),
+        ];
 
         $location = new CodeLocation($statements_analyzer, $stmt);
         $write_node = DataFlowNode::getForAssignment(
@@ -207,10 +206,8 @@ final class DynamicPropertyTaints
         );
         $graph->addNode($write_node);
 
-        $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
-        $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
-        $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event)
-            | $value_type->getTaintsToRemove($codebase->getInputTaints());
+        [$added_taints, $removed_taints] = $statements_analyzer->getHandlerTaints($stmt, $context);
+        $removed_taints |= $value_type->getTaintsToRemove($codebase->getInputTaints());
 
         $taints = $added_taints & ~$removed_taints;
         if ($taints !== 0) {
@@ -224,7 +221,7 @@ final class DynamicPropertyTaints
         $names = TaintStore::getNames($statements_analyzer, $name);
         $object_path_types = [];
 
-        foreach ($object_types as $atomic) {
+        foreach (self::getObjectTypes($object_type) as $atomic) {
             $class_storage = self::getClassStorage($statements_analyzer, $atomic);
 
             if ($class_storage === null) {
@@ -232,9 +229,23 @@ final class DynamicPropertyTaints
                     ...$object_path_types,
                     ...ReceiverPropertyTaints::getKeyPathTypes('assignment', $names),
                 ];
-            } elseif ($class_storage->is_enum) {
+
                 continue;
-            } elseif ($class_storage->specialize_instance) {
+            }
+
+            if ($class_storage->is_enum) {
+                continue;
+            }
+
+            $get_id = $class_storage->declaring_method_ids['__get'] ?? null;
+
+            if (isset($class_storage->declaring_method_ids['__set'])
+                && (!$is_indirect || ($get_id !== null && $codebase->methods->getStorage($get_id)->returns_by_ref))
+            ) {
+                self::callMagicMethod($statements_analyzer, $stmt, $atomic, '__set', $set_args, $context);
+            }
+
+            if ($class_storage->specialize_instance) {
                 $object_path_types = [
                     ...$object_path_types,
                     ...ReceiverPropertyTaints::getNamePathTypes('assignment', $names),
@@ -244,9 +255,9 @@ final class DynamicPropertyTaints
                     $statements_analyzer,
                     $graph,
                     $class_storage,
-                    new VirtualArg($name),
+                    $set_args[0],
                     // what is added to the value assigned isn't in the array
-                    $value !== null && $taints === 0 ? new VirtualArg($value) : null,
+                    $taints === 0 ? $value_arg : null,
                     $names,
                     $write_node,
                     $context,
@@ -425,15 +436,14 @@ final class DynamicPropertyTaints
 
         foreach ($self_storage->properties as $prop_name => $property) {
             // `$this->$name` is never a static property
-            if ($property->is_static) {
+            if ($property->is_static || $property->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE) {
                 continue;
             }
 
             foreach ($names as [$is_exact, $known]) {
-                if (($is_exact ? $prop_name === $known : str_starts_with($prop_name, $known))
-                    && InheritedMethodTaints::isPrivateIn($codebase, $context->self, $prop_name)
-                ) {
+                if ($is_exact ? $prop_name === $known : str_starts_with($prop_name, $known)) {
                     $nodes[] = DataFlowNode::getForPropertyFetch($self_storage->name . '::$' . $prop_name);
+                    break;
                 }
             }
         }
