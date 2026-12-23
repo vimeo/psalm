@@ -17228,6 +17228,90 @@ final class TaintTest extends TestCase
                         $pdo->exec("delete from users where user_id = " . $userId);
                     }',
             ],
+            'untaintedIfTrueAssertionRemovesItsTaintWhereTheResultIsTrue' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-untainted-if-true sql $id
+                     */
+                    function isValidId(string $id): bool {
+                        return is_numeric($id);
+                    }
+
+                    /**
+                     * @psalm-assert-untainted-if-false sql $id
+                     */
+                    function isInvalidId(string $id): bool {
+                        return !is_numeric($id);
+                    }
+
+                    /**
+                     * @psalm-assert-untainted-if-true input $id
+                     */
+                    function isSafe(string $id): bool {
+                        return is_numeric($id);
+                    }
+
+                    interface Validator {
+                        /**
+                         * @psalm-assert-untainted-if-true sql $id
+                         */
+                        public function isValid(string $id): bool;
+                    }
+
+                    final class Ids {
+                        /**
+                         * @psalm-assert-untainted-if-true sql $id
+                         */
+                        public function isValid(string $id): bool {
+                            return is_numeric($id);
+                        }
+
+                        /**
+                         * @psalm-assert-untainted-if-true sql $id
+                         */
+                        public static function isValidStatic(string $id): bool {
+                            return is_numeric($id);
+                        }
+                    }
+
+                    function find(PDO $pdo, Validator $validator, bool $b): void {
+                        $id = (string) $_GET["id"];
+
+                        if (!isValidId($id)) {
+                            return;
+                        }
+
+                        $pdo->exec("SELECT * FROM events WHERE id = " . $id);
+
+                        $id = (string) $_GET["id"];
+
+                        if (isInvalidId($id)) {
+                            return;
+                        }
+
+                        $pdo->exec("SELECT * FROM events WHERE id = " . $id);
+
+                        $id = (string) $_GET["id"];
+
+                        if (isSafe($id)) {
+                            echo $id;
+                        }
+
+                        $id = (string) $_GET["id"];
+
+                        if ($validator->isValid($id) && $b) {
+                            $pdo->exec("SELECT * FROM events WHERE id = " . $id);
+                        }
+
+                        if ((new Ids())->isValid($id)) {
+                            $pdo->exec("SELECT * FROM events WHERE id = " . $id);
+                        }
+
+                        if (Ids::isValidStatic($id)) {
+                            $pdo->exec("SELECT * FROM events WHERE id = " . $id);
+                        }
+                    }',
+            ],
             'taintEscapeFollowedByADescription' => [
                 'code' => '<?php
                     /**
@@ -32409,6 +32493,93 @@ final class TaintTest extends TestCase
                     /** @psalm-assert-untainted $txt */
                     function check(string $text): void {}',
                 'error_message' => 'names $txt, which is not a parameter',
+            ],
+            'untaintedIfTrueAssertionKeepsTheOtherTaints' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-untainted-if-true sql $id
+                     */
+                    function isValidId(string $id): bool {
+                        return is_numeric($id);
+                    }
+
+                    $id = (string) $_GET["id"];
+
+                    if (isValidId($id)) {
+                        echo $id;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'untaintedIfTrueAssertionDoesNotHoldWhereTheResultIsFalse' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-untainted-if-true sql $id
+                     */
+                    function isValidId(string $id): bool {
+                        return is_numeric($id);
+                    }
+
+                    function find(PDO $pdo): void {
+                        $id = (string) $_GET["id"];
+
+                        if (!isValidId($id)) {
+                            $pdo->exec("SELECT * FROM events WHERE id = " . $id);
+                        }
+                    }',
+                'error_message' => 'TaintedSql',
+            ],
+            'untaintedIfFalseAssertionDoesNotHoldWhereTheResultIsTrue' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-untainted-if-false sql $id
+                     */
+                    function isInvalidId(string $id): bool {
+                        return !is_numeric($id);
+                    }
+
+                    function find(PDO $pdo): void {
+                        $id = (string) $_GET["id"];
+
+                        if (isInvalidId($id)) {
+                            $pdo->exec("SELECT * FROM events WHERE id = " . $id);
+                        }
+                    }',
+                'error_message' => 'TaintedSql',
+            ],
+            'untaintedIfTrueAssertionDoesNotHoldForAValueAssignedAfter' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-untainted-if-true sql $id
+                     */
+                    function isValidId(string $id): bool {
+                        return is_numeric($id);
+                    }
+
+                    function find(PDO $pdo, string $other): void {
+                        $id = (string) $_GET["id"];
+
+                        if (isValidId($id)) {
+                            $id = (string) $_GET["other"];
+                            $pdo->exec("SELECT * FROM events WHERE id = " . $id);
+                        }
+                    }',
+                'error_message' => 'TaintedSql',
+            ],
+            'untaintedIfTrueAssertionOfAParameterThatDoesNotExist' => [
+                'code' => '<?php
+                    /** @psalm-assert-untainted-if-true sql $txt */
+                    function check(string $text): bool {
+                        return true;
+                    }',
+                'error_message' => 'psalm-assert-untainted-if-true names $txt, which is not a parameter',
+            ],
+            'untaintedIfFalseAssertionWithoutATaintType' => [
+                'code' => '<?php
+                    /** @psalm-assert-untainted-if-false $text */
+                    function check(string $text): bool {
+                        return true;
+                    }',
+                'error_message' => 'psalm-assert-untainted-if-false expects a taint type and a parameter',
             ],
             'flowIntoNeitherTheReturnNorAKeyedStore' => [
                 'code' => '<?php

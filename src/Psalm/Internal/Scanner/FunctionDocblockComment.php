@@ -176,6 +176,20 @@ final class FunctionDocblockComment
     public array $assert_untainted_params = [];
 
     /**
+     * The taint type and the parameter of each `@psalm-assert-untainted-if-true`
+     *
+     * @var list<array{string, string}>
+     */
+    public array $assert_untainted_if_true_params = [];
+
+    /**
+     * The taint type and the parameter of each `@psalm-assert-untainted-if-false`
+     *
+     * @var list<array{string, string}>
+     */
+    public array $assert_untainted_if_false_params = [];
+
+    /**
      * What is wrong with the docblock: FunctionLikeDocblockScanner keeps it in the storage of the function-like, whose
      * analysis reports it (Config reports those of the stubs, which aren't analyzed)
      *

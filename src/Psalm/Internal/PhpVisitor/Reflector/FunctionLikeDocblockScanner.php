@@ -50,6 +50,7 @@ use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Storage\Assertion\IsNotLooselyEqual;
 use Psalm\Storage\Assertion\IsNotType;
 use Psalm\Storage\Assertion\IsType;
+use Psalm\Storage\Assertion\MatchesPattern;
 use Psalm\Storage\Assertion\NonEmpty;
 use Psalm\Storage\Assertion\Truthy;
 use Psalm\Storage\Capabilities;
@@ -659,6 +660,55 @@ final class FunctionLikeDocblockScanner
                     . ', which is not a parameter';
             } else {
                 $param_storage->assert_untainted = true;
+            }
+        }
+
+        foreach ([true, false] as $if_true) {
+            $untainted_assertions = $if_true
+                ? $docblock_info->assert_untainted_if_true_params
+                : $docblock_info->assert_untainted_if_false_params;
+
+            foreach ($untainted_assertions as [$taint_type, $param_name]) {
+                $param_offset = null;
+
+                foreach ($storage->params as $i => $param) {
+                    if ($param->name === $param_name) {
+                        $param_offset = $i;
+
+                        break;
+                    }
+                }
+
+                if ($param_offset === null) {
+                    $invalid_annotations[] = '@psalm-assert-untainted-if-' . ($if_true ? 'true' : 'false')
+                        . ' names $' . $param_name . ', which is not a parameter';
+
+                    continue;
+                }
+
+                $removed_taints = FunctionLikeDocblockParser::registerTaint(
+                    $codebase,
+                    $taint_type,
+                    $location,
+                    $file_storage->scan_issues,
+                    true,
+                );
+
+                if ($removed_taints === null) {
+                    continue;
+                }
+
+                // the argument can't carry the taints where the result says so, as after a validating preg_match()
+                $possibilities = new Possibilities(
+                    $param_offset,
+                    [new MatchesPattern(TaintFlowGraph::withSecretKeys($removed_taints))],
+                );
+
+                if ($if_true) {
+                    $storage->if_true_assertions[] = $possibilities;
+                } else {
+                    $storage->if_false_assertions[] = $possibilities;
+                }
             }
         }
 
