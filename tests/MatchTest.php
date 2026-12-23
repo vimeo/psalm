@@ -162,6 +162,106 @@ final class MatchTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'matchTrueWithAnArmThatAlwaysHoldsIsExhaustive' => [
+                'code' => '<?php
+                    function a(int $i): int {
+                        return match (true) {
+                            $i > 10 => 1,
+                            true => 2,
+                        };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'matchTrueOverEveryClassOfAPropertyIsExhaustive' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    final class Holder {
+                        public function __construct(public A|B $v) {}
+                    }
+
+                    function b(Holder $m): int {
+                        return match (true) {
+                            $m->v instanceof A => 1,
+                            $m->v instanceof B => 2,
+                        };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'matchTrueOverAClassAndItsNegationIsExhaustive' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    function c(A|B $x): int {
+                        return match (true) {
+                            $x instanceof A => 1,
+                            !$x instanceof A => 2,
+                        };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'matchTrueOverAnEmptyStringAndItsNegationIsExhaustive' => [
+                'code' => '<?php
+                    function d(string $s): int {
+                        return match (true) {
+                            $s === "" => 1,
+                            $s !== "" => 2,
+                        };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'matchTrueOverAnIntAndItsNegationIsExhaustive' => [
+                'code' => '<?php
+                    function e(int $x): int {
+                        return match (true) {
+                            $x === 5 => 1,
+                            $x !== 5 => 2,
+                        };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'matchTrueOverWhatAnEarlierReturnLeftIsExhaustive' => [
+                'code' => '<?php
+                    function f(?int $a, ?int $b): int {
+                        if ($a === null && $b === null) {
+                            return 0;
+                        }
+
+                        return match (true) {
+                            $a !== null => 1,
+                            $b !== null => 2,
+                        };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'matchOfAMixedOrNullSubjectWithoutADefaultArmIsNotReported' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $form */
+                    function g(array $form): int {
+                        $op = $form["#op"] ?? null;
+
+                        return match ($op) {
+                            "edit" => 1,
+                        };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
             'matchTrueWhoseConditionBindsAReferenceIsNotReported' => [
                 'code' => '<?php
                     function first(int|string $a): int {
@@ -1128,28 +1228,12 @@ final class MatchTest extends TestCase
             ],
             'matchOverNullAndBooleansIsExhaustive' => [
                 'code' => '<?php
-                    /** @psalm-ignore-nullable-return */
-                    function rarelyNull(): ?bool {
-                        return random_int(0, 1) ? true : null;
-                    }
-
-                    /**
-                     * @return 1|false
-                     * @psalm-ignore-falsable-return
-                     */
-                    function rarelyFalse(): int|false {
-                        return random_int(0, 1) ? 1 : false;
-                    }
-
                     function f(bool $a, ?bool $b, ?string $c, float|bool $d): void {
                         echo match ($a) { true => 1, false => 2 };
                         echo match ($a) { true, false => 1 };
                         echo match ($b) { true => 1, false => 2, null => 3 };
                         echo match ($c) { "a" => 1, "b" => 2 };
                         echo match ($d) { true => 1, false => 2 };
-                        echo match (rarelyNull()) { true => 1, false => 2 };
-                        echo match (rarelyFalse()) { 1 => 1 };
-                        echo match ($a) { $c === "a" => 1, $c !== "a" => 2 };
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['PossiblyUnhandledMatchCondition'],

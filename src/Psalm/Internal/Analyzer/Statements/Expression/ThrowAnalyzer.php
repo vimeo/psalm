@@ -35,6 +35,11 @@ final class ThrowAnalyzer
         PhpParser\Node\Expr\Throw_ $stmt,
         Context $context,
     ): bool {
+        // where a match without a default arm throws, all its conditions have failed (see MatchAnalyzer)
+        if ($stmt->hasAttribute(MatchAnalyzer::VARS_WHERE_UNHANDLED)) {
+            $stmt->setAttribute(MatchAnalyzer::VARS_WHERE_UNHANDLED, $context->vars_in_scope);
+        }
+
         $context->inside_throw = true;
         // another part of the expression the throw is in may have stopped it
         $analysis_was_stopped = $statements_analyzer->analysis_stopped;

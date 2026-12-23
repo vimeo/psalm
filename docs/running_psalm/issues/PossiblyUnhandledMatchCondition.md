@@ -19,6 +19,13 @@ function kind(Exception $e): string {
         $e instanceof RuntimeException => 'runtime',
     };
 }
+
+function size(int $n): string {
+    return match (true) { // no issue
+        $n < 10 => 'small',
+        $n >= 10 => 'large',
+    };
+}
 ```
 
 ## Why this is bad
