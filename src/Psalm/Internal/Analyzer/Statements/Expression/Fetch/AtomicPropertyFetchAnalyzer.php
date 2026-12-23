@@ -393,14 +393,13 @@ final class AtomicPropertyFetchAnalyzer
                         false,
                     )
                 ) {
-                    // the mixin documents what the `__get()` of the class returns, and that reading it changes nothing
-                    $getter_nodes = self::analyzeMagicGetterCall(
+                    $getter_nodes = self::getNodesOfDocumentedGetterCall(
                         $statements_analyzer,
                         $stmt,
-                        clone $context,
+                        $context,
                         $lhs_type_part,
                         $prop_name,
-                    )->parent_nodes ?? [];
+                    );
                 }
 
                 ['type' => $lhs_type_part, 'storage' => $class_storage] = $mixin;
@@ -780,10 +779,7 @@ final class AtomicPropertyFetchAnalyzer
         ClassLikeStorage $declaring_class_storage,
     ): void {
         if ($property_storage !== null
-            && $property_storage->is_virtual
-            && $property_storage->hook_set !== null
-            && $property_storage->hook_get === null
-            && !$property_storage->is_abstract
+            && PropertyAccessAnalyzer::isWriteOnly($property_storage)
             && !$declaring_class_storage->is_interface
         ) {
             IssueBuffer::maybeAdd(
@@ -984,6 +980,37 @@ final class AtomicPropertyFetchAnalyzer
         }
 
         return $statements_analyzer->node_data->getType($fake_method_call);
+    }
+
+    /**
+     * What flows out of the `__get()` of $lhs_type_part for a property its mixin documents. The read is checked as one
+     * of that property, not as a call: the issues and the effects of the call are dropped.
+     *
+     * @return array<string, DataFlowNode>
+     */
+    private static function getNodesOfDocumentedGetterCall(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\PropertyFetch $stmt,
+        Context $context,
+        TNamedObject $lhs_type_part,
+        string $prop_name,
+    ): array {
+        $call_context = clone $context;
+        $call_context->inside_type_only_call = true;
+
+        $edits_before = IssueBuffer::startDiscardedRecording();
+
+        try {
+            return self::analyzeMagicGetterCall(
+                $statements_analyzer,
+                $stmt,
+                $call_context,
+                $lhs_type_part,
+                $prop_name,
+            )->parent_nodes ?? [];
+        } finally {
+            IssueBuffer::stopDiscardedRecording($edits_before);
+        }
     }
 
     /**

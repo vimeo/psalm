@@ -440,6 +440,68 @@ final class MixinAnnotationTest extends TestCase
                     '$count===' => 'int',
                 ],
             ],
+            'propertyThatCannotBeReadOnAMixinIsReadFromTheNextOne' => [
+                'code' => '<?php
+                    class Builder {
+                        protected string $from = "";
+                    }
+
+                    class Data {
+                        public int $from = 0;
+                    }
+
+                    /**
+                     * @mixin Builder
+                     * @mixin Data
+                     */
+                    final class First {
+                        public function __get(string $name): mixed {
+                            return strlen($name);
+                        }
+                    }
+
+                    /**
+                     * @mixin Data
+                     * @mixin Builder
+                     */
+                    final class Last {
+                        public function __get(string $name): mixed {
+                            return strlen($name);
+                        }
+                    }
+
+                    $first = (new First())->from;
+                    $last = (new Last())->from;',
+                'assertions' => [
+                    '$first===' => 'int',
+                    '$last===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'writeOnlyPropertyOfTheMixinIsReadThroughTheGetter' => [
+                'code' => '<?php
+                    class Builder {
+                        public string $from { set { echo $value; } }
+                    }
+
+                    /**
+                     * @mixin Builder
+                     * @psalm-no-seal-properties
+                     */
+                    final class Car {
+                        public function __get(string $name): int {
+                            return strlen($name);
+                        }
+                    }
+
+                    $from = (new Car())->from;',
+                'assertions' => [
+                    '$from===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'propertyTheMixinDocumentsIsReadWhateverHidesIt' => [
                 'code' => '<?php
                     /** @property int $from */
