@@ -7,6 +7,7 @@ namespace Psalm\Tests\Cache;
 use Composer\Autoload\ClassLoader;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use Psalm\Config;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Cli\Psalm;
@@ -159,6 +160,38 @@ final class PluginCacheDependenciesTest extends TestCase
         $this->assertNotSame($before, $config->getPluginCacheDependencies());
     }
 
+    #[TestWith(['scanner'])]
+    #[TestWith(['checker'])]
+    public function testAChangedCustomFileScannerOrCheckerChangesTheDependencies(string $attribute): void
+    {
+        $this->write('tools/Template.php', "<?php\nfinal class Template {}\n");
+        $config = $this->newConfig(
+            [],
+            '',
+            '<fileExtensions><extension name=".tpl" ' . $attribute . '="tools/Template.php"/></fileExtensions>',
+        );
+
+        $before = $config->getPluginCacheDependencies();
+        $this->change('tools/Template.php');
+
+        $this->assertNotSame($before, $config->getPluginCacheDependencies());
+    }
+
+    public function testACacheBelowThePluginDirectoryIsNotPartOfThePlugin(): void
+    {
+        $this->write('tools/Plugin.php', "<?php\nfinal class Plugin {}\n");
+        $this->write('tools/cache-reader.php', "<?php\n");
+        $config = $this->newConfig([], 'cacheDirectory="tools/cache"');
+        $config->addPluginPath($this->project_dir . '/tools/Plugin.php');
+
+        $before = $config->getPluginCacheDependencies();
+        $this->write('tools/cache/1/file_cache/2/lock', '');
+        $this->assertSame($before, $config->getPluginCacheDependencies());
+
+        $this->change('tools/cache-reader.php');
+        $this->assertNotSame($before, $config->getPluginCacheDependencies());
+    }
+
     public function testAnUpdateOfTheComposerPackageOfAPluginClassChangesTheDependencies(): void
     {
         $this->write('vendor/composer/installed.json', '{"packages": []}');
@@ -266,16 +299,17 @@ final class PluginCacheDependenciesTest extends TestCase
     }
 
     /** @param array<string, string> $psr4 namespace prefix => directory relative to the project */
-    private function newConfig(array $psr4): Config
+    private function newConfig(array $psr4, string $attributes = '', string $elements = ''): Config
     {
         $config = Config::loadFromXML(
             $this->project_dir,
             <<<XML
                 <?xml version="1.0"?>
-                <psalm>
+                <psalm $attributes>
                     <projectFiles>
                         <directory name="src" />
                     </projectFiles>
+                    $elements
                 </psalm>
                 XML,
         );

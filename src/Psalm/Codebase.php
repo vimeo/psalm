@@ -20,6 +20,7 @@ use LanguageServerProtocol\TextEdit;
 use PhpParser;
 use PhpParser\Node\Arg;
 use Psalm\CodeLocation\Raw;
+use Psalm\Exception\CircularReferenceException;
 use Psalm\Exception\UnanalyzedFileException;
 use Psalm\Exception\UnpopulatedClasslikeException;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
@@ -38,6 +39,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\Analyzer;
 use Psalm\Internal\Codebase\ClassLikes;
 use Psalm\Internal\Codebase\CodeUseGraph;
+use Psalm\Internal\Codebase\ConstantTypeResolver;
 use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\Functions;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
@@ -74,6 +76,7 @@ use Psalm\Issue\CodeIssue;
 use Psalm\Issue\InvalidDocblock;
 use Psalm\Progress\Progress;
 use Psalm\Progress\VoidProgress;
+use Psalm\Storage\AttributeArg;
 use Psalm\Storage\ClassConstantStorage;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\EnumCaseStorage;
@@ -1128,9 +1131,15 @@ final class Codebase
 
     /**
      * @param array<string> $candidate_files
+     * @param list<string> $files_to_scan_again files to scan again even if they didn't change, as for the files
+     *                                          inheriting from a changed one
      */
-    public function reloadFiles(ProjectAnalyzer $project_analyzer, array $candidate_files, bool $force = false): void
-    {
+    public function reloadFiles(
+        ProjectAnalyzer $project_analyzer,
+        array $candidate_files,
+        bool $force = false,
+        array $files_to_scan_again = [],
+    ): void {
         $this->loadAnalyzer();
 
         if ($force) {
@@ -1195,7 +1204,11 @@ final class Codebase
             [...$diff_files, ...$deleted_files],
         );
 
-        $referenced_files = $project_analyzer->getReferencedFilesFromDiff([...$diff_files, ...$deleted_files], false);
+        // the files inheriting from those scanned again are populated again with them
+        $referenced_files = $project_analyzer->getReferencedFilesFromDiff(
+            [...$diff_files, ...$deleted_files, ...$files_to_scan_again],
+            false,
+        );
 
         $this->forgetUseLocationsOfFiles($diff_files);
 
@@ -1917,6 +1930,23 @@ final class Codebase
         return self::$unresolved_stubbed_constants;
     }
 
+    /**
+     * The type of an argument of an attribute. Call it once the codebase is populated: before that, a constant of a
+     * class that is not scanned yet gives `mixed`, as does a constant that is undefined or refers to itself.
+     */
+    public function getAttributeArgType(AttributeArg $arg): Union
+    {
+        if ($arg->type instanceof Union) {
+            return $arg->type;
+        }
+
+        try {
+            return ConstantTypeResolver::resolveUnion($this->classlikes, $arg->type);
+        } catch (CircularReferenceException) {
+            return Type::getMixed();
+        }
+    }
+
     public function fileExists(string $file_path): bool
     {
         return $this->file_provider->fileExists($file_path);
@@ -2282,6 +2312,7 @@ final class Codebase
     private function removeInformationForFile(string $file_path): void
     {
         $this->scanner->removeFile($file_path);
+        NamespaceAnalyzer::forgetFile($file_path);
 
         try {
             $file_storage = $this->file_storage_provider->get($file_path);
@@ -3028,11 +3059,7 @@ final class Codebase
                             $member_keys[$completion_item->kind . ' ' . $completion_item->label] = true;
                         }
 
-                        foreach (MixinLookup::getScopes(
-                            $this->classlike_storage_provider,
-                            $this->classlikes,
-                            $class_storage,
-                        ) as $scope) {
+                        foreach (MixinLookup::getScopes($this->classlikes, $class_storage) as $scope) {
                             foreach ($scope->getMixins() as $mixin) {
                                 if (!$mixin instanceof TNamedObject
                                     || in_array($mixin->value, $ignore_fq_class_names, true)

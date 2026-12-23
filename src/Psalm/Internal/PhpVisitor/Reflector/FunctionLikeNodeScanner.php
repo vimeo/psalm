@@ -140,7 +140,6 @@ final class FunctionLikeNodeScanner
                     $this->aliases,
                     $stmt,
                     $doc_comment,
-                    $doc_comment,
                     'overload' . $entry,
                     $offset,
                     [],
