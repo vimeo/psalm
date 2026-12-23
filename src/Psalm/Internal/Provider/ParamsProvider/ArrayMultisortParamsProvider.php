@@ -129,7 +129,8 @@ final class ArrayMultisortParamsProvider implements FunctionParamsProviderInterf
                     || $expr instanceof StaticPropertyFetch);
             $variable_type = $is_variable ? self::getVariableType($statements_source, $expr, $context) : null;
             $arg_type ??= $variable_type
-                ?? OverloadSelector::getArgTypes($statements_source, [$call_arg], $context)[0];
+                ?? OverloadSelector::getArgTypes($statements_source, [$call_arg], $context)[0]
+                ?? null;
 
             if ($arg_type !== null && $arg_type->isArray()) {
                 $has_sort_order = false;
