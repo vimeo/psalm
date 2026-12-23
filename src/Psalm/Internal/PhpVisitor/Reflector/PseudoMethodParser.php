@@ -32,15 +32,14 @@ use Psalm\Type\Atomic;
 use Psalm\Type\Union;
 
 use function array_filter;
-use function array_shift;
 use function count;
 use function implode;
+use function ltrim;
 use function preg_match;
 use function preg_replace;
 use function rtrim;
 use function stripos;
 use function strlen;
-use function strpos;
 use function strrpos;
 use function strtolower;
 use function substr;
@@ -76,39 +75,35 @@ final class PseudoMethodParser
         array $param_template_map,
         array $type_alias_names,
     ): ClassMethod {
-        $method_entry = (string) preg_replace(
-            '/' . CommentAnalyzer::QUOTED_LITERAL . '|[ \t]+/s',
-            ' ',
-            trim($method_entry),
-        );
+        // without its comments, a tag is the same on one line
+        $method_entry = trim((string) preg_replace(
+            [
+                '/' . CommentAnalyzer::QUOTED_LITERAL . '|\/\/[^\n]*/s',
+                '/' . CommentAnalyzer::QUOTED_LITERAL . '|[ \t]+/s',
+            ],
+            ['', ' '],
+            $method_entry,
+        ));
 
         $is_static = false;
 
-        $doc_line_parts = CommentAnalyzer::splitDocLine($method_entry);
-
-        if (count($doc_line_parts) > 2
-            && $doc_line_parts[0] === 'static'
-            && !strpos($doc_line_parts[1], '(')
-        ) {
+        if (preg_match('/^static (?!' . self::METHOD_NAME . '\()(?=\S+\s+\S)/', $method_entry)) {
             $is_static = true;
-            array_shift($doc_line_parts);
-            $method_entry = implode(' ', $doc_line_parts);
-            $doc_line_parts = CommentAnalyzer::splitDocLine($method_entry);
+            $method_entry = substr($method_entry, strlen('static '));
         }
 
         // the type before the name
         $written_return_type = null;
 
-        if (count($doc_line_parts) > 1 && !preg_match('/^' . self::METHOD_NAME . ' *\(/', $method_entry)) {
-            $written_return_type = array_shift($doc_line_parts);
-            $method_entry = implode(' ', $doc_line_parts);
-        }
+        if (!preg_match('/^' . self::METHOD_NAME . ' *\(/', $method_entry)) {
+            $first_type = CommentAnalyzer::splitDocLine($method_entry)[0];
+            $after_type = ltrim(substr($method_entry, strlen($first_type)), " \n*");
 
-        $method_entry = trim((string) preg_replace(
-            '/' . CommentAnalyzer::QUOTED_LITERAL . '|\/\/[^\n]*/s',
-            '',
-            $method_entry,
-        ));
+            if ($after_type !== '') {
+                $written_return_type = $first_type;
+                $method_entry = $after_type;
+            }
+        }
 
         [$signature, $defaults, $after_params] = self::extractDefaults($method_entry);
 
@@ -246,6 +241,7 @@ final class PseudoMethodParser
      * tokenizer of types can't read. In the signature, a default is its offset in the list of defaults.
      *
      * @return array{string, list<string>, string} the signature, the defaults and the text after the signature
+     * @throws DocblockParseException if the parameter list isn't closed
      * @psalm-pure
      */
     private static function extractDefaults(string $entry): array
@@ -271,11 +267,15 @@ final class PseudoMethodParser
             } elseif ($char === ')' && $parentheses > 1) {
                 --$parentheses;
             } elseif ($parentheses === 1) {
-                if ($char === '=' && $brackets === 0 && $default_start === null) {
-                    $default_start = $i + 1;
+                if ($char === '=' && $default_start === null) {
+                    // the `=` of `callable<T = int>(T)` isn't the one of a default
+                    if (preg_match('/\$[\w\x80-\xff]+\s*$/D', substr($entry, 0, $i))) {
+                        $default_start = $i + 1;
+                        $brackets = 0;
+                    }
                 } elseif ($char === ')' || ($char === ',' && $brackets === 0)) {
                     if ($default_start !== null) {
-                        $default = trim(substr($entry, $default_start, $i - $default_start));
+                        $default = self::joinLines(substr($entry, $default_start, $i - $default_start));
                         $signature .= substr($entry, $copied, $default_start - $copied);
 
                         if ($default !== '') {
@@ -298,7 +298,12 @@ final class PseudoMethodParser
             }
         }
 
-        // there is no parameter list, or it isn't closed
+        if ($parentheses > 0) {
+            throw new DocblockParseException(
+                self::removeSpaces($entry) . ' is not a valid method: Unterminated method',
+            );
+        }
+
         return [$entry, [], ''];
     }
 
@@ -312,8 +317,22 @@ final class PseudoMethodParser
         return (string) preg_replace(
             '/' . CommentAnalyzer::QUOTED_LITERAL . '|(?<=[,(]) | (?!\$|\.\.\.|&)/s',
             '',
-            $entry,
+            self::joinLines($entry),
         );
+    }
+
+    /**
+     * The text without its line breaks and the `*` margin after them
+     *
+     * @psalm-pure
+     */
+    private static function joinLines(string $text): string
+    {
+        return trim((string) preg_replace(
+            '/' . CommentAnalyzer::QUOTED_LITERAL . '|\s*\n[ \t]*\*?\s*/s',
+            ' ',
+            $text,
+        ));
     }
 
     /**
@@ -384,6 +403,7 @@ final class PseudoMethodParser
      * the imports apply to it
      *
      * @param array<string, mixed> $param_template_map the templates of the class
+     * @psalm-capabilities read-props
      */
     private static function printReturnType(
         Atomic|Union $return_type,
