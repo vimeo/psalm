@@ -11,11 +11,13 @@ use Psalm\Internal\Cli\OverlayExitGuard;
 use function addcslashes;
 use function array_merge;
 use function array_slice;
+use function array_udiff;
 use function assert;
 use function extension_loaded;
 use function file_get_contents;
 use function file_put_contents;
 use function function_exists;
+use function get_loaded_extensions;
 use function getenv;
 use function getmypid;
 use function hash;
@@ -42,6 +44,7 @@ use function putenv;
 use function sapi_windows_set_ctrl_handler;
 use function serialize;
 use function set_time_limit;
+use function strcasecmp;
 use function strlen;
 use function strtolower;
 use function trim;
@@ -268,8 +271,9 @@ final class PsalmRestarter extends XdebugHandler
             if ($file_cache === '' && $this->file_cache_directory !== null) {
                 // opcache evaluates function_exists() of a built-in function, and ini_get() of a setting that only
                 // php.ini or -d can change, when it compiles a file. On PHP 8.2 and 8.3 the file cache then gives
-                // a later run with other such settings (disable_functions, ...) the results of the first one
-                $directory = $this->file_cache_directory . DIRECTORY_SEPARATOR . self::hashSystemSettings();
+                // a later run with other such settings (disable_functions, ...) or extensions the results of the
+                // first one: it crashes when it calls a function of an extension it doesn't have
+                $directory = $this->file_cache_directory . DIRECTORY_SEPARATOR . $this->hashRuntime();
                 // overlay analysis uses the one that the run recording the references created
                 if ((!OverlayExitGuard::isInstalled() || is_dir($directory)) && self::isUsableDirectory($directory)) {
                     $file_cache = $directory;
@@ -420,9 +424,9 @@ final class PsalmRestarter extends XdebugHandler
     }
 
     /**
-     * @psalm-pure
+     * The system settings, and the extensions the restarted process has
      */
-    private static function hashSystemSettings(): string
+    private function hashRuntime(): string
     {
         $all_settings = ini_get_all(null, true);
         if ($all_settings === false) {
@@ -437,7 +441,9 @@ final class PsalmRestarter extends XdebugHandler
             }
         }
 
-        return hash('xxh128', serialize($settings));
+        $extensions = array_udiff(get_loaded_extensions(), $this->disabled_extensions, strcasecmp(...));
+
+        return hash('xxh128', serialize([$settings, $extensions]));
     }
 
     private static function isUsableDirectory(string $path): bool

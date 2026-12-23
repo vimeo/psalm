@@ -34,6 +34,7 @@ use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
@@ -53,7 +54,6 @@ use Psalm\Type\RecursiveUnion;
 use Psalm\Type\Union;
 
 use function array_any;
-use function array_filter;
 use function count;
 use function is_nan;
 use function strtolower;
@@ -93,7 +93,7 @@ final class NegatedAssertionReconciler extends Reconciler
         $existing_var_type = ClosedInheritanceToUnion::map($existing_var_type, $codebase);
 
         if ($assertion instanceof DoesNotHaveArrayValue) {
-            return ArrayValueAssertionReconciler::reconcileDoesNotHaveArrayValue(
+            return ArrayValueAssertionReconciler::reconcile(
                 $assertion,
                 $existing_var_type,
                 $statements_analyzer,
@@ -289,14 +289,14 @@ final class NegatedAssertionReconciler extends Reconciler
             $late_static_assertion = $assertion_type instanceof TNamedObject && $assertion_type->is_static;
 
             $is_direct_hit = $subclass_of === null
-                && (!$same_key_type
-                    // the key of an array, an iterable or a generic object doesn't tell its type params apart
-                    || ($same_key_type::class === $assertion_type::class
-                        && !$assertion_type instanceof TArray
-                        && !$assertion_type instanceof TKeyedArray
-                        && !$assertion_type instanceof TIterable
-                        && !$assertion_type instanceof TGenericObject
-                        && !$assertion_type instanceof TObjectWithProperties)
+                && $same_key_type !== null
+                // the key of an array, an iterable or a generic object doesn't tell its type params apart
+                && (($same_key_type::class === $assertion_type::class
+                    && !$assertion_type instanceof TArray
+                    && !$assertion_type instanceof TKeyedArray
+                    && !$assertion_type instanceof TIterable
+                    && !$assertion_type instanceof TGenericObject
+                    && !$assertion_type instanceof TObjectWithProperties)
                     || AtomicTypeComparator::isContainedBy($codebase, $same_key_type, $assertion_type))
                 && (!$late_static_assertion || self::isLateStatic($same_key_type))
                 && $existing_var_type->removeType($assertion_type->getKey());
@@ -324,40 +324,85 @@ final class NegatedAssertionReconciler extends Reconciler
                 : $assertion_type;
 
             if ($object_assertion_type instanceof TNamedObject) {
+                $allow_string = $assertion instanceof IsNotAClass
+                    && $assertion->allow_string
+                    && $assertion->allow_string_certain;
+                $template_type_map = $statements_analyzer->getTemplateTypeMap() ?? [];
+
                 foreach ($existing_var_type->getAtomicTypes() as $part_name => $existing_var_type_part) {
                     if ($existing_var_type_part instanceof TTemplateParam) {
-                        // the objects the assertion excludes can't be what the template is bound to either
-                        $remaining_as_types = array_filter(
-                            $existing_var_type_part->as->getAtomicTypes(),
-                            static fn(Atomic $as_part): bool => !($as_part instanceof TNamedObject
-                                && ($subclass_of === null
-                                    || !AssertionReconciler::mayBeOfTheClassItself(
-                                        $codebase,
-                                        $as_part,
-                                        $subclass_of,
-                                    ))
-                                && AtomicTypeComparator::isContainedBy(
-                                    $codebase,
-                                    $as_part,
-                                    $object_assertion_type,
-                                )),
+                        // the objects (or class-strings when allowed) the assertion excludes can't be what the
+                        // template is bound to either
+                        [$narrowed_template, $as_changed, $as_has_reverse_match] = self::narrowTemplateParamBounds(
+                            $codebase,
+                            $existing_var_type_part,
+                            $object_assertion_type,
+                            $subclass_of,
+                            $allow_string,
+                            $late_static_assertion,
+                            $is_direct_hit,
+                            $template_type_map,
                         );
 
-                        if (count($remaining_as_types) !== count($existing_var_type_part->as->getAtomicTypes())) {
+                        if ($as_changed) {
                             $existing_var_type->removeType($part_name);
 
-                            if ($remaining_as_types) {
-                                $existing_var_type->addType(
-                                    $existing_var_type_part->replaceAs(new Union($remaining_as_types)),
-                                );
+                            if ($narrowed_template !== null) {
+                                $existing_var_type->addType($narrowed_template);
+                            }
+
+                            continue;
+                        }
+
+                        if ($as_has_reverse_match) {
+                            $existing_var_type->different = true;
+                        }
+                    }
+
+                    if ($allow_string && $existing_var_type_part instanceof TTemplateParamClass) {
+                        $narrowed = self::narrowTemplateParamClassBounds(
+                            $codebase,
+                            $existing_var_type_part,
+                            $object_assertion_type,
+                            $subclass_of,
+                            $late_static_assertion,
+                            $is_direct_hit,
+                            $template_type_map,
+                        );
+
+                        if ($narrowed !== null) {
+                            [$narrowed_type, $bound_changed, $has_reverse_match] = $narrowed;
+
+                            if ($bound_changed) {
+                                $existing_var_type->removeType($part_name);
+
+                                if ($narrowed_type !== null) {
+                                    $existing_var_type->addType($narrowed_type);
+                                }
+                            } elseif ($has_reverse_match) {
+                                $existing_var_type->different = true;
                             }
 
                             continue;
                         }
                     }
 
-                    if (!$existing_var_type_part->isObjectType()
-                        || ($late_static_assertion && !self::isLateStatic($existing_var_type_part))
+                    $comparable_part = null;
+                    if ($existing_var_type_part->isObjectType()) {
+                        $comparable_part = $existing_var_type_part;
+                    } elseif ($allow_string
+                        && ($existing_var_type_part instanceof TClassString
+                            || $existing_var_type_part instanceof TLiteralClassString)
+                    ) {
+                        $comparable_part = self::getClassStringNamedObject($existing_var_type_part);
+                        if ($comparable_part === null) {
+                            $existing_var_type->different = true;
+                            continue;
+                        }
+                    }
+
+                    if ($comparable_part === null
+                        || ($late_static_assertion && !self::isLateStatic($comparable_part))
                     ) {
                         continue;
                     }
@@ -378,7 +423,7 @@ final class NegatedAssertionReconciler extends Reconciler
                             ))
                         && AtomicTypeComparator::isContainedBy(
                             $codebase,
-                            $existing_var_type_part,
+                            $comparable_part,
                             $object_assertion_type,
                             false,
                             false,
@@ -393,7 +438,7 @@ final class NegatedAssertionReconciler extends Reconciler
                         && AtomicTypeComparator::isContainedBy(
                             $codebase,
                             $object_assertion_type,
-                            $existing_var_type_part,
+                            $comparable_part,
                             false,
                             false,
                             $reverse_comparison_result,
@@ -882,5 +927,227 @@ final class NegatedAssertionReconciler extends Reconciler
     private static function isLateStatic(?Atomic $type): bool
     {
         return $type instanceof TNamedObject && $type->is_static;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function getClassStringNamedObject(Atomic $type): ?TNamedObject
+    {
+        if ($type instanceof TClassString) {
+            return $type->as_type;
+        }
+
+        if ($type instanceof TLiteralClassString) {
+            return new TNamedObject($type->value);
+        }
+
+        return null;
+    }
+
+    /**
+     * Narrows a TTemplateParam's upper bound by excluding or narrowing parts matched by the negated assertion.
+     *
+     * Returns [narrowed_template_or_null, changed, has_reverse_match].
+     *
+     * @param array<string, array<string, Union>> $template_type_map
+     * @return array{?TTemplateParam, bool, bool}
+     */
+    private static function narrowTemplateParamBounds(
+        Codebase $codebase,
+        TTemplateParam $template_param,
+        TNamedObject $object_assertion_type,
+        ?TNamedObject $subclass_of,
+        bool $allow_string,
+        bool $late_static_assertion,
+        bool $is_direct_hit,
+        array $template_type_map,
+    ): array {
+        $remaining_as_types = [];
+        $as_changed = false;
+        $as_has_reverse_match = false;
+
+        foreach ($template_param->as->getAtomicTypes() as $as_part) {
+            if ($allow_string && $as_part instanceof TTemplateParamClass) {
+                $narrowed = self::narrowTemplateParamClassBounds(
+                    $codebase,
+                    $as_part,
+                    $object_assertion_type,
+                    $subclass_of,
+                    $late_static_assertion,
+                    $is_direct_hit,
+                    $template_type_map,
+                );
+
+                if ($narrowed !== null) {
+                    [$narrowed_type, $bound_changed, $bound_has_reverse_match] = $narrowed;
+                    $as_changed = $as_changed || $bound_changed;
+                    $as_has_reverse_match = $as_has_reverse_match || $bound_has_reverse_match;
+                    if ($narrowed_type !== null) {
+                        $remaining_as_types[] = $narrowed_type;
+                    }
+
+                    continue;
+                }
+            }
+
+            $comparable_as_part = $as_part instanceof TNamedObject
+                ? $as_part
+                : ($allow_string ? self::getClassStringNamedObject($as_part) : null);
+
+            if ($comparable_as_part !== null
+                && (!$late_static_assertion || self::isLateStatic($comparable_as_part))
+                && ($subclass_of === null
+                    || !AssertionReconciler::mayBeOfTheClassItself(
+                        $codebase,
+                        $as_part,
+                        $subclass_of,
+                    ))
+                && AtomicTypeComparator::isContainedBy(
+                    $codebase,
+                    $comparable_as_part,
+                    $object_assertion_type,
+                )
+            ) {
+                $as_changed = true;
+
+                continue;
+            }
+
+            $remaining_as_types[] = $as_part;
+        }
+
+        if (!$as_changed) {
+            return [$template_param, false, $as_has_reverse_match];
+        }
+
+        return [
+            $remaining_as_types ? $template_param->replaceAs(new Union($remaining_as_types)) : null,
+            true,
+            false,
+        ];
+    }
+
+    /**
+     * Narrows a multi-bound TTemplateParamClass by excluding bounds matched by the negated assertion.
+     *
+     * Returns null when the template class-string is not multi-bound; otherwise returns
+     * [narrowed_type_or_null, changed, has_reverse_match].
+     *
+     * @param array<string, array<string, Union>> $template_type_map
+     * @return ?array{?TTemplateParamClass, bool, bool}
+     */
+    private static function narrowTemplateParamClassBounds(
+        Codebase $codebase,
+        TTemplateParamClass $type,
+        TNamedObject $object_assertion_type,
+        ?TNamedObject $subclass_of,
+        bool $late_static_assertion,
+        bool $is_direct_hit,
+        array $template_type_map,
+    ): ?array {
+        $bound_classes = $type->getBoundClasses(
+            $template_type_map[$type->param_name][$type->defining_class] ?? null,
+        );
+
+        if ($bound_classes === null) {
+            return null;
+        }
+
+        $remaining_bounds = [];
+        $has_reverse_match = false;
+
+        foreach ($bound_classes as $bound) {
+            $reverse_comparison_result = new TypeComparisonResult();
+
+            if (self::isClassStringBoundExcluded(
+                $codebase,
+                $bound,
+                $object_assertion_type,
+                $subclass_of,
+                $late_static_assertion,
+            )) {
+                continue;
+            }
+
+            $remaining_bounds[] = $bound;
+
+            if (!$is_direct_hit
+                && (!$late_static_assertion || self::isLateStatic($bound))
+                && AtomicTypeComparator::isContainedBy(
+                    $codebase,
+                    $object_assertion_type,
+                    $bound,
+                    false,
+                    false,
+                    $reverse_comparison_result,
+                )
+                && !$reverse_comparison_result->type_variable_lower_bounds
+                && !$reverse_comparison_result->type_variable_upper_bounds
+            ) {
+                $has_reverse_match = true;
+            }
+        }
+
+        if ($remaining_bounds === []) {
+            return [null, true, false];
+        }
+
+        if (count($remaining_bounds) !== count($bound_classes)) {
+            $first_bound = $remaining_bounds[0];
+
+            return [
+                new TTemplateParamClass(
+                    $type->param_name,
+                    $first_bound->value,
+                    $first_bound,
+                    $type->defining_class,
+                    $type->from_docblock,
+                    $type->is_interface,
+                    $type->is_enum,
+                    $type->template_bound,
+                    $remaining_bounds,
+                ),
+                true,
+                false,
+            ];
+        }
+
+        return [$type, false, $has_reverse_match];
+    }
+
+    private static function isClassStringBoundExcluded(
+        Codebase $codebase,
+        TNamedObject $bound,
+        TNamedObject $object_assertion_type,
+        ?TNamedObject $subclass_of,
+        bool $late_static_assertion,
+    ): bool {
+        if ($late_static_assertion && !self::isLateStatic($bound)) {
+            return false;
+        }
+
+        if ($subclass_of !== null
+            && AssertionReconciler::mayBeOfTheClassItself(
+                $codebase,
+                new TClassString($bound->value, $bound),
+                $subclass_of,
+            )
+        ) {
+            return false;
+        }
+
+        $comparison_result = new TypeComparisonResult();
+
+        return AtomicTypeComparator::isContainedBy(
+            $codebase,
+            $bound,
+            $object_assertion_type,
+            false,
+            false,
+            $comparison_result,
+        )
+            && !$comparison_result->type_variable_lower_bounds
+            && !$comparison_result->type_variable_upper_bounds;
     }
 }

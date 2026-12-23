@@ -13,7 +13,6 @@ use PhpParser\Node\Expr\MethodCall;
 use PhpParser\Node\Expr\New_;
 use PhpParser\Node\Expr\StaticCall;
 use PhpParser\Node\Identifier;
-use PhpParser\Node\Name\FullyQualified;
 use PhpParser\Node\Stmt\Expression;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
@@ -31,11 +30,12 @@ use Psalm\IssueBuffer;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\HasAttributesInterface;
+use Psalm\Storage\MethodStorage;
 
 use function array_diff_key;
-use function array_key_first;
 use function count;
 use function implode;
+use function in_array;
 use function strtolower;
 
 /**
@@ -51,6 +51,17 @@ final class AttributesAnalyzer
         16 => 'class constant',
         32 => 'function/method parameter',
         40 => 'promoted property',
+    ];
+
+    /** The magic methods whose return value PHP ignores, or that can't have one */
+    private const METHODS_WITHOUT_NO_DISCARD = [
+        '__construct',
+        '__destruct',
+        '__clone',
+        '__set',
+        '__unset',
+        '__unserialize',
+        '__wakeup',
     ];
 
     /**
@@ -72,29 +83,19 @@ final class AttributesAnalyzer
 
         $codebase = $source->getCodebase();
         $appearing_non_repeatable_attributes = [];
-        $has_delayed_target_validation = false;
-        foreach (self::iterateAttributeNodes($attribute_groups) as $attribute) {
-            if (strtolower(self::getFqAttributeName($source, $attribute)) === 'delayedtargetvalidation') {
-                // PHP 8.5 defers the target check of every internal attribute (even #[\Attribute]) to runtime;
-                // older versions still check it at compile time, even with a polyfilled DelayedTargetValidation.
-                $has_delayed_target_validation = $codebase->analysis_php_version_id >= 8_05_00;
-                break;
-            }
-        }
+        $has_delayed_target_validation = self::hasDelayedTargetValidation($source, $attribute_groups);
 
         self::reportPlaceholders($source, $attribute_groups, $suppressed_issues);
 
         foreach (self::iterateAttributeNodes($attribute_groups) as $attribute) {
-            $fq_attribute_name = self::getFqAttributeName($source, $attribute);
-
+            $fq_attribute_name = ClassLikeAnalyzer::getFQCLNFromNameObject($attribute->name, $source->getAliases());
+            $lc_attribute_name = strtolower($fq_attribute_name);
             $attribute_name = (string) $attribute->name;
             $attribute_name_location = new CodeLocation($source, $attribute->name);
 
             // only the storage read resolves an alias: PHP checks repetition by the written name
             $attribute_class_storage = $codebase->classlikes->classExists($fq_attribute_name, null, $context)
-                ? $codebase->classlike_storage_provider->get(
-                    $codebase->classlikes->getUnAliasedName($fq_attribute_name),
-                )
+                ? $codebase->classlikes->getStorageFor($fq_attribute_name)
                 : null;
 
             $attribute_class_flags = self::getAttributeClassFlags(
@@ -113,14 +114,14 @@ final class AttributesAnalyzer
                     $context,
                     $fq_attribute_name,
                     $attribute,
+                    $attribute_name_location,
                     $suppressed_issues,
-                    $storage instanceof ClassLikeStorage ? $storage : null,
                 );
             }
 
             if (($attribute_class_flags & GlobalAttribute::IS_REPEATABLE) === 0) {
                 // Not IS_REPEATABLE
-                if (isset($appearing_non_repeatable_attributes[$fq_attribute_name])) {
+                if (isset($appearing_non_repeatable_attributes[$lc_attribute_name])) {
                     IssueBuffer::maybeAdd(
                         new InvalidAttribute(
                             "Attribute {$attribute_name} is not repeatable",
@@ -129,12 +130,12 @@ final class AttributesAnalyzer
                         $suppressed_issues,
                     );
                 }
-                $appearing_non_repeatable_attributes[$fq_attribute_name] = true;
+                $appearing_non_repeatable_attributes[$lc_attribute_name] = true;
             }
 
             // PHP 8.5 accepts #[\Deprecated] on traits (but still not on classes, interfaces or enums)
             // through a special-case validator rather than via the attribute's declared targets.
-            $is_deprecated_on_trait = $fq_attribute_name === 'Deprecated'
+            $is_deprecated_on_trait = $lc_attribute_name === 'deprecated'
                 && $storage instanceof ClassLikeStorage
                 && $storage->is_trait
                 && $codebase->analysis_php_version_id >= 8_05_00;
@@ -143,30 +144,23 @@ final class AttributesAnalyzer
                 && !$is_deprecated_on_trait
                 && !($has_delayed_target_validation && $attribute_class_storage?->user_defined === false)
             ) {
-                IssueBuffer::maybeAdd(
-                    new InvalidAttribute(
-                        "Attribute {$attribute_name} cannot be used on a "
-                            . self::TARGET_DESCRIPTIONS[$target],
-                        $attribute_name_location,
-                    ),
-                    $suppressed_issues,
+                $rejection = "Attribute {$attribute_name} cannot be used on a " . self::TARGET_DESCRIPTIONS[$target];
+            } elseif ($attribute_class_storage !== null) {
+                $rejection = self::getRejection(
+                    $lc_attribute_name,
+                    $attribute_name,
+                    $storage,
+                    $target,
+                    $codebase->analysis_php_version_id,
+                    $has_delayed_target_validation,
                 );
+            } else {
+                $rejection = null;
             }
 
-            // PHP 8.5 rejects #[\NoDiscard] at declaration time when there is no return value
-            // to discard (a fatal error for void/never native return types). A polyfilled
-            // attribute on an older version carries the same contract, so this is not gated.
-            if ($fq_attribute_name === 'NoDiscard'
-                && $storage instanceof FunctionLikeStorage
-                && $storage->signature_return_type !== null
-                && ($storage->signature_return_type->isVoid() || $storage->signature_return_type->isNever())
-            ) {
+            if ($rejection !== null) {
                 IssueBuffer::maybeAdd(
-                    new InvalidAttribute(
-                        "Attribute {$attribute_name} cannot be used on a function or method with a "
-                            . 'void or never return type',
-                        $attribute_name_location,
-                    ),
+                    new InvalidAttribute($rejection, $attribute_name_location),
                     $suppressed_issues,
                 );
             }
@@ -198,11 +192,98 @@ final class AttributesAnalyzer
         }
     }
 
-    private static function getFqAttributeName(SourceAnalyzer $source, Attribute $attribute): string
+    /**
+     * PHP 8.5 defers the target check of every internal attribute (even #[\Attribute]) to runtime; older versions
+     * still check it at compile time, even with a polyfilled DelayedTargetValidation.
+     *
+     * @param array<array-key, AttributeGroup> $attribute_groups
+     */
+    private static function hasDelayedTargetValidation(SourceAnalyzer $source, array $attribute_groups): bool
     {
-        return $attribute->name instanceof FullyQualified
-            ? (string) $attribute->name
-            : ClassLikeAnalyzer::getFQCLNFromNameObject($attribute->name, $source->getAliases());
+        if ($source->getCodebase()->analysis_php_version_id < 8_05_00) {
+            return false;
+        }
+
+        foreach (self::iterateAttributeNodes($attribute_groups) as $attribute) {
+            $fq_attribute_name = ClassLikeAnalyzer::getFQCLNFromNameObject($attribute->name, $source->getAliases());
+
+            if (strtolower($fq_attribute_name) === 'delayedtargetvalidation') {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Why PHP rejects one of its own attributes on an element of a target the attribute accepts, null if it doesn't
+     *
+     * @psalm-mutation-free
+     */
+    private static function getRejection(
+        string $lc_attribute_name,
+        string $attribute_name,
+        HasAttributesInterface $storage,
+        int $target,
+        int $analysis_php_version_id,
+        bool $has_delayed_target_validation,
+    ): ?string {
+        if ($storage instanceof ClassLikeStorage) {
+            if ($lc_attribute_name === 'attribute') {
+                $constructor = $storage->methods['__construct'] ?? null;
+                $kind = match (true) {
+                    $storage->is_trait => 'Traits',
+                    $storage->is_interface => 'Interfaces',
+                    $storage->abstract => 'Abstract classes',
+                    $constructor !== null && $constructor->visibility !== ClassLikeAnalyzer::VISIBILITY_PUBLIC
+                        => 'Classes with protected/private constructors',
+                    $storage->is_enum => 'Enums',
+                    default => null,
+                };
+
+                return $kind === null ? null : "$kind cannot act as attribute classes";
+            }
+
+            // below PHP 8.2, a polyfilled attribute is not checked
+            if ($lc_attribute_name === 'allowdynamicproperties'
+                && $analysis_php_version_id >= 8_02_00
+                && !$has_delayed_target_validation
+            ) {
+                $kind = match (true) {
+                    $storage->is_trait => 'a trait',
+                    $storage->is_interface => 'an interface',
+                    $storage->is_enum => 'an enum',
+                    default => null,
+                };
+
+                return $kind === null ? null : "Attribute {$attribute_name} cannot be used on $kind";
+            }
+
+            return null;
+        }
+
+        // A polyfilled #[\NoDiscard] on an older version carries the same contract, so this is not gated.
+        if ($lc_attribute_name !== 'nodiscard' || !$storage instanceof FunctionLikeStorage) {
+            return null;
+        }
+
+        $return_type = $storage->signature_return_type;
+
+        $element = match (true) {
+            $storage instanceof MethodStorage
+                && in_array(strtolower($storage->cased_name ?? ''), self::METHODS_WITHOUT_NO_DISCARD, true)
+                => "the magic method {$storage->cased_name}()",
+            $return_type !== null && ($return_type->isVoid() || $return_type->isNever())
+                => 'a function or method with a void or never return type',
+            // the storage of a property hook is not that of a method
+            $target === GlobalAttribute::TARGET_METHOD
+                && !$storage instanceof MethodStorage
+                && !$has_delayed_target_validation
+                => 'a property hook',
+            default => null,
+        };
+
+        return $element === null ? null : "Attribute {$attribute_name} cannot be used on $element";
     }
 
     /**
@@ -213,73 +294,18 @@ final class AttributesAnalyzer
         Context $context,
         string $fq_attribute_name,
         Attribute $attribute,
+        CodeLocation $attribute_name_location,
         array $suppressed_issues,
-        ?ClassLikeStorage $classlike_storage = null,
     ): void {
-        $attribute_name_location = new CodeLocation($source, $attribute->name);
-
         if (ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
             $source,
             $fq_attribute_name,
             $attribute_name_location,
             $context,
             $suppressed_issues,
-            new ClassLikeNameOptions(
-                false,
-                false,
-                false,
-                false,
-                false,
-                true,
-            ),
+            new ClassLikeNameOptions(allow_interface: false, allow_enum: false, from_attribute: true),
         ) === false) {
             return;
-        }
-
-        if (strtolower($fq_attribute_name) === 'attribute' && $classlike_storage) {
-            if ($classlike_storage->is_trait) {
-                IssueBuffer::maybeAdd(
-                    new InvalidAttribute(
-                        'Traits cannot act as attribute classes',
-                        $attribute_name_location,
-                    ),
-                    $suppressed_issues,
-                );
-            } elseif ($classlike_storage->is_interface) {
-                IssueBuffer::maybeAdd(
-                    new InvalidAttribute(
-                        'Interfaces cannot act as attribute classes',
-                        $attribute_name_location,
-                    ),
-                    $suppressed_issues,
-                );
-            } elseif ($classlike_storage->abstract) {
-                IssueBuffer::maybeAdd(
-                    new InvalidAttribute(
-                        'Abstract classes cannot act as attribute classes',
-                        $attribute_name_location,
-                    ),
-                    $suppressed_issues,
-                );
-            } elseif (isset($classlike_storage->methods['__construct'])
-                && $classlike_storage->methods['__construct']->visibility !== ClassLikeAnalyzer::VISIBILITY_PUBLIC
-            ) {
-                IssueBuffer::maybeAdd(
-                    new InvalidAttribute(
-                        'Classes with protected/private constructors cannot act as attribute classes',
-                        $attribute_name_location,
-                    ),
-                    $suppressed_issues,
-                );
-            } elseif ($classlike_storage->is_enum) {
-                IssueBuffer::maybeAdd(
-                    new InvalidAttribute(
-                        'Enums cannot act as attribute classes',
-                        $attribute_name_location,
-                    ),
-                    $suppressed_issues,
-                );
-            }
         }
 
         $statements_analyzer = new StatementsAnalyzer(
@@ -330,7 +356,9 @@ final class AttributesAnalyzer
         ?ClassLikeStorage $attribute_class_storage,
         array $suppressed_issues,
     ): int {
-        if (strtolower($fq_attribute_name) === "attribute") {
+        $lc_attribute_name = strtolower($fq_attribute_name);
+
+        if ($lc_attribute_name === 'attribute') {
             // We override this here because we still want to analyze attributes
             // for PHP 7.4 when the Attribute class doesn't yet exist.
             return GlobalAttribute::TARGET_CLASS;
@@ -341,14 +369,12 @@ final class AttributesAnalyzer
         }
 
         foreach ($attribute_class_storage->attributes as $attribute_attribute) {
-            if ($attribute_attribute->fq_class_name === 'Attribute') {
+            if (strtolower($attribute_attribute->fq_class_name) === 'attribute') {
                 if (!$attribute_attribute->args) {
                     return GlobalAttribute::TARGET_ALL; // Defaults to TARGET_ALL
                 }
 
-                $first_arg = $attribute_attribute->args[array_key_first($attribute_attribute->args)];
-
-                $first_arg_type = $first_arg->type;
+                $first_arg_type = $attribute_attribute->args[0]->type;
 
                 if ($first_arg_type instanceof UnresolvedConstantComponent) {
                     $first_arg_type = ConstantTypeResolver::resolveUnion(
@@ -366,7 +392,7 @@ final class AttributesAnalyzer
 
                 // the stub declares the targets of the latest PHP: #[\Override] reached class constants in 8.6
                 // (RFC override_constants)
-                if ($fq_attribute_name === 'Override'
+                if ($lc_attribute_name === 'override'
                     && $attribute_class_storage->user_defined === false
                     && $source->getCodebase()->analysis_php_version_id < 8_06_00
                 ) {
@@ -494,7 +520,7 @@ final class AttributesAnalyzer
      * @param int $target the targets the attribute may have
      * @param list<Arg> $args
      */
-    public static function analyzeGetAttributes(
+    private static function analyzeGetAttributes(
         StatementsAnalyzer $statements_analyzer,
         int $target,
         array $args,
@@ -525,16 +551,13 @@ final class AttributesAnalyzer
             return;
         }
 
-        $class_storage = $codebase->classlike_storage_provider->get(
-            $codebase->classlikes->getUnAliasedName($class_string->value),
-        );
         $arg_location = new CodeLocation($statements_analyzer, $arg);
         $class_attribute_target = self::getAttributeClassFlags(
             $statements_analyzer,
             $class_string->value,
             $class_string->value,
             $arg_location,
-            $class_storage,
+            $codebase->classlikes->getStorageFor($class_string->value),
             $statements_analyzer->getSuppressedIssues(),
         );
 

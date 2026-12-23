@@ -11,7 +11,9 @@ use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Clause;
 use Psalm\Internal\Perf;
+use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\AtomicKind;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -20,6 +22,7 @@ use Psalm\Issue\UnhandledMatchCondition;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\BinaryOp\VirtualBooleanOr;
 use Psalm\Node\Expr\BinaryOp\VirtualIdentical;
+use Psalm\Node\Expr\BinaryOp\VirtualNotIdentical;
 use Psalm\Node\Expr\VirtualArray;
 use Psalm\Node\Expr\VirtualConstFetch;
 use Psalm\Node\Expr\VirtualFuncCall;
@@ -31,6 +34,7 @@ use Psalm\Node\Name\VirtualFullyQualified;
 use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualArrayItem;
 use Psalm\Storage\Assertion\IsNotIdentical;
+use Psalm\Storage\Assertion\IsType;
 use Psalm\Type;
 use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TFalse;
@@ -47,6 +51,7 @@ use function count;
 use function in_array;
 use function intdiv;
 use function spl_object_id;
+use function str_starts_with;
 use function substr;
 
 /**
@@ -54,6 +59,11 @@ use function substr;
  */
 final class MatchAnalyzer
 {
+    /**
+     * On an arm of a `match (true)`, the properties that the evaluation of the arm and of those after it forgot, by id
+     */
+    public const FORGOTTEN_FROM_ARM = 'forgottenFromArm';
+
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\Match_ $stmt,
@@ -119,6 +129,8 @@ final class MatchAnalyzer
             ),
         );
 
+        $arm_ternaries = [];
+
         foreach (array_reverse($arms) as [$conds, $arm]) {
             $ternary = new VirtualTernary(
                 self::getArmCondition($conds, $match_condition, $arm->getAttributes()),
@@ -126,6 +138,7 @@ final class MatchAnalyzer
                 $ternary,
                 $arm->getAttributes(),
             );
+            $arm_ternaries[] = [$arm, $ternary];
         }
 
         $suppressed_issues = $statements_analyzer->getSuppressedIssues();
@@ -158,7 +171,14 @@ final class MatchAnalyzer
             return false;
         }
 
-        if (!$is_match_on_a_bool) {
+        if ($is_match_on_a_bool) {
+            $node_data = $statements_analyzer->node_data;
+
+            foreach ($arm_ternaries as [$arm, $arm_ternary]) {
+                $arm->setAttribute(self::FORGOTTEN_FROM_ARM, $node_data->getVarIdsWrittenByCall($arm_ternary));
+                self::recordPropertiesForgottenByConditions($node_data, $arm_ternary->cond);
+            }
+        } else {
             foreach ($stmt->arms as $arm) {
                 self::checkRepeatedValues($statements_analyzer, $arm->conds ?? [], $subject_type_before_arms);
             }
@@ -175,6 +195,11 @@ final class MatchAnalyzer
             );
         }
 
+        // nothing reads the temporary variable after the match
+        if ($switch_var_id !== null && str_starts_with($switch_var_id, '$__tmp_switch__')) {
+            $context->clauses = Context::filterClauses($switch_var_id, $context->clauses);
+        }
+
         $stmt_expr_type = $statements_analyzer->node_data->getType($ternary);
 
         $statements_analyzer->node_data->setType($stmt, $stmt_expr_type ?? Type::getMixed());
@@ -182,6 +207,34 @@ final class MatchAnalyzer
         $context->inside_call = $was_inside_call;
 
         return true;
+    }
+
+    /**
+     * The formula of a `match (true)` reads the conditions of its arms, not the comparisons made here to analyse them:
+     * gives each condition after an `||` the properties its evaluation forgot (see
+     * AndAnalyzer::recordPropertiesForgottenBy())
+     */
+    private static function recordPropertiesForgottenByConditions(
+        NodeDataProvider $node_data,
+        PhpParser\Node\Expr $node,
+    ): void {
+        if ($node instanceof VirtualBooleanOr) {
+            self::recordPropertiesForgottenByConditions($node_data, $node->left);
+            self::recordPropertiesForgottenByConditions($node_data, $node->right);
+
+            $first_right_cond = $node->right;
+
+            while ($first_right_cond instanceof VirtualBooleanOr) {
+                $first_right_cond = $first_right_cond->left;
+            }
+
+            if ($first_right_cond instanceof VirtualIdentical) {
+                $node_data->setVarIdsWrittenByCall(
+                    $first_right_cond->right,
+                    $node_data->getVarIdsWrittenByCall($node->right),
+                );
+            }
+        }
     }
 
     /**
@@ -445,7 +498,54 @@ final class MatchAnalyzer
 
         $context->vars_in_scope[$var_id] = $statements_analyzer->node_data->getType($expr) ?? Type::getMixed();
 
+        if (AssertionFinder::getReceiversOfNullsafeLinks(FormulaGenerator::getChainWithItsValue($expr)) !== []) {
+            self::addClausesOfNullsafeChain($statements_analyzer, $context, $var_id, $expr);
+        }
+
         return [new VirtualVariable(substr($var_id, 1), $expr->getAttributes()), $var_id];
+    }
+
+    /**
+     * Ties the temporary variable to the nullsafe chain it holds: where it is not null, `$a?->b !== null` holds
+     */
+    private static function addClausesOfNullsafeChain(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        string $var_id,
+        PhpParser\Node\Expr $chain,
+    ): void {
+        $attributes = $chain->getAttributes();
+        $object_id = spl_object_id($chain);
+        $null = new IsType(new TNull());
+
+        $not_null_clauses = FormulaGenerator::getFormula(
+            $object_id,
+            $object_id,
+            new VirtualNotIdentical(
+                $chain,
+                new VirtualConstFetch(new VirtualFullyQualified(['null']), $attributes),
+                $attributes,
+            ),
+            $context->self,
+            $statements_analyzer,
+        );
+
+        $clauses = Algebra::combineOredClauses(
+            [new Clause([$var_id => [(string) $null => $null]], $object_id, $object_id)],
+            $not_null_clauses,
+            $object_id,
+        );
+
+        $context->clauses = [
+            ...$context->clauses,
+            // a link of the chain may write a receiver that was read before it: `$a?->b($a)`, by reference
+            ...FormulaGenerator::withoutClausesOfVarsAssignedIn(
+                $clauses,
+                $chain,
+                $context->self,
+                $statements_analyzer->node_data,
+            ),
+        ];
     }
 
     /**

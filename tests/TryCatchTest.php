@@ -2567,6 +2567,63 @@ final class TryCatchTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment', 'MixedMethodCall'],
             ],
+            'catchSeesMixedWithoutWhatTheConditionOfABranchNarrowsItTo' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @throws Exception */
+                    function mightThrow(): void {}
+
+                    function inTheIf(mixed $v): void {
+                        $k = null;
+                        try {
+                            $k = $v;
+                            if (is_string($k)) {
+                                mightThrow();
+                            }
+                            mightThrow();
+                        } catch (Exception $_) {
+                            if ($k !== null) {
+                                $k->go();
+                            }
+                        }
+                    }
+
+                    function inTheElseif(mixed $v, bool $b): void {
+                        $k = null;
+                        try {
+                            $k = $v;
+                            if ($b) {
+                            } elseif (is_string($k)) {
+                                mightThrow();
+                            }
+                            mightThrow();
+                        } catch (Exception $_) {
+                            if ($k !== null) {
+                                $k->go();
+                            }
+                        }
+                    }
+
+                    function inTheElse(mixed $v): void {
+                        $k = null;
+                        try {
+                            $k = $v;
+                            if (!is_string($k)) {
+                            } else {
+                                mightThrow();
+                            }
+                            mightThrow();
+                        } catch (Exception $_) {
+                            if ($k !== null) {
+                                $k->go();
+                            }
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment', 'MixedMethodCall'],
+                'php_version' => '8.0',
+            ],
             'finallySeesMixedWithoutWhatABranchNarrowsItToAfterABranchThatAssignsIt' => [
                 'code' => <<<'PHP'
                     <?php
@@ -2664,6 +2721,111 @@ final class TryCatchTest extends TestCase
                         }
 
                         return 0;
+                    }',
+            ],
+            'variableAssignedInTryIsDefinedWhenTheCatchJumpsBackBeforeItOrRethrows' => [
+                'code' => '<?php
+                    /** @param Closure(): int $insert */
+                    function retry(Closure $insert): int
+                    {
+                        insert:
+                        try {
+                            $result = $insert();
+                        } catch (LogicException $e) {
+                            if (rand(0, 1)) {
+                                goto insert;
+                            }
+
+                            throw $e;
+                        }
+
+                        return $result;
+                    }',
+            ],
+            'variableAssignedInTryIsDefinedWhenTheCatchAlwaysJumpsBackBeforeIt' => [
+                'code' => '<?php
+                    /** @param Closure(): int $insert */
+                    function retry(Closure $insert): int
+                    {
+                        $result = null;
+                        insert:
+                        try {
+                            $result = $insert();
+                        } catch (LogicException $e) {
+                            goto insert;
+                        } finally {
+                            echo "done";
+                        }
+
+                        return $result;
+                    }',
+            ],
+            'catchThatJumpsBackBeforeTheTryKeepsWhatItAssigned' => [
+                'code' => '<?php
+                    /** @param Closure(): int $insert */
+                    function retry(Closure $insert): int
+                    {
+                        $retries = 0;
+                        insert:
+                        try {
+                            $result = $insert();
+                        } catch (LogicException $e) {
+                            $retries++;
+                            $last = $e;
+                            if (rand(0, 1)) {
+                                goto insert;
+                            }
+
+                            throw $e;
+                        }
+
+                        if ($retries > 0) {
+                            echo "retried";
+                        }
+
+                        if (isset($last)) {
+                            echo $last->getMessage();
+                        }
+
+                        return $result;
+                    }',
+            ],
+            'catchThatJumpsBackKeepsWhatItAssignedWhenAnotherCatchGoesOn' => [
+                'code' => '<?php
+                    /** @param Closure(): int $insert */
+                    function retry(Closure $insert): void
+                    {
+                        $result = null;
+                        insert:
+                        try {
+                            $result = $insert();
+                        } catch (LogicException $e) {
+                            $result = "failed";
+                            goto insert;
+                        } catch (RuntimeException $e) {
+                            echo "runtime";
+                        }
+
+                        /** @psalm-check-type-exact $result = "failed"|int|null */
+                        echo "done";
+                    }',
+            ],
+            'finallyReassignsWhatACatchAssignedBeforeJumpingBack' => [
+                'code' => '<?php
+                    /** @param Closure(): void $c */
+                    function retry(Closure $c): int
+                    {
+                        start:
+                        try {
+                            $c();
+                        } catch (LogicException $e) {
+                            $s = "failed";
+                            goto start;
+                        } finally {
+                            $s = 1;
+                        }
+
+                        return $s;
                     }',
             ],
             'variableAssignedInTryIsDefinedWhenTheCatchBreaksOrReturns' => [
