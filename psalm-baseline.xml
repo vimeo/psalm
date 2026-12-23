@@ -748,21 +748,10 @@
       <code><![CDATA[$throw_type_part]]></code>
     </ImplicitToStringCast>
   </file>
-  <file src="src/Psalm/Internal/Analyzer/Statements/Expression/YieldAnalyzer.php">
-    <PossiblyUndefinedIntArrayOffset>
-      <code><![CDATA[$atomic_return_type->type_params[2]]]></code>
-    </PossiblyUndefinedIntArrayOffset>
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[!$var_comment->var_id]]></code>
-      <code><![CDATA[$class_template_params]]></code>
-      <code><![CDATA[$classlike_storage->declaring_yield_fqcn]]></code>
-    </RiskyTruthyFalsyComparison>
-  </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/ReturnAnalyzer.php">
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$context->calling_function_id]]></code>
       <code><![CDATA[!$context->calling_method_id]]></code>
-      <code><![CDATA[!$var_comment->var_id]]></code>
       <code><![CDATA[$context->calling_function_id]]></code>
       <code><![CDATA[$context->self]]></code>
       <code><![CDATA[$found_generic_params]]></code>

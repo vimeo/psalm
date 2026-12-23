@@ -725,6 +725,23 @@ final class GeneratorTest extends TestCase
                         }
                     }',
             ],
+            'theValueOfAYieldOfAGeneratorSentStaticHasTheTemplatesOfTheClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public $value) {}
+
+                        /** @return Generator<int, int, static, T> */
+                        public function next(): Generator {
+                            $sent = yield 1;
+                            return $sent->value;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'theValueOfAYieldInATraitMethodIsWhatIsSentToTheGenerator' => [
                 'code' => '<?php
                     trait T1 {
