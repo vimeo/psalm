@@ -45,7 +45,6 @@ use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
-use function array_all;
 use function array_values;
 use function explode;
 use function ltrim;
@@ -818,12 +817,23 @@ final class StaticPropertyFetchAnalyzer
         $receiver_types = [];
 
         foreach ($class_type->getAtomicTypes() as $atomic_type) {
-            $bound_types = $atomic_type instanceof TTemplateParam ? self::getReceiverTypes($atomic_type->as) : [];
+            $object_types = [];
 
-            $receiver_types = $bound_types !== []
-                && array_all($bound_types, static fn(Atomic $type): bool => $type instanceof TNamedObject)
-                ? [...$receiver_types, ...$bound_types]
-                : [...$receiver_types, $atomic_type];
+            foreach ($atomic_type instanceof TTemplateParam ? self::getReceiverTypes($atomic_type->as) : [] as $type) {
+                if (!$type instanceof TNamedObject) {
+                    $object_types = [];
+
+                    break;
+                }
+
+                foreach ($atomic_type->extra_types as $extra_type) {
+                    $type = $type->addIntersectionType($extra_type);
+                }
+
+                $object_types[] = $type;
+            }
+
+            $receiver_types = [...$receiver_types, ...($object_types === [] ? [$atomic_type] : $object_types)];
         }
 
         return $receiver_types;

@@ -565,6 +565,8 @@ final class InstancePropertyAssignmentAnalyzer
             $assignment_type = $assigned_property->assignment_type;
 
             if ($class_property_type->hasMixed()) {
+                $has_valid_assignment_value_type = true;
+
                 continue;
             }
 

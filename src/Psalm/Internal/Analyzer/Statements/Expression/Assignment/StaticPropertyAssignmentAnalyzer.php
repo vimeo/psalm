@@ -24,6 +24,7 @@ use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
 
 use function array_any;
+use function array_diff_key;
 use function count;
 use function strcspn;
 use function strpos;
@@ -220,9 +221,10 @@ final class StaticPropertyAssignmentAnalyzer
 
     /**
      * `self::$p`, `static::$p`, `parent::$p`, `Foo::$p` and `$class::$p` can name the same property: once one of them
-     * is written, the others may hold the value too
+     * is written, the others hold the value too, or may hold it when they can also name another property
      *
      * @param bool $is_rebound whether the property is bound to a reference: what it referenced keeps its value
+     * @param bool $is_written_later whether it still holds its value, until a closure is called
      */
     public static function addAssignedTypeToAliases(
         StatementsAnalyzer $statements_analyzer,
@@ -230,6 +232,7 @@ final class StaticPropertyAssignmentAnalyzer
         Context $context,
         Union $assignment_value_type,
         bool $is_rebound = false,
+        bool $is_written_later = false,
     ): void {
         $prop_name = InstancePropertyFetchAnalyzer::getPropertyName($statements_analyzer, $stmt);
 
@@ -288,6 +291,7 @@ final class StaticPropertyAssignmentAnalyzer
             }
 
             $class_name = self::resolveRelativeClass($context, $alias_class);
+            $alias_may_be_descendant = strtolower($alias_class) === 'static';
 
             if (!array_any(
                 $written_class_names,
@@ -296,7 +300,7 @@ final class StaticPropertyAssignmentAnalyzer
                     $written_class_name,
                     $may_be_descendant,
                     $class_name,
-                    strtolower($alias_class) === 'static',
+                    $alias_may_be_descendant,
                     $prop_name,
                 ),
             )) {
@@ -307,7 +311,13 @@ final class StaticPropertyAssignmentAnalyzer
             $native_type = null;
 
             if ($class_name !== null && $codebase->classlike_storage_provider->has($class_name)) {
-                $declared_type = InstancePropertyAssignmentAnalyzer::getExpandedPropertyType(
+                $declared_type = $codebase->properties->property_type_provider->getPropertyType(
+                    $class_name,
+                    $prop_name,
+                    true,
+                    $statements_analyzer,
+                    $context,
+                ) ?? InstancePropertyAssignmentAnalyzer::getExpandedPropertyType(
                     $codebase,
                     $class_name,
                     $prop_name,
@@ -354,7 +364,18 @@ final class StaticPropertyAssignmentAnalyzer
                 $context->removePossibleReference($alias_id);
             }
 
-            if ($assignment_value_type->hasMixed()) {
+            $is_the_same_property = !$is_written_later
+                && count($written_class_names) === 1
+                && self::isTheSameProperty(
+                    $codebase,
+                    $written_class_names[0],
+                    $may_be_descendant,
+                    $class_name,
+                    $alias_may_be_descendant,
+                    $prop_name,
+                );
+
+            if ($is_the_same_property || $assignment_value_type->hasMixed()) {
                 // kept in scope, for the code after a branch to see that the branch wrote it
                 $context->possibly_assigned_var_ids[$alias_id] = true;
                 $context->vars_in_scope[$alias_id] = $assigned_type->setParentNodes($existing_type->parent_nodes);
@@ -393,6 +414,66 @@ final class StaticPropertyAssignmentAnalyzer
                 === Context::getStaticPropertyDeclaringClass($codebase, $second_class, $property_name)
             || ($first_may_be_descendant && self::classExtends($codebase, $second_class, $first_class))
             || ($second_may_be_descendant && self::classExtends($codebase, $first_class, $second_class));
+    }
+
+    /**
+     * Whether two classes that mayBeTheSameProperty() accepts share the property, as far as the known classes tell
+     */
+    private static function isTheSameProperty(
+        Codebase $codebase,
+        ?string $first_class,
+        bool $first_may_be_descendant,
+        ?string $second_class,
+        bool $second_may_be_descendant,
+        string $property_name,
+    ): bool {
+        if ($first_class === null || $second_class === null) {
+            return false;
+        }
+
+        return Context::getStaticPropertyDeclaringClass($codebase, $first_class, $property_name)
+                === Context::getStaticPropertyDeclaringClass($codebase, $second_class, $property_name)
+            && !($first_may_be_descendant
+                && self::isRedeclaredByADescendant($codebase, $first_class, $property_name))
+            && !($second_may_be_descendant
+                && self::isRedeclaredByADescendant($codebase, $second_class, $property_name));
+    }
+
+    private static function isRedeclaredByADescendant(Codebase $codebase, string $class, string $property_name): bool
+    {
+        $storage_provider = $codebase->classlike_storage_provider;
+
+        if (!$storage_provider->has($class)) {
+            return false;
+        }
+
+        $declaring_class = Context::getStaticPropertyDeclaringClass($codebase, $class, $property_name);
+        // the direct descendants only, unless the taint analysis may run
+        $descendants = $storage_provider->get($class)->dependent_classlikes;
+        $seen = [];
+
+        while ($descendants !== []) {
+            $seen += $descendants;
+            $next_descendants = [];
+
+            foreach ($descendants as $descendant => $_) {
+                if (!$storage_provider->has($descendant)) {
+                    continue;
+                }
+
+                if (Context::getStaticPropertyDeclaringClass($codebase, $descendant, $property_name)
+                    !== $declaring_class
+                ) {
+                    return true;
+                }
+
+                $next_descendants += $storage_provider->get($descendant)->dependent_classlikes;
+            }
+
+            $descendants = array_diff_key($next_descendants, $seen);
+        }
+
+        return false;
     }
 
     private static function classExtends(Codebase $codebase, string $class, string $possible_parent): bool
