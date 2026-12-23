@@ -851,6 +851,27 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     }
 
     /**
+     * Where a declaration of a new property of the class belongs: before its first property or method, with the
+     * comments and attributes of that member. Null for an enum.
+     */
+    public function getPropertyInsertionOffset(): ?int
+    {
+        if (!$this->class instanceof PhpParser\Node\Stmt\Class_) {
+            return null;
+        }
+
+        foreach ($this->class->stmts as $stmt) {
+            if ($stmt instanceof PhpParser\Node\Stmt\Property || $stmt instanceof PhpParser\Node\Stmt\ClassMethod) {
+                $comments = $stmt->getComments();
+
+                return $comments === [] ? $stmt->getStartFilePos() : $comments[0]->getStartFilePos();
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * PHP refuses a class that declares a property one of its traits declares too, or that uses two traits declaring
      * the same property, unless the declarations are the same. Before PHP 8.5 this holds for an inherited property
      * a trait declares too; from 8.5 the trait overrides it as the class would, with a default value of its own
