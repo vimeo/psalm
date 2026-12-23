@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\PhpVisitor\Reflector;
 
+use Closure;
 use Exception;
 use InvalidArgumentException;
 use LogicException;
@@ -12,6 +13,7 @@ use PhpParser\Modifiers;
 use PhpParser\Node\Expr\BinaryOp\Concat;
 use PhpParser\Node\Identifier;
 use PhpParser\Node\Name;
+use PhpParser\Node\Stmt\ClassMethod;
 use PhpParser\NodeFinder;
 use Psalm\Aliases;
 use Psalm\CodeLocation;
@@ -415,21 +417,31 @@ final class ClassLikeNodeScanner
         }
 
         $docblock_info = null;
+        $report_error = static function (
+            DocblockParseException $e,
+        ) use (
+            $storage,
+            $fq_classlike_name,
+            $docblock_location,
+        ): void {
+            self::addDocblockIssue($storage, $e, $fq_classlike_name, $docblock_location);
+        };
+
         if ($doc_comment) {
             try {
-                $docblock_info = ClassLikeDocblockParser::parse(
-                    $node,
-                    $doc_comment,
-                    $this->aliases,
-                );
+                $docblock_info = ClassLikeDocblockParser::parse($doc_comment);
+
+                foreach ($docblock_info->errors as $e) {
+                    $report_error($e);
+                }
 
                 $this->type_aliases += $this->getImportedTypeAliases(
-                    $docblock_info,
+                    $docblock_info->imported_types,
                     $storage,
                     $fq_classlike_name,
                 );
             } catch (DocblockParseException $e) {
-                self::addDocblockIssue($storage, $e, $fq_classlike_name, $docblock_location);
+                $report_error($e);
             }
 
             // Keep the stubbed definition loaded on every version for analysis, but record the
@@ -451,16 +463,18 @@ final class ClassLikeNodeScanner
                 && (str_contains($comment->getText(), '@psalm-import-type')
                     || str_contains($comment->getText(), '@phpstan-import-type'))
             ) {
-                try {
-                    $this->type_aliases += $this->getImportedTypeAliases(
-                        ClassLikeDocblockParser::parse($node, $comment, $this->aliases),
-                        $storage,
-                        $fq_classlike_name,
-                    );
-                } catch (DocblockParseException $e) {
-                    self::addDocblockIssue($storage, $e, $fq_classlike_name, $docblock_location);
-                }
+                $this->type_aliases += $this->getImportedTypeAliases(
+                    ClassLikeDocblockParser::getImportedTypes(
+                        DocComment::parsePreservingLength($comment, true),
+                        $comment,
+                        $report_error,
+                    ),
+                    $storage,
+                    $fq_classlike_name,
+                );
             }
+
+            $class_line_location = new CodeLocation($this->file_scanner, $node, null, true);
 
             try {
                 $type_aliases = self::getTypeAliasesFromComment(
@@ -468,6 +482,9 @@ final class ClassLikeNodeScanner
                     $this->aliases,
                     $this->type_aliases,
                     $fq_classlike_name,
+                    static function (DocblockParseException $e) use ($storage, $class_line_location): void {
+                        $storage->docblock_issues[] = new InvalidDocblock($e->getMessage(), $class_line_location);
+                    },
                 );
 
                 // a recursive alias is named where it is used, like an imported one
@@ -502,14 +519,11 @@ final class ClassLikeNodeScanner
                 $this->type_aliases += $used_type_aliases;
                 $this->classlike_type_aliases += $type_aliases;
             } catch (DocblockParseException | TypeParseTreeException $e) {
-                $storage->docblock_issues[] = new InvalidDocblock(
-                    $e->getMessage(),
-                    new CodeLocation($this->file_scanner, $node, null, true),
-                );
+                $storage->docblock_issues[] = new InvalidDocblock($e->getMessage(), $class_line_location);
             }
         }
 
-        if ($docblock_info) {
+        if ($docblock_info && $doc_comment) {
             if ($docblock_info->stub_override && !$is_classlike_overridden) {
                 throw new InvalidClasslikeOverrideException(
                     'Class/interface/trait ' . $fq_classlike_name . ' is marked as stub override,'
@@ -607,12 +621,12 @@ final class ClassLikeNodeScanner
                         $storage->template_types ?: [],
                     );
 
-                    if ($property['tag'] !== 'property-read' && $property['tag'] !== 'psalm-property-read') {
+                    if ($property['tag'] !== 'property-read') {
                         $storage->pseudo_property_set_types[$property['name']] = $pseudo_property_type;
                         $storage->declared_pseudo_property_set_names[$property['name']] = true;
                     }
 
-                    if ($property['tag'] !== 'property-write' && $property['tag'] !== 'psalm-property-write') {
+                    if ($property['tag'] !== 'property-write') {
                         $storage->pseudo_property_get_types[$property['name']] = $pseudo_property_type;
                         $storage->declared_pseudo_property_get_names[$property['name']] = true;
                     }
@@ -624,7 +638,14 @@ final class ClassLikeNodeScanner
             // of this docblock only: the `@method`s of a stub replace those of the class it stubs
             $seen_pseudo_methods = ['static' => [], 'instance' => []];
 
-            foreach ($docblock_info->methods as $method) {
+            $pseudo_methods = $this->parsePseudoMethods($node, $doc_comment, $docblock_info, $report_error);
+
+            // a method whose tag can't be read would be undefined in a sealed class
+            if ($pseudo_methods !== [] && count($pseudo_methods) === count($docblock_info->methods)) {
+                $storage->sealed_methods ??= true;
+            }
+
+            foreach ($pseudo_methods as [$method, $is_psalm_tag]) {
                 $functionlike_node_scanner = new FunctionLikeNodeScanner(
                     $this->codebase,
                     $this->file_scanner,
@@ -644,8 +665,6 @@ final class ClassLikeNodeScanner
                     ...$storage->docblock_issues,
                     ...$pseudo_method_storage->docblock_issues,
                 ];
-
-                $is_psalm_tag = (bool) $method->getAttribute('psalm_tag');
 
                 if ($pseudo_method_storage->is_static) {
                     [$overloads, $seen_pseudo_methods['static']] = self::addPseudoMethodOverload(
@@ -1195,6 +1214,57 @@ final class ClassLikeNodeScanner
         }
 
         $storage->template_defaults[$purity_template] = $default;
+    }
+
+    /**
+     * The `@method`s of the docblock of $node, and whether each is a `@psalm-method`
+     *
+     * @param Closure(DocblockParseException): void $report what to do with a malformed one
+     * @return list<array{ClassMethod, bool}>
+     */
+    private function parsePseudoMethods(
+        PhpParser\Node\Stmt\ClassLike $node,
+        PhpParser\Comment\Doc $doc_comment,
+        ClassLikeDocblockComment $docblock_info,
+        Closure $report,
+    ): array {
+        if ($docblock_info->methods === []) {
+            return [];
+        }
+
+        // the purity templates of the class, for `Closure[P]` in a signature: only their names matter here, the types
+        // are printed back into the docblock of a pseudo-method
+        $purity_template_map = array_fill_keys($docblock_info->purity_templates, ['' => Type::getImpure()]);
+        // the class's other templates, for its parameter types
+        $param_template_map = $purity_template_map
+            + array_fill_keys(array_column($docblock_info->templates, 0), true);
+        $type_alias_names = array_fill_keys(array_keys($this->type_aliases), true);
+
+        $methods = [];
+
+        foreach ($docblock_info->methods as ['entry' => $entry, 'offset' => $offset, 'psalm_tag' => $is_psalm_tag]) {
+            try {
+                $method = PseudoMethodParser::parse(
+                    $this->codebase,
+                    $this->aliases,
+                    $node,
+                    $doc_comment,
+                    $entry,
+                    $offset,
+                    $purity_template_map,
+                    $param_template_map,
+                    $type_alias_names,
+                );
+            } catch (DocblockParseException $e) {
+                $report($e);
+
+                continue;
+            }
+
+            $methods[] = [$method, $is_psalm_tag];
+        }
+
+        return $methods;
     }
 
     private static function addDocblockIssue(
@@ -2493,17 +2563,18 @@ final class ClassLikeNodeScanner
     }
 
     /**
+     * @param list<array{line_number: int, start_offset: int, end_offset: int, parts: list<string>}> $imported_types
      * @return array<string, LinkableTypeAlias>
      */
     private function getImportedTypeAliases(
-        ClassLikeDocblockComment $comment,
+        array $imported_types,
         ClassLikeStorage $storage,
         string $fq_classlike_name,
     ): array {
         /** @var array<string, LinkableTypeAlias> $results */
         $results = [];
 
-        foreach ($comment->imported_types as $import_type_entry) {
+        foreach ($imported_types as $import_type_entry) {
             $imported_type_data = $import_type_entry['parts'];
             $location = new DocblockTypeLocation(
                 $this->file_scanner,
@@ -2577,14 +2648,16 @@ final class ClassLikeNodeScanner
 
     /**
      * @param  array<string, TypeAlias> $type_aliases
+     * @param Closure(DocblockParseException): void $report what to do with an unknown `@psalm-` tag
      * @return array<string, InlineTypeAlias>
-     * @throws DocblockParseException if there was a problem parsing the docblock
+     * @throws DocblockParseException if an alias is malformed
      */
     public static function getTypeAliasesFromComment(
         PhpParser\Comment\Doc $comment,
         Aliases $aliases,
         ?array $type_aliases,
         ?string $self_fqcln,
+        Closure $report,
     ): array {
         $text = $comment->getText();
 
@@ -2593,7 +2666,12 @@ final class ClassLikeNodeScanner
             return [];
         }
 
-        $parsed_docblock = DocComment::parsePreservingLength($comment);
+        try {
+            $parsed_docblock = DocComment::parsePreservingLength($comment);
+        } catch (DocblockParseException $e) {
+            $report($e);
+            $parsed_docblock = DocComment::parsePreservingLength($comment, true);
+        }
 
         if (!isset($parsed_docblock->tags['psalm-type']) && !isset($parsed_docblock->tags['phpstan-type'])) {
             return [];
