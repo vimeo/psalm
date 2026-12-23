@@ -390,6 +390,56 @@ final class MatchTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'conditionOfAMatchWithoutDefaultReadsWhatThoseBeforeLeave' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $value = 1;
+                    }
+
+                    function thrown(?Box $x, Box $y): int {
+                        return match ($x) { null => throw new Exception(), $x->value > 1 ? $x : $y => 2 };
+                    }
+
+                    function returned(?int $x): int {
+                        return match ($x) { null => 0, $x + 1 => 1, abs($x) => 2 };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'subjectBoundByReferenceIsOneOfTheArmValuesAfterAMatchWithoutDefault' => [
+                'code' => '<?php
+                    /** @param 1|2 $x */
+                    function oneOrTwo(int $x): int {
+                        return $x;
+                    }
+
+                    final class Box {
+                        public int $value = 1;
+                    }
+
+                    function variable(int $x): int {
+                        $y = &$x;
+                        echo match ($x) { 1 => "a", 2 => "b" };
+                        echo $y;
+                        return oneOrTwo($x);
+                    }
+
+                    function reference(int $x): int {
+                        $y = &$x;
+                        echo match ($y) { 1 => "a", 2 => "b" };
+                        return oneOrTwo($y);
+                    }
+
+                    function ternary(int $x): int {
+                        $y = &$x;
+                        echo $x === 1 ? "a" : ($x === 2 ? "b" : throw new Exception());
+                        return oneOrTwo($y);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'matchSubjectIsWrittenOnce' => [
                 'code' => '<?php
                     /** @return 1|2|3|4 */
@@ -444,6 +494,33 @@ final class MatchTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'matchSubjectWritesAnOffsetOnce' => [
+                'code' => '<?php
+                    /** @return array{int|string, int|string} */
+                    function values(): array {
+                        return [random_int(0, 9), "x"];
+                    }
+
+                    /** @return list<list<int>> */
+                    function lists(): array {
+                        return random_int(0, 1) ? [[1]] : [];
+                    }
+
+                    $values = values();
+                    $i = 0;
+                    $a = match (gettype($values[$i++])) { "integer" => 1, default => 2 };
+                    $j = 0;
+                    $b = match ($values[$j++]) { 1 => 1, default => 2 };
+                    $mode = 0;
+                    $c = match (count(lists(), $mode++)) { 1 => 1, default => 3 };',
+                'assertions' => [
+                    '$i===' => '1',
+                    '$j===' => '1',
+                    '$mode===' => '1',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'matchSubjectAssignedWhereTheValueReadMayDiffer' => [
                 'code' => '<?php
                     /** @property-write int $written */
@@ -454,6 +531,22 @@ final class MatchTest extends TestCase
                     /** @return 1|2 */
                     function number(): int {
                         return random_int(1, 2);
+                    }
+
+                    /**
+                     * @property-write int $value
+                     * @property-read string $value
+                     */
+                    final class Different {
+                        public function __get(string $name): string {
+                            return $name;
+                        }
+
+                        public function __set(string $name, mixed $value): void {}
+                    }
+
+                    function different(Different $different): int {
+                        return match ($different->value = number()) { 1 => 0, 2 => 1 };
                     }
 
                     function magic(Magic $magic): int {
@@ -878,6 +971,7 @@ final class MatchTest extends TestCase
                         echo match ($d) { true => 1, false => 2 };
                         echo match (rarelyNull()) { true => 1, false => 2 };
                         echo match (rarelyFalse()) { 1 => 1 };
+                        echo match ($a) { $c === "a" => 1, $c !== "a" => 2 };
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -1231,6 +1325,20 @@ final class MatchTest extends TestCase
                         return match (empty($a)) { true => 1 };
                     }',
                 'error_message' => 'This match expression is not exhaustive - consider values false',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'typeOfAPropertyMatchForgetsAValue' => [
+                'code' => '<?php
+                    final class Holder {
+                        /** @var "a"|"b"|int */
+                        public int|string $value = 1;
+                    }
+
+                    function f(Holder $holder): int {
+                        return match (gettype($holder->value)) { "integer" => 1 };
+                    }',
+                'error_message' => 'This match expression is not exhaustive',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -1636,9 +1744,9 @@ final class MatchTest extends TestCase
                 IssueBuffer::getIssuesDataForFile($file_path),
             ),
         );
-        // the conditions of all arms are analysed last, after the arms themselves
+        // the conditions of all arms are analysed last, with the type the subject has before the arms
         self::assertSame(
-            array_fill(0, 4, 'enum(Id::ID_1)|enum(Id::ID_2)|enum(Id::ID_3)|enum(Id::ID_4)'),
+            array_fill(0, 4, 'Id'),
             array_slice($hook::$subject_types, -4),
         );
     }
