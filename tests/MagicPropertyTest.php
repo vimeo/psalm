@@ -432,6 +432,106 @@ final class MagicPropertyTest extends TestCase
                 }',
             ['9:InvalidPropertyAssignmentValue', '10:InvalidReturnStatement', '7:InvalidReturnType'],
         ];
+        yield 'propertyOfAMixinThatIsNotWritableIsNotTheOneTheSetterWrites' => [
+            '<?php
+                class Builder {
+                    protected string $from = "";
+                    private int $limit = 0;
+                    public static int $count = 0;
+                    public readonly int $id;
+                    public function __construct() { $this->id = 1; }
+                }
+                /**
+                 * @mixin Builder
+                 * @psalm-no-seal-properties
+                 */
+                class Open {
+                    public function __set(string $k, mixed $v): void {}
+                }
+                /** @mixin Builder */
+                class Sealed {
+                    public function __set(string $k, mixed $v): void {}
+                }
+                function open(Open $o): void {
+                    $o->from = 1;
+                    $o->limit = 1;
+                    $o->count = 1;
+                    $o->id = 1;
+                }
+                function sealed(Sealed $o): void {
+                    $o->from = "";
+                    $o->count = 1;
+                }',
+            ['27:UndefinedMagicPropertyAssignment', '28:UndefinedMagicPropertyAssignment'],
+            false,
+            '8.1',
+        ];
+        yield 'propertyTheFirstMixinDocumentsAsReadOnlyIsNotWrittenThroughTheNextMixin' => [
+            '<?php
+                /** @property-read int $x */
+                class Documented {}
+                class Real {
+                    public string $x = "";
+                }
+                /**
+                 * @mixin Documented
+                 * @mixin Real
+                 */
+                class Proxy {
+                    public function __get(string $k): mixed { return null; }
+                    public function __set(string $k, mixed $v): void {}
+                }
+                function f(Proxy $p): void {
+                    $p->x = "a";
+                }',
+            ['16:UndefinedMagicPropertyAssignment'],
+        ];
+        yield 'propertyAnotherIntersectionPartDeclaresWinsOverAPrivateOne' => [
+            '<?php
+                class Extras {
+                    public string $id = "";
+                }
+                interface HasId {
+                    public int $id { get; set; }
+                }
+                /** @mixin Extras */
+                class Host {
+                    private bool $id = true;
+                    public function __get(string $n): mixed { return $this->id; }
+                    public function __set(string $n, mixed $v): void {}
+                }
+                class Child extends Host implements HasId {
+                    public int $id = 0;
+                }
+                /** @param Host&HasId $o */
+                function hostFirst(object $o): void {
+                    $id = $o->id;
+                    /** @psalm-check-type-exact $id = int */
+                    $o->id = 1;
+                    $o->id = "a";
+                }
+                /** @param HasId&Host $o */
+                function interfaceFirst(object $o): void {
+                    $id = $o->id;
+                    /** @psalm-check-type-exact $id = int */
+                    $o->id = 1;
+                    $o->id = "a";
+                }
+                /** @param Host&Child $o */
+                function child(object $o): void {
+                    $id = $o->id;
+                    /** @psalm-check-type-exact $id = int */
+                    $o->id = 1;
+                    $o->id = "a";
+                }',
+            [
+                '22:InvalidPropertyAssignmentValue',
+                '29:InvalidPropertyAssignmentValue',
+                '36:InvalidPropertyAssignmentValue',
+            ],
+            false,
+            '8.4',
+        ];
         yield 'propertyAnotherIntersectionPartDeclaresWinsOverAMixin' => [
             '<?php
                 class Extras {
