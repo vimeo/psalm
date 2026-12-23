@@ -35,13 +35,16 @@ use function array_any;
 use function array_diff;
 use function array_diff_assoc;
 use function array_diff_key;
+use function array_intersect_assoc;
 use function array_intersect_key;
 use function array_map;
 use function array_merge;
 use function array_merge_recursive;
 use function array_shift;
+use function array_slice;
 use function array_unique;
 use function array_values;
+use function count;
 use function in_array;
 use function is_string;
 use function max;
@@ -376,15 +379,20 @@ final class TryAnalyzer
      * A break leaving a switch around the try runs the finally first: what the breaks in the try and its catches hold
      * is set aside until the finally is analyzed
      *
-     * @return list<array{CaseScope, ?array<string, Union>}> each case a break may leave, with what its breaks before
-     *                                                      the try hold
+     * @return list<array{CaseScope, ?array<string, Union>, int}> each case a break may leave, with what its breaks
+     *                                                           before the try hold and how many break reference
+     *                                                           snapshots were already recorded
      */
     private static function setAsideBreaks(?CaseScope $case_scope): array
     {
         $case_scopes = [];
 
         while ($case_scope) {
-            $case_scopes[] = [$case_scope, $case_scope->break_vars];
+            $case_scopes[] = [
+                $case_scope,
+                $case_scope->break_vars,
+                count($case_scope->references_in_scope_at_breaks),
+            ];
             $case_scope->break_vars = null;
             $case_scope = $case_scope->outer_case_scope;
         }
@@ -1053,8 +1061,11 @@ final class TryAnalyzer
         // the breaks in the finally record their own state, apart from the ones that still have to go through it
         $pending_breaks = [];
 
-        foreach ($finally_scope->case_scopes as [$case_scope]) {
-            $pending_breaks[] = $case_scope->break_vars;
+        foreach ($finally_scope->case_scopes as [$case_scope, , $references_count_before_try]) {
+            $pending_breaks[] = [
+                $case_scope->break_vars,
+                array_slice($case_scope->references_in_scope_at_breaks, $references_count_before_try),
+            ];
             $case_scope->break_vars = null;
         }
 
@@ -1091,7 +1102,7 @@ final class TryAnalyzer
         }
 
         foreach ($finally_scope->case_scopes as $i => [$case_scope, $break_vars_before_try]) {
-            $break_vars = $pending_breaks[$i];
+            [$break_vars, $break_references_list] = $pending_breaks[$i];
 
             // a finally that always leaves discards the break
             if ($finally_context->has_returned) {
@@ -1105,6 +1116,7 @@ final class TryAnalyzer
                     $context,
                     $case_scope,
                     $break_vars,
+                    $break_references_list,
                 );
             }
 
@@ -1178,6 +1190,7 @@ final class TryAnalyzer
      * What a pending break holds once the finally has run from its state
      *
      * @param array<string, Union> $break_vars
+     * @param list<array<string, string>> $break_references_list
      * @return array<string, Union>
      */
     private static function getVarsAfterFinallyFromBreak(
@@ -1186,20 +1199,45 @@ final class TryAnalyzer
         Context $context,
         CaseScope $case_scope,
         array $break_vars,
+        array $break_references_list,
     ): array {
+        $break_references = $break_references_list === []
+            ? []
+            : (count($break_references_list) === 1
+                ? $break_references_list[0]
+                : array_intersect_assoc(...$break_references_list));
+
         $break_context = clone $context;
+        $break_context->case_scope = null;
         $break_context->inside_finally = true;
         $break_context->assigned_var_ids = [];
         $break_context->possibly_assigned_var_ids = [];
         $break_context->clauses = [];
+        $break_context->references_in_scope = $break_references;
         $break_context->vars_in_scope = [];
 
         // copied one by one: a slot of $break_vars may be a PHP reference the finally must not write through
+        $vars_in_scope = [];
+
         foreach ($break_vars as $var_id => $type) {
-            $break_context->vars_in_scope[$var_id] = $type;
+            $vars_in_scope[$var_id] = $type;
         }
 
-        $recorded_break_vars = $case_scope->break_vars;
+        // bind variables that were references to each other at the break so a write through one updates the other
+        foreach ($break_references as $reference_id => $referenced_id) {
+            $seen = [$reference_id => true];
+
+            while (isset($break_references[$referenced_id]) && !isset($seen[$referenced_id])) {
+                $seen[$referenced_id] = true;
+                $referenced_id = $break_references[$referenced_id];
+            }
+
+            if (isset($vars_in_scope[$reference_id], $vars_in_scope[$referenced_id])) {
+                $vars_in_scope[$reference_id] = &$vars_in_scope[$referenced_id];
+            }
+        }
+
+        $break_context->vars_in_scope = $vars_in_scope;
 
         $statements_analyzer->node_data->startTrial();
         $edits_before = IssueBuffer::startDiscardedRecording();
@@ -1209,7 +1247,6 @@ final class TryAnalyzer
         } finally {
             IssueBuffer::stopDiscardedRecording($edits_before);
             $statements_analyzer->node_data->rollbackTrial();
-            $case_scope->break_vars = $recorded_break_vars;
         }
 
         foreach ($break_context->assigned_var_ids + $break_context->possibly_assigned_var_ids as $var_id => $_) {

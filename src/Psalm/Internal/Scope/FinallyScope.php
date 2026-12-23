@@ -24,9 +24,10 @@ final class FinallyScope
     public array $returns = [];
 
     /**
-     * The cases a break may leave through this finally, each with what its breaks before the try hold
+     * The cases a break may leave through this finally, each with what its breaks before the try hold and how many
+     * break reference snapshots were already recorded
      *
-     * @var list<array{CaseScope, ?array<string, Union>}>
+     * @var list<array{CaseScope, ?array<string, Union>, int}>
      */
     public array $case_scopes = [];
 
