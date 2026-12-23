@@ -167,6 +167,8 @@ final class DynamicPropertyTaints
      * Sets the properties $stmt can be, of an object of $object_type, to a value of $value_type
      *
      * @param ?Expr $value the expression assigned, or the one a foreach takes the value from, if any
+     * @param bool $is_indirect whether an element of the property is written, or a reference to it: PHP calls `__get`,
+     *                          not `__set`, and what `&__get` returns is written
      */
     public static function taintAssignment(
         StatementsAnalyzer $statements_analyzer,
@@ -176,6 +178,7 @@ final class DynamicPropertyTaints
         ?Expr $value,
         Union $value_type,
         Context $context,
+        bool $is_indirect = false,
     ): void {
         $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
 
@@ -185,7 +188,7 @@ final class DynamicPropertyTaints
 
         $codebase = $statements_analyzer->codebase;
 
-        // an item of a list, a loop or a write of an element sets a value that no expression gives as it is
+        // a list, a loop, an element or a reference sets a value that no expression gives as it is
         $value_arg = $value !== null && $statements_analyzer->node_data->getType($value) === $value_type
             ? new VirtualArg($value)
             : null;
@@ -232,7 +235,11 @@ final class DynamicPropertyTaints
                 continue;
             }
 
-            if (isset($class_storage->declaring_method_ids['__set'])) {
+            $get_id = $class_storage->declaring_method_ids['__get'] ?? null;
+
+            if (isset($class_storage->declaring_method_ids['__set'])
+                && (!$is_indirect || ($get_id !== null && $codebase->methods->getStorage($get_id)->returns_by_ref))
+            ) {
                 self::callMagicMethod($statements_analyzer, $stmt, $atomic, '__set', $set_args, $context);
             }
 
