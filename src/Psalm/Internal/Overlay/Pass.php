@@ -52,11 +52,7 @@ final class Pass
         foreach ($overlays as $path => $contents) {
             $signatures[$path] = [StorageFingerprint::getSignature($codebase, $path), null];
             $codebase->addTemporaryFileChanges($path, $contents);
-
-            // nothing scanned depends on a file that was not
-            if (isset($scanned_files[$path])) {
-                $codebase->invalidateInformationForFile($path);
-            }
+            $codebase->invalidateInformationForFile($path);
         }
 
         $codebase->rescanAutoloadedFiles();
@@ -131,6 +127,7 @@ final class Pass
      * @param 'changed'|'added'|'removed' $kind
      * @param array<string, string> $members
      * @return key-of<self::RANK>
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function classifyDifference(
         string $leaf,
@@ -138,18 +135,18 @@ final class Pass
         bool $is_registry_file,
         array &$members,
     ): string {
-        // the process loaded the file as it is on disk, or the scan made what it declares known to every file
-        if ($is_registry_file && preg_match('#^/file/(functions|constants)/#', $leaf)) {
+        // the process loaded the file as it is on disk, or the scan made what it declares known to every file. Other
+        // files have the value of a constant, and the class an alias stands for, since they were scanned
+        if (($is_registry_file && str_starts_with($leaf, '/file/functions/'))
+            || preg_match('#^/file/(\w*constants|classlike_aliases)/#', $leaf)
+        ) {
             return Strategy::FRESH;
         }
 
-        // the scan skipped the declaration another file may have of it too. A fresh process would load a class of an
-        // autoload file again, as it is on disk
+        // the scan skipped the declaration another file may have of it too
         if ($kind === 'removed'
             && preg_match('#^/classlikes/([^/]+)$#', $leaf, $matches)
-            && !class_exists($matches[1], false)
-            && !interface_exists($matches[1], false)
-            && !trait_exists($matches[1], false)
+            && !self::isLoaded($matches[1])
         ) {
             return Strategy::FRESH;
         }
@@ -171,13 +168,9 @@ final class Pass
 
         if ($kind !== 'changed'
             && (preg_match('#^/classlikes/[^/]+$#', $leaf)
-                || preg_match('#^/file/(functions|constants)/[^/]+$#', $leaf)
+                || preg_match('#^/file/functions/[^/]+$#', $leaf)
                 || preg_match('#^/classlikes/[^/]+/(methods|properties|constants|enum_cases)/[^/]+$#', $leaf))
         ) {
-            return Strategy::DECLARATIONS;
-        }
-
-        if (str_starts_with($leaf, '/file/constants/')) {
             return Strategy::DECLARATIONS;
         }
 
@@ -202,6 +195,44 @@ final class Pass
         }
 
         return Strategy::SIGNATURE;
+    }
+
+    /**
+     * A fresh process loads the class of an autoload file again, as it is on disk
+     *
+     * @psalm-pure
+     */
+    private static function isLoaded(string $class): bool
+    {
+        return class_exists($class, false) || interface_exists($class, false) || trait_exists($class, false);
+    }
+
+    /**
+     * @param array<string, array{mixed, mixed}> $signatures see applyOverlays()
+     * @param list<string> $autoloaded_files the files Composer always loads
+     * @throws OverlayFailure for overlays a fresh process gives no right answer for
+     */
+    public static function rejectRemovedLoadedClass(array $signatures, array $autoloaded_files): void
+    {
+        foreach ($signatures as $path => $signature) {
+            // the scan finds the file of any other class, and the overlay of it
+            if (!in_array($path, $autoloaded_files, true)) {
+                continue;
+            }
+
+            foreach (StorageFingerprint::getDifferences($signature[0], $signature[1]) as [$leaf, $kind]) {
+                if ($kind === 'removed'
+                    && preg_match('#^/classlikes/([^/]+)$#', $leaf, $matches)
+                    && self::isLoaded($matches[1])
+                ) {
+                    throw new OverlayFailure(
+                        OverlayFailure::UNSUPPORTED,
+                        'Composer loads ' . $path . ' into every process, so an overlay cannot remove the class '
+                            . $matches[1] . ' from it together with a change that needs a process of its own',
+                    );
+                }
+            }
+        }
     }
 
     /**

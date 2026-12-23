@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Analyzer\Statements;
 
+use Override;
 use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
-use Psalm\Exception\DocblockParseException;
 use Psalm\Internal\Analyzer\ClassAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
@@ -19,6 +19,7 @@ use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ReturnsThisAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\ReturnTypeMismatchReporter;
@@ -33,16 +34,13 @@ use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
-use Psalm\Internal\Type\TypeParser;
 use Psalm\Issue\DeprecatedSyntax;
 use Psalm\Issue\HiddenGeneratorReturn;
-use Psalm\Issue\InvalidDocblock;
 use Psalm\Issue\InvalidReturnStatement;
 use Psalm\Issue\MixedReturnStatement;
 use Psalm\Issue\NoValue;
 use Psalm\Issue\NonVariableReferenceReturn;
 use Psalm\IssueBuffer;
-use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type;
@@ -65,9 +63,10 @@ use Psalm\Type\Union;
 
 use function array_all;
 use function array_any;
+use function array_filter;
 use function array_map;
 use function array_values;
-use function explode;
+use function count;
 use function strtolower;
 
 /**
@@ -136,87 +135,7 @@ final class ReturnAnalyzer
         PhpParser\Node\Stmt\Return_ $stmt,
         Context $context,
     ): void {
-        $doc_comment = $stmt->getDocComment();
-
-        $var_comment_type = null;
-
-        $source = $statements_analyzer->getSource();
-
-        $codebase = $statements_analyzer->codebase;
-
-        if ($doc_comment && ($parsed_docblock = $statements_analyzer->getParsedDocblock())) {
-            $file_storage_provider = $codebase->file_storage_provider;
-
-            $file_storage = $file_storage_provider->get($statements_analyzer->getFilePath());
-
-            $var_comments = [];
-
-            try {
-                $var_comments = $codebase->config->disable_var_parsing
-                    ? []
-                    : CommentAnalyzer::arrayToDocblocks(
-                        $statements_analyzer->codebase,
-                        $doc_comment,
-                        $parsed_docblock,
-                        $statements_analyzer->getSource(),
-                        $statements_analyzer->getAliases(),
-                        $statements_analyzer->getTemplateTypeMap(),
-                        $file_storage->type_aliases,
-                    );
-            } catch (DocblockParseException $e) {
-                IssueBuffer::maybeAdd(
-                    new InvalidDocblock(
-                        $e->getMessage(),
-                        new CodeLocation($source, $stmt),
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            }
-
-            foreach ($var_comments as $var_comment) {
-                if (!$var_comment->type) {
-                    continue;
-                }
-
-                $comment_type = TypeExpander::expandUnion(
-                    $codebase,
-                    $var_comment->type,
-                    $context->self,
-                    $context->self,
-                    $statements_analyzer->getParentFQCLN(),
-                );
-                $comment_type = TypeParser::narrowIntersectedTemplates($comment_type, $codebase);
-
-                if ($codebase->alter_code
-                    && ($type_location = $var_comment->getTypeLocation($statements_analyzer)) !== null
-                ) {
-                    $codebase->classlikes->handleDocblockTypeInMigration(
-                        $codebase,
-                        $statements_analyzer,
-                        $comment_type,
-                        $type_location,
-                        $context->calling_method_id,
-                    );
-                }
-
-                if (!$var_comment->var_id) {
-                    $var_comment_type = $comment_type;
-                    continue;
-                }
-
-                if (isset($context->vars_in_scope[$var_comment->var_id])) {
-                    $comment_type = $comment_type->setParentNodes(
-                        $context->vars_in_scope[$var_comment->var_id]->parent_nodes,
-                    );
-                }
-
-                $context->vars_in_scope[$var_comment->var_id] = $comment_type;
-
-                if ($var_comment->var_id === '$this') {
-                    AssignmentAnalyzer::scopeToDocblockThis($statements_analyzer, $comment_type, $context);
-                }
-            }
-        }
+        $var_comment_type = self::applyVarComments($statements_analyzer, $stmt, $context);
 
         if ($stmt->expr) {
             // a `return` of a file included in the returned expression must not end that expression's use
@@ -226,40 +145,12 @@ final class ReturnAnalyzer
             $context->inside_return = $was_inside_return;
 
             if (!$analyzed) {
+                $statements_analyzer->node_data->setType($stmt, Type::getMixed());
+
                 return;
             }
 
-            $stmt_expr_type = $statements_analyzer->node_data->getType($stmt->expr);
-
-            if ($var_comment_type) {
-                $stmt_type = $var_comment_type;
-
-                if ($stmt_expr_type && $stmt_expr_type->parent_nodes) {
-                    $stmt_type = $stmt_type->setParentNodes($stmt_expr_type->parent_nodes);
-                }
-            } elseif ($stmt_expr_type) {
-                $stmt_type = self::getTypeWithSelfOut($statements_analyzer, $stmt->expr, $stmt_expr_type);
-
-                if ($stmt_type->isNever()) {
-                    IssueBuffer::maybeAdd(
-                        new NoValue(
-                            'All possible types for this return were invalidated - This may be dead code',
-                            new CodeLocation($source, $stmt),
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-
-                    $stmt_type = $stmt_type->isFromTypeVariable()
-                        ? Type::getNever()->setParentNodes($stmt_type->parent_nodes)->setFromTypeVariable(true)
-                        : Type::getNever();
-                }
-
-                if ($stmt_type->isVoid()) {
-                    $stmt_type = Type::getNull();
-                }
-            } else {
-                $stmt_type = Type::getMixed();
-            }
+            $stmt_type = self::getReturnedType($statements_analyzer, $stmt, $stmt->expr, $var_comment_type);
         } else {
             $stmt_type = Type::getVoid();
         }
@@ -272,289 +163,516 @@ final class ReturnAnalyzer
 
         $context->has_returned = true;
 
+        $source = $statements_analyzer->getSource();
+
+        if (!$source instanceof FunctionLikeAnalyzer) {
+            return;
+        }
+
         // a `finally` block may still write the properties
-        if ($source instanceof FunctionLikeAnalyzer && $context->finally_scope === null) {
+        if ($context->finally_scope === null) {
             $source->examineUnsetProperties($statements_analyzer, $context);
         }
 
-        if ($source instanceof FunctionLikeAnalyzer
-            && $source->getSource() instanceof TraitAnalyzer
-        ) {
-            self::analyzeReturnInTraitMethod($statements_analyzer, $stmt, $stmt_type, $context);
-        } elseif ($source instanceof FunctionLikeAnalyzer) {
-            $source->addReturnTypes($context);
+        if ($source->getSource() instanceof TraitAnalyzer) {
+            self::analyzeReturnInTraitMethod($statements_analyzer, $source, $stmt, $stmt_type, $context);
+        } else {
+            self::analyzeReturnInFunctionLike($statements_analyzer, $source, $stmt, $stmt_type, $context);
+        }
+    }
 
-            $source->examineParamTypes($statements_analyzer, $context, $codebase, $stmt);
+    /**
+     * Gives the variables the types the `@var` tags above the statement declare
+     *
+     * @return ?Union the type of the `@var` that names no variable: that of the returned value
+     */
+    private static function applyVarComments(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Stmt\Return_ $stmt,
+        Context $context,
+    ): ?Union {
+        $doc_comment = $stmt->getDocComment();
 
-            $storage = $source->getFunctionLikeStorage($statements_analyzer);
+        if ($doc_comment === null) {
+            return null;
+        }
 
-            if ($storage->signature_return_type?->by_ref && $stmt->expr !== null) {
-                self::checkReferenceReturned($statements_analyzer, $stmt->expr);
+        $returned_type = null;
+
+        foreach (CommentAnalyzer::getVarComments($doc_comment, $statements_analyzer, $stmt) as $var_comment) {
+            if (!$var_comment->type) {
+                continue;
             }
 
-            $cased_method_id = $source->getCorrectlyCasedMethodId();
+            [$comment_type, $type_location] = AssignmentAnalyzer::getVarDocblockType(
+                $statements_analyzer,
+                $var_comment,
+                $var_comment->type,
+                $context,
+            );
 
-            FunctionLikeAnalyzer::taintByRefParamsOut($codebase, $context);
+            if (!$var_comment->var_id) {
+                $returned_type = $comment_type;
+                continue;
+            }
 
-            if ($stmt->expr && $storage->location) {
-                $inferred_type = TypeExpander::expandUnion(
-                    $codebase,
-                    $stmt_type,
-                    $source->getFQCLN(),
-                    $source->getFQCLN(),
-                    $source->getParentFQCLN(),
-                );
+            AssignmentAnalyzer::setVarTypeFromDocblock(
+                $statements_analyzer,
+                $var_comment,
+                $var_comment->var_id,
+                $comment_type,
+                $type_location,
+                $context,
+                false,
+            );
+        }
 
-                self::handleTaints(
-                    $statements_analyzer,
-                    $stmt,
-                    $cased_method_id,
-                    $inferred_type,
-                    $storage,
-                    $context,
-                );
+        return $returned_type;
+    }
 
-                if ($storage instanceof MethodStorage) {
-                    self::checkReturnsThis($statements_analyzer, $stmt->expr, $storage, $cased_method_id, $context);
-                }
+    private static function getReturnedType(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Stmt\Return_ $stmt,
+        PhpParser\Node\Expr $expr,
+        ?Union $var_comment_type,
+    ): Union {
+        $expr_type = $statements_analyzer->node_data->getType($expr);
 
-                self::checkReturnsFresh($statements_analyzer, $stmt->expr, $storage, $cased_method_id, $context);
+        if ($var_comment_type) {
+            return $expr_type !== null && $expr_type->parent_nodes !== []
+                ? $var_comment_type->setParentNodes($expr_type->parent_nodes)
+                : $var_comment_type;
+        }
 
-                if ($storage instanceof MethodStorage && $context->self) {
-                    $self_class = $context->self;
+        if (!$expr_type) {
+            return Type::getMixed();
+        }
 
-                    $declared_return_type = $codebase->methods->getMethodReturnType(
-                        $codebase,
-                        MethodIdentifier::wrap($cased_method_id),
-                        $self_class,
-                        $statements_analyzer,
-                        null,
-                    );
+        $type = self::getTypeWithSelfOut($statements_analyzer, $expr, $expr_type);
 
-                    [, $method_name] = explode('::', $cased_method_id);
-                    if ($method_name === '__construct') {
-                        IssueBuffer::maybeAdd(
-                            new InvalidReturnStatement(
-                                'No return values are expected for ' . $cased_method_id,
-                                new CodeLocation($source, $stmt->expr),
-                            ),
-                            $statements_analyzer->getSuppressedIssues(),
-                        );
-                        return;
-                    }
-                } else {
-                    $declared_return_type = ClassAnalyzer::localizeClosureReturnType(
-                        $codebase,
-                        $storage->return_type,
-                        $context,
-                        $source,
-                    );
-                }
+        if ($type->isNever()) {
+            IssueBuffer::maybeAdd(
+                new NoValue(
+                    'All possible types for this return were invalidated - This may be dead code',
+                    new CodeLocation($statements_analyzer, $stmt),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
 
-                // a value the docblock accepts as mixed still has to be what PHP enforces, and a docblock type that
-                // the signature rules out is reported where the function is checked: what the body returns is checked
-                // against what PHP enforces
-                if ($storage->signature_return_type
-                    && ($declared_return_type?->hasUnconstrainedMixed()
-                        || $source->isDocblockReturnTypeRejected($storage, $context->self))
-                ) {
-                    $declared_return_type = $storage->signature_return_type;
-                }
+            return $type->isFromTypeVariable()
+                ? Type::getNever()->setParentNodes($type->parent_nodes)->setFromTypeVariable(true)
+                : Type::getNever();
+        }
 
-                if ($declared_return_type && !$declared_return_type->hasUnconstrainedMixed()) {
-                    $local_return_type = $source->getLocalReturnType(
-                        $declared_return_type,
-                        $storage instanceof MethodStorage && $storage->final,
-                        $context->self,
-                    );
+        return $type->isVoid() ? Type::getNull() : $type;
+    }
 
-                    if ($storage instanceof MethodStorage) {
-                        [$fq_class_name, $method_name] = explode('::', $cased_method_id);
+    /**
+     * @param FunctionLikeAnalyzer<*> $source
+     */
+    private static function analyzeReturnInFunctionLike(
+        StatementsAnalyzer $statements_analyzer,
+        FunctionLikeAnalyzer $source,
+        PhpParser\Node\Stmt\Return_ $stmt,
+        Union $stmt_type,
+        Context $context,
+    ): void {
+        $codebase = $statements_analyzer->codebase;
 
-                        $class_storage = $codebase->classlike_storage_provider->get($fq_class_name);
+        $source->addReturnTypes($context);
 
-                        $found_generic_params = ClassTemplateParamCollector::collect(
-                            $codebase,
-                            $class_storage,
-                            $class_storage,
-                            strtolower($method_name),
-                            null,
-                            true,
-                        );
+        $source->examineParamTypes($statements_analyzer, $context, $codebase, $stmt);
 
-                        if ($found_generic_params) {
-                            foreach ($found_generic_params as $template_name => $_) {
-                                unset($found_generic_params[$template_name][$fq_class_name]);
-                            }
+        $storage = $source->getFunctionLikeStorage($statements_analyzer);
 
-                            $local_return_type = TemplateInferredTypeReplacer::replace(
-                                $local_return_type,
-                                new TemplateResult([], $found_generic_params),
-                                $codebase,
-                            );
-                        }
-                    }
+        if ($storage->signature_return_type?->by_ref && $stmt->expr !== null) {
+            self::checkReferenceReturned($statements_analyzer, $stmt->expr);
+        }
 
-                    if ($storage->has_yield) {
-                        $local_return_type = self::getGeneratorReturnTypeToCheck(
-                            $statements_analyzer,
-                            $stmt,
-                            $local_return_type,
-                            $cased_method_id,
-                        );
+        $cased_method_id = $source->getCorrectlyCasedMethodId();
 
-                        if ($local_return_type === null) {
-                            return;
-                        }
-                    }
+        FunctionLikeAnalyzer::taintByRefParamsOut($codebase, $context);
 
-                    // a non-empty-mixed value for a non-empty-mixed return type is not a mixed one
-                    $non_empty_mixed_fits = $stmt_type->hasMixed()
-                        && $local_return_type->hasMixed()
-                        && !$stmt_type->hasUnconstrainedMixed()
-                        && !$local_return_type->hasUnconstrainedMixed()
-                        && UnionTypeComparator::isContainedBy($codebase, $stmt_type, $local_return_type);
+        if ($stmt->expr && $storage->location) {
+            self::checkReturnedValue(
+                $statements_analyzer,
+                $source,
+                $stmt->expr,
+                $stmt_type,
+                $storage,
+                $cased_method_id,
+                $context,
+            );
+        } elseif ($storage->signature_return_type
+            && !$storage->signature_return_type->isVoid()
+            && !$storage->has_yield
+        ) {
+            IssueBuffer::maybeAdd(
+                new InvalidReturnStatement(
+                    'Empty return statement is not expected in ' . $cased_method_id,
+                    new CodeLocation($source, $stmt),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
+    }
 
-                    if ($stmt_type->hasMixed() && !$non_empty_mixed_fits) {
-                        if ($local_return_type->isVoid() || $local_return_type->isNever()) {
-                            if (IssueBuffer::accepts(
-                                new InvalidReturnStatement(
-                                    'No return values are expected for ' . $cased_method_id,
-                                    new CodeLocation($source, $stmt->expr),
-                                ),
-                                $statements_analyzer->getSuppressedIssues(),
-                            )) {
-                                return;
-                            }
-                        }
+    /**
+     * @param FunctionLikeAnalyzer<*> $source
+     */
+    private static function checkReturnedValue(
+        StatementsAnalyzer $statements_analyzer,
+        FunctionLikeAnalyzer $source,
+        PhpParser\Node\Expr $expr,
+        Union $stmt_type,
+        FunctionLikeStorage $storage,
+        string $cased_method_id,
+        Context $context,
+    ): void {
+        $inferred_type = TypeExpander::expandUnion(
+            $statements_analyzer->codebase,
+            $stmt_type,
+            $source->getFQCLN(),
+            $source->getFQCLN(),
+            $source->getParentFQCLN(),
+        );
 
-                        $statements_analyzer->countMixed($context, true);
+        self::handleTaints($statements_analyzer, $expr, $cased_method_id, $inferred_type, $storage, $context);
 
-                        self::reportMixedReturnStatement($statements_analyzer, $stmt_type, $stmt->expr);
+        if ($storage instanceof MethodStorage) {
+            self::checkReturnsThis($statements_analyzer, $expr, $storage, $cased_method_id, $context);
+        }
 
-                        if ($stmt_type->isMixed()) {
-                            return;
-                        }
-                    }
+        self::checkReturnsFresh($statements_analyzer, $expr, $storage, $cased_method_id, $context);
 
-                    if ($local_return_type->hasUnconstrainedMixed()) {
-                        // a conditional return type with a mixed branch
-                        if (!$storage->signature_return_type
-                            || $storage->signature_return_type->hasUnconstrainedMixed()
-                        ) {
-                            return;
-                        }
+        if ($storage instanceof MethodStorage && $source->getMethodName() === '__construct') {
+            self::reportNoReturnValueExpected($statements_analyzer, $expr, $cased_method_id);
 
-                        $local_return_type = TypeExpander::expandUnion(
-                            $codebase,
-                            $storage->signature_return_type,
-                            $context->self ?? $source->getFQCLN(),
-                            $context->self ?? $source->getFQCLN(),
-                            $source->getParentFQCLN(),
-                            true,
-                            true,
-                            $storage instanceof MethodStorage && $storage->final,
-                        );
-                    }
+            return;
+        }
 
-                    $statements_analyzer->countMixed($context, false);
+        $declared_return_type = self::getDeclaredReturnType(
+            $statements_analyzer,
+            $source,
+            $storage,
+            $cased_method_id,
+            $context,
+        );
 
-                    if ($local_return_type->isVoid()) {
-                        IssueBuffer::maybeAdd(
-                            new InvalidReturnStatement(
-                                'No return values are expected for ' . $cased_method_id,
-                                new CodeLocation($source, $stmt->expr),
-                            ),
-                            $statements_analyzer->getSuppressedIssues(),
-                        );
-                        return;
-                    }
+        if (!$declared_return_type || $declared_return_type->hasUnconstrainedMixed()) {
+            return;
+        }
 
-                    $union_comparison_results = new TypeComparisonResult();
+        $local_return_type = self::getLocalReturnType(
+            $statements_analyzer->codebase,
+            $source,
+            $declared_return_type,
+            $storage,
+            $cased_method_id,
+            $context,
+        );
 
-                    $is_contained_by = UnionTypeComparator::isContainedBy(
-                        $codebase,
-                        $inferred_type,
-                        $local_return_type,
-                        true,
-                        true,
-                        $union_comparison_results,
-                    );
+        if ($storage->has_yield) {
+            $local_return_type = self::getGeneratorReturnTypeToCheck(
+                $statements_analyzer,
+                $source,
+                $expr,
+                $stmt_type,
+                $local_return_type,
+                $cased_method_id,
+            );
 
-                    if ($is_contained_by
-                        && ($union_comparison_results->type_variable_lower_bounds
-                            || $union_comparison_results->type_variable_upper_bounds)
-                    ) {
-                        // transfer recorded type-variable bounds, upgrading
-                        // plain upper bounds to equality bounds: the declared
-                        // return type names the type parameter exactly, so a
-                        // conflicting use elsewhere must fail reconciliation.
-                        //
-                        // A bound merged from several arms of a union return
-                        // type (`Foo<int>|Foo<string>`) stays a plain upper
-                        // bound (`int|string`): the arms are alternatives the
-                        // value need only satisfy one of, as Hack localizes
-                        // that union to `Foo<(int | string)>`.
-                        foreach ($union_comparison_results->type_variable_upper_bounds as [$_, $upper_bound]) {
-                            if ($upper_bound->equality_bound_classlike === null
-                                && !$upper_bound->from_union_alternatives
-                            ) {
-                                $upper_bound->equality_bound_classlike = '';
-                            }
-
-                            // a value that only reaches this bound through mixed
-                            // is reported as MixedReturnTypeCoercion at reconciliation
-                            $upper_bound->from_return_requirement = true;
-                        }
-
-                        $statements_analyzer->type_variable_tracker->addBounds(
-                            $union_comparison_results->type_variable_lower_bounds,
-                            $union_comparison_results->type_variable_upper_bounds,
-                            new CodeLocation($source, $stmt->expr),
-                            $statements_analyzer->getSuppressedIssues(),
-                        );
-                    }
-
-                    $mismatch_reporter = new ReturnTypeMismatchReporter(
-                        $statements_analyzer,
-                        $inferred_type,
-                        $local_return_type,
-                        new CodeLocation($source, $stmt->expr),
-                        $stmt_type,
-                        $cased_method_id,
-                        $context,
-                    );
-
-                    $mismatch_reporter->reportComparison($is_contained_by, $union_comparison_results);
-
-                    if ($union_comparison_results->type_coerced
-                        && !self::checkClassStringsOfACoercedReturn(
-                            $statements_analyzer,
-                            $local_return_type,
-                            $stmt->expr,
-                            $context,
-                        )
-                    ) {
-                        return;
-                    }
-
-                    $mismatch_reporter->reportNullAndFalse();
-                }
-            } else {
-                if ($storage->signature_return_type
-                    && !$storage->signature_return_type->isVoid()
-                    && !$storage->has_yield
-                ) {
-                    IssueBuffer::maybeAdd(
-                        new InvalidReturnStatement(
-                            'Empty return statement is not expected in ' . $cased_method_id,
-                            new CodeLocation($source, $stmt),
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-                }
+            if ($local_return_type === null) {
+                return;
             }
         }
+
+        if (!self::checkMixedReturn(
+            $statements_analyzer,
+            $expr,
+            $stmt_type,
+            $local_return_type,
+            $cased_method_id,
+            $context,
+        )) {
+            return;
+        }
+
+        if ($local_return_type->hasUnconstrainedMixed()) {
+            // a conditional return type with a mixed branch
+            if (!$storage->signature_return_type
+                || $storage->signature_return_type->hasUnconstrainedMixed()
+            ) {
+                return;
+            }
+
+            $local_return_type = TypeExpander::expandUnion(
+                $statements_analyzer->codebase,
+                $storage->signature_return_type,
+                $context->self ?? $source->getFQCLN(),
+                $context->self ?? $source->getFQCLN(),
+                $source->getParentFQCLN(),
+                true,
+                true,
+                self::isStaticTheClass($statements_analyzer->codebase, $storage, $context),
+            );
+        }
+
+        $statements_analyzer->countMixed($context, false);
+
+        if ($local_return_type->isVoid()) {
+            self::reportNoReturnValueExpected($statements_analyzer, $expr, $cased_method_id);
+
+            return;
+        }
+
+        self::compareWithReturnType(
+            $statements_analyzer,
+            $expr,
+            $inferred_type,
+            $stmt_type,
+            $local_return_type,
+            $cased_method_id,
+            $context,
+        );
+    }
+
+    private static function reportNoReturnValueExpected(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+        string $cased_method_id,
+    ): bool {
+        return IssueBuffer::accepts(
+            new InvalidReturnStatement(
+                'No return values are expected for ' . $cased_method_id,
+                new CodeLocation($statements_analyzer, $expr),
+            ),
+            $statements_analyzer->getSuppressedIssues(),
+        );
+    }
+
+    /**
+     * @param FunctionLikeAnalyzer<*> $source
+     */
+    private static function getDeclaredReturnType(
+        StatementsAnalyzer $statements_analyzer,
+        FunctionLikeAnalyzer $source,
+        FunctionLikeStorage $storage,
+        string $cased_method_id,
+        Context $context,
+    ): ?Union {
+        $codebase = $statements_analyzer->codebase;
+
+        if ($storage instanceof MethodStorage && $context->self) {
+            $self_class = $context->self;
+
+            $declared_return_type = $codebase->methods->getMethodReturnType(
+                $codebase,
+                MethodIdentifier::wrap($cased_method_id),
+                $self_class,
+                $statements_analyzer,
+                null,
+            );
+        } else {
+            $declared_return_type = ClassAnalyzer::localizeClosureReturnType(
+                $codebase,
+                $storage->return_type,
+                $context,
+                $source,
+            );
+        }
+
+        // a value the docblock accepts as mixed still has to be what PHP enforces, and a docblock type that
+        // the signature rules out is reported where the function is checked: what the body returns is checked
+        // against what PHP enforces
+        return $storage->signature_return_type
+            && ($declared_return_type?->hasUnconstrainedMixed()
+                || $source->isDocblockReturnTypeRejected($storage, $context->self))
+            ? $storage->signature_return_type
+            : $declared_return_type;
+    }
+
+    /**
+     * Whether `static` can only be the class the code is in
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isStaticTheClass(
+        Codebase $codebase,
+        FunctionLikeStorage $storage,
+        Context $context,
+    ): bool {
+        if ($storage instanceof MethodStorage) {
+            return $storage->final;
+        }
+
+        return $context->self !== null
+            && $codebase->classlike_storage_provider->has($context->self)
+            && $codebase->classlike_storage_provider->get($context->self)->final;
+    }
+
+    /**
+     * The declared return type in the terms of the class the method is analysed in
+     *
+     * @param FunctionLikeAnalyzer<*> $source
+     */
+    private static function getLocalReturnType(
+        Codebase $codebase,
+        FunctionLikeAnalyzer $source,
+        Union $declared_return_type,
+        FunctionLikeStorage $storage,
+        string $cased_method_id,
+        Context $context,
+    ): Union {
+        $local_return_type = $source->getLocalReturnType(
+            $declared_return_type,
+            self::isStaticTheClass($codebase, $storage, $context),
+            $context->self,
+        );
+
+        if (!$storage instanceof MethodStorage) {
+            return $local_return_type;
+        }
+
+        $method_id = MethodIdentifier::wrap($cased_method_id);
+        $class_storage = $codebase->classlike_storage_provider->get($method_id->fq_class_name);
+
+        $found_generic_params = ClassTemplateParamCollector::collect(
+            $codebase,
+            $class_storage,
+            $class_storage,
+            $method_id->method_name,
+            null,
+            true,
+        );
+
+        return $found_generic_params
+            ? TemplateInferredTypeReplacer::replace(
+                $local_return_type,
+                new TemplateResult([], $found_generic_params),
+                $codebase,
+            )
+            : $local_return_type;
+    }
+
+    /**
+     * Reports a returned value that is mixed, or possibly so
+     *
+     * @return bool whether the value is still to be compared with the return type
+     */
+    private static function checkMixedReturn(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+        Union $stmt_type,
+        Union $local_return_type,
+        string $cased_method_id,
+        Context $context,
+    ): bool {
+        if (!$stmt_type->hasMixed()) {
+            return true;
+        }
+
+        // a non-empty-mixed value for a non-empty-mixed return type is not a mixed one
+        if ($local_return_type->hasMixed()
+            && !$stmt_type->hasUnconstrainedMixed()
+            && !$local_return_type->hasUnconstrainedMixed()
+            && UnionTypeComparator::isContainedBy($statements_analyzer->codebase, $stmt_type, $local_return_type)
+        ) {
+            return true;
+        }
+
+        if (($local_return_type->isVoid() || $local_return_type->isNever())
+            && self::reportNoReturnValueExpected($statements_analyzer, $expr, $cased_method_id)
+        ) {
+            return false;
+        }
+
+        $statements_analyzer->countMixed($context, true);
+
+        self::reportMixedReturnStatement($statements_analyzer, $stmt_type, $expr);
+
+        return !$stmt_type->isMixed();
+    }
+
+    private static function compareWithReturnType(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+        Union $inferred_type,
+        Union $stmt_type,
+        Union $local_return_type,
+        string $cased_method_id,
+        Context $context,
+    ): void {
+        $location = new CodeLocation($statements_analyzer, $expr);
+        $union_comparison_results = new TypeComparisonResult();
+
+        $is_contained_by = UnionTypeComparator::isContainedBy(
+            $statements_analyzer->codebase,
+            $inferred_type,
+            $local_return_type,
+            true,
+            true,
+            $union_comparison_results,
+        );
+
+        if ($is_contained_by
+            && ($union_comparison_results->type_variable_lower_bounds
+                || $union_comparison_results->type_variable_upper_bounds)
+        ) {
+            // transfer recorded type-variable bounds, upgrading
+            // plain upper bounds to equality bounds: the declared
+            // return type names the type parameter exactly, so a
+            // conflicting use elsewhere must fail reconciliation.
+            //
+            // A bound merged from several arms of a union return
+            // type (`Foo<int>|Foo<string>`) stays a plain upper
+            // bound (`int|string`): the arms are alternatives the
+            // value need only satisfy one of, as Hack localizes
+            // that union to `Foo<(int | string)>`.
+            foreach ($union_comparison_results->type_variable_upper_bounds as [$_, $upper_bound]) {
+                if ($upper_bound->equality_bound_classlike === null
+                    && !$upper_bound->from_union_alternatives
+                ) {
+                    $upper_bound->equality_bound_classlike = '';
+                }
+
+                // a value that only reaches this bound through mixed
+                // is reported as MixedReturnTypeCoercion at reconciliation
+                $upper_bound->from_return_requirement = true;
+            }
+
+            $statements_analyzer->type_variable_tracker->addBounds(
+                $union_comparison_results->type_variable_lower_bounds,
+                $union_comparison_results->type_variable_upper_bounds,
+                $location,
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
+
+        $mismatch_reporter = new ReturnTypeMismatchReporter(
+            $statements_analyzer,
+            $inferred_type,
+            $local_return_type,
+            $location,
+            $stmt_type,
+            $cased_method_id,
+            $context,
+        );
+
+        $mismatch_reporter->reportComparison($is_contained_by, $union_comparison_results);
+
+        if ($union_comparison_results->type_coerced
+            && !self::checkClassStringsOfACoercedReturn(
+                $statements_analyzer,
+                $local_return_type,
+                $expr,
+                $context,
+            )
+        ) {
+            return;
+        }
+
+        $mismatch_reporter->reportNullAndFalse();
     }
 
     /**
@@ -762,19 +880,16 @@ final class ReturnAnalyzer
      * the calls of the method on that class (see FunctionLikeAnalyzer::getBodyMethodId()). Its value is not
      * checked against the return type, except for a value returned by a generator through a declared type
      * without Generator.
+     *
+     * @param FunctionLikeAnalyzer<*> $source
      */
     private static function analyzeReturnInTraitMethod(
         StatementsAnalyzer $statements_analyzer,
+        FunctionLikeAnalyzer $source,
         PhpParser\Node\Stmt\Return_ $stmt,
         Union $stmt_type,
         Context $context,
     ): void {
-        $source = $statements_analyzer->getSource();
-
-        if (!$source instanceof FunctionLikeAnalyzer) {
-            return;
-        }
-
         $codebase = $statements_analyzer->codebase;
 
         FunctionLikeAnalyzer::taintByRefParamsOut($codebase, $context);
@@ -786,10 +901,10 @@ final class ReturnAnalyzer
             self::checkReturnsFresh($statements_analyzer, $stmt->expr, $storage, $cased_method_id, $context);
         }
 
-        if ($stmt->expr && $storage->location) {
+        if ($stmt->expr && $storage->location && $statements_analyzer->taint_flow_graph) {
             self::handleTaints(
                 $statements_analyzer,
-                $stmt,
+                $stmt->expr,
                 $cased_method_id,
                 TypeExpander::expandUnion(
                     $codebase,
@@ -803,7 +918,7 @@ final class ReturnAnalyzer
             );
         }
 
-        if ($storage->has_yield && $storage->return_type && !$storage->return_type->hasMixed()) {
+        if ($stmt->expr && $storage->has_yield && $storage->return_type && !$storage->return_type->hasMixed()) {
             $declared_type = TypeExpander::expandUnion(
                 $codebase,
                 $storage->return_type,
@@ -834,25 +949,33 @@ final class ReturnAnalyzer
                 }
             }
 
-            self::getGeneratorReturnTypeToCheck($statements_analyzer, $stmt, $declared_type, $cased_method_id);
+            self::getGeneratorReturnTypeToCheck(
+                $statements_analyzer,
+                $source,
+                $stmt->expr,
+                $stmt_type,
+                $declared_type,
+                $cased_method_id,
+            );
         }
     }
 
     /**
      * What the value returned by a function containing `yield` is checked against: the TReturn of the declared
      * Generator, or null when there is nothing to check
+     *
+     * @param FunctionLikeAnalyzer<*> $source
      */
     private static function getGeneratorReturnTypeToCheck(
         StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Stmt\Return_ $stmt,
+        FunctionLikeAnalyzer $source,
+        PhpParser\Node\Expr $expr,
+        Union $stmt_type,
         Union $declared_type,
         string $cased_method_id,
     ): ?Union {
-        $expr = $stmt->expr;
-        $source = $statements_analyzer->getSource();
-
         // an arrow function implicitly returns its expression, which says nothing about the generator's return value
-        if ($expr === null || ($source instanceof FunctionLikeAnalyzer && $source->isArrowFunction())) {
+        if ($source->isArrowFunction()) {
             return null;
         }
 
@@ -860,7 +983,7 @@ final class ReturnAnalyzer
         $return_types = [];
 
         if (!self::collectGeneratorReturnTypes($codebase, $declared_type, $return_types) || !$return_types) {
-            if (!$statements_analyzer->node_data->getType($stmt)?->isNull()) {
+            if (!$stmt_type->isNull()) {
                 IssueBuffer::maybeAdd(
                     new HiddenGeneratorReturn(
                         'The value returned by the generator ' . $cased_method_id
@@ -879,7 +1002,7 @@ final class ReturnAnalyzer
 
         // a generator declared with TReturn void may return null
         return $return_type->hasMixed()
-            || ($return_type->hasType('void') && $statements_analyzer->node_data->getType($stmt)?->isNull())
+            || ($return_type->hasType('void') && $stmt_type->isNull())
             ? null
             : $return_type;
     }
@@ -966,9 +1089,7 @@ final class ReturnAnalyzer
             return true;
         }
 
-        $class_storage = $codebase->classlike_storage_provider->get($method_id->fq_class_name);
-
-        foreach ($class_storage->overridden_method_ids[$method_id->method_name] ?? [] as $overridden_method_id) {
+        foreach ($codebase->methods->getOverriddenMethodIds($method_id) as $overridden_method_id) {
             if ($codebase->methods->getStorage($overridden_method_id)->returns_this) {
                 return true;
             }
@@ -1018,9 +1139,7 @@ final class ReturnAnalyzer
         MethodStorage $storage,
         MethodIdentifier $method_id,
     ): ?MethodStorage {
-        $class_storage = $codebase->classlike_storage_provider->get($method_id->fq_class_name);
-
-        foreach ($class_storage->overridden_method_ids[$method_id->method_name] ?? [] as $overridden_method_id) {
+        foreach ($codebase->methods->getOverriddenMethodIds($method_id) as $overridden_method_id) {
             if ($storage->this_member_return_type !== null) {
                 break;
             }
@@ -1077,7 +1196,12 @@ final class ReturnAnalyzer
     ): ?string {
         $codebase = $statements_analyzer->codebase;
 
-        foreach (self::getConditionalThisStorages($codebase, $storage, $method_id) as $declaring_storage) {
+        $storages = [
+            $storage,
+            ...array_map($codebase->methods->getStorage(...), $codebase->methods->getOverriddenMethodIds($method_id)),
+        ];
+
+        foreach ($storages as $declaring_storage) {
             if ($declaring_storage->conditional_this_return_type !== null
                 && self::mayReturnObjectOutside(
                     $statements_analyzer,
@@ -1094,32 +1218,6 @@ final class ReturnAnalyzer
         }
 
         return null;
-    }
-
-    /**
-     * The method and the methods it overrides whose conditional return type has a `$this` branch
-     *
-     * @return list<MethodStorage>
-     * @psalm-mutation-free
-     */
-    private static function getConditionalThisStorages(
-        Codebase $codebase,
-        MethodStorage $storage,
-        MethodIdentifier $method_id,
-    ): array {
-        $storages = $storage->conditional_this_return_type !== null ? [$storage] : [];
-
-        $class_storage = $codebase->classlike_storage_provider->get($method_id->fq_class_name);
-
-        foreach ($class_storage->overridden_method_ids[$method_id->method_name] ?? [] as $overridden_method_id) {
-            $overridden_storage = $codebase->methods->getStorage($overridden_method_id);
-
-            if ($overridden_storage->conditional_this_return_type !== null) {
-                $storages[] = $overridden_storage;
-            }
-        }
-
-        return $storages;
     }
 
     /**
@@ -1232,16 +1330,13 @@ final class ReturnAnalyzer
 
     private static function handleTaints(
         StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Stmt\Return_ $stmt,
+        PhpParser\Node\Expr $expr,
         string $cased_method_id,
         Union $inferred_type,
         FunctionLikeStorage $storage,
         Context $context,
     ): void {
-        if (!$statements_analyzer->taint_flow_graph
-            || !$stmt->expr
-            || !$storage->location
-        ) {
+        if (!$statements_analyzer->taint_flow_graph) {
             return;
         }
 
@@ -1254,14 +1349,12 @@ final class ReturnAnalyzer
 
         $codebase = $statements_analyzer->codebase;
 
-        $event = new AddRemoveTaintsEvent($stmt->expr, $context, $statements_analyzer, $codebase);
-
         // what is removed from this returned expression only applies to this return, not to the function's other
         // returns or to its calls
-        $expr_removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
+        [$expr_added_taints, $expr_removed_taints] = $statements_analyzer->getHandlerTaints($expr, $context);
 
         // what is added to it makes the calls of the function a source (see taintUsingStorage())
-        $expr_added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event) & ~$expr_removed_taints;
+        $expr_added_taints &= ~$expr_removed_taints;
         $storage->returned_taints |= $expr_added_taints;
         $storage->added_taints |= $expr_added_taints;
 
@@ -1337,11 +1430,6 @@ final class ReturnAnalyzer
             return;
         }
 
-        $closure_id = (new ClosureAnalyzer($expr, $statements_analyzer))->getClosureId();
-        $closure_storage = $statements_analyzer
-            ->getCodebase()
-            ->getFunctionLikeStorage($statements_analyzer, $closure_id);
-
         // a closure returned from a closure takes its types from the closure it is returned from
         $source = $statements_analyzer->getSource();
 
@@ -1354,44 +1442,81 @@ final class ReturnAnalyzer
                     $context->calling_function_id ?: $context->calling_method_id,
                 );
 
-        if ($parent_fn_storage->return_type === null) {
+        $expected_type = $parent_fn_storage->return_type;
+
+        if ($expected_type === null || !$expected_type->hasCallableType()) {
             return;
         }
 
-        // can't infer returned closure if the parent doesn't have a callable return type
-        if (!$parent_fn_storage->return_type->hasCallableType()) {
+        ArgumentsAnalyzer::typeClosureParams(
+            $statements_analyzer,
+            [],
+            null,
+            $context,
+            new TemplateResult([], []),
+            0,
+            $expr,
+            false,
+            $expected_type,
+            $expected_type,
+        );
+
+        $callables = array_values(array_filter(
+            $expected_type->getAtomicTypes(),
+            static fn(Atomic $atomic): bool => $atomic instanceof TCallable || $atomic instanceof TClosure,
+        ));
+
+        // the return type of a generic callable is in terms of its own templates
+        if (count($callables) !== 1 || $callables[0]->templates !== null) {
             return;
         }
 
-        // cannot infer if we have union/intersection types
-        if (!$parent_fn_storage->return_type->isSingleAtomic()) {
-            return;
-        }
-
-        /** @var TClosure|TCallable $parent_callable_return_type */
-        $parent_callable_return_type = $parent_fn_storage->return_type->getSingleAtomic();
-
-        // a generic callable takes any type its templates allow: it types no parameter of the closure
-        if (($parent_callable_return_type->params === null && $parent_callable_return_type->return_type === null)
-            || $parent_callable_return_type->templates !== null
-        ) {
-            return;
-        }
-
-        foreach ($closure_storage->params as $key => $param) {
-            $parent_param = $parent_callable_return_type->params[$key] ?? null;
-            $param->type = self::inferInnerClosureTypeFromParent(
-                $statements_analyzer->codebase,
-                $param->type,
-                $parent_param->type ?? null,
-            );
-        }
+        $closure_storage = (new ClosureAnalyzer($expr, $statements_analyzer))
+            ->getFunctionLikeStorage($statements_analyzer);
 
         $closure_storage->return_type = self::inferInnerClosureTypeFromParent(
             $statements_analyzer->codebase,
             $closure_storage->return_type,
-            $parent_callable_return_type->return_type,
+            // what a callable declared to return void gives is ignored: it may be anything
+            $callables[0]->return_type?->isVoid()
+                && ($closure_storage->has_yield || self::returnsAValue($expr))
+                ? Type::getMixed()->setFromDocblock(true)
+                : $callables[0]->return_type,
         );
+    }
+
+    private static function returnsAValue(PhpParser\Node\FunctionLike $closure): bool
+    {
+        if ($closure instanceof PhpParser\Node\Expr\ArrowFunction) {
+            return true;
+        }
+
+        $visitor = new class extends PhpParser\NodeVisitorAbstract {
+            public bool $returns_a_value = false;
+
+            /**
+             * @psalm-external-mutation-free
+             */
+            #[Override]
+            public function enterNode(PhpParser\Node $node): ?int
+            {
+                if ($node instanceof PhpParser\Node\FunctionLike || $node instanceof PhpParser\Node\Stmt\ClassLike) {
+                    return self::DONT_TRAVERSE_CHILDREN;
+                }
+
+                if ($node instanceof PhpParser\Node\Stmt\Return_ && $node->expr !== null) {
+                    $this->returns_a_value = true;
+
+                    return self::STOP_TRAVERSAL;
+                }
+
+                return null;
+            }
+        };
+
+        (new PhpParser\NodeTraverser($visitor))->traverse($closure->getStmts() ?? []);
+
+        return $visitor->returns_a_value;
     }
 
     /**

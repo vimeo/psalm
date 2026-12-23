@@ -7,6 +7,7 @@ namespace Psalm\Tests;
 use Closure;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\MismatchReasonPrinter;
+use Psalm\Internal\Perf\Collector;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -37,6 +38,7 @@ use function array_diff_key;
 use function array_keys;
 use function array_map;
 use function array_reverse;
+use function array_values;
 use function hrtime;
 use function is_int;
 
@@ -126,6 +128,23 @@ final class TypeComparatorTest extends TestCase
         $this->assertCount(1, $result->type_variable_upper_bounds);
         $this->assertSame('_test', $result->type_variable_upper_bounds[0][0]);
         $this->assertSame('int', $result->type_variable_upper_bounds[0][1]->type->getId());
+    }
+
+    public function testTypeVariableIsNotBoundToAScalarTheOtherPartsHold(): void
+    {
+        $result = new TypeComparisonResult();
+        $this->assertTrue(UnionTypeComparator::isContainedBy(
+            $this->project_analyzer->getCodebase(),
+            Type::parseString('scalar'),
+            new Union([
+                ...array_values(Type::parseString('array-key|float|bool')->getAtomicTypes()),
+                new TTypeVariable('_test'),
+            ]),
+            false,
+            false,
+            $result,
+        ));
+        $this->assertSame([], $result->type_variable_lower_bounds);
     }
 
     public function testSymbolicContainerKeepsIterableBound(): void
@@ -469,6 +488,18 @@ final class TypeComparatorTest extends TestCase
             'callable-string',
             'lowercase-string',
         ];
+        yield 'lowercaseStringIntoEmptyLiteral' => [
+            "''",
+            'lowercase-string',
+        ];
+        yield 'classStringIntoNonFalsyLowercaseString' => [
+            'non-falsy-string&lowercase-string',
+            'class-string',
+        ];
+        yield 'classStringIntoLiteral' => [
+            "'Foo'",
+            'class-string',
+        ];
         yield 'literalStringIntoClassStringAmongLiterals' => [
             "'a'|'b'|class-string",
             "'Foo'",
@@ -485,6 +516,43 @@ final class TypeComparatorTest extends TestCase
             'ArrayObject<int, mixed>',
             'ArrayObject<int, *>',
         ];
+    }
+
+    #[DataProvider('getImpossibleComparisons')]
+    public function testTypeIsNotCoercible(string $parent_type_string, string $child_type_string): void
+    {
+        $result = new TypeComparisonResult();
+
+        $this->assertFalse(UnionTypeComparator::isContainedBy(
+            $this->project_analyzer->getCodebase(),
+            Type::parseString($child_type_string),
+            Type::parseString($parent_type_string),
+            false,
+            false,
+            $result,
+        ));
+        $this->assertNotTrue($result->type_coerced);
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function getImpossibleComparisons(): iterable
+    {
+        yield 'nonEmptyStringIntoEmptyLiteral' => ["''", 'non-empty-string'];
+        yield 'nonFalsyStringIntoFalsyLiterals' => ["''|'0'", 'non-falsy-string'];
+        yield 'numericStringIntoNonNumericLiteral' => ["'a'", 'numeric-string'];
+        yield 'nonEmptyLowercaseStringIntoUppercaseLiteral' => ["'A'", 'non-empty-lowercase-string'];
+        yield 'callableStringIntoNumericLiteral' => ["'1'", 'callable-string'];
+        yield 'callableStringIntoNumericString' => ['numeric-string', 'callable-string'];
+        yield 'classStringIntoLowercaseString' => ['lowercase-string', 'class-string'];
+        yield 'classStringIntoNumericLiteral' => ["'1'", 'class-string'];
+        yield 'classStringIntoNonFalsyNumericString' => ['non-falsy-string&numeric-string', 'class-string'];
+        yield 'decimalIntStringIntoClassString' => ['class-string', 'decimal-int-string'];
+        yield 'decimalIntStringIntoNumericLiteral' => ["'1.5'", 'decimal-int-string'];
+        yield 'literalOfAnotherNameIntoLiteralClassString' => ['Foo::class', "'Bar'"];
+        yield 'otherLiteralIntoLiteralClassString' => ["'Foo'", 'Bar::class'];
     }
 
     /**
@@ -520,6 +588,22 @@ final class TypeComparatorTest extends TestCase
             'arrayAcceptsEmptyArray' => [
                 'array',
                 'array<never, never>',
+            ],
+            'arrayAcceptsShapeWithDifferentItems' => [
+                'array',
+                'array{a: int, b?: string, c: never}',
+            ],
+            'nonEmptyArrayAcceptsUnsealedShapeWithARequiredKey' => [
+                'non-empty-array<string, mixed>',
+                'array{a: int, ...<string, string>}',
+            ],
+            'nonEmptyArrayOfMixedAcceptsShapeWithANeverItemFirst' => [
+                'non-empty-array',
+                'array{a: never, b: int}',
+            ],
+            'arrayAcceptsShapeWithOnlyNeverItems' => [
+                'array<string, mixed>',
+                'array{a?: never, b?: never}',
             ],
             'arrayOptionalKeyed1AcceptsEmptyArray' => [
                 'array{foo?: string}',
@@ -633,6 +717,22 @@ final class TypeComparatorTest extends TestCase
                 'array-key',
                 'decimal-int-string',
             ],
+            'stringAndNumericAcceptArrayKey' => [
+                'string|numeric',
+                'array-key',
+            ],
+            'arrayKeyFloatAndBoolAcceptScalar' => [
+                'array-key|float|bool',
+                'scalar',
+            ],
+            'floatAndStringAcceptArrayKey' => [
+                'float|string',
+                'array-key',
+            ],
+            'nullableIntAndStringAcceptArrayKey' => [
+                'int|string|null',
+                'array-key',
+            ],
             'nonDecimalIntStringAcceptsNonDecimalIntLiteral' => [
                 'non-decimal-int-string',
                 "''|'-0'|'0123'|'1.0'|'abc'|'+1'|' 1'|'9223372036854775808'",
@@ -640,6 +740,18 @@ final class TypeComparatorTest extends TestCase
             'nonDecimalIntStringAcceptsClassString' => [
                 'non-decimal-int-string',
                 'class-string',
+            ],
+            'nonDecimalIntStringAcceptsCallableString' => [
+                'non-decimal-int-string',
+                'callable-string',
+            ],
+            'literalStringAcceptsTheClassStringOfTheSameName' => [
+                "'Foo'|'Bar'",
+                'Foo::class',
+            ],
+            'intRangeWithoutBoundsAcceptsInt' => [
+                'int<min, 5>|int<6, max>',
+                'int',
             ],
             'lowercaseNumericStringAcceptsDecimalIntString' => [
                 'lowercase-string&numeric-string',
@@ -702,9 +814,37 @@ final class TypeComparatorTest extends TestCase
      */
     public static function getUnsuccessfulComparisons(): iterable
     {
+        yield 'nonEmptyArrayOfMixedDoesNotAcceptShapeWithoutRequiredKey' => [
+            'non-empty-array',
+            'array{a?: int, b?: string}',
+        ];
+        yield 'nonEmptyArrayOfMixedDoesNotAcceptShapeWithOnlyNeverItems' => [
+            'non-empty-array',
+            'array{a: never, b: never}',
+        ];
+        yield 'arrayOfMixedWithIntKeysDoesNotAcceptShapeWithStringKeys' => [
+            'array<int, mixed>',
+            'array{a: int, b: string}',
+        ];
+        yield 'nonEmptyArrayOfDisjointShapesDoesNotAcceptShapeWithOnlyNeverItems' => [
+            'non-empty-array<array{t: 1, a: int}|array{t: 2, b: int}>',
+            'array{a: never, b: never}',
+        ];
         yield 'arrayKeyDoesNotAcceptNumeric' => [
             'array-key',
             'numeric',
+        ];
+        yield 'arrayKeyAndFloatDoNotAcceptScalar' => [
+            'array-key|float',
+            'scalar',
+        ];
+        yield 'floatAndStringDoNotAcceptScalar' => [
+            'float|string',
+            'scalar',
+        ];
+        yield 'intAndNumericStringDoNotAcceptArrayKey' => [
+            'int|numeric-string',
+            'array-key',
         ];
         yield 'intOrNonEmptyStringDoesNotAcceptArrayKey' => [
             'int|non-empty-string',
@@ -1002,6 +1142,41 @@ final class TypeComparatorTest extends TestCase
         $this->assertTrue($contained);
         // comparing each of the millions of pairs takes seconds to tens of seconds
         $this->assertLessThan(2_000_000_000, $nanoseconds);
+    }
+
+    #[DataProvider('getContainersThatDoNotNeedTheCombinedItems')]
+    public function testShapeIsComparedWithoutCombiningItsItems(string $container): void
+    {
+        $input_type = Type::parseString('array{a: array{t: 1, a: int}, b: array{t: 2, b: int}, c: array{t: 1, a: 5}}');
+        $container_type = Type::parseString($container);
+
+        Collector::start(null, []);
+
+        try {
+            $contained = UnionTypeComparator::isContainedBy(
+                $this->project_analyzer->getCodebase(),
+                $input_type,
+                $container_type,
+            );
+
+            $result = Collector::finish(0, 0);
+        } finally {
+            Collector::reset();
+        }
+
+        $this->assertTrue($contained);
+        $this->assertNotNull($result);
+        $this->assertArrayNotHasKey('type.union_combinations', $result['work']);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function getContainersThatDoNotNeedTheCombinedItems(): iterable
+    {
+        yield 'any value' => ['array'];
+        yield 'disjoint shapes' => ['array<string, array{t: 1, a: int}|array{t: 2, b: int}>'];
     }
 
     public function testLargeEnumCaseUnionIsComparedWithoutComparingEachPair(): void

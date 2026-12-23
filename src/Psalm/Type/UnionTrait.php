@@ -36,6 +36,7 @@ use Psalm\Type\Atomic\TEmptyMixed;
 use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
+use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIntersection;
@@ -389,44 +390,14 @@ trait UnionTrait
         ?string $this_class,
         bool $use_phpdoc_format,
     ): string {
-        $other_types = [];
-
-        $literal_ints = [];
-        $literal_strings = [];
-
-        $has_non_literal_int = false;
-        $has_non_literal_string = false;
+        $types = [];
 
         foreach ($this->types as $type) {
-            $type_string = $type->toNamespacedString($namespace, $aliased_classes, $this_class, $use_phpdoc_format);
-            if ($type instanceof TLiteralInt) {
-                $literal_ints[] = $type_string;
-            } elseif ($type instanceof TLiteralString) {
-                $literal_strings[] = $type_string;
-            } else {
-                if ($type::class === TString::class) {
-                    $has_non_literal_string = true;
-                } elseif ($type::class === TInt::class) {
-                    $has_non_literal_int = true;
-                }
-                $other_types[] = $type_string;
-            }
+            $types[] = $type->toNamespacedString($namespace, $aliased_classes, $this_class, $use_phpdoc_format);
         }
 
-        if (count($literal_ints) <= 3 && !$has_non_literal_int) {
-            $other_types = [...$other_types, ...$literal_ints];
-        } else {
-            $other_types[] = 'int';
-        }
-
-        if (count($literal_strings) <= 3 && !$has_non_literal_string) {
-            $other_types = [...$other_types, ...$literal_strings];
-        } else {
-            $other_types[] = 'string';
-        }
-
-        sort($other_types);
-        return implode('|', array_unique($other_types));
+        sort($types);
+        return implode('|', array_unique($types));
     }
 
     /**
@@ -1402,7 +1373,7 @@ trait UnionTrait
      */
     public function isFloat(): bool
     {
-        if ($this->types === []) {
+        if ($this->isUnionEmpty()) {
             return false;
         }
 
@@ -1959,12 +1930,32 @@ trait UnionTrait
         foreach ($this->types as $key => $type) {
             $other_type = $other->types[$key] ?? null;
 
-            if ($other_type === null || !$type->isSameAs($other_type)) {
+            if ($other_type === null
+                || !$type->isSameAs($other_type)
+                || ($type !== $other_type
+                    && $type instanceof TGenericObject
+                    && $this->hasTypeCombiningWith($type))
+            ) {
                 return false;
             }
         }
 
         return true;
+    }
+
+    /**
+     * Whether combining the union again may change the object or another type: with a codebase, a class drops the
+     * classes that extend it, and a type from a docblock marks the others
+     *
+     * @psalm-mutation-free
+     */
+    private function hasTypeCombiningWith(TGenericObject $object): bool
+    {
+        return array_any(
+            $this->types,
+            static fn(Atomic $type): bool => $type !== $object
+                && ($type instanceof TNamedObject || $type->from_docblock !== $object->from_docblock),
+        );
     }
 
     /**

@@ -5,7 +5,7 @@
 # Project: repo (https URL), ref (commit SHA, never a branch), tag (release of ref), timeout (s per run),
 #   exercises (shown in the report), composer (false skips the install), before_install / after_install (shell),
 #   psalm.dirs / ignore / attributes / extensions (generate psalm-perf.xml; attributes override the fixed ones,
-#   errorLevel defaults to 1).
+#   errorLevel defaults to 1; a path ending in .php is a file, any other a directory).
 
 php: "8.6"
 install_timeout: 180
@@ -155,6 +155,8 @@ projects:
     exercises: psalm-assert type narrowing, pure/immutable annotations, static-analysis fixture files
     psalm:
       dirs: [src, tests/static-analysis]
+      # Uses Psalm's classes: Psalm would scan its own source, and the project's figures would follow its size.
+      ignore: [src/PsalmPlugin.php]
       attributes: {phpVersion: "8.2"}
 
   guzzle-promises:

@@ -161,6 +161,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
     private ?ParsedDocblock $parsed_docblock = null;
 
+    private ?Doc $parsed_doc_comment = null;
+
     /**
      * The code locations whose thrown exception of a class is a value of a template, by the templates
      * (name:defining entity)
@@ -417,7 +419,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
      *
      * @return array{int, int} added, removed
      */
-    public function getHandlerTaints(PhpParser\Node\Expr $expr, Context $context): array
+    public function getHandlerTaints(PhpParser\Node\ArrayItem|PhpParser\Node\Expr $expr, Context $context): array
     {
         $event_dispatcher = $this->codebase->config->eventDispatcher;
 
@@ -970,7 +972,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
      * @return list<PhpParser\Node\Stmt> the statements of the blocks of a statement
      * @psalm-capabilities read-props
      */
-    private static function getNestedStatements(PhpParser\Node\Stmt $stmt): array
+    public static function getNestedStatements(PhpParser\Node\Stmt $stmt): array
     {
         $blocks = match (true) {
             $stmt instanceof PhpParser\Node\Stmt\If_ => [$stmt, ...$stmt->elseifs, $stmt->else],
@@ -1429,6 +1431,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         $traced_variables = [];
         $checked_types = [];
         $this->parsed_docblock = null;
+        $this->parsed_doc_comment = null;
 
         foreach (self::getComments($stmt) as $docblock) {
             if (!$docblock instanceof Doc) {
@@ -1474,13 +1477,15 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 && !$stmt instanceof PhpParser\Node\Stmt\Foreach_
                 && !$stmt instanceof PhpParser\Node\Stmt\Return_
                 && !$stmt instanceof PhpParser\Node\Stmt\Property
+                && !(($stmt instanceof PhpParser\Node\Stmt\Global_ || $stmt instanceof PhpParser\Node\Stmt\Static_)
+                    && $docblock === $stmt->getDocComment())
             ) {
-                $var_comments = CommentAnalyzer::getVarComments(
-                    $docblock,
-                    $this,
-                    $stmt,
-                    $stmt instanceof PhpParser\Node\Stmt\ClassConst,
-                );
+                $var_comments = CommentAnalyzer::getVarComments($docblock, $this, $stmt);
+
+                if ($stmt instanceof PhpParser\Node\Stmt\ClassConst) {
+                    // only the last type counts
+                    $var_comments = array_slice($var_comments, -1);
+                }
 
                 foreach ($var_comments as $var_comment) {
                     AssignmentAnalyzer::assignTypeFromVarDocblock($this, $stmt, $var_comment, $context);
@@ -1700,6 +1705,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
         PhpParser\Comment\Doc $docblock,
         PhpParser\Node\Stmt $stmt,
     ): void {
+        $this->parsed_doc_comment = $docblock;
+
         try {
             $this->parsed_docblock = DocComment::parsePreservingLength($docblock);
         } catch (DocblockParseException $e) {
@@ -1711,12 +1718,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 $this->getSuppressedIssues(),
             );
 
-            try {
-                $this->parsed_docblock = DocComment::parsePreservingLength($docblock, true);
-            } catch (DocblockParseException) {
-                // already reported above
-                $this->parsed_docblock = null;
-            }
+            $this->parsed_docblock = DocComment::parsePreservingLength($docblock, true);
         }
     }
 
@@ -2137,6 +2139,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
      */
     public function removeMixedAssignments(Context $context, string $var_id, bool $enclosing_loops = true): void
     {
+        if ($this->node_data->keepsMixedAssignments()) {
+            return;
+        }
+
         $first_appearance = $this->getFirstAppearance($var_id);
 
         if (!$first_appearance) {
@@ -2373,9 +2379,18 @@ final class StatementsAnalyzer extends SourceAnalyzer
         return $this->function_analyzers[$function_id] ?? null;
     }
 
-    public function getParsedDocblock(): ?ParsedDocblock
+    /**
+     * The parsed $doc_comment if it is the last docblock of the statement being analyzed, or null
+     *
+     * @psalm-mutation-free
+     */
+    public function getParsedDocblock(Doc $doc_comment): ?ParsedDocblock
     {
-        return $this->parsed_docblock;
+        // the parser gives an expression that starts a statement its own copy of the comments
+        return $this->parsed_doc_comment?->getStartFilePos() === $doc_comment->getStartFilePos()
+            && $this->parsed_doc_comment->getText() === $doc_comment->getText()
+            ? $this->parsed_docblock
+            : null;
     }
 
     /** @psalm-mutation-free */

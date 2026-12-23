@@ -495,6 +495,23 @@ final class InternalAnnotationTest extends TestCase
                         }
                     }',
             ],
+            'psalmInternalWithADescription' => [
+                'code' => '<?php
+                    namespace A {
+                        /**
+                         * @psalm-internal A\B
+                         * Only for the cache.
+                         */
+                        final class Foo {
+                            /** @psalm-internal A\B used by the cache */
+                            public static function warm(): void {}
+                        }
+                    }
+
+                    namespace A\B {
+                        \A\Foo::warm();
+                    }',
+            ],
             'internalToClassMethodWithCallSameNamespace' => [
                 'code' => '<?php
                     namespace A\B {
@@ -2333,6 +2350,22 @@ final class InternalAnnotationTest extends TestCase
                         $f();
                     }',
                 'error_message' => 'The function a\foo is internal to A but called from Other',
+            ],
+            'functionInternalByItsAttribute' => [
+                'code' => '<?php
+                    namespace A {
+                        #[\Psalm\Internal]
+                        function foo(): void {}
+
+                        foo();
+                    }
+
+                    namespace B {
+                        \A\foo();
+                    }',
+                'error_message' => 'InternalFunction - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:25',
+                'error_levels' => ['UndefinedAttributeClass'],
+                'php_version' => '8.0',
             ],
             'psalmInternalFunctionCalledFromParentNamespace' => [
                 'code' => '<?php

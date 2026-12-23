@@ -3661,6 +3661,160 @@ final class AssertAnnotationTest extends TestCase
                         assertIsLongString($s);
                     }',
             ],
+            'inferredAssertionsNextToAConditionThatProvesNothing' => [
+                'code' => '<?php
+                    function assertBefore(?string $a, ?int $b, ?int $c): void {
+                        if ($a === null) {
+                            throw new Exception();
+                        }
+                        if ($b === null && $c === null) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function assertAfter(?string $a, ?int $b, ?int $c): void {
+                        if ($b === null && $c === null) {
+                            throw new Exception();
+                        }
+                        if ($a === null) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function assertNextToAUnion(?string $a, ?int $b, ?int $c): void {
+                        if ($a === null) {
+                            throw new Exception();
+                        }
+                        if ($b !== 1 && $b !== 2) {
+                            throw new Exception();
+                        }
+                        if ($c === null) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function before(?string $a): string {
+                        assertBefore($a, 1, 2);
+                        return $a;
+                    }
+
+                    function after(?string $a): string {
+                        assertAfter($a, 1, 2);
+                        return $a;
+                    }
+
+                    /** @return array{string, int} */
+                    function nextToAUnion(?string $a, ?int $b, ?int $c): array {
+                        assertNextToAUnion($a, $b, $c);
+                        return [$a, $c];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'inferredAssertionsOfPropertiesAndReferences' => [
+                'code' => '<?php
+                    final class A {
+                        private ?string $b = null;
+                        private ?string $c = null;
+
+                        private function assertAll(?int &$d, ?int $e): void {
+                            if ($this->b === null) {
+                                throw new Exception();
+                            } elseif ($d === null) {
+                                throw new Exception();
+                            }
+                            if (($e = $this->c) === null) {
+                                throw new Exception();
+                            }
+                        }
+
+                        /** @return array{string, int} */
+                        public function run(?int $d): array {
+                            $this->assertAll($d, 1);
+                            return [$this->b, $d];
+                        }
+                    }',
+            ],
+            'inferredAssertionBeforeAComment' => [
+                'code' => '<?php
+                    function assertCommented(?int $a): void {
+                        if ($a === null) {
+                            throw new Exception();
+                        }
+                        // checked
+                    }
+
+                    function commented(?int $a): int {
+                        assertCommented($a);
+                        return $a;
+                    }',
+            ],
+            'inferredAssertionOfAnIfWithOtherBranches' => [
+                'code' => '<?php
+                    function assertFirst(?int $a, ?int $b): void {
+                        if ($a === null) {
+                            throw new Exception();
+                        } elseif ($a === 0) {
+                            throw new Exception();
+                        }
+                        if ($b === null) {
+                            throw new Exception();
+                        } else {
+                            echo $b;
+                        }
+                    }
+
+                    /** @return array{int, int} */
+                    function first(?int $a, ?int $b): array {
+                        assertFirst($a, $b);
+                        return [$a, $b];
+                    }',
+            ],
+            'inferredAssertionsAroundABranchThatGoesOn' => [
+                'code' => '<?php
+                    function assertBoth(?int $a, ?int $b, ?int $c): void {
+                        if ($a === null) {
+                            throw new Exception();
+                        } else {
+                            echo serialize($b);
+                        }
+                        if ($b === null) {
+                            throw new Exception();
+                        } elseif ($b === 2) {
+                            echo $b;
+                        }
+                        if ($c === null) {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @return array{int, int, int} */
+                    function both(?int $a, ?int $b, ?int $c): array {
+                        assertBoth($a, $b, $c);
+                        return [$a, $b, $c];
+                    }
+
+                    final class A {
+                        private ?string $b = null;
+
+                        private function assertOpen(?int &$c): void {
+                            if ($this->b === null || $c === null) {
+                                throw new Exception();
+                            } elseif ($c === 2) {
+                                return;
+                            } else {
+                                echo "x";
+                            }
+                        }
+
+                        /** @return array{string, int} */
+                        public function run(?int $c): array {
+                            $this->assertOpen($c);
+                            return [$this->b, $c];
+                        }
+                    }',
+            ],
             'assertInstanceOfBAnnotation' => [
                 'code' => '<?php
                     namespace Bar;
@@ -8447,6 +8601,31 @@ final class AssertAnnotationTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['InvalidDocblock'],
             ],
+            'assertionOfAParentMethodCalledInATrait' => [
+                'code' => '<?php
+                    class Checked {
+                        protected ?int $value = null;
+
+                        /** @psalm-assert !null $this->value */
+                        protected function assertValue(): void {
+                            if ($this->value === null) {
+                                throw new Exception();
+                            }
+                        }
+                    }
+
+                    trait T {
+                        public function value(): int {
+                            parent::assertValue();
+
+                            return $this->value;
+                        }
+                    }
+
+                    final class A extends Checked {
+                        use T;
+                    }',
+            ],
             'assertOnThisPropertyOfAConstructorIsNotReportedOnNew' => [
                 'code' => '<?php
                     class Holder {
@@ -9495,6 +9674,207 @@ final class AssertAnnotationTest extends TestCase
                 'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:33',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'noInferredAssertionAfterABranchThatReturns' => [
+                'code' => '<?php
+                    function assertUnlessBig(?int $a, ?int $b): void {
+                        if ($a === null) {
+                            throw new Exception();
+                        } elseif ($a > 3) {
+                            return;
+                        }
+                        if ($b === null) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function f(?int $b): int {
+                        assertUnlessBig(5, $b);
+                        return $b;
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'noInferredAssertionAboutAReferenceTheNextConditionChanges' => [
+                'code' => '<?php
+                    function load(?string &$v): bool {
+                        $v = null;
+                        return false;
+                    }
+
+                    function assertLoaded(?string &$a): void {
+                        if ($a === null) {
+                            throw new Exception();
+                        }
+                        if (load($a)) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function f(?string $a): string {
+                        assertLoaded($a);
+                        return $a;
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'noInferredAssertionAboutAReferenceTheNextConditionAssigns' => [
+                'code' => '<?php
+                    function assertAssigned(?string &$a, ?string $b): void {
+                        if ($a === null) {
+                            throw new Exception();
+                        }
+                        if (($a = null) === $b) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function f(?string $a): string {
+                        assertAssigned($a, "b");
+                        return $a;
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'noInferredAssertionAboutAPropertyTheNextConditionChanges' => [
+                'code' => '<?php
+                    final class A {
+                        private ?string $b = null;
+
+                        private function close(): bool {
+                            $this->b = null;
+                            return false;
+                        }
+
+                        private function assertOpen(): void {
+                            if ($this->b === null) {
+                                throw new Exception();
+                            }
+                            if ($this->close()) {
+                                throw new Exception();
+                            }
+                        }
+
+                        public function run(): string {
+                            $this->assertOpen();
+                            return $this->b;
+                        }
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'noInferredAssertionAboutAPropertyTheNextConditionAssigns' => [
+                'code' => '<?php
+                    final class A {
+                        private ?string $b = null;
+
+                        private function assertAssigned(?string $c, bool $d): void {
+                            if ($this->b === null) {
+                                throw new Exception();
+                            }
+                            if (($this->b = $c) === null && $d) {
+                                throw new Exception();
+                            }
+                        }
+
+                        public function run(?string $c): string {
+                            $this->assertAssigned($c, false);
+                            return $this->b;
+                        }
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'noInferredAssertionAboutAReferenceAnotherBranchChanges' => [
+                'code' => '<?php
+                    function assertElse(?int &$a): void {
+                        if ($a === null) {
+                            throw new Exception();
+                        } else {
+                            $a = null;
+                        }
+                    }
+
+                    function f(?int $a): int {
+                        assertElse($a);
+                        return $a;
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'noInferredAssertionAboutAPropertyAnotherBranchChanges' => [
+                'code' => '<?php
+                    final class A {
+                        private ?string $b = null;
+
+                        private function close(): void {
+                            $this->b = null;
+                        }
+
+                        private function assertOpen(): void {
+                            if ($this->b === null) {
+                                throw new Exception();
+                            } else {
+                                $this->close();
+                            }
+                        }
+
+                        public function run(): string {
+                            $this->assertOpen();
+                            return $this->b;
+                        }
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'noInferredAssertionAboutAParameterAnotherBranchAssigns' => [
+                'code' => '<?php
+                    function assertElse(?int $a, ?int $b, ?int $c): void {
+                        if ($a === null) {
+                            throw new Exception();
+                        } else {
+                            $b = $c;
+                        }
+                        if ($b === null) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function f(?int $b): int {
+                        assertElse(1, $b, 2);
+                        return $b;
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'noInferredAssertionOfAnElseifAfterAnotherBranch' => [
+                'code' => '<?php
+                    function assertElseif(?int $a, ?int $b): void {
+                        if ($a === null) {
+                            throw new Exception();
+                        } elseif ($a === 1) {
+                            echo $a;
+                        } elseif ($b === null) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function f(?int $b): int {
+                        assertElseif(1, $b);
+                        return $b;
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'noInferredAssertionAboutAParameterAnElseifAssigns' => [
+                'code' => '<?php
+                    function assertElseif(?int $a, ?int $b, ?int $c): void {
+                        if ($a === null) {
+                            throw new Exception();
+                        } elseif (($b = $c) === 3) {
+                            throw new Exception();
+                        }
+                        if ($b === null) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function f(?int $b): int {
+                        assertElseif(1, $b, 2);
+                        return $b;
+                    }',
+                'error_message' => 'NullableReturnStatement',
             ],
             'assertNonEmptyArrayOnAnEmptyArray' => [
                 'code' => '<?php

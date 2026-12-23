@@ -830,6 +830,61 @@ final class PureAnnotationTest extends TestCase
                         return count($countable);
                     }',
             ],
+            'countMethodInheritedCanBePure' => [
+                'code' => '<?php
+                    class A implements Countable {
+                        /** @psalm-pure */
+                        public function count(): int {
+                            return 2;
+                        }
+                    }
+
+                    final class B extends A {}
+
+                    interface Marker {}
+
+                    /**
+                     * @template T of A
+                     * @param T $template
+                     * @param Marker&A $intersection
+                     * @psalm-pure
+                     */
+                    function thePurest(B $inherited, A $template, Marker $intersection, stdClass|array $other): int {
+                        return count($inherited) + count($template) + count($intersection)
+                            + (is_array($other) ? count($other) : 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'existenceOfAClassLikeWithoutAutoloadingIsPure' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function isLoaded(string $name): bool {
+                        return class_exists($name, false)
+                            || interface_exists($name, false)
+                            || trait_exists($name, false)
+                            || enum_exists($name, false);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callbackAfterSeveralArraysCanBePure' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $a
+                     * @param list<string> $b
+                     * @psalm-pure
+                     */
+                    function diff(array $a, array $b): array {
+                        return [
+                            array_udiff($a, $b, fn(string $x, string $y): int => $x <=> $y),
+                            array_udiff($a, $b, $a, $b, $a, "strcmp"),
+                            array_uintersect($a, $b, ["a", "b"], "strcmp"),
+                        ];
+                    }',
+            ],
             'mutationFreeAssertion' => [
                 'code' => '<?php
                     class A {
@@ -959,6 +1014,56 @@ final class PureAnnotationTest extends TestCase
                     {
                         return Test::foo();
                     }',
+            ],
+            'magicStaticMethodThatRefinesAPureMethodDoesNotRunCallStatic' => [
+                'code' => '<?php
+                    class Base {
+                        /** @psalm-pure */
+                        public static function name(): string { return "a"; }
+
+                        public static function __callStatic(string $name, array $params)
+                        {
+                            echo $name;
+                            return null;
+                        }
+                    }
+
+                    /** @method static non-empty-string name() */
+                    class Child extends Base {}
+
+                    /** @psalm-pure */
+                    function getName(): string
+                    {
+                        return Child::name();
+                    }',
+            ],
+            'magicStaticMethodCostsWhatTheMethodItRefinesDoesWithTheArguments' => [
+                'code' => '<?php
+                    class Base {
+                        /** @psalm-capabilities ($value is scalar|null ? pure : io) */
+                        public static function show(mixed $value): string {
+                            if (is_array($value)) { echo "array"; }
+                            return "a";
+                        }
+
+                        /** @psalm-capabilities write-refs */
+                        public static function set(int &$value): string { $value = 1; return "a"; }
+                    }
+
+                    /**
+                     * @method static non-empty-string show(mixed $value)
+                     * @method static non-empty-string set(int &$value)
+                     */
+                    final class Child extends Base {}
+
+                    /** @psalm-pure */
+                    function show(): string { return Child::show(1); }
+
+                    /** @psalm-pure */
+                    function set(): string { $value = 0; return Child::set($value); }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'pureThroughCallStaticInNestedTrait' => [
                 'code' => '<?php
@@ -1117,6 +1222,42 @@ final class PureAnnotationTest extends TestCase
                         return null;
                     }',
                 'error_message' => 'ImpurePropertyAssignment',
+            ],
+            'magicStaticMethodThatRefinesAMethodRunningAnImpureClosure' => [
+                'code' => '<?php
+                    class Base {
+                        /**
+                         * @param Closure[_](): int $f
+                         * @psalm-pure
+                         */
+                        public static function run(Closure $f): int { return $f(); }
+                    }
+
+                    /** @method static positive-int run(Closure $f) */
+                    final class Child extends Base {}
+
+                    /** @psalm-pure */
+                    function run(): int
+                    {
+                        return Child::run(function (): int { echo "a"; return 1; });
+                    }',
+                'error_message' => 'ImpureMethodCall',
+            ],
+            'magicStaticMethodThatRefinesAnImpureMethod' => [
+                'code' => '<?php
+                    class Base {
+                        public static function name(): string { echo "called"; return "a"; }
+                    }
+
+                    /** @method static non-empty-string name() */
+                    class Child extends Base {}
+
+                    /** @psalm-pure */
+                    function getName(): string
+                    {
+                        return Child::name();
+                    }',
+                'error_message' => 'ImpureMethodCall',
             ],
             'conflictingParamTagsBetweenClosureVariableAndClosureAreReported' => [
                 'code' => '<?php
@@ -1523,6 +1664,151 @@ final class PureAnnotationTest extends TestCase
                      */
                     function thePurest(A $countable): int {
                         return count($countable);
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+            ],
+            'countMethodInheritedCanBeImpure' => [
+                'code' => '<?php
+                    class A implements Countable {
+                        public function count(): int {
+                            echo "oops";
+                            return 2;
+                        }
+                    }
+
+                    final class B extends A {}
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function thePurest(B $countable): int {
+                        return count($countable);
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+            ],
+            'countMethodOfAnInterfaceExtendingCountableCanBeImpure' => [
+                'code' => '<?php
+                    interface Items extends Countable {}
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function thePurest(Items $countable): int {
+                        return count($countable);
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+            ],
+            'countMethodOfATemplateCanBeImpure' => [
+                'code' => '<?php
+                    class A implements Countable {
+                        public function count(): int {
+                            echo "oops";
+                            return 2;
+                        }
+                    }
+
+                    /**
+                     * @template T of A
+                     * @param T $countable
+                     * @psalm-pure
+                     */
+                    function thePurest(A $countable): int {
+                        return count($countable);
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+            ],
+            'countMethodOfAnIntersectionCanBeImpure' => [
+                'code' => '<?php
+                    interface Marker {}
+
+                    class A implements Countable {
+                        public function count(): int {
+                            echo "oops";
+                            return 2;
+                        }
+                    }
+
+                    /**
+                     * @param Marker&A $countable
+                     * @psalm-pure
+                     */
+                    function thePurest(Marker $countable): int {
+                        return count($countable);
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+            ],
+            'countMethodOfAnObjectIntersectedWithATemplateCanBeImpure' => [
+                'code' => '<?php
+                    interface Marker {}
+
+                    class A implements Countable {
+                        public function count(): int {
+                            echo "oops";
+                            return 2;
+                        }
+                    }
+
+                    /**
+                     * @template T of A
+                     * @param Marker&T $countable
+                     * @psalm-pure
+                     */
+                    function thePurest(Marker $countable): int {
+                        return count($countable);
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+            ],
+            'callbackAfterTwoArraysCanBeImpure' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $a
+                     * @param list<string> $b
+                     * @psalm-pure
+                     */
+                    function diff(array $a, array $b): array {
+                        return array_udiff($a, $b, function (string $x, string $y): int {
+                            echo "oops";
+                            return $x <=> $y;
+                        });
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+            ],
+            'callbackAfterFiveArraysCanBeImpure' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $a
+                     * @param list<string> $b
+                     * @psalm-pure
+                     */
+                    function diff(array $a, array $b): array {
+                        return array_uintersect($a, $b, $a, $b, $a, function (string $x, string $y): int {
+                            echo "oops";
+                            return $x <=> $y;
+                        });
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+            ],
+            'existenceOfAClassRunsTheAutoloader' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function exists(string $name): bool {
+                        return class_exists($name);
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+            ],
+            'existenceOfAnInterfaceRunsTheAutoloader' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function exists(string $name): bool {
+                        return interface_exists($name);
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+            ],
+            'existenceOfATraitRunsTheAutoloader' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function exists(string $name): bool {
+                        return trait_exists($name, true);
                     }',
                 'error_message' => 'ImpureFunctionCall',
             ],

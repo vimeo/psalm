@@ -10,25 +10,34 @@ use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use Psalm\Tests\Config\Plugin\ReportableFilePlugin;
 use Psalm\Tests\TemporaryDirectory;
 use ReflectionClass;
-use Symfony\Component\Process\InputStream;
 use Symfony\Component\Process\Process;
 
 use function array_column;
+use function array_diff_key;
 use function array_filter;
 use function array_values;
 use function assert;
 use function basename;
 use function dirname;
+use function fclose;
 use function file_exists;
 use function file_get_contents;
 use function file_put_contents;
+use function fwrite;
+use function getenv;
 use function getmypid;
 use function json_decode;
 use function json_encode;
 use function ltrim;
+use function microtime;
 use function mkdir;
 use function preg_replace;
+use function proc_close;
+use function proc_get_status;
+use function proc_open;
+use function proc_terminate;
 use function realpath;
+use function scandir;
 use function sort;
 use function str_contains;
 use function str_repeat;
@@ -39,6 +48,7 @@ use function symlink;
 use function time;
 use function touch;
 use function unlink;
+use function usleep;
 use function var_export;
 
 use const DIRECTORY_SEPARATOR;
@@ -210,6 +220,61 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         ];
     }
 
+    public function testADeprecationInAPackageDoesNotFailThePluginThatLoadsIt(): void
+    {
+        $project_dir = TemporaryDirectory::create('PsalmEndToEndDeprecatedPackage_');
+        mkdir($project_dir . '/src');
+        mkdir($project_dir . '/lib');
+
+        try {
+            $files = [
+                'composer.json' => '{"autoload":{"classmap":["lib/Plugin.php"]}}',
+                'src/a.php' => "<?php\nfunction f(): int { return 1; }\n",
+                // PHP reports it when it compiles the file, so not in a run that has the file from opcache
+                'lib/Package.php' => "<?php\nfunction optional_first(\$a = 1, \$b) { return \$b; }\n",
+                'lib/Plugin.php' => <<<'PHP'
+                    <?php
+                    final class Plugin implements \Psalm\Plugin\PluginEntryPointInterface
+                    {
+                        public function __invoke(
+                            \Psalm\Plugin\RegistrationInterface $registration,
+                            ?SimpleXMLElement $config = null,
+                        ): void {
+                            require_once __DIR__ . '/Package.php';
+                            trigger_error('the package will change', E_USER_DEPRECATED);
+                        }
+                    }
+
+                    PHP,
+                'psalm.xml' => '<?xml version="1.0"?><psalm findUnusedCode="false">'
+                    . '<projectFiles><directory name="src"/></projectFiles>'
+                    . '<plugins><pluginClass class="Plugin"/></plugins></psalm>',
+            ];
+            foreach ($files as $file => $contents) {
+                file_put_contents($project_dir . '/' . $file, $contents);
+            }
+
+            self::newProcess(['composer', 'dump-autoload', '--no-interaction', '--no-plugins'], $project_dir)
+                ->mustRun();
+
+            $analysis = self::newProcess(
+                [PHP_BINARY, $this->psalm, '--no-cache', '--no-progress', '--threads=1'],
+                $project_dir,
+                self::agentEnvVarsToUnset(),
+            );
+            $analysis->run();
+        } finally {
+            self::recursiveRemoveDirectory($project_dir);
+        }
+
+        $this->assertSame(0, $analysis->getExitCode(), $analysis->getOutput() . $analysis->getErrorOutput());
+        // before PHP 8.5 the compiler prints its deprecation itself, whatever the error handler does
+        $this->assertStringNotContainsString(
+            'the package will change',
+            $analysis->getOutput() . $analysis->getErrorOutput(),
+        );
+    }
+
     /**
      * @param array<string, string> $files
      */
@@ -282,7 +347,7 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
 
         // the three slashes of a Windows path too
         $uri = 'file:///' . ltrim(str_replace('\\', '/', $root), '/');
-        $input = new InputStream();
+        $input = '';
         foreach ([
             ['id' => 1, 'method' => 'initialize', 'params' => [
                 'processId' => getmypid(),
@@ -298,24 +363,40 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
             ]]],
         ] as $message) {
             $body = json_encode($message + ['jsonrpc' => '2.0'], JSON_THROW_ON_ERROR);
-            $input->write('Content-Length: ' . strlen($body) . "\r\n\r\n" . $body);
+            $input .= 'Content-Length: ' . strlen($body) . "\r\n\r\n" . $body;
         }
 
-        $server = self::newProcess(
+        // not newProcess(): the server stops at the end of its input, and Symfony may never write to a pipe on Windows
+        $output_file = self::$tmpDir . '/lsp-stdout.txt';
+        $error_file = self::$tmpDir . '/lsp-stderr.txt';
+        $server = proc_open(
             [PHP_BINARY, __DIR__ . '/../../psalm-language-server', '--root=' . $root],
+            [0 => ['pipe', 'r'], 1 => ['file', $output_file, 'w'], 2 => ['file', $error_file, 'w']],
+            $pipes,
             $root,
-            self::agentEnvVarsToUnset(),
+            array_diff_key(getenv(), self::agentEnvVarsToUnset()),
         );
-        $server->setInput($input);
-        $server->start();
-        $output = '';
-        $server->waitUntil(static function (string $_, string $text) use (&$output): bool {
-            $output .= $text;
-            return str_contains($output, '"diagnostics":');
-        });
-        $server->stop(0);
+        $this->assertIsResource($server);
+        /** @var array{resource} $pipes */
+        fwrite($pipes[0], $input);
 
-        $this->assertStringContainsString($expected, $output, $server->getErrorOutput());
+        $give_up = microtime(true) + (float) self::PROCESS_TIMEOUT;
+        do {
+            usleep(20_000);
+            $running = proc_get_status($server)['running'];
+            $done = str_contains((string) file_get_contents($output_file), '"diagnostics":');
+        } while (!$done && $running && microtime(true) < $give_up);
+        fclose($pipes[0]);
+        if (!$done) {
+            proc_terminate($server);
+        }
+        proc_close($server);
+
+        $this->assertStringContainsString(
+            $expected,
+            (string) file_get_contents($output_file),
+            (string) file_get_contents($error_file),
+        );
     }
 
     public function testExplainIgnoresTheProjectInTheCurrentDirectory(): void
@@ -1512,6 +1593,54 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringContainsString('Forking analysis', $process->getErrorOutput());
     }
 
+    /** @param list<string> $paths */
+    #[DataProvider('providerCheckedPaths')]
+    public function testRunWithOneThreadDoesNotLoadThePhpParserOfTheProjectAutoloader(array $paths): void
+    {
+        $this->runPsalmInit(1);
+        unlink(self::$tmpDir . '/src/FileWithErrors.php');
+        file_put_contents(self::$tmpDir . '/psalm.xml', str_replace(
+            '<psalm',
+            '<psalm autoloader="bootstrap.php"',
+            (string) file_get_contents(self::$tmpDir . '/psalm.xml'),
+        ));
+        // FuncCall as php-parser 5.6 has it, found before the one of Psalm like the one rector/rector bundles
+        file_put_contents(
+            self::$tmpDir . '/bootstrap.php',
+            "<?php\nspl_autoload_register(static function (string \$class): void {\n"
+                . "    if (\$class === 'PhpParser\\\\Node\\\\Expr\\\\FuncCall') {\n"
+                . "        require __DIR__ . '/FuncCall.php';\n    }\n}, true, true);\n",
+        );
+        file_put_contents(self::$tmpDir . '/FuncCall.php', <<<'PHP'
+            <?php
+            namespace PhpParser\Node\Expr;
+
+            class FuncCall extends \PhpParser\Node\Expr
+            {
+                public function __construct(public $name, public array $args = [], array $attributes = [])
+                {
+                    $this->attributes = $attributes;
+                }
+
+                public function getSubNodeNames(): array { return ['name', 'args']; }
+                public function getType(): string { return 'Expr_FuncCall'; }
+                public function isFirstClassCallable(): bool { return false; }
+                public function getArgs(): array { return $this->args; }
+            }
+            PHP);
+        file_put_contents(self::$tmpDir . '/src/f.php', "<?php\n\nclass_alias(ArrayObject::class, 'Items');\n");
+
+        $process = new Process(
+            [PHP_BINARY, $this->psalm, '--no-cache', '--threads=1', ...$paths],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->setTimeout(self::PROCESS_TIMEOUT);
+        $process->run();
+
+        $this->assertSame(0, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
+    }
+
     #[RequiresPhpExtension('pcntl')]
     #[RequiresPhpExtension('posix')]
     public function testThreadedAnalysisKeepsTheParameterUsesOfEveryWorker(): void
@@ -1992,6 +2121,119 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertSame(2, $process->getExitCode());
     }
 
+    /**
+     * @psalm-pure
+     * @return iterable<string, array{array<string, string>, list<string>}>
+     */
+    public static function providerPolyfillsOfTheConfigAutoloader(): iterable
+    {
+        $register = static fn(string $vendor_dir, string $class, string $path): string => "<?php\n"
+            . '$loader = new \Composer\Autoload\ClassLoader(' . $vendor_dir . ");\n"
+            . '$loader->addClassMap([\'' . $class . '\' => __DIR__ . \'/' . $path . "']);\n"
+            . "\$loader->register(true);\n";
+
+        yield 'class map' => [
+            [
+                'autoload.php' => $register('__DIR__', 'DateInvalidTimeZoneException', 'polyfill/Exception.php'),
+                'polyfill/Exception.php' => '<?php class DateInvalidTimeZoneException extends Exception {}',
+            ],
+            ['RoundingMode'],
+        ];
+
+        yield 'class map of a loader without a vendor directory' => [
+            [
+                'autoload.php' => $register('', 'DateInvalidTimeZoneException', 'polyfill/Exception.php'),
+                'polyfill/Exception.php' => '<?php class DateInvalidTimeZoneException extends Exception {}',
+            ],
+            ['RoundingMode'],
+        ];
+
+        yield 'package in a vendor directory outside the root' => [
+            [
+                'autoload.php' => $register(
+                    "__DIR__ . '/app/vendor'",
+                    'DateInvalidTimeZoneException',
+                    'app/vendor/composer/../symfony/polyfill-php83/Exception.php',
+                ),
+                'app/vendor/symfony/polyfill-php83/Exception.php' =>
+                    '<?php class DateInvalidTimeZoneException extends Exception {}',
+                'app/vendor/composer/installed.php' => "<?php return ['root' => ['name' => 'acme/app'], 'versions' => ["
+                    . "'symfony/polyfill-php83' => ['install_path' => __DIR__ . '/../symfony/polyfill-php83']]];",
+            ],
+            ['RoundingMode'],
+        ];
+
+        // symfony/polyfill-php84, which Psalm requires, ships RoundingMode too
+        yield 'class that a package of Psalm polyfills too' => [
+            [
+                'autoload.php' => $register('__DIR__', 'RoundingMode', 'polyfill/RoundingMode.php'),
+                'polyfill/RoundingMode.php' => '<?php class RoundingMode {}',
+            ],
+            ['DateInvalidTimeZoneException', 'DateInvalidTimeZoneException'],
+        ];
+
+        yield 'no polyfill' => [
+            ['autoload.php' => '<?php'],
+            ['DateInvalidTimeZoneException', 'DateInvalidTimeZoneException', 'RoundingMode'],
+        ];
+    }
+
+    /**
+     * @param array<string, string> $files
+     * @param list<string> $undefined_classes
+     */
+    #[DataProvider('providerPolyfillsOfTheConfigAutoloader')]
+    public function testTheClassLoadersOfTheConfigAutoloaderProvidePolyfills(
+        array $files,
+        array $undefined_classes,
+    ): void {
+        $project_dir = TemporaryDirectory::create('PsalmEndToEndConfigAutoloader_');
+
+        try {
+            $files += [
+                'psalm.xml' => '<?xml version="1.0"?>'
+                    . '<psalm errorLevel="1" autoloader="autoload.php" runTaintAnalysis="false" findUnusedCode="false">'
+                    . '<projectFiles><directory name="src"/></projectFiles></psalm>',
+                'src/a.php' => <<<'PHP'
+                    <?php
+                    /** @throws DateInvalidTimeZoneException */
+                    function fail(): void {
+                        throw new DateInvalidTimeZoneException('x');
+                    }
+                    echo RoundingMode::HalfEven->name;
+                    PHP,
+            ];
+            foreach ($files as $path => $contents) {
+                if (!file_exists(dirname($project_dir . '/' . $path))) {
+                    mkdir(dirname($project_dir . '/' . $path), 0777, true);
+                }
+                file_put_contents($project_dir . '/' . $path, $contents);
+            }
+
+            $analysis = self::newProcess(
+                [
+                    PHP_BINARY,
+                    $this->psalm,
+                    '--no-cache',
+                    '--no-progress',
+                    '--php-version=8.1',
+                    '--output-format=json',
+                ],
+                $project_dir,
+                self::agentEnvVarsToUnset(),
+            );
+            $analysis->run();
+        } finally {
+            self::recursiveRemoveDirectory($project_dir);
+        }
+
+        $output = $analysis->getOutput() . $analysis->getErrorOutput();
+        /** @var list<array{selected_text: string}> $issues */
+        $issues = json_decode($analysis->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame($undefined_classes, array_column($issues, 'selected_text'), $output);
+        $this->assertSame(2, $analysis->getExitCode(), $output);
+    }
+
     /*
     public function testPsalmDiff(): void
     {
@@ -2141,6 +2383,39 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
             $this->assertStringEqualsFile(self::$tmpDir . '/src/' . $name . '.php', $namespace . $code);
         }
         $this->assertDirectoryDoesNotExist(self::$tmpDir . '/src/Sub');
+    }
+
+    public function testRefactorMovesAFileDeclaringSeveralMovedClassesOnce(): void
+    {
+        $this->runPsalmInit(1);
+        mkdir(self::$tmpDir . '/src/Old');
+        file_put_contents(
+            self::$tmpDir . '/src/Old/Main.php',
+            "<?php\nnamespace Acme\\SampleProject\\Old;\nfinal class Helper {\npublic function make(): object { return new class {}; }\n}\nfinal class Main {\n}\nfinal class Other {\n}\n",
+        );
+
+        $process = self::newProcess(
+            [
+                PHP_BINARY,
+                __DIR__ . '/../../psalm-refactor',
+                '--move',
+                'Acme\\SampleProject\\Old\\*',
+                '--into',
+                'Acme\\SampleProject\\Fresh',
+                '--no-progress',
+            ],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $this->assertSame(0, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
+        $this->assertFileDoesNotExist(self::$tmpDir . '/src/Old/Main.php');
+        $this->assertSame(['.', '..', 'Main.php'], scandir(self::$tmpDir . '/src/Fresh'));
+        $this->assertStringContainsString(
+            'namespace Acme\\SampleProject\\Fresh;',
+            (string) file_get_contents(self::$tmpDir . '/src/Fresh/Main.php'),
+        );
     }
 
     public function testRefactorHelpListsMonochromeOnceAndRejectsTheUnusedFileOption(): void

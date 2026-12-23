@@ -345,6 +345,342 @@ final class ErrorFixTest extends TestCase
         $this->assertCount(2, $issues[$src . 'B.php'] ?? []);
     }
 
+    /**
+     * @param list<string> $issues
+     */
+    #[DataProvider('providerTypesOfADeclaration')]
+    public function testClassHeaderChangeReachedThroughTheTypesOfADeclaration(
+        string $declaration,
+        string $user,
+        array $issues = ['InvalidReturnStatement', 'InvalidReturnType'],
+    ): void {
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->diff_methods = true;
+
+        $src = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR;
+        $contents = [
+            'I.php' => 'interface I {}',
+            'E.php' => 'class E implements I {}',
+            'D.php' => $declaration,
+            'B.php' => $user,
+        ];
+        foreach ($contents as $file => $code) {
+            $this->file_provider->registerFile($src . $file, '<?php ' . $code);
+            $codebase->addFilesToAnalyze([$src . $file => $src . $file]);
+        }
+
+        $codebase->scanFiles();
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+        $this->assertArrayNotHasKey($src . 'B.php', IssueBuffer::clear());
+
+        $this->file_provider->registerFile($src . 'E.php', '<?php class E {}');
+        $codebase->reloadFiles($this->project_analyzer, [$src . 'E.php', $src . 'B.php']);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $this->assertSame(
+            $issues,
+            array_column(IssueBuffer::clear()[$src . 'B.php'] ?? [], 'type'),
+        );
+    }
+
+    /**
+     * @return array<string, array{0: string, 1: string, 2?: list<string>}> what mentions the class E, and code using it
+     * @psalm-pure
+     */
+    public static function providerTypesOfADeclaration(): array
+    {
+        $box = '/** @template T */ class Box { /** @return T */ public function get() { throw new Exception(); } }';
+        $use_box = 'class B { public function bar(D $d): I { return $d->get(); } }';
+
+        return [
+            'assertion' => [
+                'class D {
+                    /** @psalm-assert E $x */
+                    public static function check(object $x): void { if (!$x instanceof E) { throw new Exception(); } }
+                }',
+                'class B { public function bar(object $o): I { D::check($o); return $o; } }',
+            ],
+            'assertionIfTrue' => [
+                'class D {
+                    /** @psalm-assert-if-true E $x */
+                    public static function check(object $x): bool { return $x instanceof E; }
+                }',
+                'class B { public function bar(object $o): ?I { return D::check($o) ? $o : null; } }',
+            ],
+            'assertionIfFalse' => [
+                'class D {
+                    /** @psalm-assert-if-false E $x */
+                    public static function check(object $x): bool { return !$x instanceof E; }
+                }',
+                'class B { public function bar(object $o): ?I { return D::check($o) ? null : $o; } }',
+            ],
+            'paramOut' => [
+                'class D {
+                    /** @param-out E $x */
+                    public static function fill(mixed &$x): void { $x = new E(); }
+                }',
+                'class B { public function bar(): I { $o = null; D::fill($o); return $o; } }',
+            ],
+            'closureThis' => [
+                'class D {
+                    /** @param-closure-this E $f */
+                    public static function run(Closure $f): void { $f(); }
+                }',
+                'class B { public function bar(): void { D::run(function (): I { return $this; }); } }',
+            ],
+            'selfOut' => [
+                '/** @template T */ class D {
+                    /** @psalm-self-out self<E> */
+                    public function fill(): void {}
+                    /** @return T */
+                    public function get() { throw new Exception(); }
+                }',
+                'class B { /** @param D<int> $d */ public function bar(D $d): I { $d->fill(); return $d->get(); } }',
+            ],
+            'templateDefault' => [
+                'class D {
+                    /**
+                     * @template T of object = E
+                     * @return T
+                     */
+                    public static function get(): object { throw new Exception(); }
+                }',
+                'class B { public function bar(): I { return D::get(); } }',
+            ],
+            'overload' => [
+                'class D {
+                    /**
+                     * @psalm-overload (int $x): E
+                     * @psalm-overload (string $x): string
+                     */
+                    public static function get(int|string $x): object|string { return is_int($x) ? new E() : $x; }
+                }',
+                'class B { public function bar(): I { return D::get(1); } }',
+            ],
+            'templateDefaultOfAClass' => [
+                '/** @template T of object = E */ class D {
+                    /** @return T */
+                    public function get() { throw new Exception(); }
+                }',
+                'class B { public function bar(): I { return (new D())->get(); } }',
+            ],
+            'yield' => [
+                '/** @psalm-yield E */ class D {}',
+                'class B {
+                    public function bar(D $d): Generator { $this->take(yield $d); }
+                    private function take(I $i): void { echo get_class($i); }
+                }',
+                ['InvalidArgument'],
+            ],
+            'typeArgumentOfTheParent' => [$box . ' /** @extends Box<E> */ class D extends Box {}', $use_box],
+            'typeArgumentOfAnAncestor' => [
+                $box . ' /** @extends Box<E> */ class EBox extends Box {} class D extends EBox {}',
+                $use_box,
+            ],
+            'typeArgumentOfAnInterface' => [
+                '/** @template T */ interface Box { /** @return T */ public function get(); }
+                /** @implements Box<E> */ abstract class D implements Box {}',
+                $use_box,
+            ],
+            'typeArgumentOfATrait' => [
+                '/** @template T */ trait Box { /** @return T */ public function get() { throw new Exception(); } }
+                class D { /** @use Box<E> */ use Box; }',
+                $use_box,
+            ],
+            'typeArgumentOfAMixin' => [
+                $box . ' /** @mixin Box<E> */ class D {
+                    public function __call(string $name, array $arguments): mixed { return 1; }
+                }',
+                $use_box,
+            ],
+        ];
+    }
+
+    #[DataProvider('providerUsesOfAnImport')]
+    public function testChangedImportUsedInTheBodyOfAMethod(
+        string $x,
+        string $y,
+        string $import_of_x,
+        string $import_of_y,
+        string $body,
+    ): void {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->diff_methods = true;
+
+        $file = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php';
+        $before = "<?php
+            namespace X { $x }
+            namespace Y { $y }
+            namespace Z {
+                $import_of_x
+                class B { public function bar(object \$o): int { $body } }
+            }";
+
+        $this->file_provider->registerFile($file, $before);
+        $codebase->addFilesToAnalyze([$file => $file]);
+        $codebase->scanFiles();
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+        $this->assertSame([], IssueBuffer::clear());
+
+        $this->file_provider->registerFile($file, str_replace($import_of_x, $import_of_y, $before));
+        $codebase->reloadFiles($this->project_analyzer, [$file]);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $this->assertSame(
+            ['InvalidReturnStatement', 'InvalidReturnType'],
+            array_column(IssueBuffer::clear()[$file] ?? [], 'type'),
+        );
+    }
+
+    /**
+     * @return array<string, array{string, string, string, string, string}> what X and Y declare, the import of each,
+     *                                                                      and the body using it
+     * @psalm-pure
+     */
+    public static function providerUsesOfAnImport(): array
+    {
+        $function_x = 'function get(): int { return 1; }';
+        $function_y = 'function get(): string { return "a"; }';
+        $class_x = 'class E extends \Exception { public int $p = 1; public static function get(): int { return 1; } }';
+        $class_y = 'class E extends \Exception { public string $p = ""; public static function get(): string { return ""; } }';
+
+        return [
+            'function' => [
+                $function_x,
+                $function_y,
+                'use function X\get;',
+                'use function Y\get;',
+                'return get();',
+            ],
+            'firstClassCallable' => [
+                $function_x,
+                $function_y,
+                'use function X\get;',
+                'use function Y\get;',
+                'return (get(...))();',
+            ],
+            'constant' => [
+                'const C = 1;',
+                'const C = "a";',
+                'use const X\C;',
+                'use const Y\C;',
+                'return C;',
+            ],
+            'functionOfAnImportedNamespace' => [
+                $function_x,
+                $function_y,
+                'use X as N;',
+                'use Y as N;',
+                'return N\get();',
+            ],
+            'instanceof' => [
+                $class_x,
+                $class_y,
+                'use X\E;',
+                'use Y\E;',
+                'return $o instanceof E ? $o->p : 1;',
+            ],
+            'catch' => [
+                $class_x,
+                $class_y,
+                'use X\E;',
+                'use Y\E;',
+                'try { return strlen(get_class($o)); } catch (E $e) { return $e->p; }',
+            ],
+            'classNameInAnotherCase' => [
+                $class_x,
+                $class_y,
+                'use X\E;',
+                'use Y\E;',
+                'return e::get();',
+            ],
+            'typeAliasOfAnotherClass' => [
+                $class_x,
+                $class_y,
+                'use X\E; /** @psalm-type T = E */ class A {}',
+                'use Y\E; /** @psalm-type T = E */ class A {}',
+                '/** @var T $e */ $e = $o; return $e->p;',
+            ],
+            'staticCall' => [
+                $class_x,
+                $class_y,
+                'use X\E;',
+                'use Y\E;',
+                'return E::get();',
+            ],
+        ];
+    }
+
+    #[DataProvider('providerTwoChangesBeforeTheAnalysis')]
+    public function testAFileReloadedTwiceBeforeTheAnalysis(string $before, string $after): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->diff_methods = true;
+
+        $file = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php';
+        $contents = '<?php
+            namespace X { function get(): int { return 1; } }
+            namespace Y { function get(): string { return "a"; } }
+            namespace Z {
+                use function X\get;
+                class B { public function bar(): int { return get(); } }
+            }';
+
+        $this->file_provider->registerFile($file, $contents);
+        $codebase->addFilesToAnalyze([$file => $file]);
+        $codebase->scanFiles();
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+        $this->assertSame([], IssueBuffer::clear());
+
+        $contents = str_replace($before, $after, $contents);
+        $this->file_provider->registerFile($file, $contents);
+        $codebase->reloadFiles($this->project_analyzer, [$file]);
+
+        $contents = str_replace('class B {', 'class B { public function baz(): void {}', $contents);
+        $this->file_provider->registerFile($file, $contents);
+        $codebase->reloadFiles($this->project_analyzer, [$file]);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $this->assertSame(
+            ['InvalidReturnStatement', 'InvalidReturnType'],
+            array_column(IssueBuffer::clear()[$file] ?? [], 'type'),
+        );
+    }
+
+    /**
+     * @return array<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function providerTwoChangesBeforeTheAnalysis(): array
+    {
+        return [
+            'import' => ['use function X\get;', 'use function Y\get;'],
+            'body' => ['return get();', 'return "a";'],
+        ];
+    }
+
+    public function testARenamedClassIsNoLongerOneOfTheClassesOfItsFile(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->diff_methods = true;
+
+        $file = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php';
+        $this->file_provider->registerFile($file, '<?php class A {}');
+        $codebase->addFilesToAnalyze([$file => $file]);
+        $codebase->scanFiles();
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $this->file_provider->registerFile($file, '<?php class B {}');
+        $codebase->reloadFiles($this->project_analyzer, [$file]);
+
+        $this->assertSame(
+            [$file => ['b' => true]],
+            $codebase->file_reference_provider->getClassLikesOfFiles([$file]),
+        );
+    }
+
     public function testAMethodOfAFileCreatedAgainKeepsItsReferences(): void
     {
         $codebase = $this->project_analyzer->getCodebase();

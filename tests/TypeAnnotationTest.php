@@ -2104,6 +2104,31 @@ final class TypeAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'conditionalTemplateDefaultInARecursiveTypeAlias' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @template T
+                     * @template D = (T is array<string, mixed> ? 1 : 2)
+                     */
+                    interface Box {
+                        /** @return D */
+                        public function get(): mixed;
+                    }
+                    /** @psalm-type Rec = array{b: int, box: Box<array{x: int, r?: Rec}>} */
+                    final class Boxes {
+                        /** @param Rec $a */
+                        public static function show(array $a): int {
+                            $v = $a['box']->get();
+                            /** @psalm-check-type-exact $v = 1|2 */
+                            return $v;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => ['InvalidDocblock'],
+                'php_version' => '8.0',
+            ],
             'selfInARecursiveTypeAlias' => [
                 'code' => <<<'PHP'
                     <?php
@@ -2171,6 +2196,43 @@ final class TypeAnnotationTest extends TestCase
                     '$loops===' => 'list<mixed>',
                 ],
                 'ignored_issues' => ['InvalidDocblock', 'InvalidTypeImport', 'MixedAssignment'],
+            ],
+            'invalidTypeImportsSuppressedByTheClass' => [
+                'code' => '<?php
+                    final class A {}
+
+                    /**
+                     * @psalm-import-type Missing from A
+                     * @psalm-suppress InvalidTypeImport
+                     */
+                    final class NotDefined {}
+
+                    /**
+                     * @psalm-import-type Missing
+                     * @psalm-suppress InvalidTypeImport
+                     */
+                    final class Malformed {}
+
+                    /**
+                     * @psalm-import-type T from Unknown
+                     * @psalm-suppress UndefinedDocblockClass
+                     */
+                    interface FromUnknownClass {}
+
+                    /**
+                     * @psalm-import-type Missing from A
+                     * @psalm-suppress InvalidTypeImport
+                     */
+                    trait InATrait {}',
+            ],
+            'typeImportedFromAClassTheFileChecks' => [
+                'code' => '<?php
+                    if (!class_exists("Unknown")) {
+                        exit;
+                    }
+
+                    /** @psalm-import-type T from Unknown */
+                    final class A {}',
             ],
             'recursiveTypeAliasInAnEarlierDocblock' => [
                 'code' => <<<'PHP'
@@ -2353,6 +2415,27 @@ final class TypeAnnotationTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'recursiveTypeAliasGivenToATemplateInAListOrAnOptionalItem' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @template T */
+                    interface Box {
+                        /** @return list<T> */
+                        public function all(): array;
+                        /** @return array{a?: T} */
+                        public function shape(): array;
+                    }
+                    /** @psalm-type Nested = null|Box<Nested> */
+                    final class Run {
+                        /** @param Nested $box */
+                        public static function f(?Box $box): void {
+                            if ($box === null) { return; }
+                            if ($box->all() === []) { echo 'empty'; }
+                            if (!array_key_exists('a', $box->shape())) { echo 'no a'; }
+                        }
+                    }
+                    PHP,
             ],
             'typeAliasResolvesForwardReferenceWithinSameDocblock' => [
                 'code' => <<<'PHP'
@@ -2817,6 +2900,19 @@ final class TypeAnnotationTest extends TestCase
                      */
                     class User {}',
                 'error_message' => 'InvalidTypeImport',
+            ],
+            'invalidTypeImportSuppressedByAnotherClass' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-suppress InvalidTypeImport
+                     */
+                    final class A {}
+
+                    /**
+                     * @psalm-import-type Missing from A
+                     */
+                    final class B {}',
+                'error_message' => 'InvalidTypeImport - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:43',
             ],
             'typeAliasesThatAreEachOther' => [
                 'code' => '<?php

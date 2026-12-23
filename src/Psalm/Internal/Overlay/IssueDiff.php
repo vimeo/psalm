@@ -58,29 +58,40 @@ final class IssueDiff
         'UnusedIssueHandlerSuppression' => true,
     ];
 
+    /**
+     * 'it\'s' and "a\n". Double quotes without an escape hold a name, and 'App\Foo' is no literal: that would have its
+     * backslash escaped.
+     */
+    private const LITERAL = '(?<literal>\'[^\'\\\\]*+(?:\\\\[\'\\\\][^\'\\\\]*+)*+\''
+        . '|"[^"\\\\]*+(?:\\\\(?:[nrtvf"\\\\]|[0-7]{3})[^"\\\\]*+)++")';
+
     /** What stands for the values in a compared message, by pattern, in the order they are applied */
     private const VALUES = [
         // the keys of these messages, which they quote as they are: only the words around them tell where they end
         '~(?<=using offset value of |^Key )\'.*?\'(?=, expecting |(?: already exists on array)?\z)~s' => "'#'",
         '~ offset(?: value of \'#\')?, expecting \K\'.*\'\z~s' => "'#'",
-        // 'it\'s', "a\n" (double quotes without an escape hold a name) and the string(a) of a condition. The quote of
-        // the message after a literal goes with it. 'App\\Foo'::class is a class, and 'App\Foo' is no literal: that
-        // would have its backslash escaped.
-        // A quote the message puts before a type is not the start of a literal. It is one if a type with literals and
-        // a closing quote follow, as in ''/a'|App\S' and 'array{a: 'b'}', whatever the words before it. For a type
-        // without literals only the words tell: 'string' after others than the ones listed is read as a literal.
-        // ','|':' could be read that way too. If words and whole literals are the rest of the message, they are
-        // literals, except where the first is empty or looks like the start of a type: '', '' and 'array{a: ', '}'.
-        '~(?(DEFINE)(?<literal>\'[^\'\\\\]*+(?:\\\\[\'\\\\][^\'\\\\]*+)*+\''
-            . '|"[^"\\\\]*+(?:\\\\(?:[nrtvf"\\\\]|[0-7]{3})[^"\\\\]*+)++")'
-            . '(?<plain>(?:[^\'"\n]++|(?<![\w$\\\\>}\])*\'])(?&literal)(?=[|&,:>})\].;\s]|\z)|"[^"\n]*+")++(?=\n|\z)))'
-            . '(?:(?:return|inferred|declared|expected|offset|nullable|false|null|object) type|The type|array offset'
-            . '|nullable, but|not allow false, but|incorrect, got|the function returns|,  ?parent type'
-            . '|\' cannot be assigned type|assigned possibly different type) \'(*SKIP)(*F)'
-            . '|(?<![\w$\\\\>}\])*])(?:'
-            . '(?<![|<{(&\']|: )(?=\')(?!(?!\'\'(?!\|\'[^\'|])|\'[\w-]+[|<{(&])(?&plain))'
-            . '\'(?=(?:(?:[^\'"\n]*[|<{(&:, ])?+(?&literal)(?=[|&,:>})\'\s]))++[^\'"\n]*\'(?!\w))(*SKIP)(*F)'
-            . '|(?&literal)\'?+(?!\w|::class))'
+        // two quoted types with nothing between them but a comma: the words tell the second one, too
+        '~(?(DEFINE)' . self::LITERAL . ')'
+            . ' expects (?:string|\'(?:(?<![\w$\\\\>}\])*\x80-\xff])(?&literal)(?!\w|\'(?!, \'))|[^\'"\n])*+\')\K, '
+            . '(?=\'[^\n]*\' provided with a __toString method)~' => ', inferred type ',
+        // a constant or a static variable: the message quotes neither type, after words others have before a quoted one
+        '~^([^\s\'"$:]++::[^\s\'"$:]++(?= with declared)|\$[^\s\'"]++ of)(?: with declared)? type (.*?)'
+            . ' cannot be assigned type ~' => '$1 $2 ',
+        // The quote of the message after a literal goes with it. 'App\\Foo'::class is a class, and the string(a) is the
+        // one of a condition.
+        // A quote after the words Psalm's messages put before a quoted type is one of the message. Any other starts a
+        // literal, so a message that quotes a type after other words, as one of a plugin may, loses that type too.
+        // No message may print a type without quotes after these words.
+        '~(?(DEFINE)' . self::LITERAL . ')'
+            . '(?:(?:inferred|declared|expected|offset|nullable|false|null|object|wrong|specific) type'
+            . '|(?:declared|inferred|inherited|incorrect|but|to|with) return type|implemented return type for \S++'
+            . '|templated classname|array offset|nullable, but|not allow false, but|incorrect, got'
+            . '|the function returns|,  ?parent type'
+            . '|(?<=\') cannot be assigned type|assigned possibly different type|, should be|annotation(?:, expecting)?'
+            . '|inherited method \S++ declares|The type(?= \'[^\n]*\' is more general )'
+            . '|expecting(?= \'[^\n]*\' as defined by )'
+            . '|expects(?= \'[^\n]*\',  ?(?:parent|inferred) type )) \'(*SKIP)(*F)'
+            . '|(?<![\w$\\\\>}\])*\x80-\xff])(?&literal)\'?+(?!\w|::class)'
             . '|(?<!\w)string\([^)]*+\)~s' => "'#'",
         // literals, bounds, offsets, lines and counts, but not the position of an argument
         '~(?<![\w$\\\\#])(?<!rgument )(?<!arameter )-?\d+(?:\.\d+)?(?:E[+-]?\d+)?(?!\w)~' => '#',

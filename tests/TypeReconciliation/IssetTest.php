@@ -55,8 +55,8 @@ final class IssetTest extends TestCase
 
         self::assertSame(
             [
+                '10: Cannot access array value on mixed variable $args[\'data\']',
                 '10: Cannot access array value on mixed variable $args[\'data\'][$id]',
-                '10: Cannot access array value on mixed variable $args[\'data\'][$id][\'value\']',
             ],
             $issues,
         );
@@ -1827,6 +1827,317 @@ final class IssetTest extends TestCase
                     '$string===' => '\'\'|\'x\'',
                 ],
             ],
+            'isFloatCheckOfACoalesceToNullDoesNotTakeAnIntForAFloat' => [
+                'code' => '<?php
+                    /** @return int|float|null */
+                    function number() {
+                        return rand(0, 1) ? 1 : null;
+                    }
+
+                    /** @param array{price?: int|float} $row */
+                    function price(array $row): string {
+                        if (is_float($row["price"] ?? null)) {
+                            return number_format($row["price"], 2);
+                        }
+
+                        return isset($row["price"]) ? (string) $row["price"] : "n/a";
+                    }
+
+                    $value = number();
+                    $float = is_float($value ?? null) ? $value : 0.0;
+                    $notFloat = !is_float($value ?? null) ? $value : 0;',
+                'assertions' => [
+                    '$float===' => 'float',
+                    '$notFloat===' => 'int|null',
+                ],
+            ],
+            'isStringCheckOfACoalesceToNullDoesNotTakeAStringableObjectForAString' => [
+                'code' => '<?php
+                    final class Money {
+                        public function __toString(): string {
+                            return "1.00";
+                        }
+                    }
+
+                    /** @return Money|string|null */
+                    function label() {
+                        return null;
+                    }
+
+                    $value = label();
+                    $string = is_string($value ?? null) ? $value : "";
+                    $notString = !is_string($value ?? null) ? $value : null;',
+                'assertions' => [
+                    '$string===' => 'string',
+                    '$notString===' => 'Money|null',
+                ],
+            ],
+            'isTypeCheckOfACoalesceToADefaultThatPassesItNarrowsTheOffsetWhereItFails' => [
+                'code' => '<?php
+                    /** @param array{k?: int|string} $o */
+                    function notString(array $o): int {
+                        if (!is_string($o["k"] ?? "")) {
+                            return $o["k"];
+                        }
+
+                        return 0;
+                    }
+
+                    /** @return array{k?: int|string} */
+                    function shape(): array {
+                        return [];
+                    }
+
+                    $o = shape();
+                    $unsetOrString = is_string($o["k"] ?? "") ? $o : null;',
+                'assertions' => [
+                    '$unsetOrString===' => 'array{k?: string}|null',
+                ],
+            ],
+            'isTypeCheckOfACoalesceToADefaultThatFailsItNarrowsTheOffsetWhereItPasses' => [
+                'code' => '<?php
+                    /** @param array{k?: int|string} $o */
+                    function isString(array $o): string {
+                        if (is_string($o["k"] ?? 0)) {
+                            return $o["k"];
+                        }
+
+                        return "";
+                    }
+
+                    function host(string $url): string {
+                        $parsed = parse_url($url);
+
+                        if (is_string($parsed["host"] ?? false)) {
+                            return $parsed["host"];
+                        }
+
+                        return "";
+                    }',
+            ],
+            'coalescedOffsetsAfterAnAssertionOfASiblingAreNoMixedAccess' => [
+                'code' => '<?php
+                    function viaIdentity(array $v): bool {
+                        return true === ($v["ca"]["tls"] ?? null) || true === ($v["ca"]["self"] ?? null);
+                    }
+
+                    function viaDefaultFalse(array $v): bool {
+                        return true === ($v["ca"]["tls"] ?? false) || true === ($v["ca"]["self"] ?? false);
+                    }
+
+                    function viaTypeCheck(array $v): bool {
+                        return is_string($v["ca"]["tls"] ?? 0) || is_string($v["ca"]["self"] ?? 0);
+                    }
+
+                    function afterIsset(array $v): mixed {
+                        if (isset($v["ca"]["tls"])) {
+                            return 1;
+                        }
+
+                        return $v["ca"]["self"] ?? null;
+                    }
+
+                    function afterIssetInABranch(array $v, bool $b): mixed {
+                        if (isset($v["ca"]["tls"])) {
+                            return 1;
+                        }
+
+                        if ($b) {
+                            return $v["ca"]["self"] ?? null;
+                        }
+
+                        return null;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement'],
+                'php_version' => '8.1',
+            ],
+            'isTypeCheckOfACoalesceToADefaultThatPassesItWhereNoSetValueCanPassIsNotSet' => [
+                'code' => '<?php
+                    function negated(?int $x): string {
+                        if (!is_string($x ?? "")) {
+                            return (string) $x;
+                        }
+
+                        return "unset";
+                    }
+
+                    function positive(?int $x): int {
+                        if (is_string($x ?? "")) {
+                            return 0;
+                        }
+
+                        return $x;
+                    }',
+            ],
+            'instanceofCheckOfACoalesceToADefaultThatPassesItNarrowsTheVariableWhereItFails' => [
+                'code' => '<?php
+                    class A {}
+                    final class B extends A {}
+
+                    /** @return A|null */
+                    function a() {
+                        return null;
+                    }
+
+                    $a = a();
+                    $notB = !(($a ?? new B()) instanceof B) ? $a : new A();',
+                'assertions' => [
+                    '$notB===' => 'A',
+                ],
+            ],
+            'coalesceToFalseComparedWithFalseNarrowsAVariableAssignedInALoop' => [
+                'code' => '<?php
+                    /** @param list<string> $keys */
+                    function f(array $keys): string {
+                        foreach ($keys as $key) {
+                            $x = rand(0, 1) ? $key : false;
+                        }
+
+                        if (($x ?? false) === false) {
+                            throw new RuntimeException("x");
+                        }
+
+                        return $x;
+                    }',
+            ],
+            'coalesceToABoolComparedWithABoolNarrowsTheOffset' => [
+                'code' => '<?php
+                    /** @return array{k?: bool} */
+                    function shape(): array {
+                        return [];
+                    }
+
+                    $o = shape();
+                    $unsetOrTrue = ($o["k"] ?? true) === true ? $o : null;
+                    $false = ($o["k"] ?? true) !== true ? $o : null;
+                    $true = ($o["k"] ?? false) === true ? $o : null;',
+                'assertions' => [
+                    '$unsetOrTrue===' => 'array{k?: true}|null',
+                    '$false===' => 'array{k: false}|null',
+                    '$true===' => 'array{k: true}|null',
+                ],
+            ],
+            'boolCoalescedWithTrueAsAConditionNarrowsTheOffset' => [
+                'code' => '<?php
+                    /** @return array{k?: bool} */
+                    function shape(): array {
+                        return [];
+                    }
+
+                    /** @return array{k?: bool|null} */
+                    function nullableShape(): array {
+                        return [];
+                    }
+
+                    /** @return array{k?: int} */
+                    function intShape(): array {
+                        return [];
+                    }
+
+                    $o = shape();
+                    $unsetOrTrue = ($o["k"] ?? true) ? $o : null;
+                    $false = !($o["k"] ?? true) ? $o : null;
+
+                    $n = nullableShape();
+                    $nullableFalse = ($n["k"] ?? true) ? null : $n;
+
+                    $i = intShape();
+                    $int = ($i["k"] ?? 1) ? $i : null;',
+                'assertions' => [
+                    '$unsetOrTrue===' => 'array{k?: true}|null',
+                    '$false===' => 'array{k: false}|null',
+                    '$nullableFalse===' => 'array{k: false}|null',
+                    '$int===' => 'array{k?: int}|null',
+                ],
+            ],
+            'isTypeCheckOfACoalesceToADefaultThatMayPassItDoesNotNarrow' => [
+                'code' => '<?php
+                    /** @return array{k?: int|string} */
+                    function shape(): array {
+                        return [];
+                    }
+
+                    /** @return int|string */
+                    function defaultValue() {
+                        return rand(0, 1) ? 1 : "a";
+                    }
+
+                    $o = shape();
+                    $default = defaultValue();
+                    $notString = !is_string($o["k"] ?? $default) ? $o : null;
+                    $string = is_string($o["k"] ?? $default) ? $o : null;',
+                'assertions' => [
+                    '$notString===' => 'array{k?: int|string}|null',
+                    '$string===' => 'array{k?: int|string}|null',
+                ],
+            ],
+            'isTypeCheckOfACoalesceToADefaultThatAssignsTheVariableDoesNotNarrowIt' => [
+                'code' => '<?php
+                    /** @return array{k?: int} */
+                    function shape(): array {
+                        return [];
+                    }
+
+                    function nullableInt(): ?int {
+                        return rand(0, 1) ? 1 : null;
+                    }
+
+                    $x = nullableInt();
+                    $assigned = is_string($x ?? (string) ($x = 0)) ? $x : null;
+
+                    $o = shape();
+                    $item = is_string($o["k"] ?? (string) ($o["k"] = 0)) ? $o : null;
+
+                    $y = nullableInt();
+                    $captured = is_string($y ?? (function () use (&$y): string {
+                        $y = 0;
+                        return "a";
+                    })()) ? $y : null;',
+                'assertions' => [
+                    '$assigned===' => 'int|null',
+                    '$item===' => 'array{k: int}|null',
+                    '$captured===' => 'int|null',
+                ],
+            ],
+            'isTypeCheckOfACoalesceToADefaultThatCallsAMethodDoesNotNarrowTheProperty' => [
+                'code' => '<?php
+                    final class P {
+                        public ?int $p = null;
+                        public static ?int $s = null;
+
+                        public function init(): string {
+                            $this->p = 1;
+                            return "";
+                        }
+
+                        public static function staticInit(): string {
+                            self::$s = 1;
+                            return "";
+                        }
+
+                        public function viaThis(): int {
+                            if (is_string($this->p ?? $this->init())) {
+                                return $this->p + 1;
+                            }
+
+                            return 0;
+                        }
+                    }
+
+                    function getP(): P {
+                        return new P();
+                    }
+
+                    $q = getP();
+                    $viaMethod = is_string($q->p ?? $q->init()) ? $q->p : 0;
+                    $viaStatic = is_string(P::$s ?? P::staticInit()) ? P::$s : 0;',
+                'assertions' => [
+                    '$viaMethod===' => 'int|null',
+                    '$viaStatic===' => 'int|null',
+                ],
+                'ignored_issues' => ['PossiblyNullOperand'],
+            ],
             'coalesceOfASetNonNullVariableIsTheVariable' => [
                 'code' => '<?php
                     function f(?int $i): ?int {
@@ -2720,6 +3031,21 @@ final class IssetTest extends TestCase
                         return new A();
                     }',
             ],
+            'issetOfAPropertyOfAPropertyThatMayBeFalseAffirmsTheObject' => [
+                'code' => '<?php
+                    final class Inner {
+                        public ?int $number = null;
+                        public string $name = "";
+                    }
+                    final class Outer {
+                        /** @var Inner|false */
+                        public $inner = false;
+                    }
+
+                    function check(Outer $outer): string {
+                        return isset($outer->inner->number) ? $outer->inner->name : "";
+                    }',
+            ],
             'issetVariableKeysWithoutChange' => [
                 'code' => '<?php
                     $arr = [[1, 2, 3], null, [1, 2, 3], null];
@@ -3552,6 +3878,157 @@ final class IssetTest extends TestCase
 
                             return $claims[self::STUDY_ID];
                         }
+                    }',
+            ],
+            'offsetOfAConstantSetWhereItWasMissing' => [
+                'code' => '<?php
+                    const K = "k";
+
+                    /** @param array<string, ?string> $a */
+                    function f(array $a): int {
+                        if (!isset($a[K])) {
+                            $a[K] = "x";
+                        }
+
+                        return strlen($a[K]);
+                    }',
+            ],
+            'offsetOfAnIntConstantSetWhereItWasMissing' => [
+                'code' => '<?php
+                    const K = 3;
+
+                    /** @param array<int, ?string> $a */
+                    function f(array $a): int {
+                        if (!isset($a[K])) {
+                            $a[K] = "x";
+                        }
+
+                        return strlen($a[K]);
+                    }',
+            ],
+            'offsetOfAClassNameSetWhereItWasMissing' => [
+                'code' => '<?php
+                    namespace N;
+
+                    final class A {}
+
+                    /** @param array<string, ?string> $a */
+                    function f(array $a): int {
+                        if (!isset($a[A::class])) {
+                            $a[A::class] = "x";
+                        }
+
+                        return strlen($a[A::class]);
+                    }',
+            ],
+            'offsetOfAStaticPropertySetWhereItWasMissing' => [
+                'code' => '<?php
+                    final class A {
+                        public static string $k = "k";
+                    }
+
+                    /** @param array<string, ?string> $a */
+                    function f(array $a): int {
+                        if (!isset($a[A::$k])) {
+                            $a[A::$k] = "x";
+                        }
+
+                        return strlen($a[A::$k]);
+                    }',
+            ],
+            'offsetOfSelfClassSetWhereItWasMissing' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param array<string, ?string> $a */
+                        public function f(array $a): int {
+                            if (!isset($a[self::class])) {
+                                $a[self::class] = "x";
+                            }
+
+                            return strlen($a[self::class]) + strlen($a[A::class]);
+                        }
+                    }',
+            ],
+            'offsetOfAShapeSetUnderAConstantWhereItWasMissing' => [
+                'code' => '<?php
+                    const K = "k";
+
+                    /** @param array{k?: string} $a */
+                    function f(array $a): int {
+                        if (!isset($a[K])) {
+                            $a[K] = "x";
+                        }
+
+                        return strlen($a["k"]);
+                    }',
+            ],
+            'constantAndItsValueAreTheSameOffset' => [
+                'code' => '<?php
+                    namespace N;
+
+                    use const N\K as L;
+
+                    const K = "k";
+
+                    /** @param array<string, ?string> $a */
+                    function f(array $a): int {
+                        return isset($a[K]) ? strlen($a["k"]) + strlen($a[L]) + strlen($a[\N\K]) : 0;
+                    }',
+            ],
+            'offsetOfAClassNameStaysNarrowedWhenTheOneOfAnotherClassIsWritten' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    /** @param array<string, ?string> $a */
+                    function f(array $a): int {
+                        if (!isset($a[A::class])) {
+                            return 0;
+                        }
+
+                        $a[B::class] = null;
+
+                        return strlen($a[A::class]);
+                    }',
+            ],
+            'referenceToAnOffsetOfAConstantGivesItsValue' => [
+                'code' => '<?php
+                    const K = "k";
+
+                    /** @param array<string, ?string> $a */
+                    function f(array $a, ?string $v): int {
+                        $a[K] = &$v;
+                        $v = "x";
+
+                        return strlen($a[K]);
+                    }',
+            ],
+            'referenceUnderAnOffsetOfAConstantGivesItsValue' => [
+                'code' => '<?php
+                    const K = "k";
+
+                    /** @param array<string, array<string, ?string>> $a */
+                    function f(array $a): int {
+                        $r = &$a[K]["z"];
+                        $r = "x";
+
+                        return strlen($a[K]["z"]);
+                    }',
+            ],
+            'offsetOfAClassConstantOfUnknownValueSetWhereItWasMissing' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var string */
+                        public const K = "k" . PHP_OS;
+                    }
+
+                    /** @param array<string, ?string> $a */
+                    function f(array $a): int {
+                        if (!isset($a[A::K])) {
+                            $a[A::K] = "x";
+                        }
+
+                        return strlen($a[A::K]);
                     }',
             ],
             'noCrashAfterTwoIsset' => [
@@ -6282,6 +6759,49 @@ final class IssetTest extends TestCase
                 'error_levels' => ['PossiblyNullReference', 'PossiblyNullFunctionCall', 'UndefinedClass'],
                 'php_version' => '8.0',
             ],
+            'instanceofCheckOfACoalesceToAnObjectOfASubclassThatMayImplementTheInterfaceDoesNotSetTheVariable' => [
+                'code' => '<?php
+                    interface I {}
+                    class B {}
+
+                    function takesI(I $i): void {}
+
+                    function f(?I $x, B $default): void {
+                        if (($x ?? $default) instanceof I) {
+                            takesI($x);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'typeCheckOfACoalesceToAnArrayThatMayBeEmptyDoesNotSetTheVariable' => [
+                'code' => '<?php
+                    function takesArray(array $a): void {}
+
+                    /** @param array<string, int> $default */
+                    function f(?array $x, array $default): void {
+                        if (array_is_list($x ?? $default)) {
+                            takesArray($x);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'failedInstanceofOfSeveralClassesOnACoalesceDoesNotSetTheVariable' => [
+                'code' => '<?php
+                    final class A {}
+                    final class C {}
+
+                    function takesObject(object $o): void {}
+
+                    function f(?object $x): void {
+                        $class = rand(0, 1) ? A::class : C::class;
+                        if (!(($x ?? new A()) instanceof $class)) {
+                            takesObject($x);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
             'receiverOfACallUnderAFetchOnTheLeftOfACoalesceIsRead' => [ // #14999
                 'code' => '<?php
                     final class R {
@@ -6616,6 +7136,111 @@ final class IssetTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'offsetOfAClassNameIsForgottenWhenItIsWrittenUnderTheNameAsAString' => [
+                'code' => '<?php
+                    final class A {}
+
+                    /** @param array<string, ?string> $a */
+                    function f(array $a): int {
+                        if (!isset($a[A::class])) {
+                            return 0;
+                        }
+
+                        $a["A"] = null;
+
+                        return strlen($a[A::class]);
+                    }',
+                'error_message' => 'NullArgument',
+            ],
+            'offsetOfAStringIsForgottenWhenItIsWrittenUnderTheClassName' => [
+                'code' => '<?php
+                    final class A {}
+
+                    /** @param array<string, ?string> $a */
+                    function f(array $a): int {
+                        if (!isset($a["A"])) {
+                            return 0;
+                        }
+
+                        $a[A::class] = null;
+
+                        return strlen($a["A"]);
+                    }',
+                'error_message' => 'NullArgument',
+            ],
+            'offsetOfAStaticPropertyIsForgottenWhenThePropertyIsAssigned' => [
+                'code' => '<?php
+                    final class A {
+                        public static string $k = "k";
+                    }
+
+                    /** @param array<string, ?string> $a */
+                    function f(array $a): int {
+                        $a[A::$k] = "x";
+                        A::$k = "l";
+
+                        return strlen($a[A::$k]);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'offsetOfAConstantIsForgottenWhenItsValueIsWritten' => [
+                'code' => '<?php
+                    const K = "k";
+
+                    /** @param array<string, ?string> $a */
+                    function f(array $a): int {
+                        if (!isset($a[K])) {
+                            return 0;
+                        }
+
+                        $a["k"] = null;
+
+                        return strlen($a[K]);
+                    }',
+                'error_message' => 'NullArgument',
+            ],
+            'nullWrittenThroughAReferenceToAnOffsetOfAConstant' => [
+                'code' => '<?php
+                    const K = "k";
+
+                    /** @param array<string, ?string> $a */
+                    function f(array $a, string $v): int {
+                        $a[K] = &$v;
+                        $v = null;
+
+                        return strlen($a[K]);
+                    }',
+                'error_message' => 'NullArgument',
+            ],
+            'nullWrittenToAnOffsetOfAConstantIsGivenByTheVariableItRefersTo' => [
+                'code' => '<?php
+                    const K = "k";
+
+                    /** @param array<string, ?string> $a */
+                    function f(array $a, string $v): int {
+                        $a[K] = &$v;
+                        $a[K] = null;
+
+                        return strlen($v);
+                    }',
+                'error_message' => 'NullArgument',
+            ],
+            'offsetOfSelfClassIsForgottenWhenTheOneOfStaticClassIsWritten' => [
+                'code' => '<?php
+                    class A {
+                        /** @param array<string, ?string> $a */
+                        public function f(array $a): int {
+                            if (!isset($a[self::class])) {
+                                return 0;
+                            }
+
+                            $a[static::class] = null;
+
+                            return strlen($a[self::class]);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
             'issetOfADynamicStaticPropertyNameReadsTheName' => [
                 'code' => '<?php
                     final class R {
@@ -6847,6 +7472,73 @@ final class IssetTest extends TestCase
                         return "x: " . $error[0]["description"] ?? "none";
                     }',
                 'error_message' => 'MixedArrayAccess',
+            ],
+            'coalescedOffsetOfAMixedVariableIsAMixedAccess' => [
+                'code' => '<?php
+                    function f(mixed $m): mixed {
+                        return $m["a"] ?? null;
+                    }',
+                'error_message' => 'MixedArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'coalescedOffsetOfAnItemAssignedAMixedValueIsAMixedAccess' => [
+                'code' => '<?php
+                    function f(array $v, mixed $m): mixed {
+                        $v["ca"] = $m;
+                        return $v["ca"]["self"] ?? null;
+                    }',
+                'error_message' => 'MixedArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32',
+                'error_levels' => ['MixedAssignment'],
+                'php_version' => '8.1',
+            ],
+            'coalescedOffsetOfAnItemAssignedAMixedValueInAnOuterBlockIsAMixedAccess' => [
+                'code' => '<?php
+                    function f(array $v, mixed $m, bool $b): mixed {
+                        $v["ca"] = $m;
+                        if ($b) {
+                            return $v["ca"]["self"] ?? null;
+                        }
+
+                        return null;
+                    }',
+                'error_message' => 'MixedArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:36',
+                'error_levels' => ['MixedAssignment'],
+                'php_version' => '8.1',
+            ],
+            'coalescedOffsetOfAnItemAssignedAMixedValueBeforeALoopIsAMixedAccess' => [
+                'code' => '<?php
+                    function f(array $v, mixed $m, array $xs): mixed {
+                        $v["ca"] = $m;
+                        foreach ($xs as $_) {
+                            return $v["ca"]["self"] ?? null;
+                        }
+
+                        return null;
+                    }',
+                'error_message' => 'MixedArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:36',
+                'error_levels' => ['MixedAssignment'],
+                'php_version' => '8.1',
+            ],
+            'coalesceAssignmentToAnOffsetOfAMixedItemIsAMixedAssignment' => [
+                'code' => '<?php
+                    function f(array $v): array {
+                        $v["x"]["y"] ??= 1;
+                        return $v;
+                    }',
+                'error_message' => 'MixedArrayAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25',
+                'error_levels' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'coalesceAssignmentToAnOffsetOfAMixedVariableIsAMixedAccess' => [
+                'code' => '<?php
+                    function g(mixed $m): mixed {
+                        $m["a"]["b"] ??= 1;
+                        return $m;
+                    }',
+                'error_message' => 'MixedArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25',
+                'error_levels' => ['MixedAssignment'],
+                'php_version' => '8.0',
             ],
             'coalesceOnAConcatenationKeepsNullOffsetIssuesOfACall' => [
                 'code' => '<?php
