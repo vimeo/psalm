@@ -1337,39 +1337,26 @@ final class TypeExpander
             }
         } elseif ($return_type instanceof TKeyedArray) {
             $properties = $return_type->properties;
-            $changed = false;
             foreach ($properties as $k => $property_type) {
-                $property_type = $this->expand($property_type);
-                if ($property_type !== $properties[$k]) {
-                    $changed = true;
-                    $properties[$k] = $property_type;
+                $expanded_type = $this->expand($property_type);
+                // an array written to is copied
+                if ($expanded_type !== $property_type) {
+                    $properties[$k] = $expanded_type;
                 }
             }
             $fallback_params = $return_type->fallback_params;
             if ($fallback_params) {
                 foreach ($fallback_params as $k => $property_type) {
-                    $property_type = $this->expand($property_type);
+                    $expanded_type = $this->expand($property_type);
                     if ($k === 0) {
-                        $property_type = ArrayAnalyzer::castArrayKeyType($property_type);
+                        $expanded_type = ArrayAnalyzer::castArrayKeyType($expanded_type);
                     }
-                    if ($property_type !== $fallback_params[$k]) {
-                        $changed = true;
-                        $fallback_params[$k] = $property_type;
+                    if ($expanded_type !== $property_type) {
+                        $fallback_params[$k] = $expanded_type;
                     }
                 }
             }
-            if ($changed) {
-                $expanded = TKeyedArray::make(
-                    $properties,
-                    $return_type->class_strings,
-                    $fallback_params,
-                    $return_type->is_list,
-                    $return_type->from_docblock,
-                );
-                $return_type = $expanded instanceof TKeyedArray
-                    ? $expanded->keepFlagsOf($return_type)
-                    : $expanded;
-            }
+            $return_type = $return_type->withItems($properties, $fallback_params);
         }
 
         if ($return_type instanceof TObjectWithProperties) {
@@ -1587,11 +1574,16 @@ final class TypeExpander
                 || $this->static_class_type instanceof TTemplateParam)
         ) {
             $return_type_types = $return_type->getIntersectionTypes();
+            $receiver = $this->static_class_type->setIntersectionTypes([]);
+            $is_static = !$this->final;
 
-            foreach ([
-                $this->static_class_type->setIntersectionTypes([]),
-                ...$this->static_class_type->extra_types,
-            ] as $added) {
+            // `Marker&static` is the called class and a `Marker`: the called class is the late static one
+            if ($receiver instanceof TNamedObject && $receiver->getKey(false) !== $return_type->getKey(false)) {
+                $receiver = $receiver->setIsStatic($is_static || $receiver->is_static);
+                $is_static = false;
+            }
+
+            foreach ([$receiver, ...$this->static_class_type->extra_types] as $added) {
                 if ($added->getKey(false) === $return_type->getKey(false)) {
                     continue;
                 }
@@ -1604,7 +1596,7 @@ final class TypeExpander
                 $return_type_types[$added->getKey()] = $added;
             }
             $return_type = $return_type->setIntersectionTypes($return_type_types)
-                ->setIsStatic(!$this->final, true);
+                ->setIsStatic($is_static, true);
         } elseif ($return_type->is_static
             && !$return_type->is_static_resolved
             && $return_type::class === TNamedObject::class
@@ -1635,17 +1627,20 @@ final class TypeExpander
                 false,
             );
         } elseif ($return_type->is_static
-            && (!$return_type->is_static_resolved
-                || strtolower($return_type->value) === strtolower((string) $this->static_class_type))
+            && !$return_type->is_static_resolved
             && is_string($this->static_class_type)
-            && $this->final
-            && $this->self_class !== null
-            && $this->codebase->classImplements($this->self_class, $return_type->value)
+            && strtolower($return_type->value) !== strtolower($this->static_class_type)
+            && $this->codebase->classOrInterfaceOrEnumExists($this->static_class_type)
         ) {
-            // the interface stays next to the class, it holds the type arguments of `I<int>&static`
+            // `Marker&static` is the class and a `Marker`, which the class may not implement or which may hold type
+            // arguments, as `I<int>&static` does
             $return_type = $return_type
                 ->setIsStatic(false)
-                ->addIntersectionType(new TNamedObject($this->static_class_type));
+                ->addIntersectionType(new TNamedObject(
+                    $this->static_class_type,
+                    !$this->final,
+                    from_docblock: $return_type->from_docblock,
+                ));
         } elseif ($this->self_class !== null && $return_type_lc === 'self') {
             $return_type = $return_type->setValue($this->self_class);
         } elseif ($this->parent_class !== null && $return_type_lc === 'parent') {

@@ -170,6 +170,44 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['UnusedVariable'],
                 'safe_types' => true,
             ],
+            'removeUnusedVariableFromSwitchFinallyAndBlock' => [
+                'input' => '<?php
+                    function foo(int $i) : void {
+                        switch ($i) {
+                            case 1:
+                                $a = 5;
+                                break;
+                            default:
+                                $b = rand(0, 1);
+                        }
+                        try {
+                            echo "x";
+                        } finally {
+                            $c = 5;
+                        }
+                        {
+                            $d = 5;
+                        }
+                    }',
+                'output' => '<?php
+                    function foo(int $i) : void {
+                        switch ($i) {
+                            case 1:
+                                break;
+                            default:
+                                rand(0, 1);
+                        }
+                        try {
+                            echo "x";
+                        } finally {
+                        }
+                        {
+                        }
+                    }',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
             'removeUnusedVariableAndFunctionCall' => [
                 'input' => '<?php
                     class A {
@@ -354,6 +392,84 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['UnusedVariable'],
                 'safe_types' => true,
             ],
+            'keepTheReadVariableOfAnUnusedChainAssignment' => [
+                'input' => '<?php
+                    function foo() : void {
+                        $a = $b = 5;
+                        echo $b;
+                    }',
+                'output' => '<?php
+                    function foo() : void {
+                        $b = 5;
+                        echo $b;
+                    }',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'keepTheByRefParamOfAnUnusedChainAssignment' => [
+                'input' => '<?php
+                    function foo(int &$i) : void {
+                        $a = $i = 5;
+                    }',
+                'output' => '<?php
+                    function foo(int &$i) : void {
+                        $i = 5;
+                    }',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'keepTheVariableOfAnUnusedChainAssignmentStoredInAnUnusedArray' => [
+                'input' => '<?php
+                    function foo() : void {
+                        $a = $b = 5;
+                        $array["key"] = $b;
+                    }',
+                'output' => '<?php
+                    function foo() : void {
+                        $b = 5;
+                        $array["key"] = $b;
+                    }',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'removeAnUnusedChainAssignmentWrittenAgainLater' => [
+                'input' => '<?php
+                    function foo() : void {
+                        $a = $b = 5;
+                        $b = 6;
+                        echo $b;
+                    }',
+                'output' => '<?php
+                    function foo() : void {
+                        $b = 6;
+                        echo $b;
+                    }',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'removeUnusedVariableOfAChainAssignmentInsideIf' => [
+                'input' => '<?php
+                    function foo(bool $x) : void {
+                        if ($x) {
+                            $a = $b = rand(0, 1);
+                            echo $a;
+                        }
+                    }',
+                'output' => '<?php
+                    function foo(bool $x) : void {
+                        if ($x) {
+                            $a = rand(0, 1);
+                            echo $a;
+                        }
+                    }',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
 
             'removeUnusedArrayAccess' => [
                 'input' => '<?php
@@ -442,6 +558,38 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['UnusedVariable'],
                 'safe_types' => true,
             ],
+            'keepTheClosingTagAfterAnUnusedAssignment' => [
+                'input' => '<?php
+                    function foo() : void {
+                        $a = 5 ?>
+                    <p>Hello</p>
+                        <?php
+                    }',
+                'output' => '<?php
+                    function foo() : void {
+                        ?>
+                    <p>Hello</p>
+                        <?php
+                    }',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'keepTheClosingTagRightAfterAnUnusedChainAssignment' => [
+                'input' => '<?php
+                    function foo() : void {
+                        $a = $b ??= 1 + 2?>
+                    <?php
+                    }',
+                'output' => '<?php
+                    function foo() : void {
+                        ?>
+                    <?php
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
             'keepIncrementOfUnusedAssignment' => [
                 'input' => '<?php
                     function foo(int $i) : int {
@@ -482,6 +630,59 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                     function foo(string $s) : string {
                         "x" . ($s .= "y");
                         return $s;
+                    }',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'keepTheOperatorOfAnUnusedCompoundAssignmentWhoseValueIsRead' => [
+                'input' => '<?php
+                    function foo(int $a, int $b, int $c, string $s) : string {
+                        $w = $a += 5;
+                        $x = $b *= $w + 1;
+                        $y=$c-=-5;
+                        $z = $s .= "x";
+                        return $x . $y . $z;
+                    }',
+                'output' => '<?php
+                    function foo(int $a, int $b, int $c, string $s) : string {
+                        $w = $a + 5;
+                        $x = $b * ($w + 1);
+                        $y=$c- -5;
+                        $z = $s . "x";
+                        return $x . $y . $z;
+                    }',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'keepTheOperatorsOfNestedCompoundAssignmentsWhoseValueIsRead' => [
+                'input' => '<?php
+                    function foo(int $a, int $b) : int {
+                        $x = $a -= $b -= 1;
+                        return $x;
+                    }',
+                'output' => '<?php
+                    function foo(int $a, int $b) : int {
+                        $x = $a -= $b - 1;
+                        return $x;
+                    }',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'keepTheOperatorOfAnUnusedCompoundAssignmentStoredInAProperty' => [
+                'input' => '<?php
+                    function foo(stdClass $o, int $a, int $b, int $c, bool $d) : void {
+                        $o->a = $a += 5;
+                        $o->b = $b -= ($d ? 1 : 2);
+                        $o->c = $c **= $o instanceof Countable;
+                    }',
+                'output' => '<?php
+                    function foo(stdClass $o, int $a, int $b, int $c, bool $d) : void {
+                        $o->a = $a + 5;
+                        $o->b = $b - ($d ? 1 : 2);
+                        $o->c = $c ** ($o instanceof Countable);
                     }',
                 'php_version' => '7.1',
                 'issues_to_fix' => ['UnusedVariable'],
@@ -604,6 +805,41 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['UnusedVariable'],
                 'safe_types' => true,
             ],
+            'keepTheGuardOfAnUnusedCoalesceAssignmentOfAChainEndingWithATernary' => [
+                'input' => '<?php
+                    function foo(?int $x, ?int $y, bool $c) : void {
+                        $x ??= $a = $c ? rand(0, 1) : 2;
+                        $y ??= $b ??= $c ? rand(0, 1) : 2;
+                    }',
+                'output' => '<?php
+                    function foo(?int $x, ?int $y, bool $c) : void {
+                        $x ?? ($c ? rand(0, 1) : 2);
+                        $y ?? $b ?? ($c ? rand(0, 1) : 2);
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'removeUnusedVariableWithACommentBeforeTheOperator' => [
+                'input' => '<?php
+                    function foo(?int $x) : void {
+                        $a /* = */ = rand(0, 1);
+                        $b // =
+                            = rand(0, 1);
+                        $c = /* kept */ rand(0, 1);
+                        $x /* kept */ ??= rand(0, 1);
+                    }',
+                'output' => '<?php
+                    function foo(?int $x) : void {
+                        rand(0, 1);
+                        rand(0, 1);
+                        /* kept */ rand(0, 1);
+                        $x /* kept */ ?? rand(0, 1);
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
             'keepThrowOfUnusedAssignment' => [
                 'input' => '<?php
                     function foo(?int $x, Exception $e) : void {
@@ -713,6 +949,23 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                     function foo() : void {
                         $a = [1, 2, 3];
                         $b = & $a[1];
+                        print_r($a);
+                    }',
+                'output' => '<?php
+                    function foo() : void {
+                        $a = [1, 2, 3];
+                        $a[1];
+                        print_r($a);
+                    }',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'removeUnusedVarAssignByRefPartialWithACommentBefore' => [
+                'input' => '<?php
+                    function foo() : void {
+                        $a = [1, 2, 3];
+                        $b = /* comment */ &$a[1];
                         print_r($a);
                     }',
                 'output' => '<?php
@@ -853,6 +1106,54 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                                 echo $a;
                             }
                         }
+                    }',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'keepABodyWithoutBraces' => [
+                'input' => '<?php
+                    function foo(bool $x, array $list) : void {
+                        if ($x) $a = 5;
+                        echo "a";
+                        if ($x) /* comment */ $b = 5; else $c = 5;
+                        echo "b";
+                        foreach ($list as $_)
+                            $d = 5;
+                        echo "c";
+                        do $e = 5; while (rand(0, 1));
+                    }',
+                'output' => '<?php
+                    function foo(bool $x, array $list) : void {
+                        if ($x) {}
+                        echo "a";
+                        if ($x) /* comment */ {} else {}
+                        echo "b";
+                        foreach ($list as $_)
+                            {}
+                        echo "c";
+                        do {} while (rand(0, 1));
+                    }',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'removeUnusedVariableFromABodyWithBraces' => [
+                'input' => '<?php
+                    function foo(bool $x) : void {
+                        if ($x) { // (comment)
+                            $a = 5;
+                        }
+                        if ($x):
+                            $b = 5;
+                        endif;
+                    }',
+                'output' => '<?php
+                    function foo(bool $x) : void {
+                        if ($x) { // (comment)
+                        }
+                        if ($x):
+                        endif;
                     }',
                 'php_version' => '7.1',
                 'issues_to_fix' => ['UnusedVariable'],

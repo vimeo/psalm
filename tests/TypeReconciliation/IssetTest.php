@@ -414,6 +414,47 @@ final class IssetTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testNarrowingOfObjectShapeIsForgottenAfterAnAssertedShapeAndACallWhenPropertiesAreForgotten(): void
+    {
+        Config::getInstance()->remember_property_assignments_after_call = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                interface Changer {
+                    public function change(object $o): void;
+                }
+
+                /** @param object{a: ?int, b: ?int} $o */
+                function assertThen(object $o, Changer $changer): void {
+                    if ($o->a === null) {
+                        return;
+                    }
+
+                    hasC($o);
+                    /** @psalm-check-type-exact $o = object{a: ?int, b: ?int, c: int} */
+                    $changer->change($o);
+
+                    if ($o->a === null) {
+                        echo 1;
+                    }
+                }
+
+                /**
+                 * @psalm-assert object{c: int} $o
+                 * @psalm-pure
+                 * @throws Exception
+                 */
+                function hasC(object $o): void {
+                    if (!$o instanceof Countable) {
+                        throw new Exception();
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testDeclaredPropertyOfObjectShapeIsKeptAfterACallWhenPropertiesAreForgotten(): void
     {
         Config::getInstance()->remember_property_assignments_after_call = false;
@@ -5077,6 +5118,229 @@ final class IssetTest extends TestCase
                         echo $foo->bar;
                     }',
             ],
+            'narrowedPropertyOfObjectShapeIsForgottenAfterBranchesJoin' => [
+                'code' => '<?php
+                    /** @param object{a: ?int, b: ?int} $o */
+                    function mergeBranches(object $o): void {
+                        if ($o->a === null) {
+                            return;
+                        }
+
+                        /** @psalm-check-type-exact $o = object{a: int, b: ?int} */
+                        if ($o->b !== null) {
+                            echo $o->b;
+                        }
+
+                        change($o);
+                        /** @psalm-check-type-exact $o = object{a: ?int, b: ?int} */
+                        if ($o->a === null) {
+                            echo 1;
+                        }
+                    }
+
+                    function change(object $o): void {
+                        $o->a = null;
+                    }',
+            ],
+            'propertyNarrowedInOneBranchIsForgottenAfterTheBranchesJoin' => [
+                'code' => '<?php
+                    /**
+                     * @param object{a: ?int, b: ?int} $o
+                     * @param object{a: 1|2, b: ?int} $p
+                     */
+                    function mergeBranches(object $o, object $p, bool $b): void {
+                        if ($o->a === null) {
+                            return;
+                        }
+
+                        if ($b) {
+                            $o = $p;
+                        }
+
+                        /** @psalm-check-type-exact $o = object{a: int, b: ?int} */
+                        if ($o->a === 5) {
+                            return;
+                        }
+
+                        change($o);
+                        /** @psalm-check-type-exact $o = object{a: ?int, b: ?int} */
+                    }
+
+                    function change(object $o): void {
+                        $o->a = null;
+                    }',
+            ],
+            'narrowedPropertyOfObjectShapeIsForgottenAfterAnotherShapeIsAsserted' => [
+                'code' => '<?php
+                    /** @param object{a: ?int, b: ?int} $o */
+                    function assertThen(object $o): void {
+                        if ($o->a === null) {
+                            return;
+                        }
+
+                        hasC($o);
+                        change($o);
+                        /** @psalm-check-type-exact $o = object{a: ?int, b: ?int, c: int} */
+                        if ($o->a === null) {
+                            echo 1;
+                        }
+                    }
+
+                    /** @psalm-assert object{c: int} $o */
+                    function hasC(object $o): void {}
+
+                    function change(object $o): void {
+                        $o->a = null;
+                    }',
+            ],
+            'narrowedPropertyIsForgottenDownToTheTypeBothShapesDeclare' => [
+                'code' => '<?php
+                    /** @param object{a: int|string|null} $o */
+                    function assertThen(object $o): void {
+                        if (!is_int($o->a)) {
+                            return;
+                        }
+
+                        hasA($o);
+                        change($o);
+                        /** @psalm-check-type-exact $o = object{a: ?int, c: int} */
+                    }
+
+                    /** @psalm-assert object{a: ?int, c: int} $o */
+                    function hasA(object $o): void {}
+
+                    function change(object $o): void {
+                        $o->a = null;
+                    }',
+            ],
+            'propertyOfEqualShapesNarrowedInOneBranchIsForgotten' => [
+                'code' => '<?php
+                    /**
+                     * @param object{a: ?int, b: ?int} $o
+                     * @param object{a: int, b: ?int} $p
+                     */
+                    function mergeBranches(object $o, object $p, bool $b): void {
+                        if ($o->a === null) {
+                            return;
+                        }
+
+                        $q = $b ? $p : $o;
+                        change($q);
+                        /** @psalm-check-type-exact $q = object{a: ?int, b: ?int} */
+                    }
+
+                    function change(object $o): void {
+                        $o->a = null;
+                    }',
+            ],
+            'narrowedPropertyOfObjectShapeIsKeptWhenTheObjectItHoldsIsWritten' => [
+                'code' => '<?php
+                    final class Inner {
+                        public ?int $n = null;
+                    }
+
+                    function writeInner(Inner $inner): void {
+                        $inner->n = null;
+                    }
+
+                    /** @param object{x: ?Inner, y: ?int} $o */
+                    function holder(object $o): void {
+                        if ($o->x === null) {
+                            return;
+                        }
+
+                        writeInner($o->x);
+                        needsInner($o);
+                    }
+
+                    /** @param object{x: Inner} $o */
+                    function needsInner(object $o): void {
+                        echo $o->x->n ?? 0;
+                    }',
+            ],
+            'narrowedShapeInAnObjectShapeIsKeptWhenAnotherPropertyIsWritten' => [
+                'code' => '<?php
+                    /** @param object{a: ?int, b: ?int} $o */
+                    function writeA(object $o): void {
+                        $o->a = null;
+                    }
+
+                    /** @param object{x: ?object{a: ?int, b: ?int}, y: ?int} $o */
+                    function shapeInShape(object $o): void {
+                        if ($o->x === null) {
+                            return;
+                        }
+
+                        writeA($o->x);
+                        needsX($o);
+                    }
+
+                    /** @param object{x: object{b: ?int}} $o */
+                    function needsX(object $o): void {
+                        echo $o->x->b ?? 0;
+                    }',
+            ],
+            'shapeHeldByAnObjectShapeStaysNonNullWhenItsNarrowedPropertyIsWritten' => [
+                'code' => '<?php
+                    /** @param object{a: ?int, b: ?int} $o */
+                    function writeA(object $o): void {
+                        $o->a = null;
+                    }
+
+                    /** @param object{x: ?object{a: ?int, b: ?int}, y: ?int} $o */
+                    function joinOnTheInnerShape(object $o): void {
+                        if ($o->x === null || $o->x->a === null) {
+                            return;
+                        }
+
+                        if ($o->x->b !== null) {
+                            echo $o->x->b;
+                        }
+
+                        writeA($o->x);
+                        /** @psalm-check-type-exact $o = object{x: object{a: ?int, b: ?int}, y: ?int} */
+                    }
+
+                    /** @param object{x: ?object{a: ?int, b: ?int}, y: ?int} $o */
+                    function joinOnTheOuterShape(object $o): void {
+                        if ($o->x === null || $o->x->a === null) {
+                            return;
+                        }
+
+                        if ($o->y !== null) {
+                            echo $o->y;
+                        }
+
+                        writeA($o->x);
+                        needsX($o);
+                    }
+
+                    /** @param object{x: object{b: ?int}} $o */
+                    function needsX(object $o): void {
+                        echo $o->x->b ?? 0;
+                    }',
+            ],
+            'narrowedPropertyOfObjectShapeIsKeptByAPureCall' => [
+                'code' => '<?php
+                    /** @param object{a: ?int, b: ?int} $o */
+                    function mergeBranches(object $o): void {
+                        if ($o->a === null) {
+                            return;
+                        }
+
+                        if ($o->b !== null) {
+                            echo $o->b;
+                        }
+
+                        /** @psalm-check-type-exact $o = object{a: int, b: ?int} */
+                        echo look($o);
+                    }
+
+                    /** @psalm-pure */
+                    function look(object $o): int {
+                        return $o instanceof Countable ? 1 : 2;
+                    }',
+            ],
             'issetNarrowsNestedOptionalPropertiesOfObjectShape' => [
                 'code' => '<?php
                     /** @param object{bar?: object{baz?: string}}|null $foo */
@@ -7473,6 +7737,106 @@ final class IssetTest extends TestCase
                     }',
                 'error_message' => 'MixedArrayAccess',
             ],
+            'issetOfANullsafeChainThatReassignsItsReceiver' => [
+                'code' => '<?php
+                    final class Node {
+                        public ?int $size = null;
+
+                        public function next(mixed $_): Node {
+                            return $this;
+                        }
+                    }
+
+                    function maybe(): ?Node {
+                        return rand(0, 1) ? new Node() : null;
+                    }
+
+                    function f(?Node $node): ?int {
+                        if (!isset($node?->next($node = maybe())->size)) {
+                            return 0;
+                        }
+
+                        return $node->size;
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'issetOfANullsafeChainThatReassignsTheKeyOfItsReceiver' => [
+                'code' => '<?php
+                    final class Node {
+                        public ?int $size = null;
+
+                        public function next(mixed $_): Node {
+                            return $this;
+                        }
+                    }
+
+                    function maybe(): ?Node {
+                        return rand(0, 1) ? new Node() : null;
+                    }
+
+                    /** @param array<int, ?Node> $nodes */
+                    function f(array $nodes, int $i): ?int {
+                        if (!isset($nodes[$i]?->next($i++)->size)) {
+                            return 0;
+                        }
+
+                        return $nodes[$i]->size;
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'coalesceOfANullsafeChainThatReassignsItsReceiver' => [
+                'code' => '<?php
+                    final class Node {
+                        public ?int $size = null;
+
+                        public function next(mixed $_): Node {
+                            return $this;
+                        }
+                    }
+
+                    function maybe(): ?Node {
+                        return rand(0, 1) ? new Node() : null;
+                    }
+
+                    function f(?Node $node): ?int {
+                        $node?->next($node = maybe())->size ?? throw new Exception();
+
+                        return $node->size;
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'coalesceOfANullsafeChainWithAnOffsetThatReassignsItsReceiver' => [
+                'code' => '<?php
+                    final class Node {
+                        public ?int $size = null;
+
+                        /** @var array<int, int> */
+                        public array $items = [];
+
+                        public function next(mixed $_): Node {
+                            return $this;
+                        }
+                    }
+
+                    function maybe(): ?Node {
+                        return rand(0, 1) ? new Node() : null;
+                    }
+
+                    function f(?Node $node): ?int {
+                        $node?->items[strlen(($node = maybe()) ? "a" : "")] ?? throw new Exception();
+
+                        return $node->size;
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'coalescedOffsetOfAMixedVariableIsAMixedAccess' => [
                 'code' => '<?php
                     function f(mixed $m): mixed {
@@ -7906,7 +8270,9 @@ final class IssetTest extends TestCase
                     function requiresBaz(object $foo): void {
                         echo $foo->bar->baz;
                     }',
-                'error_message' => 'InvalidArgument',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:41 - Argument 1 of'
+                    . ' requiresBaz expects object{bar:object{baz:string}}, but parent type object{bar:object{baz?:string}}'
+                    . ' provided',
             ],
             'issetNarrowingOfNestedObjectShapeIsForgottenAfterAssigningTheInnerProperty' => [
                 'code' => '<?php
@@ -7922,7 +8288,9 @@ final class IssetTest extends TestCase
                     function requiresBaz(object $foo): void {
                         echo $foo->bar->baz;
                     }',
-                'error_message' => 'InvalidArgument',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:41 - Argument 1 of'
+                    . ' requiresBaz expects object{bar:object{baz:string}}, but parent type object{bar:object{baz?:string}}'
+                    . ' provided',
             ],
             'issetNarrowingOfObjectShapeIsForgottenAfterUnset' => [
                 'code' => '<?php
@@ -7972,6 +8340,48 @@ final class IssetTest extends TestCase
                         echo $foo->bar;
                     }',
                 'error_message' => 'InvalidArgument',
+            ],
+            'propertyAssertedOnANestedObjectShapeIsForgottenOnceAssigned' => [
+                'code' => '<?php
+                    /** @param object{x: object{a: ?int, b: ?int}, y: ?int} $o */
+                    function assertThen(object $o): void {
+                        hasIntA($o->x);
+                        $o->x->a = null;
+                        needsIntA($o);
+                    }
+
+                    /** @psalm-assert object{a: int} $o */
+                    function hasIntA(object $o): void {}
+
+                    /** @param object{x: object{a: int}} $o */
+                    function needsIntA(object $o): void {
+                        echo $o->x->a;
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'forgottenPropertyOfAnAssertedObjectShapeIsStillDocblockDefined' => [
+                'code' => '<?php
+                    /** @param object{a: int|string|null, b: ?int} $o */
+                    function assertThen(object $o): void {
+                        if (!is_int($o->a)) {
+                            return;
+                        }
+
+                        hasA($o);
+                        change($o);
+
+                        if (is_string($o->a)) {
+                            echo 1;
+                        }
+                    }
+
+                    /** @psalm-assert object{a: ?int, c: int} $o */
+                    function hasA(object $o): void {}
+
+                    function change(object $o): void {
+                        $o->a = null;
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'typeNarrowingOfObjectShapePropertyIsForgottenAfterTheBranch' => [
                 'code' => '<?php

@@ -17,6 +17,7 @@ use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\CoalesceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer;
 use Psalm\Internal\Crash\CrashContext;
 use Psalm\Internal\Diff\FileStatementsDiffer;
@@ -111,6 +112,7 @@ use const PHP_INT_MAX;
  *      function_docblock_manipulators: array<string, array<int, FunctionDocblockManipulator>>,
  *      property_docblock_manipulators: array<string, array<int, PropertyDocblockManipulator>>,
  *      mutable_classes: array<string, CapabilitySet>,
+ *      used_traits: array<lowercase-string, true>,
  *      issue_handlers: array{type: string, index: int, count: int}[],
  *      perf?: WorkerPerf,
  * }
@@ -242,6 +244,13 @@ final class Analyzer
      * @var array<string, CapabilitySet>
      */
     public array $mutable_classes = [];
+
+    /**
+     * The traits that the classes analysed use
+     *
+     * @var array<lowercase-string, true>
+     */
+    public array $used_traits = [];
 
     public bool $analyzed_data_consolidated = false;
 
@@ -637,6 +646,8 @@ final class Analyzer
         foreach ($pool_data['mutable_classes'] as $class => $capabilities) {
             $this->addMutableClass($class, $capabilities);
         }
+
+        $this->used_traits += $pool_data['used_traits'];
 
         FunctionDocblockManipulator::addManipulators($pool_data['function_docblock_manipulators']);
         PropertyDocblockManipulator::addManipulators($pool_data['property_docblock_manipulators']);
@@ -1965,6 +1976,7 @@ final class Analyzer
         $file_analyzer->context = null;
         $file_analyzer->clearSourceBeforeDestruction();
         unset($file_analyzer);
+        CoalesceAnalyzer::clearOperands();
         NullsafeAnalyzer::clearReceivers();
 
         // the statements and contents of the file are only needed again by the few analyses of other files that look

@@ -137,10 +137,7 @@ final class BuiltinCallArguments
             return self::takeReferencesToLiterals($function_id, $unpacked_args) ? null : $unpacked_args;
         }
 
-        if ($statements_analyzer->codebase->analysis_php_version_id < 8_00_00
-            // the arguments are analysed, and evaluated, in their order
-            || self::dependOnTheirOrder($statements_analyzer, $unpacked_args)
-        ) {
+        if ($statements_analyzer->codebase->analysis_php_version_id < 8_00_00) {
             return null;
         }
 
@@ -163,6 +160,18 @@ final class BuiltinCallArguments
 
             if ($position === null || isset($positional_args[$position])) {
                 return null;
+            }
+
+            // the arguments are analysed, and evaluated, in their order, but array_map() has its arrays analysed before
+            // its callback, whichever comes first
+            if ($function_id !== 'array_map') {
+                foreach ($positional_args as $previous_position => $previous_arg) {
+                    if ($previous_position > $position
+                        && self::dependOnTheirOrder($statements_analyzer, [$previous_arg, $arg])
+                    ) {
+                        return null;
+                    }
+                }
             }
 
             $positional_args[$position] = $arg->name === null

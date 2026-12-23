@@ -452,6 +452,7 @@ final class MethodComparator
         if (($guide_classlike_storage->is_interface
              || $guide_classlike_storage->preserve_constructor_signature
              || $guide_method_storage->abstract
+             || $guide_method_storage->cased_name !== '__construct'
              || $implementer_method_storage->cased_name !== '__construct')
             && $implementer_method_storage->required_param_count > $guide_method_storage->required_param_count
         ) {
@@ -1780,7 +1781,13 @@ final class MethodComparator
         CodeLocation $code_location,
         array $suppressed_issues,
     ): void {
-        $guide_self_storage = self::getSelfStorage($codebase, $guide_classlike_storage, $implementer_class_storage);
+        $guide_self_storage = self::getGuideSelfStorage(
+            $codebase,
+            $guide_classlike_storage,
+            $guide_method_storage,
+            $implementer_class_storage,
+            $implementer_method_storage,
+        );
 
         $guide_param_signature_type = $guide_param->signature_type
             ? TypeExpander::expandUnion(
@@ -1867,7 +1874,13 @@ final class MethodComparator
             $implementer_self_storage->parent_class,
         );
 
-        $guide_self_storage = self::getSelfStorage($codebase, $guide_classlike_storage, $implementer_class_storage);
+        $guide_self_storage = self::getGuideSelfStorage(
+            $codebase,
+            $guide_classlike_storage,
+            $guide_method_storage,
+            $implementer_class_storage,
+            $implementer_method_storage,
+        );
 
         $guide_method_storage_param_type = TypeExpander::expandUnion(
             $codebase,
@@ -2002,6 +2015,31 @@ final class MethodComparator
     }
 
     /**
+     * The class that `self` and `parent` are about in a method that one of $class overrides: when a trait gives it a
+     * body, $class overrides the one its parent takes from the trait, even if $class uses that trait too
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getGuideSelfStorage(
+        Codebase $codebase,
+        ClassLikeStorage $guide_classlike_storage,
+        MethodStorage $guide_method_storage,
+        ClassLikeStorage $class,
+        MethodStorage $implementer_method_storage,
+    ): ClassLikeStorage {
+        $parent_storage = $class->parent_class !== null
+            && $guide_classlike_storage->is_trait
+            && !$guide_method_storage->abstract
+            // a `@method` may also describe the method its own class takes from the trait
+            && !in_array($implementer_method_storage, $class->pseudo_methods, true)
+            && !in_array($implementer_method_storage, $class->pseudo_static_methods, true)
+            ? $codebase->classlikes->getStorageFor($class->parent_class)
+            : null;
+
+        return self::getSelfStorage($codebase, $guide_classlike_storage, $parent_storage ?? $class);
+    }
+
+    /**
      * The class, $implementer or a parent of it, that takes the methods of $guide from it, if $guide is a trait:
      * the `self` of such a method is that class, not the trait.
      *
@@ -2083,7 +2121,13 @@ final class MethodComparator
             && $implementer_classlike_storage->final
             && !$implementer_classlike_storage->final_from_docblock;
 
-        $guide_self_storage = self::getSelfStorage($codebase, $guide_classlike_storage, $implementer_class_storage);
+        $guide_self_storage = self::getGuideSelfStorage(
+            $codebase,
+            $guide_classlike_storage,
+            $guide_method_storage,
+            $implementer_class_storage,
+            $implementer_method_storage,
+        );
         $implementer_self_storage = self::getSelfStorage(
             $codebase,
             $implementer_classlike_storage,
@@ -2235,7 +2279,13 @@ final class MethodComparator
         array $suppressed_issues,
         bool $inherits_return_type,
     ): void {
-        $guide_self_storage = self::getSelfStorage($codebase, $guide_classlike_storage, $implementer_class_storage);
+        $guide_self_storage = self::getGuideSelfStorage(
+            $codebase,
+            $guide_classlike_storage,
+            $guide_method_storage,
+            $implementer_class_storage,
+            $implementer_method_storage,
+        );
         $implementer_self_storage = self::getSelfStorage(
             $codebase,
             $implementer_classlike_storage,

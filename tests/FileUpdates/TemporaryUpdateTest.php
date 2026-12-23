@@ -1685,7 +1685,7 @@ final class TemporaryUpdateTest extends TestCase
                             }',
                     ],
                 ],
-                'error_positions' => [[], [381], []],
+                'error_positions' => [[], [378], []],
             ],
             'reformat' => [
                 [

@@ -27,6 +27,7 @@ use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\ConditionalTaintSinks;
+use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\ReceiverPropertyTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintStore;
@@ -549,7 +550,7 @@ final class NewAnalyzer extends CallAnalyzer
         Context $context,
         string $fq_class_name,
     ): void {
-        if (!$codebase->find_unused_variables
+        if (!$codebase->reportsUselessCode()
             || $context->collect_initializations
             || $context->insideUse()
             || $context->inside_unset
@@ -1257,6 +1258,17 @@ final class NewAnalyzer extends CallAnalyzer
                 $specialization_location,
             );
         }
+
+        $stmt_type = DatabaseTaints::taintCall(
+            $statements_analyzer,
+            $statements_analyzer->taint_flow_graph,
+            DatabaseTaints::getSpecs((string) ($declaring_method_id ?? $method_id), $method_storage),
+            $method_storage,
+            $stmt->getArgs(),
+            $code_location,
+            $stmt_type,
+            $context,
+        );
 
         // what the constructor's `@psalm-flow` annotations say it sets to the properties of the new object
         if ($method_storage) {

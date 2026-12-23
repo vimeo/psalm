@@ -562,6 +562,39 @@ final class ToStringTest extends TestCase
                     }
                 ',
             ],
+            'intersectionWithAPartThatFitsWithoutToString' => [
+                'code' => '<?php
+                    /** @template-covariant T */
+                    interface Getter {}
+
+                    /** @extends Getter<string> */
+                    interface StringGetter extends Getter {}
+
+                    /** @param Getter<string> $_getter */
+                    function takesString(Getter $_getter): void {}
+
+                    /**
+                     * @template T of Getter<Stringable>
+                     * @param Getter<Stringable>&StringGetter $first
+                     * @param StringGetter&Getter<Stringable> $last
+                     * @param T&StringGetter $first_template
+                     * @param StringGetter&T $last_template
+                     */
+                    function give(
+                        Getter $first,
+                        Getter $last,
+                        Getter $first_template,
+                        Getter $last_template,
+                    ): void {
+                        takesString($first);
+                        takesString($last);
+                        takesString($first_template);
+                        takesString($last_template);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'toStringToImplode' => [
                 'code' => '<?php
                     class Bar {
@@ -663,6 +696,67 @@ final class ToStringTest extends TestCase
                     function fooFoo(string $b): void {}
                     fooFoo(new A());',
                 'error_message' => 'ImplicitToStringCast',
+            ],
+            'covariantArgumentWithToString' => [
+                'code' => '<?php
+                    /** @template-covariant T */
+                    interface Getter {}
+
+                    /** @param Getter<string> $_getter */
+                    function takesString(Getter $_getter): void {}
+
+                    /** @param Getter<Stringable> $getter */
+                    function give(Getter $getter): void {
+                        takesString($getter);
+                    }',
+                'error_message' => 'ImplicitToStringCast',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'iteratorWithToStringForAnIterable' => [
+                'code' => '<?php
+                    /** @param iterable<int, string> $_strings */
+                    function takesStrings(iterable $_strings): void {}
+
+                    /** @param Iterator<int, Stringable> $iterator */
+                    function give(Iterator $iterator): void {
+                        takesStrings($iterator);
+                    }',
+                'error_message' => 'ImplicitToStringCast',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'intersectionWithACovariantArgumentWithToString' => [
+                'code' => '<?php
+                    /** @template-covariant T */
+                    interface Getter {}
+
+                    /** @param Getter<string>&Countable $_getter */
+                    function takesString(Getter $_getter): void {}
+
+                    /** @param Getter<Stringable>&Countable $getter */
+                    function give(Getter $getter): void {
+                        takesString($getter);
+                    }',
+                'error_message' => 'ImplicitToStringCast',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'contravariantArgumentWithToString' => [
+                'code' => '<?php
+                    /** @template-contravariant T */
+                    interface Sink {}
+
+                    /** @param Sink<Stringable> $_sink */
+                    function takesStringable(Sink $_sink): void {}
+
+                    /** @param Sink<string> $sink */
+                    function give(Sink $sink): void {
+                        takesStringable($sink);
+                    }',
+                'error_message' => 'ImplicitToStringCast',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'implicitCastToUnion' => [
                 'code' => '<?php

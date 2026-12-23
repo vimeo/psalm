@@ -55,6 +55,16 @@ final class FileStates
     }
 
     /**
+     * The hash of the file when it was last recorded, empty if it could not be read
+     *
+     * @psalm-mutation-free
+     */
+    public function getHash(string $file_path): string
+    {
+        return $this->states[$file_path][2] ?? '';
+    }
+
+    /**
      * Whether the file was written from a time on, up to when its state was read
      *
      * @psalm-mutation-free

@@ -70,7 +70,7 @@ final class ClassDocblockManipulator extends DocblockManipulator
 
         self::replacePurityTags($parsed_docblock, Capabilities::toClassAnnotation($capabilities));
 
-        return $parsed_docblock->render($this->indentation);
+        return $this->renderDocblock($parsed_docblock);
     }
 
     /**
