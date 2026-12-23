@@ -575,6 +575,21 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['UnusedVariable'],
                 'safe_types' => true,
             ],
+            'keepTheClosingTagRightAfterAnUnusedChainAssignment' => [
+                'input' => '<?php
+                    function foo() : void {
+                        $a = $b ??= 1 + 2?>
+                    <?php
+                    }',
+                'output' => '<?php
+                    function foo() : void {
+                        ?>
+                    <?php
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
             'keepIncrementOfUnusedAssignment' => [
                 'input' => '<?php
                     function foo(int $i) : int {

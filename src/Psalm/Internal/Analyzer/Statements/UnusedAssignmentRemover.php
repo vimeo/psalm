@@ -57,6 +57,11 @@ final class UnusedAssignmentRemover
             if ($var instanceof PhpParser\Node\Expr\Variable
                 && $var->getStartFilePos() === $var_location->raw_file_start
             ) {
+                // the fix of the first assignment removes the whole statement
+                if ($assignment !== $stmt->expr && self::isTrivial($stmt->expr, $is_used_write)) {
+                    return;
+                }
+
                 $contents = $codebase->file_provider->getContents($var_location->file_path);
 
                 FileManipulationBuffer::add(
@@ -149,8 +154,10 @@ final class UnusedAssignmentRemover
         $var_end = $assignment->var->getEndFilePos() + 1;
         $code_before_value = substr($contents, $var_end, $value->getStartFilePos() - $var_end);
 
+        $gap = '(?:\s+|/\*.*?\*/|(?://|\#)[^\n]*\n)*';
+
         if (!preg_match(
-            '~^((?:\s+|/\*.*?\*/|(?://|\#)[^\n]*\n)*)([^\s=]*)=(\s*)(?:(?1)&\s*)?~s',
+            '~^(' . $gap . ')([^\s=]*)=(\s*)(?:' . $gap . '&\s*)?~s',
             $code_before_value,
             $matches,
         )) {
