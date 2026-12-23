@@ -1056,6 +1056,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 $args,
                 $node_location,
                 $return_type_candidate,
+                $context,
             );
 
             $return_type_candidate = FunctionCallReturnTypeFetcher::taintDeclaredEffects(
