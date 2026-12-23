@@ -746,6 +746,50 @@ final class UnusedCodeTest extends TestCase
         );
     }
 
+    public function testCallAfterMethodExistsMayUseTheMethod(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile($file_path, '<?php
+            abstract class Base {
+                public static function make(): self {
+                    return new Child();
+                }
+            }
+            final class Child extends Base {
+                public static function onObject(): void {}
+                public static function staticOnObject(): void {}
+                public static function onClassString(): void {}
+                public static function never(): void {}
+            }
+
+            $base = Base::make();
+            if (method_exists($base, "onObject")) {
+                $base->onObject();
+            }
+            if (method_exists($base, "staticOnObject")) {
+                $base::staticOnObject();
+            }
+            $class = get_class($base);
+            if (method_exists($class, "onClassString")) {
+                $class::onClassString();
+            }');
+
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        self::assertSame(
+            [
+                'Cannot find explicit calls to method Child::onObject (but did find some potential callers)',
+                'Cannot find explicit calls to method Child::staticOnObject (but did find some potential callers)',
+                'Cannot find explicit calls to method Child::onClassString (but did find some potential callers)',
+                'Cannot find any calls to method Child::never',
+            ],
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'message'),
+        );
+    }
+
     public function testDynamicCallableKeepsReferencedPropertyAlive(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;

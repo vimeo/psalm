@@ -2121,6 +2121,119 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertSame(2, $process->getExitCode());
     }
 
+    /**
+     * @psalm-pure
+     * @return iterable<string, array{array<string, string>, list<string>}>
+     */
+    public static function providerPolyfillsOfTheConfigAutoloader(): iterable
+    {
+        $register = static fn(string $vendor_dir, string $class, string $path): string => "<?php\n"
+            . '$loader = new \Composer\Autoload\ClassLoader(' . $vendor_dir . ");\n"
+            . '$loader->addClassMap([\'' . $class . '\' => __DIR__ . \'/' . $path . "']);\n"
+            . "\$loader->register(true);\n";
+
+        yield 'class map' => [
+            [
+                'autoload.php' => $register('__DIR__', 'DateInvalidTimeZoneException', 'polyfill/Exception.php'),
+                'polyfill/Exception.php' => '<?php class DateInvalidTimeZoneException extends Exception {}',
+            ],
+            ['RoundingMode'],
+        ];
+
+        yield 'class map of a loader without a vendor directory' => [
+            [
+                'autoload.php' => $register('', 'DateInvalidTimeZoneException', 'polyfill/Exception.php'),
+                'polyfill/Exception.php' => '<?php class DateInvalidTimeZoneException extends Exception {}',
+            ],
+            ['RoundingMode'],
+        ];
+
+        yield 'package in a vendor directory outside the root' => [
+            [
+                'autoload.php' => $register(
+                    "__DIR__ . '/app/vendor'",
+                    'DateInvalidTimeZoneException',
+                    'app/vendor/composer/../symfony/polyfill-php83/Exception.php',
+                ),
+                'app/vendor/symfony/polyfill-php83/Exception.php' =>
+                    '<?php class DateInvalidTimeZoneException extends Exception {}',
+                'app/vendor/composer/installed.php' => "<?php return ['root' => ['name' => 'acme/app'], 'versions' => ["
+                    . "'symfony/polyfill-php83' => ['install_path' => __DIR__ . '/../symfony/polyfill-php83']]];",
+            ],
+            ['RoundingMode'],
+        ];
+
+        // symfony/polyfill-php84, which Psalm requires, ships RoundingMode too
+        yield 'class that a package of Psalm polyfills too' => [
+            [
+                'autoload.php' => $register('__DIR__', 'RoundingMode', 'polyfill/RoundingMode.php'),
+                'polyfill/RoundingMode.php' => '<?php class RoundingMode {}',
+            ],
+            ['DateInvalidTimeZoneException', 'DateInvalidTimeZoneException'],
+        ];
+
+        yield 'no polyfill' => [
+            ['autoload.php' => '<?php'],
+            ['DateInvalidTimeZoneException', 'DateInvalidTimeZoneException', 'RoundingMode'],
+        ];
+    }
+
+    /**
+     * @param array<string, string> $files
+     * @param list<string> $undefined_classes
+     */
+    #[DataProvider('providerPolyfillsOfTheConfigAutoloader')]
+    public function testTheClassLoadersOfTheConfigAutoloaderProvidePolyfills(
+        array $files,
+        array $undefined_classes,
+    ): void {
+        $project_dir = TemporaryDirectory::create('PsalmEndToEndConfigAutoloader_');
+
+        try {
+            $files += [
+                'psalm.xml' => '<?xml version="1.0"?>'
+                    . '<psalm errorLevel="1" autoloader="autoload.php" runTaintAnalysis="false" findUnusedCode="false">'
+                    . '<projectFiles><directory name="src"/></projectFiles></psalm>',
+                'src/a.php' => <<<'PHP'
+                    <?php
+                    /** @throws DateInvalidTimeZoneException */
+                    function fail(): void {
+                        throw new DateInvalidTimeZoneException('x');
+                    }
+                    echo RoundingMode::HalfEven->name;
+                    PHP,
+            ];
+            foreach ($files as $path => $contents) {
+                if (!file_exists(dirname($project_dir . '/' . $path))) {
+                    mkdir(dirname($project_dir . '/' . $path), 0777, true);
+                }
+                file_put_contents($project_dir . '/' . $path, $contents);
+            }
+
+            $analysis = self::newProcess(
+                [
+                    PHP_BINARY,
+                    $this->psalm,
+                    '--no-cache',
+                    '--no-progress',
+                    '--php-version=8.1',
+                    '--output-format=json',
+                ],
+                $project_dir,
+                self::agentEnvVarsToUnset(),
+            );
+            $analysis->run();
+        } finally {
+            self::recursiveRemoveDirectory($project_dir);
+        }
+
+        $output = $analysis->getOutput() . $analysis->getErrorOutput();
+        /** @var list<array{selected_text: string}> $issues */
+        $issues = json_decode($analysis->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame($undefined_classes, array_column($issues, 'selected_text'), $output);
+        $this->assertSame(2, $analysis->getExitCode(), $output);
+    }
+
     /*
     public function testPsalmDiff(): void
     {
