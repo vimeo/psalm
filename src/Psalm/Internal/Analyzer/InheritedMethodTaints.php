@@ -9,14 +9,17 @@ use PhpParser\Node\Expr\PropertyFetch;
 use PhpParser\Node\Expr\Variable;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Codebase\Properties;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\IssueBuffer;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 
 use function array_key_exists;
+use function in_array;
 use function spl_object_id;
 use function strtolower;
 
@@ -73,35 +76,11 @@ final class InheritedMethodTaints
 
         self::$bodies[$key] = null;
 
-        try {
-            $method_storage = $codebase->methods->getStorage($declaring_method_id);
-        } catch (InvalidArgumentException) {
+        if (!self::hasBodyFor($codebase, $class_storage, $declaring_method_id)) {
             return null;
         }
 
         $declaring_class_storage = $codebase->classlike_storage_provider->get($declaring_method_id->fq_class_name);
-
-        // the taints of an object of a class specialized per instance already travel with the object
-        if ($method_storage->is_static
-            || $declaring_class_storage->specialize_instance
-            || $class_storage->specialize_instance
-            || $method_storage->abstract
-            || $method_storage->location === null
-            || !$declaring_class_storage->user_defined
-            || $declaring_class_storage->is_trait
-            || $declaring_class_storage->is_interface
-            || $class_storage->is_trait
-            || $class_storage->is_interface
-            || !$codebase->config->isInProjectDirs($method_storage->location->file_path)
-            // only a deep scan queues the classes a body names: a full run deep-scans every project file, and a
-            // partial one the files declaring the methods the classes it names inherit (see
-            // Scanner::queueFilesOfInheritedMethods()), but the body of a file only shallow-scanned (e.g. through a
-            // class only a body analyzed again names) may name a class that wasn't scanned, e.g. narrowing `$this`
-            || !($codebase->scanner->getScannedFiles()[$method_storage->location->file_path] ?? false)
-            || !$codebase->classExtends($class_storage->name, $declaring_class_storage->name)
-        ) {
-            return null;
-        }
 
         $suffix = ' for ' . $class_storage->name;
         self::$bodies[$key] = $suffix;
@@ -124,6 +103,91 @@ final class InheritedMethodTaints
         );
 
         return $suffix;
+    }
+
+    /**
+     * Whether the body of $declaring_method_id is analyzed for the objects of the class of $class_storage that run it
+     */
+    private static function hasBodyFor(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        MethodIdentifier $declaring_method_id,
+    ): bool {
+        try {
+            $method_storage = $codebase->methods->getStorage($declaring_method_id);
+        } catch (InvalidArgumentException) {
+            return false;
+        }
+
+        $declaring_class_storage = $codebase->classlike_storage_provider->get($declaring_method_id->fq_class_name);
+
+        // the taints of an object of a class specialized per instance already travel with the object
+        return !($method_storage->is_static
+            || $declaring_class_storage->specialize_instance
+            || $class_storage->specialize_instance
+            || $method_storage->abstract
+            || $method_storage->location === null
+            || !$declaring_class_storage->user_defined
+            || $declaring_class_storage->is_trait
+            || $declaring_class_storage->is_interface
+            || $class_storage->is_trait
+            || $class_storage->is_interface
+            || !$codebase->config->isInProjectDirs($method_storage->location->file_path)
+            // only a deep scan queues the classes a body names: a full run deep-scans every project file, and a
+            // partial one the files declaring the methods the classes it names inherit (see
+            // Scanner::queueFilesOfInheritedMethods()), but the body of a file only shallow-scanned (e.g. through a
+            // class only a body analyzed again names) may name a class that wasn't scanned, e.g. narrowing `$this`
+            || !($codebase->scanner->getScannedFiles()[$method_storage->location->file_path] ?? false)
+            || !$codebase->classExtends($class_storage->name, $declaring_class_storage->name)
+        );
+    }
+
+    /**
+     * The classes inheriting property $prop_name of $class whose objects run the body being analyzed, the one of
+     * $method_id, as it is, or null if all of them may. The objects of a class overriding the method only run it through
+     * parent:: or the like, which goes to the body analyzed for their class.
+     *
+     * @return list<string>|null
+     */
+    public static function getClassesRunningBody(
+        Codebase $codebase,
+        string $class,
+        string $method_id,
+        string $prop_name,
+    ): ?array {
+        if (DataFlowNode::$body_suffix !== null || !MethodIdentifier::isValidMethodIdReference($method_id)) {
+            return null;
+        }
+
+        $method_id = MethodIdentifier::wrap($method_id);
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
+
+        if ($declaring_method_id === null || strtolower($declaring_method_id->fq_class_name) !== strtolower($class)) {
+            return null;
+        }
+
+        $classes = [];
+        $is_overridden = false;
+
+        foreach ($codebase->classlike_storage_provider->get($class)->dependent_classlikes as $dependent_class => $_) {
+            $dependent_storage = $codebase->classlike_storage_provider->get($dependent_class);
+            $dependent_method_id = $dependent_storage->declaring_method_ids[$method_id->method_name] ?? null;
+
+            if ($dependent_method_id !== null
+                && (string) $dependent_method_id !== (string) $declaring_method_id
+                && self::hasBodyFor($codebase, $dependent_storage, $declaring_method_id)
+            ) {
+                $is_overridden = true;
+            } elseif (in_array(
+                $codebase->classlike_storage_provider->get($class)->name,
+                InstancePropertyAssignmentAnalyzer::getPropertyAncestors($codebase, $dependent_class, $prop_name),
+                true,
+            )) {
+                $classes[] = $dependent_storage->name;
+            }
+        }
+
+        return $is_overridden ? $classes : null;
     }
 
     private static function analyzeBody(

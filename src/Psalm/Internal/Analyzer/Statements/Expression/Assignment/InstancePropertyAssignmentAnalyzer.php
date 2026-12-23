@@ -7,6 +7,7 @@ namespace Psalm\Internal\Analyzer\Statements\Expression\Assignment;
 use PhpParser;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\PropertyFetch;
+use PhpParser\Node\Expr\Variable;
 use PhpParser\Node\PropertyItem;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
@@ -1559,6 +1560,16 @@ final class InstancePropertyAssignmentAnalyzer
                 $prop_name,
                 $added_taints,
                 $removed_taints,
+                $stmt->var instanceof Variable
+                    && $stmt->var->name === 'this'
+                    && $context->calling_method_id !== null
+                    ? InheritedMethodTaints::getClassesRunningBody(
+                        $codebase,
+                        $fq_class_name,
+                        $context->calling_method_id,
+                        $prop_name,
+                    )
+                    : null,
             );
 
             return;
@@ -1625,7 +1636,10 @@ final class InstancePropertyAssignmentAnalyzer
      * Links what is set to instance property $prop_name through class $fq_class_name, from the node of the
      * assignment to the node of the property of the class (see taintUnspecializedProperty()), to its parent classes
      * and subclasses: the property of the class is that of its parents too, what they read gets what is set through
-     * it. And what is set through it may be set to an object of a subclass: what the subclasses read gets it too.
+     * it. And what is set through it may be set to an object of a subclass: what the subclasses read gets it too, or
+     * only the $subclasses given.
+     *
+     * @param list<string>|null $subclasses
      */
     public static function taintInheritedProperty(
         Codebase $codebase,
@@ -1636,6 +1650,7 @@ final class InstancePropertyAssignmentAnalyzer
         string $prop_name,
         int $added_taints = 0,
         int $removed_taints = 0,
+        ?array $subclasses = null,
     ): void {
         $class_property_node = $property_node;
 
@@ -1654,6 +1669,23 @@ final class InstancePropertyAssignmentAnalyzer
             );
 
             $class_property_node = $ancestor_property_node;
+        }
+
+        if ($subclasses !== null) {
+            foreach ($subclasses as $subclass) {
+                $subclass_property_node = DataFlowNode::getForPropertyFetch($subclass . '::$' . $prop_name);
+
+                $graph->addNode($subclass_property_node);
+                $graph->addPath(
+                    $localized_property_node,
+                    $subclass_property_node,
+                    'property-assignment',
+                    $added_taints,
+                    $removed_taints,
+                );
+            }
+
+            return;
         }
 
         if ($codebase->classlike_storage_provider->has($fq_class_name)
