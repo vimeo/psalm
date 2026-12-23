@@ -2093,6 +2093,7 @@ final class AtomicTypeComparator
         ];
 
         $failed_result = null;
+        $casts_to_string = false;
 
         foreach ($container_type_parts as $container_part) {
             if (!$container_part instanceof TGenericObject && !$container_part instanceof TIterable) {
@@ -2171,12 +2172,10 @@ final class AtomicTypeComparator
             }
 
             if ($matching_result !== null && $matching_offset !== null) {
+                $casts_to_string = $casts_to_string || $matching_result->to_string_cast === true;
+
                 if ($atomic_comparison_result) {
                     $atomic_comparison_result->addTypeVariableBounds($matching_result);
-
-                    if ($matching_result->to_string_cast) {
-                        $atomic_comparison_result->to_string_cast = true;
-                    }
 
                     // the params the part is widened to, with the other parts kept
                     $replacement = $matching_result->replacement_atomic_type;
@@ -2208,6 +2207,11 @@ final class AtomicTypeComparator
             $atomic_comparison_result?->mergeFailedPart($failed_result);
 
             return false;
+        }
+
+        // the comparison of the classes may have needed a cast in a part that another one makes useless
+        if ($atomic_comparison_result) {
+            $atomic_comparison_result->to_string_cast = $casts_to_string;
         }
 
         return true;
