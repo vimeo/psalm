@@ -257,6 +257,9 @@ final class PsalmTimeoutEndToEndTest extends TestCase
         return $process;
     }
 
+    /**
+     * @psalm-pure
+     */
     private static function getIssueLine(string $name): string
     {
         return 'ERROR src' . DIRECTORY_SEPARATOR . "$name.php:2:28 InvalidReturnStatement: The inferred type '"
