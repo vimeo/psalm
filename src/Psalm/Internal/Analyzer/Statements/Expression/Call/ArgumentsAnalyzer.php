@@ -244,6 +244,13 @@ final class ArgumentsAnalyzer
         'usort' => 'callback',
     ];
 
+    /**
+     * Set to true on the arguments of a method call whose receiver may be of several types, or of a static call or an
+     * instantiation of a class only known at runtime: each argument is analysed for the methods of some of them only,
+     * if any, so a callable given to it is not known to be immediately invoked (see isImmediatelyInvokedCallable())
+     */
+    public const SEVERAL_CALLEES_ATTRIBUTE = 'psalm-several-callees';
+
     /** The parameters ArrayUArrayParamsProvider gives the ARRAY_USER_COMPARE functions for their callbacks */
     private const ARRAY_USER_COMPARE_CALLBACKS = ['value_compare_func', 'key_compare_func'];
 
@@ -423,7 +430,10 @@ final class ArgumentsAnalyzer
             // the node may be analyzed again for another callee
             $arg->value->setAttribute(
                 ClosureAnalyzer::IMMEDIATELY_INVOKED_ATTRIBUTE,
-                !$arg->unpack && $param !== null && self::isImmediatelyInvokedCallable($method_id, $param),
+                !$arg->unpack
+                    && $param !== null
+                    && $arg->getAttribute(self::SEVERAL_CALLEES_ATTRIBUTE) !== true
+                    && self::isImmediatelyInvokedCallable($method_id, $param),
             );
         }
 
@@ -1006,6 +1016,19 @@ final class ArgumentsAnalyzer
         // what `call_user_func()` gives the callable it calls is `mixed` too
         return strtolower($method_id) === 'is_callable'
             || (!$param->type->hasMixed() && !$param->type->hasCallableType());
+    }
+
+    /**
+     * Marks the arguments of a call that may run several methods (see SEVERAL_CALLEES_ATTRIBUTE). Written on every
+     * analysis of the call: the arguments of no other call can have it.
+     *
+     * @param array<array-key, PhpParser\Node\Arg|PhpParser\Node\VariadicPlaceholder> $args
+     */
+    public static function markSeveralCallees(array $args, bool $several_callees): void
+    {
+        foreach ($args as $arg) {
+            $arg->setAttribute(self::SEVERAL_CALLEES_ATTRIBUTE, $several_callees);
+        }
     }
 
     /**

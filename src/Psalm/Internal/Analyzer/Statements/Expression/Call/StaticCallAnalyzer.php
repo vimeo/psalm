@@ -87,6 +87,11 @@ final class StaticCallAnalyzer extends CallAnalyzer
             foreach ($stmt->getArgs() as $arg) {
                 $arg->value->setAttribute(ArgumentAnalyzer::NON_VIRTUAL_CALL_ATTRIBUTE, $names_class);
             }
+
+            ArgumentsAnalyzer::markSeveralCallees(
+                $stmt->getArgs(),
+                !$stmt->class instanceof PhpParser\Node\Name || !$stmt->name instanceof PhpParser\Node\Identifier,
+            );
         }
 
         // parent::/self::, and A:: naming a class `$this` is an object of, run the method on `$this`, an object of

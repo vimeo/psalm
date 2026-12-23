@@ -37459,6 +37459,73 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'privateCliHelperCalledFromAClosureGivenToAUnionReceiverWithAMagicMethod' => [
+                'code' => '<?php
+                    final class Retry {
+                        /** @param-immediately-invoked-callable $action */
+                        public function run(Closure $action): void {
+                            $action();
+                        }
+                    }
+
+                    final class Later {
+                        /** @var list<mixed> */
+                        public array $jobs = [];
+
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): void {
+                            $this->jobs = $args;
+                        }
+                    }
+
+                    final class Command {
+                        /** @psalm-cli-only */
+                        public static function run(Later|Retry $runner): void {
+                            /** @psalm-suppress UndefinedMagicMethod */
+                            $runner->run(static fn () => self::show());
+                        }
+
+                        private static function show(): void {
+                            echo (string) $_GET["file"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'privateCliHelperCalledFromAClosureGivenToAStaticMethodOfAClassKnownAtRuntime' => [
+                'code' => '<?php
+                    final class Retry {
+                        /** @param-immediately-invoked-callable $action */
+                        public static function run(Closure $action): void {
+                            $action();
+                        }
+                    }
+
+                    final class Later {
+                        /** @var list<mixed> */
+                        public static array $jobs = [];
+
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): void {
+                            self::$jobs = $args;
+                        }
+                    }
+
+                    final class Command {
+                        /**
+                         * @psalm-cli-only
+                         * @param class-string<Later>|class-string<Retry> $runner
+                         */
+                        public static function run(string $runner): void {
+                            /** @psalm-suppress UndefinedMagicMethod */
+                            $runner::run(static fn () => self::show());
+                        }
+
+                        private static function show(): void {
+                            echo (string) $_GET["file"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'privateCliHelperCalledFromAClosureReturnedByAnImmediatelyInvokedCallback' => [
                 'code' => '<?php
                     final class Command {
