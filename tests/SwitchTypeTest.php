@@ -751,6 +751,73 @@ final class SwitchTypeTest extends TestCase
                 'ignored_issues' => ['MixedAssignment'],
                 'php_version' => '8.0',
             ],
+            'globalOfTheFileACaseConditionResetsIsNotNarrowed' => [
+                'code' => '<?php
+                    function getInt(): ?int { return rand(0, 1) ? 5 : null; }
+                    function resetGlobal(): bool { global $g; $g = null; return false; }
+
+                    $g = getInt();
+                    switch (true) {
+                        case $g === null:
+                            exit;
+                        case resetGlobal():
+                            exit;
+                    }
+                    if ($g === null) {
+                        echo "reachable";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'switchOverAReferenceWhoseConditionsCallAFunctionIsExhaustive' => [
+                'code' => '<?php
+                    function parameter(int|string &$x): int {
+                        switch (true) {
+                            case is_int($x):
+                                $a = 1;
+                                break;
+                            case is_string($x):
+                                $a = 2;
+                                break;
+                        }
+
+                        return $a;
+                    }
+
+                    /** @param list<int|string> $list */
+                    function item(array $list): void {
+                        foreach ($list as &$x) {
+                            switch (true) {
+                                case is_int($x):
+                                    $a = 1;
+                                    break;
+                                case is_string($x):
+                                    $a = 2;
+                                    break;
+                            }
+
+                            echo $a;
+                        }
+                    }
+
+                    /** @return "a"|"b" */
+                    function getLabel(): string { return rand(0, 1) ? "a" : "b"; }
+
+                    /** @param "a"|"b" $x */
+                    function label(string &$x): int {
+                        switch ($x) {
+                            case getLabel():
+                                return 0;
+                            case "a":
+                                return 1;
+                            case "b":
+                                return 2;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantCondition'],
+                'php_version' => '8.0',
+            ],
             'nestedSwitchThatBreaksOutOrNeverReturnsIsOnlyLeftByItsBreaks' => [
                 'code' => '<?php
                     function fail(): never { throw new Exception(); }
