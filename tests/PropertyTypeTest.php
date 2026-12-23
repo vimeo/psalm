@@ -9191,7 +9191,7 @@ final class PropertyTypeTest extends TestCase
                     $a = new stdClass();
                     $a->b = "c";',
                 'assertions' => [
-                    '$a' => 'stdClass',
+                    '$a' => 'object{b:string}&stdClass',
                     '$a->b' => 'string',
                 ],
             ],

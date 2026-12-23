@@ -4161,6 +4161,34 @@ final class ArgTest extends TestCase
                 ',
                 'error_message' => 'ArgumentTypeCoercion',
             ],
+            'stdClassIsNotObjectWithProperties' => [
+                'code' => '<?php
+                    /** @param object{foo: string} $_o */
+                    function takesObject(object $_o): void {}
+
+                    takesObject(new stdClass());',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'stdClassSubclassIsNotObjectWithProperties' => [
+                'code' => '<?php
+                    class Bag extends stdClass {}
+
+                    /** @param object{foo: string} $_o */
+                    function takesObject(object $_o): void {}
+
+                    takesObject(new Bag());',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'stdClassWithAnAssignedPropertyOfAnotherTypeIsNotObjectWithProperties' => [
+                'code' => '<?php
+                    /** @param object{foo: string} $_o */
+                    function takesObject(object $_o): void {}
+
+                    $o = new stdClass();
+                    $o->foo = 1;
+                    takesObject($o);',
+                'error_message' => 'InvalidArgument',
+            ],
             'objectRedundantCast' => [
                 'code' => '<?php
 

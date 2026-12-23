@@ -2694,6 +2694,49 @@ final class InstancePropertyAssignmentAnalyzer
      * An object that takes any property (stdClass, SimpleXMLElement, `object`) isn't checked: it holds the value under
      * the name of the property
      */
+    /**
+     * The type of a stdClass once a property is assigned: its object shape records the property, as `(object) [...]`
+     * records the items it is cast from
+     *
+     * @psalm-mutation-free
+     */
+    private static function addPropertyToStdClassShape(
+        Union $object_type,
+        string $prop_name,
+        Union $assigned_type,
+    ): Union {
+        $atomic_types = [];
+        $changed = false;
+
+        foreach ($object_type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TObjectWithProperties
+                && !isset($atomic->properties[$prop_name])
+                && array_any(
+                    $atomic->getIntersectionTypes(),
+                    static fn(Atomic $type): bool => $type instanceof TNamedObject
+                        && strtolower($type->value) === 'stdclass',
+                )
+            ) {
+                $atomic = $atomic->setProperties([...$atomic->properties, $prop_name => $assigned_type]);
+                $changed = true;
+            } elseif ($atomic::class === TNamedObject::class
+                && strtolower($atomic->value) === 'stdclass'
+                && !$atomic->extra_types
+            ) {
+                $atomic = new TObjectWithProperties(
+                    [$prop_name => $assigned_type],
+                    [],
+                    ['stdclass' => new TNamedObject($atomic->value)],
+                );
+                $changed = true;
+            }
+
+            $atomic_types[] = $atomic;
+        }
+
+        return $changed ? $object_type->setTypes($atomic_types) : $object_type;
+    }
+
     private static function analyzeUniversalObjectAssignment(
         StatementsAnalyzer $statements_analyzer,
         PropertyFetch $stmt,
@@ -2724,9 +2767,13 @@ final class InstancePropertyAssignmentAnalyzer
             }
 
             if ($lhs_var_id !== null && isset($context->vars_in_scope[$lhs_var_id])) {
-                $context->vars_in_scope[$lhs_var_id] = CallAnalyzer::replacePropertyInCreationShape(
-                    $codebase,
-                    $context->vars_in_scope[$lhs_var_id],
+                $context->vars_in_scope[$lhs_var_id] = self::addPropertyToStdClassShape(
+                    CallAnalyzer::replacePropertyInCreationShape(
+                        $codebase,
+                        $context->vars_in_scope[$lhs_var_id],
+                        $prop_name,
+                        $context->vars_in_scope[$var_id],
+                    ),
                     $prop_name,
                     $context->vars_in_scope[$var_id],
                 );
