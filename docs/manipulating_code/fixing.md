@@ -288,6 +288,38 @@ class A {
 }
 ```
 
+### UndefinedThisPropertyAssignment and UndefinedThisPropertyFetch
+
+Running `vendor/bin/psalter --issues=UndefinedThisPropertyAssignment,UndefinedThisPropertyFetch` on
+
+```php
+<?php
+class Test {
+    function fun1(): void {
+        $this->intProps = 123;
+        $this->objectProps = new Test();
+    }
+}
+```
+
+gives
+
+```php
+<?php
+class Test {
+    public $intProps;
+
+    public $objectProps;
+
+    function fun1(): void {
+        $this->intProps = 123;
+        $this->objectProps = new Test();
+    }
+}
+```
+
+and running `vendor/bin/psalter --issues=MissingPropertyType` then gives them types. Properties used in traits and readonly classes, and properties a subclass declares, are left as they are.
+
 ### MismatchingDocblockParamType
 
 Given

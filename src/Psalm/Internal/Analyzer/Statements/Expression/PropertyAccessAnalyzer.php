@@ -11,6 +11,7 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\FileManipulation;
+use Psalm\Internal\Analyzer\ClassAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -19,6 +20,7 @@ use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\Codebase\Properties;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Issue\DeprecatedProperty;
 use Psalm\Issue\InternalClass;
 use Psalm\Issue\InternalProperty;
@@ -37,6 +39,7 @@ use Psalm\Type\Atomic\TNamedObject;
 
 use function count;
 use function explode;
+use function preg_match;
 use function strtolower;
 
 /**
@@ -496,6 +499,79 @@ final class PropertyAccessAnalyzer
         }
 
         IssueBuffer::maybeAdd($issue, $statements_analyzer->getSuppressedIssues());
+
+        if ($on_this && !$through_magic_method && !$is_static_property) {
+            self::declareUndefinedProperty($statements_analyzer, $issue::getIssueType(), $property_id);
+        }
+    }
+
+    /**
+     * Psalter's fix of an undefined property of $this: a declaration of it, untyped (MissingPropertyType adds the
+     * type), in the class the code using it is in
+     */
+    private static function declareUndefinedProperty(
+        StatementsAnalyzer $statements_analyzer,
+        string $issue_type,
+        string $property_id,
+    ): void {
+        $codebase = $statements_analyzer->codebase;
+
+        if (!$codebase->shouldFixIssueType(
+            $issue_type,
+            $statements_analyzer->getFilePath(),
+            $statements_analyzer->getSuppressedIssues(),
+        )) {
+            return;
+        }
+
+        // the code of a trait is analysed in the trait's file, not in the class using it: it gets no fix
+        $source = $statements_analyzer->getSource();
+
+        while (!$source instanceof ClassAnalyzer) {
+            if ($source->getSource() === $source) {
+                return;
+            }
+
+            $source = $source->getSource();
+        }
+
+        $parts = explode('::$', $property_id, 2);
+        $offset = $source->getPropertyInsertionOffset();
+
+        if (count($parts) !== 2 || $offset === null) {
+            return;
+        }
+
+        [$fq_class_name, $property_name] = $parts;
+        $fq_class_name_lc = strtolower($fq_class_name);
+
+        if (!$codebase->classlike_storage_provider->has($fq_class_name_lc)
+            || $fq_class_name_lc !== strtolower($source->getFQCLN())
+            || !preg_match('/^[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*$/', $property_name)
+        ) {
+            return;
+        }
+
+        $class_storage = $codebase->classlike_storage_provider->get($fq_class_name_lc);
+
+        // a readonly class can only have typed properties, and a property of its docblock is read through __get()
+        if ($class_storage->readonly
+            || isset($class_storage->pseudo_property_get_types['$' . $property_name])
+            || isset($class_storage->pseudo_property_set_types['$' . $property_name])
+        ) {
+            return;
+        }
+
+        // a subclass declaring the property with a type or another visibility couldn't extend the class anymore
+        foreach (ClassLikeStorageProvider::getAll() as $storage) {
+            if (isset($storage->parent_classes[$fq_class_name_lc], $storage->properties[$property_name])) {
+                return;
+            }
+        }
+
+        FileManipulationBuffer::add($source->getFilePath(), [
+            new FileManipulation($offset, $offset, 'public $' . $property_name . ";\n\n", true),
+        ]);
     }
 
     /**
