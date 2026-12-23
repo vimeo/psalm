@@ -607,16 +607,16 @@ final class ReturnAnalyzer
 
         $atomics = array_values($return_type->getAtomicTypes());
 
-        // the branches taken may be conditionals on other parameters in turn
+        // the branch taken may be a conditional on another parameter in turn
         while (($atomic = array_pop($atomics)) !== null) {
-            $branches = $atomic instanceof TConditional && $atomic->subject_type === null
-                ? TemplateInferredTypeReplacer::getDecidedBranches($atomic, $template_result, $codebase)
+            $branch = $atomic instanceof TConditional && $atomic->subject_type === null
+                ? TemplateInferredTypeReplacer::getDecidedBranch($atomic, $template_result, $codebase)
                 : null;
 
-            if ($branches === null) {
+            if ($branch === null) {
                 $types[] = $atomic;
             } else {
-                $atomics = [...$atomics, ...array_values($branches->getAtomicTypes())];
+                $atomics = [...$atomics, ...array_values($branch->getAtomicTypes())];
                 $decided = true;
             }
         }
