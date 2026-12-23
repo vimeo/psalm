@@ -1921,7 +1921,8 @@ final class Codebase
     }
 
     /**
-     * The type of the argument of an attribute, once the constants it names are known: when the codebase is populated
+     * The type of an argument of an attribute. Call it once the codebase is populated: before that, a constant of a
+     * class that is not scanned yet gives `mixed`, as does a constant that is undefined or refers to itself.
      */
     public function getAttributeArgType(AttributeArg $arg): Union
     {
