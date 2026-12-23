@@ -196,7 +196,7 @@ jobs:
           COMPOSER_ROOT_VERSION: dev-master
 
       - name: Code Style Analysis with PHPCS
-        run: vendor/bin/phpcs -d memory_limit=1G
+        run: vendor/bin/phpcs -d memory_limit=512M --parallel=4
 
   tests:
     name: "Unit Tests - PHP ${{ matrix.php-version }} ${{ matrix.chunk }}/${{ matrix.count }}"
