@@ -1106,7 +1106,7 @@ final class TaintFlowResolution
 
     /**
      * Sink id => predecessor id => origin id => taints already reported for that flow, the same for all the classes
-     * using a trait (see DataFlowNode::withoutTraitUser())
+     * using a trait or inheriting a method (see DataFlowNode::withoutClassOfBody())
      *
      * @var array<string, array<string, array<string, int>>>
      */
@@ -5271,7 +5271,7 @@ final class TaintFlowResolution
      * A flow is identified by its origin and by the node it enters the sink from: the origin keeps distinct
      * sources apart where they share that node (e.g. two calls to a specialized function), the node keeps
      * distinct call sites of the same source apart. Each taint kind is reported once per flow, whichever
-     * classes using a trait it goes through the body of the trait for.
+     * classes using a trait or inheriting a method it goes through the body of the trait or of the method for.
      */
     private function reportFlows(): void
     {
@@ -5321,8 +5321,8 @@ final class TaintFlowResolution
         $predecessor_id = $this->state_nodes[$state];
 
         // each comparison is reported once at its location, with the flows of its own operands
-        $sink_key = $this->graph->isTimingSink($sink_id) ? $sink_id : DataFlowNode::withoutTraitUser($sink_id);
-        $predecessor_key = DataFlowNode::withoutTraitUser($predecessor_id);
+        $sink_key = $this->graph->isTimingSink($sink_id) ? $sink_id : DataFlowNode::withoutClassOfBody($sink_id);
+        $predecessor_key = DataFlowNode::withoutClassOfBody($predecessor_id);
 
         for ($taint = 1; $taints !== 0; $taint <<= 1) {
             if (($taints & $taint) === 0) {
@@ -5332,7 +5332,7 @@ final class TaintFlowResolution
             $taints &= ~$taint;
 
             // most flows are ones already reported: find their origin without building the whole trace
-            $origin = DataFlowNode::withoutTraitUser($this->findOrigin($state, $link, $taint, $time));
+            $origin = DataFlowNode::withoutClassOfBody($this->findOrigin($state, $link, $taint, $time));
             $reported = $this->reported_flows[$sink_key][$predecessor_key][$origin] ?? 0;
 
             if (($reported & $taint) !== 0) {
