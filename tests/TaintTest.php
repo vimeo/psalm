@@ -10177,6 +10177,26 @@ final class TaintTest extends TestCase
                         echo $proxy->name;
                     }',
             ],
+            'propertyOfAMixinReadThroughAnImpureGetterIsNotReportedAsACall' => [
+                'code' => '<?php
+                    final class Data {
+                        public string $name = "";
+                    }
+
+                    /** @mixin Data */
+                    final class Proxy {
+                        /** @deprecated */
+                        public function __get(string $name): string {
+                            echo "read";
+                            return $name;
+                        }
+                    }
+
+                    /** @psalm-mutation-free */
+                    function name(Proxy $proxy): string {
+                        return $proxy->name;
+                    }',
+            ],
             'propertyOfAMixinReadThroughTheGetterKeepsWhatIsKnownOfTheOthers' => [
                 'code' => '<?php
                     final class Data {
