@@ -77,6 +77,7 @@ use Psalm\Storage\Assertion\MatchesPattern;
 use Psalm\Storage\Assertion\NestedAssertions;
 use Psalm\Storage\Assertion\NonEmpty;
 use Psalm\Storage\Assertion\NotNestedAssertions;
+use Psalm\Storage\Assertion\PassesCtype;
 use Psalm\Storage\Assertion\Truthy;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
@@ -4735,11 +4736,15 @@ class Reconciler
                     sort($existing_node_ids);
                 }
 
-                $removed = $alternative instanceof MatchesPattern
-                    && !$alternative->negated
-                    && ($alternative->parent_node_ids === null || $alternative->parent_node_ids === $existing_node_ids)
-                    ? $alternative->removed_taints | ($while_whole ? $alternative->whole_removed_taints : 0)
-                    : 0;
+                $removed = match (true) {
+                    $alternative instanceof PassesCtype => $alternative->removed_taints,
+                    $alternative instanceof MatchesPattern
+                        && !$alternative->negated
+                        && ($alternative->parent_node_ids === null
+                            || $alternative->parent_node_ids === $existing_node_ids)
+                        => $alternative->removed_taints | ($while_whole ? $alternative->whole_removed_taints : 0),
+                    default => 0,
+                };
                 $removed_by_alternatives = $removed_by_alternatives === null
                     ? $removed
                     : $removed_by_alternatives & $removed;

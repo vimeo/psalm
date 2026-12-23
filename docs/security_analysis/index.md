@@ -241,6 +241,22 @@ function search(DOMXPath $xpath): void {
 }
 ```
 
+`ctype_digit()`, `ctype_alpha()`, `ctype_alnum()`, `ctype_lower()`, `ctype_upper()`, `ctype_xdigit()`, `ctype_graph()` and
+`ctype_print()` work the same way:
+
+```php
+<?php
+$page = (string) ($_GET['page'] ?? '');
+if (ctype_digit($page)) {
+    exec('convert page' . $page . '.png'); // no issue
+}
+
+if (ctype_print($page)) {
+    header('X-Page: ' . $page); // no issue: no newline
+    echo $page; // TaintedHtml
+}
+```
+
 > **Tip:** In PCRE, `$` matches before a trailing newline as well as the end of the string — and a newline can split a
 > shell command. Add the `D` modifier or end the pattern with `\z` to forbid trailing newlines.
 

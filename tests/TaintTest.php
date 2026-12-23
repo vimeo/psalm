@@ -12053,6 +12053,73 @@ final class TaintTest extends TestCase
                     }
                     echo "<div>" . $sort . "</div>";',
             ],
+            'ctypeDigitRemovesTheShellTaint' => [
+                'code' => '<?php
+                    $page = (string) $_GET["page"];
+                    if (ctype_digit($page)) {
+                        exec("convert page" . $page . ".png");
+                    }',
+            ],
+            'ctypeAlnumRemovesTheFileTaint' => [
+                'code' => '<?php
+                    $id = (string) $_GET["id"];
+                    if (!ctype_alnum($id)) {
+                        exit;
+                    }
+                    unlink("/tmp/" . $id);',
+            ],
+            'ctypeAlphaRemovesTheFileTaint' => [
+                'code' => '<?php
+                    $id = (string) $_GET["id"];
+                    if (ctype_alpha($id)) {
+                        unlink("/tmp/" . $id);
+                    }',
+            ],
+            'ctypeLowerRemovesTheFileTaint' => [
+                'code' => '<?php
+                    $id = (string) $_GET["id"];
+                    if (ctype_lower($id)) {
+                        unlink("/tmp/" . $id);
+                    }',
+            ],
+            'ctypeUpperRemovesTheFileTaint' => [
+                'code' => '<?php
+                    $id = (string) $_GET["id"];
+                    if (ctype_upper($id)) {
+                        unlink("/tmp/" . $id);
+                    }',
+            ],
+            'ctypeXdigitRemovesTheFileTaint' => [
+                'code' => '<?php
+                    $id = (string) $_GET["id"];
+                    if (ctype_xdigit($id)) {
+                        unlink("/tmp/" . $id);
+                    }',
+            ],
+            'ctypePrintRemovesTheHeaderTaint' => [
+                'code' => '<?php
+                    $name = (string) $_GET["name"];
+                    if (ctype_print($name)) {
+                        header("X-Name: " . $name);
+                    }',
+            ],
+            'ctypeGraphRemovesTheHeaderTaint' => [
+                'code' => '<?php
+                    $name = (string) $_GET["name"];
+                    if (ctype_graph($name)) {
+                        header("X-Name: " . $name);
+                    }',
+            ],
+            'ctypeDigitOfAStringCast' => [
+                'code' => '<?php
+                    function show(?string $page): void {
+                        $page ??= (string) $_GET["page"];
+                        if (!ctype_digit((string) $page)) {
+                            return;
+                        }
+                        exec("convert page" . $page . ".png");
+                    }',
+            ],
             'anchoredPatternMatchedThroughAStringCast' => [
                 'code' => '<?php
                     function show(?string $page): void {
@@ -29245,6 +29312,46 @@ final class TaintTest extends TestCase
                         $xpath->query("//user[@a=\'" . $condition . "\']");
                     }',
                 'error_message' => 'TaintedXpath',
+            ],
+            'ctypeDigitNotPassed' => [
+                'code' => '<?php
+                    $page = (string) $_GET["page"];
+                    if (!ctype_digit($page)) {
+                        exec("convert page" . $page . ".png");
+                    }',
+                'error_message' => 'TaintedShell',
+            ],
+            'ctypeAlnumNotPassed' => [
+                'code' => '<?php
+                    $id = (string) $_GET["id"];
+                    if (!ctype_alnum($id)) {
+                        unlink("/tmp/" . $id);
+                    }',
+                'error_message' => 'TaintedFile',
+            ],
+            'ctypeAlnumKeepsTheCallableTaint' => [
+                'code' => '<?php
+                    $name = (string) $_GET["name"];
+                    if (ctype_alnum($name)) {
+                        $name();
+                    }',
+                'error_message' => 'TaintedCallable',
+            ],
+            'ctypePrintKeepsTheHtmlTaint' => [
+                'code' => '<?php
+                    $name = (string) $_GET["name"];
+                    if (ctype_print($name)) {
+                        echo $name;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'ctypeSpaceKeepsTheHeaderTaint' => [
+                'code' => '<?php
+                    $name = (string) $_GET["name"];
+                    if (ctype_space($name)) {
+                        header("X-Name: " . $name);
+                    }',
+                'error_message' => 'TaintedHeader',
             ],
             'valueAfterAClosedXpathStringLiteral' => [
                 'code' => '<?php
