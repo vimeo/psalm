@@ -7371,6 +7371,31 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => ['MissingClosureReturnType'],
                 'php_version' => '8.1',
             ],
+            'closureLoopingUntilAPropertyChangesMayReturn' => [
+                'code' => '<?php
+                    final class Runner {
+                        private bool $running = false;
+
+                        public function stop(): void {
+                            $this->running = false;
+                        }
+
+                        public function run(): int {
+                            $loop = function () {
+                                $this->running = true;
+                                while ($this->running) {
+                                    sleep(1);
+                                }
+                            };
+                            $loop();
+
+                            return 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureReturnType', 'RedundantCondition'],
+                'php_version' => '8.1',
+            ],
             'closureReturnTypeIgnoresAnUnreachableReturn' => [
                 'code' => '<?php
                     /** @param callable(bool): int $c */

@@ -151,6 +151,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     /** Whether the analysis stopped before the end of the body */
     public bool $analysis_stopped = false;
 
+    /** Whether a part of the body that may run was not analysed */
+    public bool $has_unanalyzed_code = true;
+
     /**
      * The name a class that uses the trait of the method has it under, when that is an alias because the class has
      * another method of its name (`use T { show as doShow; }` beside its own `show()`)
@@ -975,6 +978,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
         $statements_analyzer->analyze($function_stmts, $context, $global_context);
         $this->analysis_stopped = $statements_analyzer->analysis_stopped;
+        $this->has_unanalyzed_code = $statements_analyzer->hasUnanalyzedCode();
 
         if ($this->analysis_stopped) {
             if ($context->constructor_exits !== null) {
@@ -1396,10 +1400,14 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             return false;
         }
 
+        $yield_types = [];
         $inferred_return_types = ReturnTypeCollector::getReturnTypes(
+            $this->codebase,
             $type_provider,
             $function_stmts,
-            $this->analysis_stopped,
+            $yield_types,
+            false,
+            $this->has_unanalyzed_code,
         );
 
         if (!$inferred_return_types) {
@@ -1448,10 +1456,15 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $global_context && ($global_context->inside_call || $global_context->inside_return),
         );
 
+        $closure_yield_types = [];
+
         $closure_return_types = ReturnTypeCollector::getReturnTypes(
+            $codebase,
             $type_provider,
             $function_stmts,
-            $this->analysis_stopped,
+            $closure_yield_types,
+            $storage->has_yield,
+            $this->has_unanalyzed_code,
         );
 
         $end_is_reached = in_array(
@@ -1463,11 +1476,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         if ($storage->has_yield) {
             $closure_return_type = ReturnTypeCollector::getGeneratorType(
                 $codebase,
-                $type_provider,
-                $function_stmts,
                 $closure_return_types,
+                $closure_yield_types,
                 $end_is_reached,
-                $this->analysis_stopped,
             );
         } else {
             if (!$storage->return_type) {
@@ -1486,8 +1497,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
             $closure_return_type = match (true) {
                 $closure_return_types !== [] => Type::combineUnionTypeArray($closure_return_types, $codebase),
-                $end_is_reached => Type::getVoid(),
-                default => Type::getNever(),
+                $context->has_returned => Type::getNever(),
+                default => Type::getVoid(),
             };
         }
 
