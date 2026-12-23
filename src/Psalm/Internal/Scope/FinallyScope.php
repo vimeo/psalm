@@ -24,6 +24,13 @@ final class FinallyScope
     public array $returns = [];
 
     /**
+     * The cases a break may leave through this finally, each with what its breaks before the try hold
+     *
+     * @var list<array{CaseScope, ?array<string, Union>}>
+     */
+    public array $case_scopes = [];
+
+    /**
      * @var array<string, Union>
      */
     public readonly array $vars_before_try;
