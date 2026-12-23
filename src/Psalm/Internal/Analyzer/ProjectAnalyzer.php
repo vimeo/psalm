@@ -420,6 +420,10 @@ final class ProjectAnalyzer
         $this->config->visitPreloadedStubFiles($this->codebase, $this->progress, $populate);
         Perf\Collector::step('plugins.init');
         $this->config->initializePlugins($this);
+        if ($this->reference_stamps !== null) {
+            // the stubs the plugins registered
+            $this->reference_stamps += ReferenceIndex::stampFiles(array_values($this->config->getStubFiles()));
+        }
         Perf\Collector::step('autoload');
         $this->visitAutoloadFiles();
 

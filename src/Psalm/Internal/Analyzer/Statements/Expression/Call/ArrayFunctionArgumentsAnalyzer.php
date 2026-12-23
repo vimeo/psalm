@@ -652,6 +652,8 @@ final class ArrayFunctionArgumentsAnalyzer
                 $node_data->unmarkEvaluated($evaluated_operands);
             }
 
+            ArrayAssignmentAnalyzer::forgetClausesOfWrittenLocation($statements_analyzer, $array_arg, $context);
+
             // the arguments are checked with the array the call was given
             if ($array_arg_type_before_call) {
                 $node_data->setType($array_arg, $array_arg_type_before_call);
@@ -1097,7 +1099,7 @@ final class ArrayFunctionArgumentsAnalyzer
      *
      * @psalm-external-mutation-free
      */
-    private static function renumberIntKeys(Atomic $type, int $max_shaped_array_size): Atomic
+    public static function renumberIntKeys(Atomic $type, int $max_shaped_array_size): Atomic
     {
         if (!$type instanceof TArray) {
             return $type;

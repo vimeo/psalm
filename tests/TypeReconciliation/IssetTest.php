@@ -414,6 +414,47 @@ final class IssetTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testNarrowingOfObjectShapeIsForgottenAfterAnAssertedShapeAndACallWhenPropertiesAreForgotten(): void
+    {
+        Config::getInstance()->remember_property_assignments_after_call = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                interface Changer {
+                    public function change(object $o): void;
+                }
+
+                /** @param object{a: ?int, b: ?int} $o */
+                function assertThen(object $o, Changer $changer): void {
+                    if ($o->a === null) {
+                        return;
+                    }
+
+                    hasC($o);
+                    /** @psalm-check-type-exact $o = object{a: ?int, b: ?int, c: int} */
+                    $changer->change($o);
+
+                    if ($o->a === null) {
+                        echo 1;
+                    }
+                }
+
+                /**
+                 * @psalm-assert object{c: int} $o
+                 * @psalm-pure
+                 * @throws Exception
+                 */
+                function hasC(object $o): void {
+                    if (!$o instanceof Countable) {
+                        throw new Exception();
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testDeclaredPropertyOfObjectShapeIsKeptAfterACallWhenPropertiesAreForgotten(): void
     {
         Config::getInstance()->remember_property_assignments_after_call = false;
@@ -3880,6 +3921,157 @@ final class IssetTest extends TestCase
                         }
                     }',
             ],
+            'offsetOfAConstantSetWhereItWasMissing' => [
+                'code' => '<?php
+                    const K = "k";
+
+                    /** @param array<string, ?string> $a */
+                    function f(array $a): int {
+                        if (!isset($a[K])) {
+                            $a[K] = "x";
+                        }
+
+                        return strlen($a[K]);
+                    }',
+            ],
+            'offsetOfAnIntConstantSetWhereItWasMissing' => [
+                'code' => '<?php
+                    const K = 3;
+
+                    /** @param array<int, ?string> $a */
+                    function f(array $a): int {
+                        if (!isset($a[K])) {
+                            $a[K] = "x";
+                        }
+
+                        return strlen($a[K]);
+                    }',
+            ],
+            'offsetOfAClassNameSetWhereItWasMissing' => [
+                'code' => '<?php
+                    namespace N;
+
+                    final class A {}
+
+                    /** @param array<string, ?string> $a */
+                    function f(array $a): int {
+                        if (!isset($a[A::class])) {
+                            $a[A::class] = "x";
+                        }
+
+                        return strlen($a[A::class]);
+                    }',
+            ],
+            'offsetOfAStaticPropertySetWhereItWasMissing' => [
+                'code' => '<?php
+                    final class A {
+                        public static string $k = "k";
+                    }
+
+                    /** @param array<string, ?string> $a */
+                    function f(array $a): int {
+                        if (!isset($a[A::$k])) {
+                            $a[A::$k] = "x";
+                        }
+
+                        return strlen($a[A::$k]);
+                    }',
+            ],
+            'offsetOfSelfClassSetWhereItWasMissing' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param array<string, ?string> $a */
+                        public function f(array $a): int {
+                            if (!isset($a[self::class])) {
+                                $a[self::class] = "x";
+                            }
+
+                            return strlen($a[self::class]) + strlen($a[A::class]);
+                        }
+                    }',
+            ],
+            'offsetOfAShapeSetUnderAConstantWhereItWasMissing' => [
+                'code' => '<?php
+                    const K = "k";
+
+                    /** @param array{k?: string} $a */
+                    function f(array $a): int {
+                        if (!isset($a[K])) {
+                            $a[K] = "x";
+                        }
+
+                        return strlen($a["k"]);
+                    }',
+            ],
+            'constantAndItsValueAreTheSameOffset' => [
+                'code' => '<?php
+                    namespace N;
+
+                    use const N\K as L;
+
+                    const K = "k";
+
+                    /** @param array<string, ?string> $a */
+                    function f(array $a): int {
+                        return isset($a[K]) ? strlen($a["k"]) + strlen($a[L]) + strlen($a[\N\K]) : 0;
+                    }',
+            ],
+            'offsetOfAClassNameStaysNarrowedWhenTheOneOfAnotherClassIsWritten' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    /** @param array<string, ?string> $a */
+                    function f(array $a): int {
+                        if (!isset($a[A::class])) {
+                            return 0;
+                        }
+
+                        $a[B::class] = null;
+
+                        return strlen($a[A::class]);
+                    }',
+            ],
+            'referenceToAnOffsetOfAConstantGivesItsValue' => [
+                'code' => '<?php
+                    const K = "k";
+
+                    /** @param array<string, ?string> $a */
+                    function f(array $a, ?string $v): int {
+                        $a[K] = &$v;
+                        $v = "x";
+
+                        return strlen($a[K]);
+                    }',
+            ],
+            'referenceUnderAnOffsetOfAConstantGivesItsValue' => [
+                'code' => '<?php
+                    const K = "k";
+
+                    /** @param array<string, array<string, ?string>> $a */
+                    function f(array $a): int {
+                        $r = &$a[K]["z"];
+                        $r = "x";
+
+                        return strlen($a[K]["z"]);
+                    }',
+            ],
+            'offsetOfAClassConstantOfUnknownValueSetWhereItWasMissing' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var string */
+                        public const K = "k" . PHP_OS;
+                    }
+
+                    /** @param array<string, ?string> $a */
+                    function f(array $a): int {
+                        if (!isset($a[A::K])) {
+                            $a[A::K] = "x";
+                        }
+
+                        return strlen($a[A::K]);
+                    }',
+            ],
             'noCrashAfterTwoIsset' => [
                 'code' => '<?php
                     /** @psalm-suppress MixedArrayOffset */
@@ -4924,6 +5116,229 @@ final class IssetTest extends TestCase
                     /** @param object{bar: string} $foo */
                     function requiresBar(object $foo): void {
                         echo $foo->bar;
+                    }',
+            ],
+            'narrowedPropertyOfObjectShapeIsForgottenAfterBranchesJoin' => [
+                'code' => '<?php
+                    /** @param object{a: ?int, b: ?int} $o */
+                    function mergeBranches(object $o): void {
+                        if ($o->a === null) {
+                            return;
+                        }
+
+                        /** @psalm-check-type-exact $o = object{a: int, b: ?int} */
+                        if ($o->b !== null) {
+                            echo $o->b;
+                        }
+
+                        change($o);
+                        /** @psalm-check-type-exact $o = object{a: ?int, b: ?int} */
+                        if ($o->a === null) {
+                            echo 1;
+                        }
+                    }
+
+                    function change(object $o): void {
+                        $o->a = null;
+                    }',
+            ],
+            'propertyNarrowedInOneBranchIsForgottenAfterTheBranchesJoin' => [
+                'code' => '<?php
+                    /**
+                     * @param object{a: ?int, b: ?int} $o
+                     * @param object{a: 1|2, b: ?int} $p
+                     */
+                    function mergeBranches(object $o, object $p, bool $b): void {
+                        if ($o->a === null) {
+                            return;
+                        }
+
+                        if ($b) {
+                            $o = $p;
+                        }
+
+                        /** @psalm-check-type-exact $o = object{a: int, b: ?int} */
+                        if ($o->a === 5) {
+                            return;
+                        }
+
+                        change($o);
+                        /** @psalm-check-type-exact $o = object{a: ?int, b: ?int} */
+                    }
+
+                    function change(object $o): void {
+                        $o->a = null;
+                    }',
+            ],
+            'narrowedPropertyOfObjectShapeIsForgottenAfterAnotherShapeIsAsserted' => [
+                'code' => '<?php
+                    /** @param object{a: ?int, b: ?int} $o */
+                    function assertThen(object $o): void {
+                        if ($o->a === null) {
+                            return;
+                        }
+
+                        hasC($o);
+                        change($o);
+                        /** @psalm-check-type-exact $o = object{a: ?int, b: ?int, c: int} */
+                        if ($o->a === null) {
+                            echo 1;
+                        }
+                    }
+
+                    /** @psalm-assert object{c: int} $o */
+                    function hasC(object $o): void {}
+
+                    function change(object $o): void {
+                        $o->a = null;
+                    }',
+            ],
+            'narrowedPropertyIsForgottenDownToTheTypeBothShapesDeclare' => [
+                'code' => '<?php
+                    /** @param object{a: int|string|null} $o */
+                    function assertThen(object $o): void {
+                        if (!is_int($o->a)) {
+                            return;
+                        }
+
+                        hasA($o);
+                        change($o);
+                        /** @psalm-check-type-exact $o = object{a: ?int, c: int} */
+                    }
+
+                    /** @psalm-assert object{a: ?int, c: int} $o */
+                    function hasA(object $o): void {}
+
+                    function change(object $o): void {
+                        $o->a = null;
+                    }',
+            ],
+            'propertyOfEqualShapesNarrowedInOneBranchIsForgotten' => [
+                'code' => '<?php
+                    /**
+                     * @param object{a: ?int, b: ?int} $o
+                     * @param object{a: int, b: ?int} $p
+                     */
+                    function mergeBranches(object $o, object $p, bool $b): void {
+                        if ($o->a === null) {
+                            return;
+                        }
+
+                        $q = $b ? $p : $o;
+                        change($q);
+                        /** @psalm-check-type-exact $q = object{a: ?int, b: ?int} */
+                    }
+
+                    function change(object $o): void {
+                        $o->a = null;
+                    }',
+            ],
+            'narrowedPropertyOfObjectShapeIsKeptWhenTheObjectItHoldsIsWritten' => [
+                'code' => '<?php
+                    final class Inner {
+                        public ?int $n = null;
+                    }
+
+                    function writeInner(Inner $inner): void {
+                        $inner->n = null;
+                    }
+
+                    /** @param object{x: ?Inner, y: ?int} $o */
+                    function holder(object $o): void {
+                        if ($o->x === null) {
+                            return;
+                        }
+
+                        writeInner($o->x);
+                        needsInner($o);
+                    }
+
+                    /** @param object{x: Inner} $o */
+                    function needsInner(object $o): void {
+                        echo $o->x->n ?? 0;
+                    }',
+            ],
+            'narrowedShapeInAnObjectShapeIsKeptWhenAnotherPropertyIsWritten' => [
+                'code' => '<?php
+                    /** @param object{a: ?int, b: ?int} $o */
+                    function writeA(object $o): void {
+                        $o->a = null;
+                    }
+
+                    /** @param object{x: ?object{a: ?int, b: ?int}, y: ?int} $o */
+                    function shapeInShape(object $o): void {
+                        if ($o->x === null) {
+                            return;
+                        }
+
+                        writeA($o->x);
+                        needsX($o);
+                    }
+
+                    /** @param object{x: object{b: ?int}} $o */
+                    function needsX(object $o): void {
+                        echo $o->x->b ?? 0;
+                    }',
+            ],
+            'shapeHeldByAnObjectShapeStaysNonNullWhenItsNarrowedPropertyIsWritten' => [
+                'code' => '<?php
+                    /** @param object{a: ?int, b: ?int} $o */
+                    function writeA(object $o): void {
+                        $o->a = null;
+                    }
+
+                    /** @param object{x: ?object{a: ?int, b: ?int}, y: ?int} $o */
+                    function joinOnTheInnerShape(object $o): void {
+                        if ($o->x === null || $o->x->a === null) {
+                            return;
+                        }
+
+                        if ($o->x->b !== null) {
+                            echo $o->x->b;
+                        }
+
+                        writeA($o->x);
+                        /** @psalm-check-type-exact $o = object{x: object{a: ?int, b: ?int}, y: ?int} */
+                    }
+
+                    /** @param object{x: ?object{a: ?int, b: ?int}, y: ?int} $o */
+                    function joinOnTheOuterShape(object $o): void {
+                        if ($o->x === null || $o->x->a === null) {
+                            return;
+                        }
+
+                        if ($o->y !== null) {
+                            echo $o->y;
+                        }
+
+                        writeA($o->x);
+                        needsX($o);
+                    }
+
+                    /** @param object{x: object{b: ?int}} $o */
+                    function needsX(object $o): void {
+                        echo $o->x->b ?? 0;
+                    }',
+            ],
+            'narrowedPropertyOfObjectShapeIsKeptByAPureCall' => [
+                'code' => '<?php
+                    /** @param object{a: ?int, b: ?int} $o */
+                    function mergeBranches(object $o): void {
+                        if ($o->a === null) {
+                            return;
+                        }
+
+                        if ($o->b !== null) {
+                            echo $o->b;
+                        }
+
+                        /** @psalm-check-type-exact $o = object{a: int, b: ?int} */
+                        echo look($o);
+                    }
+
+                    /** @psalm-pure */
+                    function look(object $o): int {
+                        return $o instanceof Countable ? 1 : 2;
                     }',
             ],
             'issetNarrowsNestedOptionalPropertiesOfObjectShape' => [
@@ -6985,6 +7400,111 @@ final class IssetTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'offsetOfAClassNameIsForgottenWhenItIsWrittenUnderTheNameAsAString' => [
+                'code' => '<?php
+                    final class A {}
+
+                    /** @param array<string, ?string> $a */
+                    function f(array $a): int {
+                        if (!isset($a[A::class])) {
+                            return 0;
+                        }
+
+                        $a["A"] = null;
+
+                        return strlen($a[A::class]);
+                    }',
+                'error_message' => 'NullArgument',
+            ],
+            'offsetOfAStringIsForgottenWhenItIsWrittenUnderTheClassName' => [
+                'code' => '<?php
+                    final class A {}
+
+                    /** @param array<string, ?string> $a */
+                    function f(array $a): int {
+                        if (!isset($a["A"])) {
+                            return 0;
+                        }
+
+                        $a[A::class] = null;
+
+                        return strlen($a["A"]);
+                    }',
+                'error_message' => 'NullArgument',
+            ],
+            'offsetOfAStaticPropertyIsForgottenWhenThePropertyIsAssigned' => [
+                'code' => '<?php
+                    final class A {
+                        public static string $k = "k";
+                    }
+
+                    /** @param array<string, ?string> $a */
+                    function f(array $a): int {
+                        $a[A::$k] = "x";
+                        A::$k = "l";
+
+                        return strlen($a[A::$k]);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'offsetOfAConstantIsForgottenWhenItsValueIsWritten' => [
+                'code' => '<?php
+                    const K = "k";
+
+                    /** @param array<string, ?string> $a */
+                    function f(array $a): int {
+                        if (!isset($a[K])) {
+                            return 0;
+                        }
+
+                        $a["k"] = null;
+
+                        return strlen($a[K]);
+                    }',
+                'error_message' => 'NullArgument',
+            ],
+            'nullWrittenThroughAReferenceToAnOffsetOfAConstant' => [
+                'code' => '<?php
+                    const K = "k";
+
+                    /** @param array<string, ?string> $a */
+                    function f(array $a, string $v): int {
+                        $a[K] = &$v;
+                        $v = null;
+
+                        return strlen($a[K]);
+                    }',
+                'error_message' => 'NullArgument',
+            ],
+            'nullWrittenToAnOffsetOfAConstantIsGivenByTheVariableItRefersTo' => [
+                'code' => '<?php
+                    const K = "k";
+
+                    /** @param array<string, ?string> $a */
+                    function f(array $a, string $v): int {
+                        $a[K] = &$v;
+                        $a[K] = null;
+
+                        return strlen($v);
+                    }',
+                'error_message' => 'NullArgument',
+            ],
+            'offsetOfSelfClassIsForgottenWhenTheOneOfStaticClassIsWritten' => [
+                'code' => '<?php
+                    class A {
+                        /** @param array<string, ?string> $a */
+                        public function f(array $a): int {
+                            if (!isset($a[self::class])) {
+                                return 0;
+                            }
+
+                            $a[static::class] = null;
+
+                            return strlen($a[self::class]);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
             'issetOfADynamicStaticPropertyNameReadsTheName' => [
                 'code' => '<?php
                     final class R {
@@ -7216,6 +7736,106 @@ final class IssetTest extends TestCase
                         return "x: " . $error[0]["description"] ?? "none";
                     }',
                 'error_message' => 'MixedArrayAccess',
+            ],
+            'issetOfANullsafeChainThatReassignsItsReceiver' => [
+                'code' => '<?php
+                    final class Node {
+                        public ?int $size = null;
+
+                        public function next(mixed $_): Node {
+                            return $this;
+                        }
+                    }
+
+                    function maybe(): ?Node {
+                        return rand(0, 1) ? new Node() : null;
+                    }
+
+                    function f(?Node $node): ?int {
+                        if (!isset($node?->next($node = maybe())->size)) {
+                            return 0;
+                        }
+
+                        return $node->size;
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'issetOfANullsafeChainThatReassignsTheKeyOfItsReceiver' => [
+                'code' => '<?php
+                    final class Node {
+                        public ?int $size = null;
+
+                        public function next(mixed $_): Node {
+                            return $this;
+                        }
+                    }
+
+                    function maybe(): ?Node {
+                        return rand(0, 1) ? new Node() : null;
+                    }
+
+                    /** @param array<int, ?Node> $nodes */
+                    function f(array $nodes, int $i): ?int {
+                        if (!isset($nodes[$i]?->next($i++)->size)) {
+                            return 0;
+                        }
+
+                        return $nodes[$i]->size;
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'coalesceOfANullsafeChainThatReassignsItsReceiver' => [
+                'code' => '<?php
+                    final class Node {
+                        public ?int $size = null;
+
+                        public function next(mixed $_): Node {
+                            return $this;
+                        }
+                    }
+
+                    function maybe(): ?Node {
+                        return rand(0, 1) ? new Node() : null;
+                    }
+
+                    function f(?Node $node): ?int {
+                        $node?->next($node = maybe())->size ?? throw new Exception();
+
+                        return $node->size;
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'coalesceOfANullsafeChainWithAnOffsetThatReassignsItsReceiver' => [
+                'code' => '<?php
+                    final class Node {
+                        public ?int $size = null;
+
+                        /** @var array<int, int> */
+                        public array $items = [];
+
+                        public function next(mixed $_): Node {
+                            return $this;
+                        }
+                    }
+
+                    function maybe(): ?Node {
+                        return rand(0, 1) ? new Node() : null;
+                    }
+
+                    function f(?Node $node): ?int {
+                        $node?->items[strlen(($node = maybe()) ? "a" : "")] ?? throw new Exception();
+
+                        return $node->size;
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'coalescedOffsetOfAMixedVariableIsAMixedAccess' => [
                 'code' => '<?php
@@ -7650,7 +8270,9 @@ final class IssetTest extends TestCase
                     function requiresBaz(object $foo): void {
                         echo $foo->bar->baz;
                     }',
-                'error_message' => 'InvalidArgument',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:41 - Argument 1 of'
+                    . ' requiresBaz expects object{bar:object{baz:string}}, but parent type object{bar:object{baz?:string}}'
+                    . ' provided',
             ],
             'issetNarrowingOfNestedObjectShapeIsForgottenAfterAssigningTheInnerProperty' => [
                 'code' => '<?php
@@ -7666,7 +8288,9 @@ final class IssetTest extends TestCase
                     function requiresBaz(object $foo): void {
                         echo $foo->bar->baz;
                     }',
-                'error_message' => 'InvalidArgument',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:41 - Argument 1 of'
+                    . ' requiresBaz expects object{bar:object{baz:string}}, but parent type object{bar:object{baz?:string}}'
+                    . ' provided',
             ],
             'issetNarrowingOfObjectShapeIsForgottenAfterUnset' => [
                 'code' => '<?php
@@ -7716,6 +8340,48 @@ final class IssetTest extends TestCase
                         echo $foo->bar;
                     }',
                 'error_message' => 'InvalidArgument',
+            ],
+            'propertyAssertedOnANestedObjectShapeIsForgottenOnceAssigned' => [
+                'code' => '<?php
+                    /** @param object{x: object{a: ?int, b: ?int}, y: ?int} $o */
+                    function assertThen(object $o): void {
+                        hasIntA($o->x);
+                        $o->x->a = null;
+                        needsIntA($o);
+                    }
+
+                    /** @psalm-assert object{a: int} $o */
+                    function hasIntA(object $o): void {}
+
+                    /** @param object{x: object{a: int}} $o */
+                    function needsIntA(object $o): void {
+                        echo $o->x->a;
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'forgottenPropertyOfAnAssertedObjectShapeIsStillDocblockDefined' => [
+                'code' => '<?php
+                    /** @param object{a: int|string|null, b: ?int} $o */
+                    function assertThen(object $o): void {
+                        if (!is_int($o->a)) {
+                            return;
+                        }
+
+                        hasA($o);
+                        change($o);
+
+                        if (is_string($o->a)) {
+                            echo 1;
+                        }
+                    }
+
+                    /** @psalm-assert object{a: ?int, c: int} $o */
+                    function hasA(object $o): void {}
+
+                    function change(object $o): void {
+                        $o->a = null;
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'typeNarrowingOfObjectShapePropertyIsForgottenAfterTheBranch' => [
                 'code' => '<?php
