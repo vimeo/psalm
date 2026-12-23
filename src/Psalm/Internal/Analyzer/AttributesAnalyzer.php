@@ -53,6 +53,17 @@ final class AttributesAnalyzer
         40 => 'promoted property',
     ];
 
+    /** The magic methods whose return value PHP ignores, or that can't have one */
+    private const METHODS_WITHOUT_NO_DISCARD = [
+        '__construct',
+        '__destruct',
+        '__clone',
+        '__set',
+        '__unset',
+        '__unserialize',
+        '__wakeup',
+    ];
+
     /**
      * @param array<array-key, AttributeGroup> $attribute_groups
      * @param key-of<self::TARGET_DESCRIPTIONS> $target
@@ -260,8 +271,8 @@ final class AttributesAnalyzer
 
         $element = match (true) {
             $storage instanceof MethodStorage
-                && in_array(strtolower($storage->cased_name ?? ''), ['__construct', '__clone'], true)
-                => 'a constructor or __clone()',
+                && in_array(strtolower($storage->cased_name ?? ''), self::METHODS_WITHOUT_NO_DISCARD, true)
+                => "the magic method {$storage->cased_name}()",
             $return_type !== null && ($return_type->isVoid() || $return_type->isNever())
                 => 'a function or method with a void or never return type',
             // the storage of a property hook is not that of a method
