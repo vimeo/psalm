@@ -541,7 +541,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         PhpParser\Node\Expr $closure,
-        ?PhpParser\Node\Expr $new_this,
+        PhpParser\Node\Expr $new_this,
         ?PhpParser\Node\Expr $scope,
     ): void {
         if (!$closure instanceof PhpParser\Node\Expr\Closure
@@ -553,7 +553,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         // a closure analysed again, as in a loop, may no longer be rebound to the same class
         $closure->setAttribute('psalm-closure-rebound', null);
 
-        $this_type = $new_this !== null && !$closure->static
+        $this_type = !$closure->static
             ? self::getRebindingClass($statements_analyzer, $context, $new_this, false)
             : null;
 
@@ -561,13 +561,21 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             ? self::getRebindingClass($statements_analyzer, $context, $scope, true)
             : $this_type;
 
-        if ($scope_class === null) {
+        $is_enclosing_this = !$closure->static
+            && $new_this instanceof PhpParser\Node\Expr\Variable
+            && $new_this->name === 'this';
+
+        // rebound to the `$this` and the class it is written in, the closure keeps what is known of its properties
+        if ($scope_class === null
+            || ($is_enclosing_this
+                && $context->self !== null
+                && strtolower($scope_class->value) === strtolower($context->self))
+        ) {
             return;
         }
 
         // an object whose class isn't known yet is taken as one of the scope class
         if ($this_type === null
-            && $new_this !== null
             && !$closure->static
             && !($new_this instanceof PhpParser\Node\Expr\ConstFetch && $new_this->name->toLowerString() === 'null')
         ) {
@@ -579,6 +587,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             new ReboundClosureScope(
                 $scope_class->value,
                 $this_type,
+                $is_enclosing_this,
             ),
         );
     }
@@ -1105,6 +1114,18 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
 
         if ($bound_this !== null) {
             $use_context->vars_in_scope['$this'] = new Union([$bound_this]);
+
+            if ($rebound instanceof ReboundClosureScope
+                && $rebound->is_enclosing_this
+                && isset($context->vars_in_scope['$this'])
+            ) {
+                self::addReadonlyPropertyTypes(
+                    $statements_analyzer->codebase,
+                    $context->vars_in_scope['$this'],
+                    $context->vars_in_scope,
+                    $use_context,
+                );
+            }
         } elseif (!$rebound instanceof ReboundClosureScope) {
             $closure_analyzer->bindEnclosingThis($statements_analyzer, $context, $use_context);
         }
@@ -1235,10 +1256,24 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             return;
         }
 
-        // a readonly property holds what it held where the closure is made, the others what they are declared as. One
-        // that is not initialized there (`!isset($this->a)`) may be when the closure is called.
-        foreach ($this_property_types as $var_id => $type) {
-            if (!$type->isNever()
+        self::addReadonlyPropertyTypes($codebase, $enclosing_this_type, $this_property_types, $use_context);
+    }
+
+    /**
+     * A readonly property holds in the closure what it held where the closure is made, the others what they are
+     * declared as. One that is not initialized there (`!isset($this->a)`) may be when the closure is called.
+     *
+     * @param array<string, Union> $types the types where the closure is made, by variable id
+     */
+    private static function addReadonlyPropertyTypes(
+        Codebase $codebase,
+        Union $enclosing_this_type,
+        array $types,
+        Context $use_context,
+    ): void {
+        foreach ($types as $var_id => $type) {
+            if (str_starts_with($var_id, '$this->')
+                && !$type->isNever()
                 && self::isReadonlyPropertyOf($codebase, $enclosing_this_type, substr($var_id, strlen('$this->')))
             ) {
                 $use_context->vars_in_scope[$var_id] = self::getCapturedType($type);

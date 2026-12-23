@@ -2218,6 +2218,59 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'closureReboundToItsThisKeepsWhatIsKnownOfTheReadonlyProperties' => [
+                'code' => '<?php
+                    final class Leaf {
+                        public function name(): string {
+                            return "a";
+                        }
+                    }
+
+                    abstract class Base {
+                        public function __construct(protected readonly ?Leaf $inherited) {}
+                    }
+
+                    final class Narrowed extends Base {
+                        public function __construct(private readonly ?Leaf $leaf, ?Leaf $inherited) {
+                            parent::__construct($inherited);
+                        }
+
+                        public function viaCall(): string {
+                            if ($this->leaf === null) {
+                                return "";
+                            }
+
+                            return (fn (): string => $this->leaf->name())->call($this);
+                        }
+
+                        public function viaBind(): string {
+                            if ($this->leaf === null) {
+                                return "";
+                            }
+
+                            return (string) Closure::bind(fn (): string => $this->leaf->name(), $this, Narrowed::class)?->__invoke();
+                        }
+
+                        public function viaBindTo(): string {
+                            if ($this->leaf === null) {
+                                return "";
+                            }
+
+                            return (string) (fn (): string => $this->leaf->name())->bindTo($this, $this)?->__invoke();
+                        }
+
+                        public function inTheScopeOfTheParent(): string {
+                            if ($this->inherited === null) {
+                                return "";
+                            }
+
+                            return (string) Closure::bind(fn (): string => $this->inherited->name(), $this, Base::class)?->__invoke();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'closureCalledOnAnObjectHasItsTypeAsThis' => [
                 'code' => '<?php
                     class Fluent {
