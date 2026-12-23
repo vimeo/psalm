@@ -85,6 +85,7 @@ final class TryAnalyzer
 
         if ($stmt->finally) {
             $try_context->finally_scope = new FinallyScope($try_context->vars_in_scope, $context->try_scope);
+            $try_context->finally_scope->case_scopes = self::setAsideBreaks($context->case_scope);
         }
 
         $assigned_var_ids = $try_context->assigned_var_ids;
@@ -105,8 +106,6 @@ final class TryAnalyzer
         }
 
         $context->finally_scope = $try_context->finally_scope;
-
-        $case_scopes = $stmt->finally ? self::setAsideBreaks($context->case_scope) : [];
 
         if ($statements_analyzer->analyze($stmt->stmts, $context) === false) {
             return false;
@@ -356,7 +355,6 @@ final class TryAnalyzer
                 $try_context->finally_scope,
                 $try_scope,
                 $finally_vars_possibly_in_scope,
-                $case_scopes,
             );
         }
 
@@ -1012,8 +1010,6 @@ final class TryAnalyzer
 
     /**
      * @param array<string, bool> $vars_possibly_in_scope the ones where the body or a catch may enter the finally
-     * @param list<array{CaseScope, ?array<string, Union>}> $case_scopes the cases a break may leave, each with what its
-     *                                                                   breaks before the try hold
      * @return bool whether the finally always leaves
      */
     private static function analyzeFinally(
@@ -1024,7 +1020,6 @@ final class TryAnalyzer
         FinallyScope $finally_scope,
         TryScope $try_scope,
         array $vars_possibly_in_scope,
-        array $case_scopes,
     ): bool {
         $codebase = $statements_analyzer->codebase;
 
@@ -1058,7 +1053,7 @@ final class TryAnalyzer
         // the breaks in the finally record their own state, apart from the ones that still have to go through it
         $pending_breaks = [];
 
-        foreach ($case_scopes as [$case_scope]) {
+        foreach ($finally_scope->case_scopes as [$case_scope]) {
             $pending_breaks[] = $case_scope->break_vars;
             $case_scope->break_vars = null;
         }
@@ -1095,7 +1090,7 @@ final class TryAnalyzer
             }
         }
 
-        foreach ($case_scopes as $i => [$case_scope, $break_vars_before_try]) {
+        foreach ($finally_scope->case_scopes as $i => [$case_scope, $break_vars_before_try]) {
             $break_vars = $pending_breaks[$i];
 
             // a finally that always leaves discards the break
@@ -1228,7 +1223,14 @@ final class TryAnalyzer
             );
         }
 
-        return $break_context->vars_in_scope;
+        // copied one by one again: the variables the finally binds by reference share a slot
+        $vars_after_finally = [];
+
+        foreach ($break_context->vars_in_scope as $var_id => $type) {
+            $vars_after_finally[$var_id] = $type;
+        }
+
+        return $vars_after_finally;
     }
 
     /**
