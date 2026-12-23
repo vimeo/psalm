@@ -571,20 +571,14 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                             );
                         }
 
-                        $new_property_name = $codebase->properties_to_rename[$property_id] ?? null;
-
-                        if ($new_property_name !== null) {
-                            FileManipulationBuffer::add($this->getFilePath(), [
-                                new FileManipulation(
-                                    (int) $prop->name->getAttribute('startFilePos'),
-                                    (int) $prop->name->getAttribute('endFilePos') + 1,
-                                    '$' . $new_property_name,
-                                ),
-                            ]);
-                        }
+                        $this->renameProperty($codebase, $prop);
                     }
                 }
             } elseif ($stmt instanceof PhpParser\Node\Stmt\ClassConst) {
+                if ($codebase->alter_code) {
+                    $codebase->classlikes->handleNativeTypeInMigration($codebase, $this, $stmt->type, $class_context);
+                }
+
                 $member_stmts[] = $stmt;
                 AttributesAnalyzer::reportPlaceholders($this, $stmt->attrGroups, $suppressed_issues);
 
@@ -768,6 +762,15 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         fn() => $this->analyzeProperty($trait_analyzer, $trait_stmt, $class_context),
                     );
                 } elseif ($trait_stmt instanceof PhpParser\Node\Stmt\ClassConst) {
+                    if ($codebase->alter_code) {
+                        $codebase->classlikes->handleNativeTypeInMigration(
+                            $codebase,
+                            $trait_analyzer,
+                            $trait_stmt->type,
+                            $class_context,
+                        );
+                    }
+
                     // the attributes are those of every constant of the statement
                     $first_const = $trait_stmt->consts[0] ?? null;
                     $const_storage = $first_const !== null
@@ -3050,6 +3053,12 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         PhpParser\Node\Stmt\Property $stmt,
         Context $context,
     ): void {
+        $codebase = $source->getCodebase();
+
+        if ($codebase->alter_code) {
+            $codebase->classlikes->handleNativeTypeInMigration($codebase, $source, $stmt->type, $context);
+        }
+
         $this->analyzePropertyHooks($source, $stmt->props[0]->name->name, $stmt->hooks, $context);
 
         foreach ($stmt->props as $i => $prop) {

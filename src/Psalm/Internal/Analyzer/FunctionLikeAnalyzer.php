@@ -151,6 +151,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     /** Whether the analysis stopped before the end of the body */
     public bool $analysis_stopped = false;
 
+    /** Whether a part of the body that may run was not analysed */
+    public bool $has_unanalyzed_code = true;
+
     /**
      * The name a class that uses the trait of the method has it under, when that is an alias because the class has
      * another method of its name (`use T { show as doShow; }` beside its own `show()`)
@@ -366,8 +369,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         $storage = $this->storage;
 
         // the variables at the returns of an earlier analysis of the body are not those of this one: it may follow
-        // calls the earlier one did not
-        $this->return_vars_in_scope = $add_mutations ? [] : null;
+        // calls the earlier one did not. $context->constructor_exits has those of the constructor being checked
+        $this->return_vars_in_scope = $add_mutations && $context->constructor_exits?->constructor !== $storage
+            ? []
+            : null;
         $this->return_vars_possibly_in_scope = [];
 
         // the code runs under the strict_types of its own file, which for a trait is not the file of the class
@@ -973,6 +978,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
         $statements_analyzer->analyze($function_stmts, $context, $global_context);
         $this->analysis_stopped = $statements_analyzer->analysis_stopped;
+        $this->has_unanalyzed_code = $statements_analyzer->hasUnanalyzedCode();
 
         if ($this->analysis_stopped) {
             if ($context->constructor_exits !== null) {
@@ -1184,10 +1190,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
         if ($add_mutations) {
             if ($this->return_vars_in_scope !== null) {
-                $context->vars_in_scope = TypeAnalyzer::combineKeyedTypes(
-                    $context->vars_in_scope,
-                    $this->return_vars_in_scope,
-                );
+                // the end may not be reached, e.g. after a `throw`
+                $context->vars_in_scope = $context->has_returned && $this->mayReturn()
+                    ? $this->return_vars_in_scope
+                    : TypeAnalyzer::combineKeyedTypes($context->vars_in_scope, $this->return_vars_in_scope);
             }
 
             $context->vars_possibly_in_scope = [
@@ -1400,7 +1406,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $type_provider,
             $function_stmts,
             $yield_types,
-            collect_yields: false,
+            false,
+            $this->has_unanalyzed_code,
         );
 
         if (!$inferred_return_types) {
@@ -1456,32 +1463,44 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $type_provider,
             $function_stmts,
             $closure_yield_types,
-            true,
             $storage->has_yield,
+            $this->has_unanalyzed_code,
         );
 
-        if (!$storage->return_type) {
-            $closure_return_types = ReturnTypeAnalyzer::addImplicitNullReturn(
+        $end_is_reached = in_array(
+            ScopeAnalyzer::ACTION_NONE,
+            ScopeAnalyzer::getControlActions($function_stmts, $type_provider, [], true, true),
+            true,
+        );
+
+        if ($storage->has_yield) {
+            $closure_return_type = ReturnTypeCollector::getGeneratorType(
+                $codebase,
                 $closure_return_types,
-                $closure_yield_types !== [],
-                $function_stmts,
-                $type_provider,
-                $context->has_returned,
+                $closure_yield_types,
+                $end_is_reached,
             );
+        } else {
+            if (!$storage->return_type) {
+                $closure_return_types = ReturnTypeAnalyzer::addImplicitNullReturn(
+                    $closure_return_types,
+                    $context->has_returned,
+                    $end_is_reached,
+                );
+            }
+
+            $closure_return_types = ReturnTypeAnalyzer::addImplicitVoidReturn(
+                $closure_return_types,
+                $context->has_returned,
+                $end_is_reached,
+            );
+
+            $closure_return_type = match (true) {
+                $closure_return_types !== [] => Type::combineUnionTypeArray($closure_return_types, $codebase),
+                $context->has_returned => Type::getNever(),
+                default => Type::getVoid(),
+            };
         }
-
-        $closure_return_types = ReturnTypeAnalyzer::addImplicitVoidReturn(
-            $closure_return_types,
-            $closure_yield_types !== [],
-            $function_stmts,
-            $type_provider,
-            $context->has_returned,
-        );
-
-        $closure_types = $closure_yield_types ?: $closure_return_types;
-        $closure_return_type = $closure_types
-            ? Type::combineUnionTypeArray($closure_types, $codebase)
-            : Type::getVoid();
 
         if ($function_type = $statements_analyzer->node_data->getType($function)) {
             /**
@@ -3643,10 +3662,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         Context $context,
     ): void {
         foreach ($this->function->params as $param) {
-            $this->migrateNativeType($codebase, $param->type, $context);
+            $codebase->classlikes->handleNativeTypeInMigration($codebase, $this, $param->type, $context);
         }
 
-        $this->migrateNativeType($codebase, $this->function->returnType, $context);
+        $codebase->classlikes->handleNativeTypeInMigration($codebase, $this, $this->function->returnType, $context);
 
         $codebase->classlikes->handleTemplatesInMigration(
             $codebase,
@@ -3710,38 +3729,6 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $location,
             $context->calling_method_id,
         );
-    }
-
-    private function migrateNativeType(
-        Codebase $codebase,
-        PhpParser\Node\ComplexType|PhpParser\Node\Identifier|PhpParser\Node\Name|null $type,
-        Context $context,
-    ): void {
-        if ($type instanceof PhpParser\Node\NullableType) {
-            $this->migrateNativeType($codebase, $type->type, $context);
-        } elseif ($type instanceof PhpParser\Node\UnionType || $type instanceof PhpParser\Node\IntersectionType) {
-            foreach ($type->types as $inner_type) {
-                $this->migrateNativeType($codebase, $inner_type, $context);
-            }
-        } elseif ($type instanceof PhpParser\Node\Name && $type->toLowerString() !== 'static') {
-            $resolved_name = ClassLikeAnalyzer::getFQCLNFromNameObject($type, $this->getAliases());
-
-            if ($resolved_name === 'self' && $context->self) {
-                $resolved_name = $context->self;
-            } elseif ($resolved_name === 'parent') {
-                $resolved_name = $this->getParentFQCLN() ?? $resolved_name;
-            }
-
-            $codebase->classlikes->handleClassLikeReferenceInMigration(
-                $codebase,
-                $this,
-                $type,
-                $resolved_name,
-                $context,
-                false,
-                true,
-            );
-        }
     }
 
     /**
@@ -3854,6 +3841,16 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         }
 
         $this->addReturnVars($context->vars_in_scope, $context->vars_possibly_in_scope);
+    }
+
+    /**
+     * Whether a `return` is reached in the body, once it was analysed with $add_mutations
+     *
+     * @psalm-mutation-free
+     */
+    public function mayReturn(): bool
+    {
+        return $this->return_vars_in_scope !== null && $this->return_vars_in_scope !== [];
     }
 
     /**

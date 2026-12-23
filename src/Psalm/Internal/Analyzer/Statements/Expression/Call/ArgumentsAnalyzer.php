@@ -29,6 +29,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\DataFlowGraph;
+use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\DecodingCalls;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\InternalTaintSourceMap;
@@ -3106,6 +3107,7 @@ final class ArgumentsAnalyzer
     /**
      * @param   list<PhpParser\Node\Arg>  $args
      * @param   array<int,FunctionLikeParameter>        $function_params
+     * @param   ?ClassLikeStorage $called_class_storage the class the method is called on, null if `$method_id` has it
      * @psalm-suppress ComplexMethod there's just not much that can be done about this
      */
     public static function checkArgumentsMatch(
@@ -3119,6 +3121,7 @@ final class ArgumentsAnalyzer
         CodeLocation $code_location,
         Context $context,
         bool $static_is_called_class = false,
+        ?ClassLikeStorage $called_class_storage = null,
     ): void {
         $method_id_string = (string) $method_id;
         $in_call_map = $method_id ? InternalCallMapHandler::inCallMap($method_id_string) : false;
@@ -3173,9 +3176,9 @@ final class ArgumentsAnalyzer
             );
         }
 
-        $calling_class_storage = $class_storage;
+        $calling_class_storage = $called_class_storage ?? $class_storage;
 
-        $static_fq_class_name = $fq_class_name;
+        $static_fq_class_name = $called_class_storage->name ?? $fq_class_name;
         $self_fq_class_name = $fq_class_name;
 
         if ($method_id instanceof MethodIdentifier) {
@@ -4334,6 +4337,21 @@ final class ArgumentsAnalyzer
                     $call_location,
                     $by_ref_out_type,
                 );
+            }
+
+            // a variable a column of the rows of a statement is bound to (mysqli_stmt::bind_result())
+            if (($graph = $statements_analyzer->getTaintFlowGraphWithSuppressed())
+                && ($bound_node = DatabaseTaints::getBoundResultNode(
+                    $statements_analyzer,
+                    $method_identifier !== null
+                        ? (string) ($codebase->methods->getDeclaringMethodId($method_identifier) ?? $method_identifier)
+                        : $method_id,
+                    $arg,
+                    $argument_offset,
+                )) !== null
+            ) {
+                $graph->addNode($bound_node);
+                $by_ref_out_type = $by_ref_out_type->addParentNodes([$bound_node->id => $bound_node]);
             }
 
             // a builtin reading from outside the program into this parameter (socket_recv(), ...)

@@ -2374,7 +2374,7 @@ final class FormulaGenerator
      *
      * @param array<PhpParser\Node> $nodes
      */
-    private static function mayReassign(
+    public static function mayReassign(
         array $nodes,
         string $receiver_id,
         ?string $this_class_name,

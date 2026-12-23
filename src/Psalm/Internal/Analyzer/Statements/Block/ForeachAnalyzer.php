@@ -1020,16 +1020,19 @@ final class ForeachAnalyzer
                         ->setPossiblyUndefined($property->possibly_undefined);
                 }
 
-                $atomic_type = TKeyedArray::make(
+                $is_non_empty = $atomic_type->isNonEmpty();
+                $atomic_type = $atomic_type->setIsCallable(false)->withItems(
                     $properties,
-                    $atomic_type->class_strings,
                     $atomic_type->fallback_params === null ? null : [
                         $atomic_type->fallback_params[0],
                         $item_after_loop($atomic_type->fallback_params[1]),
                     ],
-                    $atomic_type->is_list,
-                    $atomic_type->from_docblock,
-                )->setNextKey($atomic_type->next_key);
+                );
+
+                // the merged keys of disjoint shapes don't say that each of them has an item
+                if ($is_non_empty && $atomic_type instanceof TKeyedArray) {
+                    $atomic_type = $atomic_type->setNonEmpty();
+                }
             } elseif ($atomic_type instanceof TArray && !$atomic_type->isEmptyArray()) {
                 $atomic_type = $atomic_type->setTypeParams([
                     $atomic_type->type_params[0],
@@ -2019,25 +2022,17 @@ final class ForeachAnalyzer
                     );
 
                     if ($iterator_value_type && !$iterator_value_type->isMixed()) {
-                        // remove null coming from current() to signify invalid iterations
-                        // we're in a foreach context, so we know we're not going iterate past the end
-                        if (isset($type_params[1]) && !$type_params[1]->isNullable()) {
-                            $iterator_value_type = $iterator_value_type->getBuilder();
-                            $iterator_value_type->removeType('null');
-                            $iterator_value_type = $iterator_value_type->freeze();
-                        }
-                        $value_type = Type::combineUnionTypes($value_type, $iterator_value_type);
+                        $value_type = Type::combineUnionTypes(
+                            $value_type,
+                            self::removeNullOfTheEnd($iterator_value_type, $type_params[1] ?? null),
+                        );
                     }
 
                     if ($iterator_key_type && !$iterator_key_type->isMixed()) {
-                        // remove null coming from key() to signify invalid iterations
-                        // we're in a foreach context, so we know we're not going iterate past the end
-                        if (isset($type_params[0]) && !$type_params[0]->isNullable()) {
-                            $iterator_key_type = $iterator_key_type->getBuilder();
-                            $iterator_key_type->removeType('null');
-                            $iterator_key_type = $iterator_key_type->freeze();
-                        }
-                        $key_type = Type::combineUnionTypes($key_type, $iterator_key_type);
+                        $key_type = Type::combineUnionTypes(
+                            $key_type,
+                            self::removeNullOfTheEnd($iterator_key_type, $type_params[0] ?? null),
+                        );
                     }
                 } elseif (self::classLikeIs($codebase, $context, $iterator_atomic_type->value, 'Iterator')) {
                     $has_valid_iterator = true;
@@ -2061,31 +2056,17 @@ final class ForeachAnalyzer
                     );
 
                     if ($iterator_value_type && !$iterator_value_type->isMixed()) {
-                        // null from current() signifies an invalid iteration, and foreach never reaches one
-                        if ($template_value_type
-                            && !$template_value_type->isMixed()
-                            && !$template_value_type->isNullable()
-                        ) {
-                            $iterator_value_type = $iterator_value_type->getBuilder();
-                            $iterator_value_type->removeType('null');
-                            $iterator_value_type = $iterator_value_type->freeze();
-                        }
-
-                        $value_type = Type::combineUnionTypes($value_type, $iterator_value_type);
+                        $value_type = Type::combineUnionTypes(
+                            $value_type,
+                            self::removeNullOfTheEnd($iterator_value_type, $template_value_type),
+                        );
                     }
 
                     if ($iterator_key_type && !$iterator_key_type->isMixed()) {
-                        // null from key() signifies an invalid iteration, and foreach never reaches one
-                        if ($template_key_type
-                            && !$template_key_type->isMixed()
-                            && !$template_key_type->isNullable()
-                        ) {
-                            $iterator_key_type = $iterator_key_type->getBuilder();
-                            $iterator_key_type->removeType('null');
-                            $iterator_key_type = $iterator_key_type->freeze();
-                        }
-
-                        $key_type = Type::combineUnionTypes($key_type, $iterator_key_type);
+                        $key_type = Type::combineUnionTypes(
+                            $key_type,
+                            self::removeNullOfTheEnd($iterator_key_type, $template_key_type),
+                        );
                     }
                 } else {
                     $has_valid_iterator = true;
@@ -2105,6 +2086,32 @@ final class ForeachAnalyzer
                 return;
             }
         }
+    }
+
+    /**
+     * current() and key() return null past the end of the iterator, which a foreach never reaches
+     *
+     * @param ?Union $template_type the type the iterator is declared with, null if there is none
+     * @psalm-pure
+     */
+    private static function removeNullOfTheEnd(Union $type, ?Union $template_type): Union
+    {
+        if ($template_type === null
+            || $template_type->isMixed()
+            || $template_type->isNullable()
+            || $template_type->isVoid()
+        ) {
+            return $type;
+        }
+
+        if ($type->isNull()) {
+            return Type::getNever();
+        }
+
+        $builder = $type->getBuilder();
+        $builder->removeType('null');
+
+        return $builder->freeze();
     }
 
     /**

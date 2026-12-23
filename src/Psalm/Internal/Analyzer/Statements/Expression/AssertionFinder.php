@@ -3446,7 +3446,8 @@ final class AssertionFinder
     /**
      * What the receivers of the nullsafe links of a chain are where the chain is set: not null, or set when the
      * receiver is a variable that may be undefined or an item that the array may not have (as for `isset($a)`). A
-     * receiver that cannot be null has none.
+     * receiver that cannot be null has none, nor has one that the chain reassigns once it read it
+     * (`isset($a?->b($a = c())->d)`).
      *
      * @return array<string, Assertion>
      */
@@ -3466,7 +3467,15 @@ final class AssertionFinder
 
             $receiver_id = self::getNullsafeChainVarId($receiver, $this_class_name, $source);
 
-            if ($receiver_id !== null) {
+            if ($receiver_id !== null
+                && !FormulaGenerator::mayReassign(
+                    self::getOperandsEvaluatedAfter($receiver, $chain),
+                    $receiver_id,
+                    $this_class_name,
+                    $source,
+                    $source instanceof StatementsAnalyzer ? $source->node_data : null,
+                )
+            ) {
                 $assertions[$receiver_id] = $state === NullsafeReceiverState::Undefined
                     ? new IsIsset
                     : new IsNotType(new TNull());
@@ -3474,6 +3483,37 @@ final class AssertionFinder
         }
 
         return $assertions;
+    }
+
+    /**
+     * The arguments, offsets and computed names that the chain evaluates once it read the receiver of one of its links
+     *
+     * @psalm-capabilities read-props
+     * @return list<PhpParser\Node>
+     */
+    private static function getOperandsEvaluatedAfter(PhpParser\Node\Expr $receiver, PhpParser\Node\Expr $chain): array
+    {
+        $operands = [];
+
+        while ($chain !== $receiver) {
+            if ($chain instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+                $operands[] = $chain->dim;
+            } elseif ($chain instanceof PhpParser\Node\Expr\MethodCall
+                || $chain instanceof PhpParser\Node\Expr\NullsafeMethodCall
+            ) {
+                $operands = [...$operands, $chain->name, ...$chain->args];
+            } elseif ($chain instanceof PhpParser\Node\Expr\PropertyFetch
+                || $chain instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+            ) {
+                $operands[] = $chain->name;
+            } else {
+                break;
+            }
+
+            $chain = $chain->var;
+        }
+
+        return array_values(array_filter($operands));
     }
 
     /**
@@ -4651,14 +4691,27 @@ final class AssertionFinder
             return [];
         }
 
-        if ($third_arg instanceof PhpParser\Node\Expr\ConstFetch) {
+        $allow_string_certain = true;
+
+        if ($third_arg === null) {
+            $allow_string = $strict_subclass;
+        } elseif ($third_arg instanceof PhpParser\Node\Expr\ConstFetch) {
             if (!self::isBoolLiteral($third_arg)) {
                 return [];
             }
 
             $allow_string = self::isBoolLiteral($third_arg, true);
         } else {
-            $allow_string = $strict_subclass;
+            $third_arg_type = $source->node_data->getType($third_arg);
+
+            if ($third_arg_type !== null && $third_arg_type->isTrue()) {
+                $allow_string = true;
+            } elseif ($third_arg_type !== null && $third_arg_type->isFalse()) {
+                $allow_string = false;
+            } else {
+                $allow_string = $strict_subclass;
+                $allow_string_certain = false;
+            }
         }
 
         // a trait compared with the name of one of the classes using it
@@ -4698,7 +4751,7 @@ final class AssertionFinder
 
         return $classes === [] ? [] : [[$first_var_name => array_map(
             static fn(TNamedObject|TTemplateParamClass $class): array => [
-                new IsAClass($class, $allow_string, $strict_subclass),
+                new IsAClass($class, $allow_string, $strict_subclass, $allow_string_certain),
             ],
             $classes,
         )]];

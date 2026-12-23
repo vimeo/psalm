@@ -342,6 +342,14 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'filterVarOfANonEmptyShapeIsNonEmpty' => [
+                'code' => '<?php
+                    /** @param non-empty-array{a?: string, b?: string} $a */
+                    function f(array $a): void {
+                        $r = filter_var($a, FILTER_VALIDATE_INT, FILTER_REQUIRE_ARRAY);
+                        /** @psalm-check-type-exact $r = non-empty-array{a?: false|int, b?: false|int} */;
+                    }',
+            ],
             'filterVarOfAnArrayOnlyFailsForItsElements' => [
                 'code' => '<?php
                     /**
@@ -550,6 +558,25 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'arrayIsListKeepsAShapeNonEmpty' => [
+                'code' => '<?php
+                    /** @param non-empty-array{0?: int, 1?: int} $a */
+                    function f(array $a): void {
+                        if (array_is_list($a)) {
+                            /** @psalm-check-type-exact $a = list{0: int, 1?: int} */;
+                        }
+                    }
+
+                    /** @param non-empty-array{0?: int, 1?: int, x?: int} $a */
+                    function withAStringKey(array $a): void {
+                        if (array_is_list($a)) {
+                            /** @psalm-check-type-exact $a = list{0: int, 1?: int} */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'urlencodeOfANonEmptyStringIsNonEmpty' => [
                 'code' => '<?php
                     /** @param non-empty-string $input */
@@ -735,6 +762,85 @@ final class FunctionCallTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedArgument', 'MixedAssignment'],
                 'php_version' => '8.2',
+            ],
+            'filterVarWithAFilterThatMayBeAnIntIsNotNever' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int
+                     * @param T $template
+                     * @param scalar $scalar
+                     */
+                    function f(string $value, int $template, $scalar): void {
+                        $with_template = filter_var($value, $template);
+                        /** @psalm-check-type-exact $with_template = mixed */
+                        $with_scalar = filter_var($value, $scalar);
+                        /** @psalm-check-type-exact $with_scalar = mixed */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ArgumentTypeCoercion', 'MixedAssignment'],
+                'php_version' => '8.2',
+            ],
+            'filterInputWithATypeThatMayBeAnIntIsNotNever' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int
+                     * @param T $template
+                     */
+                    function f(mixed $mixed, int|string $union, int $template): void {
+                        $with_mixed = filter_input($mixed, "a");
+                        /** @psalm-check-type-exact $with_mixed = mixed */
+                        $with_union = filter_input($union, "a");
+                        /** @psalm-check-type-exact $with_union = mixed */
+                        $with_template = filter_input($template, "a");
+                        /** @psalm-check-type-exact $with_template = mixed */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [
+                    'ArgumentTypeCoercion',
+                    'MixedArgument',
+                    'MixedAssignment',
+                    'PossiblyInvalidArgument',
+                ],
+                'php_version' => '8.2',
+            ],
+            'filterInputWithANameThatMayBeAStringIsNotNull' => [
+                'code' => '<?php
+                    /**
+                     * @template T of string
+                     * @template TInt of int
+                     * @param T $template
+                     * @param scalar $scalar
+                     * @param TInt $int_template
+                     */
+                    function f(mixed $mixed, string $template, $scalar, int $int_template): void {
+                        $with_mixed = filter_input(INPUT_GET, $mixed, FILTER_VALIDATE_INT);
+                        /** @psalm-check-type-exact $with_mixed = mixed */
+                        $with_scalar = filter_input(INPUT_GET, $scalar, FILTER_VALIDATE_INT);
+                        /** @psalm-check-type-exact $with_scalar = mixed */
+                        $with_template = filter_input(INPUT_GET, $template, FILTER_VALIDATE_INT);
+                        /** @psalm-check-type-exact $with_template = false|int|null */
+                        $with_int = filter_input(INPUT_GET, 1, FILTER_VALIDATE_INT);
+                        /** @psalm-check-type-exact $with_int = null */
+                        $with_int_template = filter_input(INPUT_GET, $int_template, FILTER_VALIDATE_INT);
+                        /** @psalm-check-type-exact $with_int_template = null */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [
+                    'ArgumentTypeCoercion',
+                    'InvalidScalarArgument',
+                    'MixedArgument',
+                    'MixedAssignment',
+                ],
+                'php_version' => '8.2',
+            ],
+            'filterInputOfAServerVariableThatIsNotListedIsAString' => [
+                'code' => '<?php
+                    $listed = filter_input(INPUT_SERVER, "HTTP_HOST", FILTER_DEFAULT, FILTER_FORCE_ARRAY);
+                    $other = filter_input(INPUT_SERVER, "HTTP_X_OTHER", FILTER_DEFAULT, FILTER_FORCE_ARRAY);',
+                'assertions' => [
+                    '$listed===' => 'list{string}|null',
+                    '$other===' => 'list{string}|null',
+                ],
             ],
             'filterVarWithMixedOptionsIsNotNever' => [
                 'code' => '<?php
@@ -4928,6 +5034,64 @@ final class FunctionCallTest extends TestCase
                     '$with_bounds===' => 'int<-5, 5>',
                 ],
             ],
+            'randWithMaxBelowMin' => [
+                'code' => '<?php
+                    /**
+                     * @param int<10, 20> $high
+                     * @param int<1, 5> $low
+                     * @param int<10, max> $unbounded
+                     * @param int<0, 7> $from_zero
+                     */
+                    function f(int $high, int $low, int $unbounded, int $from_zero): void {
+                        $literals = rand(10, 1);
+                        $ranges = rand($high, $low);
+                        $open = rand($unbounded, $low);
+                        $touching = rand($from_zero, 0);
+                        $same = rand(5, 5);
+                        if ($literals === 5) {
+                            echo "five";
+                        }
+                        /** @psalm-check-type-exact $literals = int<1, 10> */
+                        /** @psalm-check-type-exact $ranges = int<1, 20> */
+                        /** @psalm-check-type-exact $open = int<1, max> */
+                        /** @psalm-check-type-exact $touching = int<0, 7> */
+                        /** @psalm-check-type-exact $same = int<5, 5> */
+                    }',
+            ],
+            'randWithNamedArguments' => [
+                'code' => '<?php
+                    /**
+                     * @param int<0, 5> $min
+                     * @param int<3, 10> $max
+                     */
+                    function f(int $min, int $max): void {
+                        $rand = rand(max: $max, min: $min);
+                        $random_int = random_int(max: $max, min: $min);
+                        /** @psalm-check-type-exact $rand = int<0, 10> */
+                        /** @psalm-check-type-exact $random_int = int<0, 10> */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'randWithUnionBounds' => [
+                'code' => '<?php
+                    /**
+                     * @param 1|2 $min
+                     * @param int<3, 5>|int<10, 20> $max
+                     * @param int<3, 5>|float $int_or_float
+                     */
+                    function f(int $min, int $max, int|float $int_or_float): void {
+                        $union = random_int($min, $max);
+                        /** @psalm-check-type-exact $union = int<1, 20> */
+                        /** @psalm-suppress InvalidScalarArgument */
+                        $not_only_int = random_int($min, $int_or_float);
+                        /** @psalm-check-type-exact $not_only_int = int<1, max> */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'stringFunctionsKeepANonEmptyString' => [
                 'code' => '<?php
                     /** @param non-empty-string $s */
@@ -5339,6 +5503,19 @@ final class FunctionCallTest extends TestCase
                     '$reached===' => '1',
                 ],
                 'ignored_issues' => ['MixedAssignment'],
+            ],
+            'filterWithAnUnknownNamedArgumentDoesNotCrash' => [
+                'code' => '<?php
+                    $var = filter_var(value: "1", filtre: FILTER_VALIDATE_INT);
+                    $input = filter_input(INPUT_GET, "a", filtre: FILTER_VALIDATE_INT);
+                    $reached = 1;',
+                'assertions' => [
+                    '$var===' => 'mixed',
+                    '$input===' => 'false|mixed|null',
+                    '$reached===' => '1',
+                ],
+                'ignored_issues' => ['InvalidNamedArgument', 'MixedAssignment'],
+                'php_version' => '8.0',
             ],
             'filterInput' => [
                 'code' => '<?php
@@ -8388,7 +8565,7 @@ final class FunctionCallTest extends TestCase
                     $a = rand(rand(0, 1) ? 5 : 1, 10);
                 ',
                 'assertions' => [
-                    '$a===' => 'int<min, 10>',
+                    '$a===' => 'int<1, 10>',
                 ],
             ],
             'getClassMethodsIsAListOfNonFalsyStrings' => [
@@ -9789,6 +9966,15 @@ final class FunctionCallTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.2',
             ],
+            'pgExecuteTakesTheValuesAfterTheConnectionAndTheName' => [
+                'code' => '<?php
+                    function execute(PgSql\Connection $connection): void {
+                        pg_execute($connection, "name");
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'strReplaceSubjectOfAFloatIsInvalidScalarArgument' => [
                 'code' => '<?php
                     function f(float $price): string { return (string) str_replace(".", ",", $price); }',
@@ -10944,6 +11130,37 @@ final class FunctionCallTest extends TestCase
                 'error_message' => 'RedundantFlag',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'filterInputReportsAFlagOfAnotherFilterWhateverTheType' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param INPUT_GET|INPUT_POST $type */
+                    function filter(int $type, string $name): void {
+                        filter_input($type, $name, FILTER_VALIDATE_INT, FILTER_FLAG_IPV4);
+                    }
+                    PHP,
+                'error_message' => 'RedundantFlag - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:5 - Not all flags used are supported by the filter used',
+            ],
+            'filterInputReportsAFlagOfAnotherFilterWhateverTheName' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-suppress MixedArgument */
+                    function filter(mixed $name): void {
+                        filter_input(INPUT_GET, $name, FILTER_VALIDATE_INT, FILTER_FLAG_IPV4);
+                    }
+                    PHP,
+                'error_message' => 'RedundantFlag - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:5 - Not all flags used are supported by the filter used',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'filterInputOfAnArrayIsNever' => [
+                'code' => '<?php
+                    /** @psalm-suppress InvalidArgument */
+                    $filtered = filter_input([], "a");
+                    echo $filtered;',
+                'error_message' => 'NoValue',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'filterVarNullOnFailureWithADefaultIsRedundantForAValueOfTheRightShape' => [
                 'code' => <<<'PHP'

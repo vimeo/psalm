@@ -64,7 +64,7 @@
         <xs:attribute name="forceJit" type="xs:boolean" default="false" />
         <xs:attribute name="noCache" type="xs:boolean" default="false" />
         <xs:attribute name="arrayCache" type="xs:boolean" default="true" />
-        <xs:attribute name="findUnusedVariablesAndParams" type="xs:boolean" default="false" />
+        <xs:attribute name="findUnusedVariablesAndParams" type="xs:boolean" />
         <xs:attribute name="findUnusedPsalmSuppress" type="xs:boolean" default="false" />
         <xs:attribute name="findUnusedBaselineEntry" type="xs:boolean" default="true" />
         <xs:attribute name="allowAddBaselineEntries" type="xs:boolean" default="true" />
@@ -105,8 +105,8 @@
         <xs:attribute name="limitMethodComplexity" type="xs:boolean" default="false" />
         <xs:attribute name="disableSuppressAll" type="xs:boolean" default="true" />
         <xs:attribute name="triggerErrorExits" type="TriggerErrorExitsType" default="default" />
-        <xs:attribute name="threads" type="xs:integer" />
-        <xs:attribute name="scanThreads" type="xs:integer" />
+        <xs:attribute name="threads" type="ThreadsType" />
+        <xs:attribute name="scanThreads" type="ThreadsType" />
         <xs:anyAttribute processContents="skip" />
     </xs:complexType>
 
@@ -877,6 +877,13 @@
             <xs:enumeration value="default"/>
             <xs:enumeration value="never"/>
             <xs:enumeration value="always"/>
+        </xs:restriction>
+    </xs:simpleType>
+
+    <xs:simpleType name="ThreadsType">
+        <!-- a number, auto (the CPUs Psalm may use), -N (auto minus N) or N% (N percent of auto) -->
+        <xs:restriction base="xs:string">
+            <xs:pattern value="[1-9][0-9]*|auto|-[1-9][0-9]*|[1-9][0-9]?%|100%"/>
         </xs:restriction>
     </xs:simpleType>
 

@@ -198,13 +198,14 @@ final class TemplateStandinTypeReplacer
     }
 
     /**
-     * `Box<int>|string` binds `int|string` for `T|Box<T>`: the bounds recorded at the depth $depth of the union take
-     * the depth of the one `Box<T>` gives, which would hide them. They stay hidden when `Box` is invariant, as it pins
-     * the template, and when the bare template also takes what another atom does (`iterable<T>`, `Closure(): T`)
+     * `Box<int>|string` binds `int|string` for `T|Box<T>`: the bounds of an argument must share a depth, or the deeper
+     * ones hide the others. The ones recorded at the depth $depth of the union take the depth of the one `Box<T>` or
+     * `iterable<T>` gives, and so does the one of `Closure(): T`, whose return type is bound at depth 1. The depths stay
+     * apart when `Box` is invariant, as it pins the template, and when another atom takes part of the argument
      *
      * @param array<string, array<string, array<int, array{Atomic, list<Atomic>, ?Union}>>> $bound_sources
      */
-    private static function keepBoundsBesideGenericObjects(
+    private static function keepBoundsBesideContainers(
         TemplateResult $template_result,
         array $bound_sources,
         int $depth,
@@ -214,14 +215,24 @@ final class TemplateStandinTypeReplacer
                 $object_depth = $depth;
                 $shallow_bounds = [];
 
-                foreach ($sources_by_offset as $offset => [$source_atomic]) {
+                foreach ($sources_by_offset as $offset => [$source_atomic, , $source_input]) {
                     $bound = $template_result->lower_bounds[$template_name][$defining_class][$offset] ?? null;
 
                     if ($bound === null) {
                         continue;
                     }
 
-                    if ($source_atomic instanceof TGenericObject && $bound->equality_bound_classlike === null) {
+                    if ($source_atomic instanceof TClosure || $source_atomic instanceof TCallable) {
+                        // a callable it does not take binds the bare template as a whole, not with its return type
+                        if (self::requiresMoreParamsThan($source_input, $source_atomic)) {
+                            continue 2;
+                        }
+
+                        // the return type is bound at depth 1 whatever the depth of the union
+                        $shallow_bounds[] = $bound;
+                    } elseif (($source_atomic instanceof TGenericObject || $source_atomic instanceof TIterable)
+                        && $bound->equality_bound_classlike === null
+                    ) {
                         $object_depth = max($object_depth, $bound->appearance_depth);
                     } elseif ($bound->appearance_depth === $depth
                         && ($source_atomic instanceof TTemplateParam
@@ -240,6 +251,26 @@ final class TemplateStandinTypeReplacer
                 }
             }
         }
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private static function requiresMoreParamsThan(?Union $input_type, TClosure|TCallable $callable): bool
+    {
+        if ($input_type === null || $callable->params === null) {
+            return false;
+        }
+
+        $param_count = count($callable->params);
+
+        return array_any(
+            $input_type->getAtomicTypes(),
+            static fn(Atomic $atomic): bool => ($atomic instanceof TClosure || $atomic instanceof TCallable)
+                && isset($atomic->params[$param_count])
+                && !$atomic->params[$param_count]->is_optional
+                && !$atomic->params[$param_count]->is_variadic,
+        );
     }
 
     /**
@@ -551,7 +582,10 @@ final class TemplateStandinTypeReplacer
             }
 
             // nothing is left to infer the other atoms from, so keep them as they are
-            if ($has_input && !$atomic_input_type) {
+            // the receiver's binding of a bare template still applies when the other atoms took the whole argument
+            if ($has_input && !$atomic_input_type
+                && !($template_result->of_receiver && $atomic_type instanceof TTemplateParam)
+            ) {
                 $atomic_types[] = $atomic_type;
                 continue;
             }
@@ -592,7 +626,7 @@ final class TemplateStandinTypeReplacer
         }
 
         if ($matched_input_type !== null) {
-            self::keepBoundsBesideGenericObjects($template_result, $bound_sources, $depth);
+            self::keepBoundsBesideContainers($template_result, $bound_sources, $depth);
         }
 
         self::dropEqualityBoundsSubsumedByCovariantBounds($codebase, $template_result, $bound_sources);
@@ -649,7 +683,7 @@ final class TemplateStandinTypeReplacer
 
             // an object a generic atom of the union takes for the same template binds that atom, not the bare `T`
             // (`Box<int>` for `Box<T>|T` is not a `T`)
-            return $input_type === null ? null : self::removeObjectsOfGenericAtomicTypes(
+            return $input_type === null ? null : self::removeInputOfContainerAtomicTypes(
                 $codebase,
                 $input_type,
                 $atomic_type,
@@ -814,7 +848,7 @@ final class TemplateStandinTypeReplacer
     /**
      * @param array<string, Atomic> $union_atomic_types
      */
-    private static function removeObjectsOfGenericAtomicTypes(
+    private static function removeInputOfContainerAtomicTypes(
         Codebase $codebase,
         Union $input_type,
         TTemplateParam $template,
@@ -823,12 +857,16 @@ final class TemplateStandinTypeReplacer
         $generic_atomic_types = [];
 
         foreach ($union_atomic_types as $union_atomic_type) {
-            if (!$union_atomic_type instanceof TGenericObject) {
+            if (!$union_atomic_type instanceof TGenericObject
+                && !$union_atomic_type instanceof TIterable
+                && !$union_atomic_type instanceof TClosure
+                && !$union_atomic_type instanceof TCallable
+            ) {
                 continue;
             }
 
             $template_collector = new TemplateTypeCollector();
-            $template_collector->traverseArray($union_atomic_type->type_params);
+            $template_collector->traverseArray([$union_atomic_type]);
 
             $held_templates = $template_collector->getTemplateTypes();
 
@@ -847,32 +885,71 @@ final class TemplateStandinTypeReplacer
                 $bounds[$held_template->param_name][$held_template->defining_class] = $held_template->as;
             }
 
-            $generic_atomic_types[] = $union_atomic_type->setTypeParams(array_map(
-                static function (Union $type_param) use ($bounds, $codebase): Union {
-                    $bound_type_param = TemplateInferredTypeReplacer::replace(
-                        $type_param,
+            if ($union_atomic_type instanceof TClosure || $union_atomic_type instanceof TCallable) {
+                $generic_atomic_types = [
+                    ...$generic_atomic_types,
+                    ...array_values(TemplateInferredTypeReplacer::replace(
+                        new Union([$union_atomic_type]),
                         new TemplateResult([], $bounds),
                         $codebase,
-                    );
+                    )->getAtomicTypes()),
+                ];
+                continue;
+            }
 
-                    return $type_param->hasTemplate()
-                        ? $bound_type_param->setProperties(['had_template' => true])
-                        : $bound_type_param;
-                },
-                $union_atomic_type->type_params,
-            ));
+            $take_bounds = static function (Union $type_param) use ($bounds, $codebase): Union {
+                $bound_type_param = TemplateInferredTypeReplacer::replace(
+                    $type_param,
+                    new TemplateResult([], $bounds),
+                    $codebase,
+                );
+
+                return $type_param->hasTemplate()
+                    ? $bound_type_param->setProperties(['had_template' => true])
+                    : $bound_type_param;
+            };
+
+            $generic_atomic_types[] = $union_atomic_type instanceof TIterable
+                ? $union_atomic_type->setTypeParams([
+                    $take_bounds($union_atomic_type->type_params[0]),
+                    $take_bounds($union_atomic_type->type_params[1]),
+                ])
+                : $union_atomic_type->setTypeParams(array_map($take_bounds, $union_atomic_type->type_params));
         }
 
         if (!$generic_atomic_types) {
             return $input_type;
         }
 
-        // only an object the generic atom takes: `Box<int>` is a candidate for the bare `T` of `Box<array<T>>|T`
+        // a callable binds the templates of `Closure(): T` only with a known return type
+        $non_callable_atomic_types = array_values(array_filter(
+            $generic_atomic_types,
+            static fn(Atomic $type): bool => !$type instanceof TClosure && !$type instanceof TCallable,
+        ));
+
+        // only what the atom takes: `Box<int>` is a candidate for the bare `T` of `Box<array<T>>|T`
         return self::withoutAtomicTypes(
             $input_type,
-            static fn(Atomic $input_atomic_type): bool => $input_atomic_type instanceof TNamedObject
-                && self::isContainedByAny($codebase, $input_atomic_type, $generic_atomic_types),
+            // `[]` stays in the bare `T`, as beside `array<T>`: taking it from there would leave `T` with `never`
+            static fn(Atomic $input_atomic_type): bool => !($input_atomic_type instanceof TArray
+                && $input_atomic_type->isEmptyArray()
+            ) && self::isContainedByAny(
+                $codebase,
+                $input_atomic_type,
+                self::hasKnownReturnType($codebase, $input_atomic_type)
+                    ? $generic_atomic_types
+                    : $non_callable_atomic_types,
+            ),
         );
+    }
+
+    private static function hasKnownReturnType(Codebase $codebase, Atomic $atomic_type): bool
+    {
+        $callable = $atomic_type instanceof TCallableObject
+            ? $atomic_type->callable
+            : CallableTypeComparator::getCallableFromAtomic($codebase, $atomic_type);
+
+        return $callable?->return_type !== null;
     }
 
     /**
@@ -3746,21 +3823,14 @@ final class TemplateStandinTypeReplacer
             self::replaceStatic($shape->fallback_params[1], $object),
         ];
 
-        // rebuilding the shape would lose what its keys don't say, like the shapes it is a union of
-        if ($properties === $shape->properties && $fallback_params === $shape->fallback_params) {
+        $replaced = $shape->withItems($properties, $fallback_params);
+
+        if ($replaced === $shape) {
             return $shape;
         }
 
-        $replaced = TKeyedArray::make(
-            $properties,
-            $shape->class_strings,
-            $fallback_params,
-            $shape->is_list,
-            $shape->from_docblock,
-        );
-        // make() only gives a TArray for a lone `never`, which has no `static` to replace
+        // withItems() only gives a TArray for a lone `never`, which has no `static` to replace
         assert($replaced instanceof TKeyedArray);
-        $replaced = $replaced->keepFlagsOf($shape);
         $replace_shape = static fn(TKeyedArray $member): TKeyedArray => self::replaceStaticInShape($member, $object);
 
         if ($shape->disjoint_shapes !== null) {
