@@ -7899,6 +7899,41 @@ final class ClassTemplateExtendsTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MissingTypeArguments'],
             ],
+            'yieldOfAUnionInAGeneratorWithASendType' => [
+                'code' => '<?php
+                    /**
+                     * @template-covariant TValue
+                     * @psalm-yield TValue
+                     */
+                    interface Promise {}
+
+                    /**
+                     * @param Promise<int>|null $promise
+                     * @return Generator<int, Promise<int>|null, int, void>
+                     */
+                    function sentInt($promise): Generator {
+                        $a = yield $promise;
+                        /** @psalm-check-type-exact $a = int */;
+                    }
+
+                    /**
+                     * @param Promise<int>|string $promise
+                     * @return Generator<int, Promise<int>|string, void, void>
+                     */
+                    function sentNothing($promise): Generator {
+                        $a = yield $promise;
+                        /** @psalm-check-type-exact $a = int|null */;
+                    }
+
+                    /**
+                     * @param Promise<int>|null $promise
+                     * @return Generator<int, Promise<int>|null, mixed, void>
+                     */
+                    function sentMixed($promise): Generator {
+                        $a = yield $promise;
+                        /** @psalm-check-type-exact $a = int|null */;
+                    }',
+            ],
             'yieldTernary' => [
                 'code' => '<?php
 
