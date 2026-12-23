@@ -204,7 +204,7 @@ final class MixinLookup
      * @param array<lowercase-string, list<Atomic>> $path
      * @return array{type: TNamedObject, storage: ClassLikeStorage, ...}|null
      */
-    private function findThrough(TNamedObject|TTemplateParam $bound_mixin, array $path): ?array
+    private function findThrough(Atomic $bound_mixin, array $path): ?array
     {
         $bound_mixin_id = $bound_mixin->getId();
         $without_member = [];
@@ -261,7 +261,7 @@ final class MixinLookup
      * @return list<TNamedObject>
      * @psalm-mutation-free
      */
-    private static function getClassTypes(TNamedObject|TTemplateParam $type): array
+    private static function getClassTypes(Atomic $type): array
     {
         if ($type instanceof TNamedObject && $type->extra_types === []) {
             return [$type];
@@ -285,17 +285,19 @@ final class MixinLookup
      * @return array<string, TNamedObject|TIterable|TObjectWithProperties|TCallableObject>
      * @psalm-mutation-free
      */
-    private static function getIntersectionParts(
-        TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject $type,
-    ): array {
+    private static function getIntersectionParts(Atomic $type): array
+    {
         if ($type instanceof TTemplateParam) {
-            $bound = $type->as->isSingleAtomic() ? $type->as->getSingleAtomic() : null;
-            $parts = $bound instanceof TNamedObject || $bound instanceof TTemplateParam
-                ? self::getIntersectionParts($bound)
-                : [];
-        } else {
+            $parts = $type->as->isSingleAtomic() ? self::getIntersectionParts($type->as->getSingleAtomic()) : [];
+        } elseif ($type instanceof TNamedObject
+            || $type instanceof TIterable
+            || $type instanceof TObjectWithProperties
+            || $type instanceof TCallableObject
+        ) {
             $part = $type->setIntersectionTypes([]);
             $parts = [$part->getKey() => $part];
+        } else {
+            return [];
         }
 
         foreach ($type->getIntersectionTypes() as $extra_type) {
@@ -317,7 +319,9 @@ final class MixinLookup
     ): string {
         $class_name_lc = strtolower($class_storage->name);
 
-        if (($class_storage->template_types ?? []) === []) {
+        $template_types = $class_storage->template_types ?? [];
+
+        if ($template_types === []) {
             return $class_name_lc;
         }
 
@@ -340,7 +344,7 @@ final class MixinLookup
 
         $parts = [];
 
-        foreach ($class_storage->template_types as $param_name => $_) {
+        foreach ($template_types as $param_name => $_) {
             $star_binding = $template_result->star_bindings[$param_name][$class_storage->name] ?? null;
 
             $parts[] = [
@@ -392,7 +396,7 @@ final class MixinLookup
     }
 
     /**
-     * The type the receiver gives the template of a `@mixin T`, or null when that is not a single class or template
+     * The type the receiver gives the template of a `@mixin T`, or null when that is a union
      */
     private static function bindTemplate(
         Codebase $codebase,
@@ -400,7 +404,7 @@ final class MixinLookup
         ClassLikeStorage $storage,
         Atomic $receiver,
         bool $self_call,
-    ): TNamedObject|TTemplateParam|null {
+    ): ?Atomic {
         $declaring_storage = $codebase->classlikes->getStorageFor($mixin->defining_class);
 
         if ($declaring_storage === null) {
@@ -420,7 +424,7 @@ final class MixinLookup
             return null;
         }
 
-        $bound_mixin = self::expand(
+        return self::expand(
             $codebase,
             TypeVariableTracker::resolveTypeVariables(
                 TemplateInferredTypeReplacer::replace(
@@ -434,8 +438,6 @@ final class MixinLookup
             $storage,
             $receiver,
         );
-
-        return $bound_mixin instanceof TNamedObject || $bound_mixin instanceof TTemplateParam ? $bound_mixin : null;
     }
 
     /**
