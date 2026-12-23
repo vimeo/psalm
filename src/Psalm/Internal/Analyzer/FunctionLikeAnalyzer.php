@@ -128,7 +128,7 @@ use function is_string;
 use function ltrim;
 use function max;
 use function preg_match;
-use function preg_match_all;
+use function preg_split;
 use function sort;
 use function str_ends_with;
 use function str_starts_with;
@@ -141,6 +141,7 @@ use function substr;
 
 use const ARRAY_FILTER_USE_KEY;
 use const PHP_INT_MAX;
+use const PREG_SPLIT_NO_EMPTY;
 
 /**
  * @internal
@@ -1764,14 +1765,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
      */
     private function namesClass(string $docblock_type, string $fq_class_name): bool
     {
-        if (!preg_match_all('/[\w\\\\]+/', $docblock_type, $names)) {
-            return false;
-        }
-
         $aliases = $this->getAliases();
 
         return array_any(
-            $names[0],
+            preg_split('/[^\w\\\\]+/', $docblock_type, -1, PREG_SPLIT_NO_EMPTY) ?: [],
             static fn(string $name): bool
                 => strtolower(Type::getFQCLNFromString($name, $aliases)) === strtolower($fq_class_name),
         );
