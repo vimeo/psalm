@@ -21,7 +21,6 @@ use Psalm\Type\Union;
 use function array_keys;
 use function preg_match;
 use function sort;
-use function strtolower;
 
 use const PHP_URL_HOST;
 
@@ -122,8 +121,6 @@ final class UrlHosts
      * Records the host the value assigned holds for the node of the variable it is assigned to, if it can only be
      * that host: `parse_url()` itself, cast to a string or with an empty string for a missing host (`?: ''`, `?? ''`).
      * What else a ternary can give has no node to tell it apart.
-     *
-     * @psalm-capabilities read-props|write-props
      */
     public static function recordAssignment(
         StatementsAnalyzer $statements_analyzer,
@@ -134,7 +131,7 @@ final class UrlHosts
         $type = $statements_analyzer->node_data->getType($assigned);
         $url = $type === null || $type->parent_nodes === [] ? null : $graph->getUrlOfHost($type->parent_nodes);
 
-        if ($url !== null && self::isOnlyAHost($assigned)) {
+        if ($url !== null && self::isOnlyAHost($statements_analyzer, $assigned)) {
             $graph->addUrlHost($var_node, $url);
         }
     }
@@ -156,10 +153,8 @@ final class UrlHosts
 
     /**
      * Whether the expression can only be a host parse_url() returns, or empty
-     *
-     * @psalm-capabilities read-props
      */
-    private static function isOnlyAHost(Expr $expr): bool
+    private static function isOnlyAHost(StatementsAnalyzer $statements_analyzer, Expr $expr): bool
     {
         while (true) {
             if ($expr instanceof Expr\Cast\String_) {
@@ -175,7 +170,11 @@ final class UrlHosts
 
         return $expr instanceof FuncCall
             && $expr->name instanceof Name
-            && strtolower($expr->name->toString()) === 'parse_url';
+            && $statements_analyzer->codebase->functions->getCalledFunctionAmong(
+                $expr->name,
+                $statements_analyzer,
+                ['parse_url'],
+            ) !== null;
     }
 
     /**
