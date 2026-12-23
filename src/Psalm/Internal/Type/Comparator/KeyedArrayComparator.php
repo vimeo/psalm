@@ -1001,7 +1001,7 @@ final class KeyedArrayComparator
         }
 
         $all_types_contain = true;
-        // only properties an object that takes any property (`stdClass`) may have are missing
+        // only properties an object that takes any property (`stdClass`) may have, unrecorded, are missing
         $only_missing_from_crates = true;
 
         foreach ($container_type_part->properties as $property_name => $container_property_type) {
@@ -1037,14 +1037,17 @@ final class KeyedArrayComparator
 
     /**
      * Whether a member of the intersection is of a universal object crate, which may have the property although it
-     * doesn't declare it
+     * doesn't declare it, and no object shape records the properties it was given
      *
      * @param list<Atomic> $input_members
      * @psalm-capabilities read-props
      */
     private static function mayHaveAnyProperty(Codebase $codebase, array $input_members, string $property_name): bool
     {
-        return array_any(
+        return !array_any(
+            $input_members,
+            static fn(Atomic $member): bool => $member instanceof TObjectWithProperties,
+        ) && array_any(
             $input_members,
             static fn(Atomic $member): bool => $member instanceof TNamedObject
                 && $codebase->classlikes->isUniversalObjectCrate($member->value, $property_name),

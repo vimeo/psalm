@@ -4179,6 +4179,17 @@ final class ArgTest extends TestCase
                     takesObject(new Bag());',
                 'error_message' => 'ArgumentTypeCoercion',
             ],
+            'stdClassParameterWithAnAssignedPropertyMayHoldOthers' => [
+                'code' => '<?php
+                    /** @param object{foo: string, bar: int} $_o */
+                    function takesObject(object $_o): void {}
+
+                    function fill(stdClass $o): void {
+                        $o->foo = "a";
+                        takesObject($o);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:37',
+            ],
             'stdClassWithAnAssignedPropertyOfAnotherTypeIsNotObjectWithProperties' => [
                 'code' => '<?php
                     /** @param object{foo: string} $_o */

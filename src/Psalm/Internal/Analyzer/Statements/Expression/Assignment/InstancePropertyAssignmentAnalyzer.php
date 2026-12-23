@@ -2691,12 +2691,8 @@ final class InstancePropertyAssignmentAnalyzer
     }
 
     /**
-     * An object that takes any property (stdClass, SimpleXMLElement, `object`) isn't checked: it holds the value under
-     * the name of the property
-     */
-    /**
      * The type of a stdClass once a property is assigned: its object shape records the property, as `(object) [...]`
-     * records the items it is cast from
+     * records the items it is cast from. Only a new stdClass starts one: another may hold other properties.
      *
      * @psalm-mutation-free
      */
@@ -2719,7 +2715,8 @@ final class InstancePropertyAssignmentAnalyzer
             ) {
                 $atomic = $atomic->setProperties([...$atomic->properties, $prop_name => $assigned_type]);
                 $changed = true;
-            } elseif ($atomic::class === TNamedObject::class
+            } elseif ($object_type->reference_free
+                && $atomic::class === TNamedObject::class
                 && strtolower($atomic->value) === 'stdclass'
                 && !$atomic->extra_types
             ) {
@@ -2737,6 +2734,10 @@ final class InstancePropertyAssignmentAnalyzer
         return $changed ? $object_type->setTypes($atomic_types) : $object_type;
     }
 
+    /**
+     * An object that takes any property (stdClass, SimpleXMLElement, `object`) isn't checked: it holds the value under
+     * the name of the property
+     */
     private static function analyzeUniversalObjectAssignment(
         StatementsAnalyzer $statements_analyzer,
         PropertyFetch $stmt,
