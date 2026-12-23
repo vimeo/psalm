@@ -1538,6 +1538,50 @@ final class IntersectionTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'parameterAnotherIntersectionMemberMakesOptionalOrLacksMayBeLeftOut' => [
+                'code' => '<?php
+                    interface Foo {
+                        public function handle(string $a): string;
+                    }
+                    interface Bar {
+                        public function handle(string $a, string $b): string;
+                    }
+                    interface Baz {
+                        public function handle(string $a, string $b = "", string $c = ""): string;
+                    }
+                    interface Qux {
+                        public function handle(string $a, string $b, string $c): string;
+                    }
+                    interface Spread {
+                        public function handle(string ...$parts): string;
+                    }
+
+                    /** @param Bar&Foo $both */
+                    function lacking($both): string {
+                        return $both->handle("x") . $both->handle("x", "y");
+                    }
+
+                    /** @param Qux&Baz $both */
+                    function optional($both): string {
+                        return $both->handle("x") . $both->handle("x", "y");
+                    }
+
+                    /** @param Qux&Spread $both */
+                    function variadic($both): string {
+                        return $both->handle("x");
+                    }
+
+                    function narrowed(Foo|Bar $handler): string {
+                        if ($handler instanceof Foo) {
+                            return $handler->handle("foo");
+                        }
+
+                        return $handler->handle("fiz", "bar");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'arrayArgumentOfAMethodDeclaredByEveryIntersectionMemberFitsAnyDeclaration' => [
                 'code' => '<?php
                     interface StringKeys {
@@ -2292,6 +2336,21 @@ final class IntersectionTypeTest extends TestCase
                         $consumer->consume(1.5);
                     }',
                 'error_message' => 'Argument 1 of StringConsumer::consume expects string, but float(1.5) provided',
+            ],
+            'parameterEveryIntersectionMemberRequiresIsReportedMissing' => [
+                'code' => '<?php
+                    interface Bar {
+                        public function handle(string $a, string $b): string;
+                    }
+                    interface Qux {
+                        public function handle(string $a, string $b, string $c = ""): string;
+                    }
+
+                    /** @param Bar&Qux $both */
+                    function handle($both): string {
+                        return $both->handle("x");
+                    }',
+                'error_message' => 'TooFewArguments',
             ],
             'objectFittingNoDeclarationOfAnIntersectionMethodIsReported' => [
                 'code' => '<?php
