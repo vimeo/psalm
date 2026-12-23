@@ -2048,18 +2048,31 @@ final class InstancePropertyAssignmentAnalyzer
             $class_exists = true;
 
             if ($intersection_types !== []
-                && !$codebase->propertyExists(
+                && !$codebase->classlike_storage_provider->get($lhs_type_part->value)->final
+                && ($codebase->propertyExists(
                     $lhs_type_part->value . '::$' . $prop_name,
                     false,
                     $statements_analyzer,
                     $context,
                 )
-                && !$is_recovered_by_self($lhs_type_part->value)
+                    ? PropertyAccessAnalyzer::callsMagicMethod(
+                        $statements_analyzer,
+                        $stmt,
+                        $context,
+                        $lhs_type_part->value,
+                        $prop_name,
+                        true,
+                        $lhs_var_id,
+                        new MethodIdentifier($lhs_type_part->value, '__set'),
+                        true,
+                    )
+                    : !$is_recovered_by_self($lhs_type_part->value))
             ) {
                 $declaring_part = PropertyAccessAnalyzer::findPartDeclaringProperty(
                     $codebase,
-                    [$lhs_type_part, ...$intersection_types],
+                    $intersection_types,
                     $prop_name,
+                    $context->self,
                     true,
                 );
             }
@@ -2074,6 +2087,7 @@ final class InstancePropertyAssignmentAnalyzer
                 $codebase,
                 [$lhs_type_part, ...$intersection_types],
                 $prop_name,
+                $context->self,
                 true,
             );
 
@@ -2146,6 +2160,7 @@ final class InstancePropertyAssignmentAnalyzer
                 $codebase,
                 $intersection_types,
                 $prop_name,
+                $context->self,
             ) ?? AtomicPropertyFetchAnalyzer::findClassWithPseudoProperty(
                 $codebase,
                 $intersection_types,
@@ -2264,10 +2279,20 @@ final class InstancePropertyAssignmentAnalyzer
                     ? PropertyAccessAnalyzer::findMixinWithProperty($codebase, $lhs_type_part, $prop_name, true)
                     : null;
 
-                if ($mixin !== null) {
+                if ($mixin !== null
+                    && self::isWritableMixinProperty(
+                        $statements_analyzer,
+                        $stmt,
+                        $context,
+                        $mixin['storage'],
+                        $prop_name,
+                    )
+                ) {
                     ['type' => $lhs_type_part, 'storage' => $class_storage] = $mixin;
                     $fq_class_name = $class_storage->name;
                     $property_id = $fq_class_name . '::$' . $prop_name;
+                } else {
+                    $mixin = null;
                 }
             }
 
@@ -2614,6 +2639,42 @@ final class InstancePropertyAssignmentAnalyzer
             $property_storage?->signature_type,
             $get_hook_read,
         );
+    }
+
+    /**
+     * Whether a write from here could reach the property of a mixin directly. The `__set()` of the class writes
+     * something else than a property of the mixin that is static, readonly or not visible.
+     */
+    private static function isWritableMixinProperty(
+        StatementsAnalyzer $statements_analyzer,
+        PropertyFetch $stmt,
+        Context $context,
+        ClassLikeStorage $mixin_storage,
+        string $prop_name,
+    ): bool {
+        if (isset($mixin_storage->pseudo_property_set_types['$' . $prop_name])) {
+            return true;
+        }
+
+        $codebase = $statements_analyzer->codebase;
+        $property_id = $mixin_storage->name . '::$' . $prop_name;
+
+        if (!$codebase->propertyExists($property_id, false, $statements_analyzer, $context)) {
+            return false;
+        }
+
+        $property_storage = $codebase->properties->findStorage($property_id);
+
+        return ($property_storage === null || (!$property_storage->is_static && !$property_storage->readonly))
+            && ClassLikeAnalyzer::checkPropertyVisibility(
+                $property_id,
+                $context,
+                $statements_analyzer,
+                new CodeLocation($statements_analyzer, $stmt),
+                $statements_analyzer->getSuppressedIssues(),
+                false,
+                true,
+            ) === true;
     }
 
     /**
