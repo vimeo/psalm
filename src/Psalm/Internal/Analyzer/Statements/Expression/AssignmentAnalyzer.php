@@ -4430,6 +4430,8 @@ final class AssignmentAnalyzer
                 || $assigned_condition instanceof PhpParser\Node\Expr\StaticCall
                 || $assigned_condition instanceof PhpParser\Node\Expr\Isset_
                 || $assigned_condition instanceof PhpParser\Node\Expr\Empty_
+                || $assigned_condition instanceof PhpParser\Node\Expr\Ternary
+                || $assigned_condition instanceof PhpParser\Node\Expr\Match_
         ) {
             $cond_object_id = spl_object_id($assign_value);
 

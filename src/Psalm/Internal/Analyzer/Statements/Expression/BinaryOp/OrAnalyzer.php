@@ -292,10 +292,19 @@ final class OrAnalyzer
         $right_context->assigned_var_ids = [];
 
         $pre_right_remove_vars = $right_context->parent_remove_vars;
+        $pre_right_vars_in_scope = $right_context->vars_in_scope;
 
         if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->right, $right_context) === false) {
             return false;
         }
+
+        AndAnalyzer::recordPropertiesForgottenBy(
+            $statements_analyzer,
+            $stmt->right,
+            $right_context,
+            $pre_right_vars_in_scope,
+            $pre_right_remove_vars,
+        );
 
         IfConditionalAnalyzer::handleParadoxicalCondition($statements_analyzer, $stmt->right, $right_context);
 

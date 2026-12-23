@@ -268,13 +268,13 @@ final class AndAnalyzer
 
         $right_removed_vars = array_diff_assoc($right_context->parent_remove_vars, $pre_right_remove_vars);
 
-        $right_forgotten_properties = self::getPropertiesForgottenByRight(
-            $right_removed_vars,
-            $pre_right_vars_in_scope,
+        $right_forgotten_properties = self::recordPropertiesForgottenBy(
+            $statements_analyzer,
+            $stmt->right,
             $right_context,
+            $pre_right_vars_in_scope,
+            $pre_right_remove_vars,
         );
-
-        $statements_analyzer->node_data->setVarIdsWrittenByCall($stmt->right, $right_forgotten_properties);
 
         $context->intersectNullArrayOffsets($right_context);
         $context->intersectReleasedReferences($right_context);
@@ -380,30 +380,34 @@ final class AndAnalyzer
     }
 
     /**
-     * The properties whose narrowed type the calls of the right operand made Psalm forget: what the left operand
-     * tested of them is about their old value (see FormulaGenerator::combineAndedClauses())
+     * Records the properties whose narrowed type the calls of a right operand or of a branch of a ternary, analysed in
+     * $context, made Psalm forget: what the left operand or the condition tested of them is about their old value (see
+     * FormulaGenerator::combineAndedClauses())
      *
-     * @param array<string, int> $right_removed_vars
-     * @param array<string, Union> $pre_right_vars_in_scope
+     * @param array<string, Union> $pre_vars_in_scope
+     * @param array<string, int> $pre_remove_vars
      * @return array<string, true>
-     * @psalm-capabilities read-props
      */
-    private static function getPropertiesForgottenByRight(
-        array $right_removed_vars,
-        array $pre_right_vars_in_scope,
-        Context $right_context,
+    public static function recordPropertiesForgottenBy(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+        Context $context,
+        array $pre_vars_in_scope,
+        array $pre_remove_vars,
     ): array {
         $forgotten = [];
 
-        foreach ($right_removed_vars as $var_id => $_) {
+        foreach (array_diff_assoc($context->parent_remove_vars, $pre_remove_vars) as $var_id => $_) {
             // a property still holding the object a call only changed keeps its type
-            if (isset($pre_right_vars_in_scope[$var_id])
-                && ($right_context->vars_in_scope[$var_id] ?? null) !== $pre_right_vars_in_scope[$var_id]
+            if (isset($pre_vars_in_scope[$var_id])
+                && ($context->vars_in_scope[$var_id] ?? null) !== $pre_vars_in_scope[$var_id]
                 && (str_contains($var_id, '->') || str_contains($var_id, '::'))
             ) {
                 $forgotten[$var_id] = true;
             }
         }
+
+        $statements_analyzer->node_data->setVarIdsWrittenByCall($expr, $forgotten);
 
         return $forgotten;
     }
