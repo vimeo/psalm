@@ -608,9 +608,6 @@ final class SwitchTypeTest extends TestCase
                             exit;
                         case ($s = getInt()) === 1:
                             exit;
-                    }
-
-                    switch (true) {
                         case $holder->property === null:
                             exit;
                         case $holder->reset():
@@ -867,6 +864,91 @@ final class SwitchTypeTest extends TestCase
                         }
 
                         return $b->n;
+                    }',
+            ],
+            'switchWhoseConditionsCompareWithAVariableTheyChangeDoesNotNarrow' => [
+                'code' => '<?php
+                    function setNull(?string &$x): bool { $x = null; return false; }
+
+                    function assigned(?string $b, string $a, ?string $n): string {
+                        switch (true) {
+                            case ($a = $n) === "zz":
+                                return "a";
+                            case $b !== $a:
+                                return "b";
+                        }
+
+                        return $b === null ? "null" : "string";
+                    }
+
+                    function passed(?string $b, ?string $a): string {
+                        if ($a === null) {
+                            return "";
+                        }
+
+                        switch (true) {
+                            case setNull($a):
+                                return "a";
+                            case $b !== $a:
+                                return "b";
+                        }
+
+                        return $b === null ? "null" : "string";
+                    }
+
+                    function throughAReference(?string $b, string $c): string {
+                        $a = rand(0, 1) ? $c : null;
+                        $r = &$a;
+                        if ($a === null) {
+                            return "";
+                        }
+
+                        switch (true) {
+                            case setNull($r):
+                                return "a";
+                            case $b !== $a:
+                                return "b";
+                        }
+
+                        return $b === null ? "null" : "string";
+                    }',
+            ],
+            'switchDoesNotNarrowAVariableOnlyKnownThroughAnotherThatItsConditionWrites' => [
+                'code' => '<?php
+                    function setNull(?string &$x): bool { $x = null; return false; }
+
+                    function f(?string $b, string $c): string {
+                        $a = rand(0, 1) ? $c : null;
+                        $r = &$a;
+                        if ($a === null && $b === null) {
+                            return "";
+                        }
+
+                        switch (true) {
+                            case setNull($r):
+                                return "a";
+                            case $b !== null:
+                                return "b";
+                        }
+
+                        return $a === null ? "null" : "string";
+                    }',
+            ],
+            'switchOnAPropertyWithACallInACaseNarrowsIt' => [
+                'code' => '<?php
+                    final class Holder {
+                        public ?string $property = null;
+
+                        public function get(): string {
+                            switch ($this->property) {
+                                case null:
+                                    return "";
+                                case strtolower("A"):
+                                    return "a";
+                            }
+
+                            return $this->property;
+                        }
                     }',
             ],
             'switchOnAVariableWhoseConditionsWriteAnotherOutOfSightNarrowsIt' => [

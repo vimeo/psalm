@@ -2076,7 +2076,7 @@ final class FormulaGenerator
      * @param array<string, true> $assigned_ids
      * @psalm-pure
      */
-    private static function mentionsAnyAssigned(Clause $clause, array $assigned_ids): bool
+    public static function mentionsAnyAssigned(Clause $clause, array $assigned_ids): bool
     {
         foreach ($clause->possibilities as $var => $_) {
             if (self::isChangedByAnyAssigned($var, $assigned_ids)) {
