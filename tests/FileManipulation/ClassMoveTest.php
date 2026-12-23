@@ -1396,6 +1396,351 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                     'Bar\Cat' => 'Bar\Baz\Cahh',
                 ],
             ],
+            'renameImportedClassWhoseNewNameIsImported' => [
+                'input' => '<?php
+                    namespace Foo {
+                        use Bar\Bat;
+                        use Other\Bahh;
+
+                        /** @param Bat $c */
+                        function doSomething(Bat $b, $c, Bahh $d): void {}
+
+                        new Bat();
+                        new Bahh();
+                    }
+                    namespace Bar {
+                        class Bat {}
+                    }
+                    namespace Bar\Bat {
+                        class Sub {}
+                        const SIZE = 1;
+                    }
+                    namespace Other {
+                        class Bahh {}
+                    }',
+                'output' => '<?php
+                    namespace Foo {
+                        use Bar\Baz\Bahh as Bat;
+                        use Other\Bahh;
+
+                        /** @param Bat $c */
+                        function doSomething(Bat $b, $c, Bahh $d): void {}
+
+                        new Bat();
+                        new Bahh();
+                    }
+                    namespace Bar\Baz {
+                        class Bahh {}
+                    }
+                    namespace Bar\Bat {
+                        class Sub {}
+                        const SIZE = 1;
+                    }
+                    namespace Other {
+                        class Bahh {}
+                    }',
+                'migrations' => [
+                    'Bar\Bat' => 'Bar\Baz\Bahh',
+                ],
+            ],
+            'renameImportedClassWhoseNewNameIsAClassOfTheNamespace' => [
+                'input' => '<?php
+                    namespace Foo {
+                        use Bar\Bat;
+
+                        class BAHH {}
+
+                        new Bat();
+                    }
+                    namespace Bar {
+                        class Bat {}
+                    }
+                    namespace Bar\Bat {
+                        class Sub {}
+                        const SIZE = 1;
+                    }
+                    namespace Other {
+                        class Bahh {}
+                    }',
+                'output' => '<?php
+                    namespace Foo {
+                        use Bar\Baz\Bahh as Bat;
+
+                        class BAHH {}
+
+                        new Bat();
+                    }
+                    namespace Bar\Baz {
+                        class Bahh {}
+                    }
+                    namespace Bar\Bat {
+                        class Sub {}
+                        const SIZE = 1;
+                    }
+                    namespace Other {
+                        class Bahh {}
+                    }',
+                'migrations' => [
+                    'Bar\Bat' => 'Bar\Baz\Bahh',
+                ],
+            ],
+            'renameImportedClassWhoseNewNameIsANamespace' => [
+                'input' => '<?php
+                    namespace Foo {
+                        use Bar\Bat;
+
+                        new Bat();
+                        new Bahh\Thing();
+                    }
+                    namespace Foo\Bahh {
+                        class Thing {}
+                    }
+                    namespace Bar {
+                        class Bat {}
+                    }',
+                'output' => '<?php
+                    namespace Foo {
+                        use Bar\Baz\Bahh as Bat;
+
+                        new Bat();
+                        new Bahh\Thing();
+                    }
+                    namespace Foo\Bahh {
+                        class Thing {}
+                    }
+                    namespace Bar\Baz {
+                        class Bahh {}
+                    }',
+                'migrations' => [
+                    'Bar\Bat' => 'Bar\Baz\Bahh',
+                ],
+            ],
+            'renameImportedClassWhoseNewNameIsInADocblock' => [
+                'input' => '<?php
+                    namespace Foo {
+                        use Bar\Bat;
+
+                        /** @param Bahh $c */
+                        function doSomething(Bat $b, $c): void {}
+                    }
+                    namespace Bar {
+                        class Bat {}
+                    }
+                    namespace Bar\Bat {
+                        class Sub {}
+                        const SIZE = 1;
+                    }
+                    namespace Other {
+                        class Bahh {}
+                    }',
+                'output' => '<?php
+                    namespace Foo {
+                        use Bar\Baz\Bahh as Bat;
+
+                        /** @param Bahh $c */
+                        function doSomething(Bat $b, $c): void {}
+                    }
+                    namespace Bar\Baz {
+                        class Bahh {}
+                    }
+                    namespace Bar\Bat {
+                        class Sub {}
+                        const SIZE = 1;
+                    }
+                    namespace Other {
+                        class Bahh {}
+                    }',
+                'migrations' => [
+                    'Bar\Bat' => 'Bar\Baz\Bahh',
+                ],
+            ],
+            'renameImportedClassWhoseNewNameIsOnlyAFunctionOrAWordOfADocblock' => [
+                'input' => '<?php
+                    namespace Foo {
+                        use Bar\Bat;
+
+                        /** Makes a bahh, see Bat::Bahh */
+                        function bahh(Bat $b): void {}
+
+                        bahh(new Bat());
+                    }
+                    namespace Bar {
+                        class Bat {}
+                    }
+                    namespace Bar\Bat {
+                        class Sub {}
+                        const SIZE = 1;
+                    }
+                    namespace Other {
+                        class Bahh {}
+                    }',
+                'output' => '<?php
+                    namespace Foo {
+                        use Bar\Baz\Bahh;
+
+                        /** Makes a bahh, see Bat::Bahh */
+                        function bahh(Bahh $b): void {}
+
+                        bahh(new Bahh());
+                    }
+                    namespace Bar\Baz {
+                        class Bahh {}
+                    }
+                    namespace Bar\Bat {
+                        class Sub {}
+                        const SIZE = 1;
+                    }
+                    namespace Other {
+                        class Bahh {}
+                    }',
+                'migrations' => [
+                    'Bar\Bat' => 'Bar\Baz\Bahh',
+                ],
+            ],
+            'renameImportedClassWhoseNameIsAPrefix' => [
+                'input' => '<?php
+                    namespace Foo {
+                        use Bar\Bat;
+
+                        new Bat();
+                        new Bat\Sub();
+                    }
+                    namespace Bar {
+                        class Bat {}
+                    }
+                    namespace Bar\Bat {
+                        class Sub {}
+                        const SIZE = 1;
+                    }
+                    namespace Other {
+                        class Bahh {}
+                    }',
+                'output' => '<?php
+                    namespace Foo {
+                        use Bar\Bat;
+
+                        new \Bar\Baz\Bahh();
+                        new Bat\Sub();
+                    }
+                    namespace Bar\Baz {
+                        class Bahh {}
+                    }
+                    namespace Bar\Bat {
+                        class Sub {}
+                        const SIZE = 1;
+                    }
+                    namespace Other {
+                        class Bahh {}
+                    }',
+                'migrations' => [
+                    'Bar\Bat' => 'Bar\Baz\Bahh',
+                ],
+            ],
+            'renameImportedClassWhoseAliasIsAPrefixOfAConstant' => [
+                'input' => '<?php
+                    namespace Foo {
+                        use Bar\Bat as Kappa;
+
+                        new Kappa();
+                        echo Kappa\SIZE;
+                    }
+                    namespace Bar {
+                        class Bat {}
+                    }
+                    namespace Bar\Bat {
+                        class Sub {}
+                        const SIZE = 1;
+                    }
+                    namespace Other {
+                        class Bahh {}
+                    }',
+                'output' => '<?php
+                    namespace Foo {
+                        use Bar\Bat as Kappa;
+
+                        new \Bar\Baz\Bahh();
+                        echo Kappa\SIZE;
+                    }
+                    namespace Bar\Baz {
+                        class Bahh {}
+                    }
+                    namespace Bar\Bat {
+                        class Sub {}
+                        const SIZE = 1;
+                    }
+                    namespace Other {
+                        class Bahh {}
+                    }',
+                'migrations' => [
+                    'Bar\Bat' => 'Bar\Baz\Bahh',
+                ],
+            ],
+            'renameTwoImportedClassesToTheSameShortName' => [
+                'input' => '<?php
+                    namespace Foo {
+                        use Bar\Bat;
+                        use Bar\Cat;
+
+                        new Bat();
+                        new Cat();
+                    }
+                    namespace Bar {
+                        class Bat {}
+                    }
+                    namespace Bar {
+                        class Cat {}
+                    }',
+                'output' => '<?php
+                    namespace Foo {
+                        use One\Bahh;
+                        use Two\Bahh as Cat;
+
+                        new Bahh();
+                        new Cat();
+                    }
+                    namespace One {
+                        class Bahh {}
+                    }
+                    namespace Two {
+                        class Bahh {}
+                    }',
+                'migrations' => [
+                    'Bar\Bat' => 'One\Bahh',
+                    'Bar\Cat' => 'Two\Bahh',
+                ],
+            ],
+            'moveImportedClassWithTheClassesUnderIt' => [
+                'input' => '<?php
+                    namespace Foo {
+                        use Bar\Bat;
+
+                        new Bat();
+                        new Bat\Sub();
+                    }
+                    namespace Bar {
+                        class Bat {}
+                    }
+                    namespace Bar\Bat {
+                        class Sub {}
+                    }',
+                'output' => '<?php
+                    namespace Foo {
+                        use New\Bat;
+
+                        new Bat();
+                        new \New\Bat\Sub();
+                    }
+                    namespace New {
+                        class Bat {}
+                    }
+                    namespace New\Bat {
+                        class Sub {}
+                    }',
+                'migrations' => [
+                    'Bar\Bat' => 'New\Bat',
+                    'Bar\Bat\Sub' => 'New\Bat\Sub',
+                ],
+            ],
             'moveClassDeeperIntoNamespaceDontAdjustGroupUse' => [
                 'input' => '<?php
                     namespace Foo {
