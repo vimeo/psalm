@@ -8,6 +8,7 @@ use InvalidArgumentException;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PhpParser\Node\Expr\FuncCall;
+use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
@@ -5480,6 +5481,24 @@ final class PluginTest extends DeferredAnalyzerTestCase
         );
 
         $this->assertFalse($this->project_analyzer->getCodebase()->functions->dynamic_storage_provider->has('makeValue'));
+    }
+
+    public function testProviderHandlersAreThoseOfTheirCodebase(): void
+    {
+        $create_codebase = fn(): Codebase => $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(dirname(__DIR__, 2) . DIRECTORY_SEPARATOR, '<?xml version="1.0"?><psalm errorLevel="1"/>'),
+        )->getCodebase();
+
+        $codebase = $create_codebase();
+        $codebase->functions->existence_provider->registerClosure('makeValue', static fn(): bool => true);
+        $codebase->methods->existence_provider->registerClosure('SomeClass', static fn(): bool => true);
+
+        $other_codebase = $create_codebase();
+
+        $this->assertTrue($codebase->functions->existence_provider->has('makevalue'));
+        $this->assertTrue($codebase->methods->existence_provider->has('someclass'));
+        $this->assertFalse($other_codebase->functions->existence_provider->has('makevalue'));
+        $this->assertFalse($other_codebase->methods->existence_provider->has('someclass'));
     }
 
     public function testFunctionProvidersRegisteredWithAMixedCaseNameAreUsed(): void
