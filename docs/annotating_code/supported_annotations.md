@@ -245,6 +245,42 @@ function retry(callable $action): void {
 The annotation is a promise Psalm doesn't check: a function keeping the callable to call it later has to say so with
 `@param-later-invoked-callable`, or nothing.
 
+A call that may run another method than the one annotated takes the callable as called later, unless that method can't
+be swapped:
+
+- a method call on a receiver that may be of several classes (`A|B`), a dynamic method name, `$class::method()` and
+  `new $class()` take it as called later;
+- a call of a method an override may replace (`$object->method()`, `static::method()`) takes it as called immediately
+  only if the method is private or `final`, its class is `final` (`@final` doesn't count), or every override of it
+  Psalm knows of, in the classes extending or implementing the class, has `@param-immediately-invoked-callable` on the
+  parameter too. That holds for the methods of an interface, through its implementations;
+- a call naming the class of the method (`parent::method()`, `self::method()`, `A::method()`) runs that method only.
+
+```php
+<?php
+interface Runner {
+    /** @param-immediately-invoked-callable $action */
+    public function run(Closure $action): void;
+}
+
+final class Retry implements Runner {
+    /** @param-immediately-invoked-callable $action */
+    public function run(Closure $action): void { $action(); }
+}
+
+final class Queue implements Runner {
+    /** @var list<Closure> */
+    public array $jobs = [];
+
+    public function run(Closure $action): void { $this->jobs[] = $action; }
+}
+
+function work(Runner $runner, Retry $retry): void {
+    $runner->run(fn () => 1); // called later: Queue::run() keeps it
+    $retry->run(fn () => 1); // called immediately
+}
+```
+
 ### `@psalm-var`, `@psalm-param`, `@psalm-return`, `@psalm-property`, `@psalm-property-read`, `@psalm-property-write`, `@psalm-method`
 
 When specifying types in a format not supported by phpDocumentor ([but supported by Psalm](#type-syntax)) you may wish to prepend `@psalm-` to the PHPDoc tag, so as to avoid confusing your IDE. If a `@psalm`-prefixed tag is given, Psalm will use it in place of its non-prefixed counterpart.

@@ -21229,6 +21229,46 @@ final class TaintTest extends TestCase
                         }
                     }',
             ],
+            'privateCliHelperCalledFromAClosureEveryOverrideInvokesImmediately' => [
+                'code' => '<?php
+                    interface Runner {
+                        /** @param-immediately-invoked-callable $action */
+                        public function run(Closure $action): void;
+                    }
+
+                    abstract class BaseRunner implements Runner {
+                        /** @param-immediately-invoked-callable $action */
+                        public function run(Closure $action): void {
+                            $action();
+                        }
+                    }
+
+                    final class RetryingRunner extends BaseRunner {
+                        /** @param-immediately-invoked-callable $action */
+                        public function run(Closure $action): void {
+                            $action();
+                            $action();
+                        }
+                    }
+
+                    final class PlainRunner extends BaseRunner {}
+
+                    final class Command {
+                        /** @psalm-cli-only */
+                        public function run(Runner $runner, BaseRunner $base): void {
+                            $runner->run(fn () => $this->show());
+                            $base->run(fn () => $this->log());
+                        }
+
+                        private function show(): void {
+                            echo (string) $_GET["file"];
+                        }
+
+                        private function log(): void {
+                            echo (string) $_GET["file"];
+                        }
+                    }',
+            ],
             'traitMethodOfACliOnlyClassPrintsToATerminal' => [
                 'code' => '<?php
                     trait Imports {
@@ -37522,6 +37562,92 @@ final class TaintTest extends TestCase
 
                         private static function show(): void {
                             echo (string) $_GET["file"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'privateCliHelperCalledFromAClosureGivenToAMethodAnOverrideKeeps' => [
+                'code' => '<?php
+                    class Runner {
+                        /** @param-immediately-invoked-callable $action */
+                        public function run(Closure $action): void {
+                            $action();
+                        }
+                    }
+
+                    final class KeepingRunner extends Runner {
+                        /** @var list<Closure> */
+                        public array $actions = [];
+
+                        public function run(Closure $action): void {
+                            $this->actions[] = $action;
+                        }
+                    }
+
+                    final class Command {
+                        /** @psalm-cli-only */
+                        public static function run(Runner $runner): void {
+                            $runner->run(static fn () => self::show());
+                        }
+
+                        private static function show(): void {
+                            echo (string) $_GET["file"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'privateCliHelperCalledFromAClosureGivenToAnInterfaceMethodAnImplementationKeeps' => [
+                'code' => '<?php
+                    interface Runner {
+                        /** @param-immediately-invoked-callable $action */
+                        public function run(Closure $action): void;
+                    }
+
+                    final class KeepingRunner implements Runner {
+                        /** @var list<Closure> */
+                        public array $actions = [];
+
+                        public function run(Closure $action): void {
+                            $this->actions[] = $action;
+                        }
+                    }
+
+                    final class Command {
+                        /** @psalm-cli-only */
+                        public static function run(Runner $runner): void {
+                            $runner->run(static fn () => self::show());
+                        }
+
+                        private static function show(): void {
+                            echo (string) $_GET["file"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'privateCliHelperCalledFromAClosureGivenToALateStaticBoundMethodAnOverrideKeeps' => [
+                'code' => '<?php
+                    class Command {
+                        /** @psalm-cli-only */
+                        public static function main(): void {
+                            static::run(static fn () => self::show());
+                        }
+
+                        /** @param-immediately-invoked-callable $action */
+                        public static function run(Closure $action): void {
+                            $action();
+                        }
+
+                        private static function show(): void {
+                            echo (string) $_GET["file"];
+                        }
+                    }
+
+                    final class KeepingCommand extends Command {
+                        /** @var list<Closure> */
+                        public static array $actions = [];
+
+                        public static function run(Closure $action): void {
+                            self::$actions[] = $action;
                         }
                     }',
                 'error_message' => 'TaintedHtml',

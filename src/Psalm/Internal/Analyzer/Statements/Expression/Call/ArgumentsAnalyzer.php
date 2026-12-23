@@ -9,6 +9,7 @@ use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\InheritedMethodTaints;
@@ -91,6 +92,8 @@ use function array_all;
 use function array_any;
 use function array_diff_key;
 use function array_filter;
+use function array_find;
+use function array_find_key;
 use function array_intersect_key;
 use function array_key_exists;
 use function array_key_first;
@@ -433,7 +436,12 @@ final class ArgumentsAnalyzer
                 !$arg->unpack
                     && $param !== null
                     && $arg->getAttribute(self::SEVERAL_CALLEES_ATTRIBUTE) !== true
-                    && self::isImmediatelyInvokedCallable($method_id, $param),
+                    && self::isImmediatelyInvokedCallable(
+                        $statements_analyzer->codebase,
+                        $method_id,
+                        $param,
+                        $arg->value->getAttribute(ArgumentAnalyzer::NON_VIRTUAL_CALL_ATTRIBUTE) === true,
+                    ),
             );
         }
 
@@ -1034,12 +1042,22 @@ final class ArgumentsAnalyzer
     /**
      * Whether the callee calls the callable given to the parameter only before it returns
      * (`@param-immediately-invoked-callable`, or a native function doing so): the callable then runs in the code
-     * calling it, and in no other. Any other callable parameter may keep it to call it later.
-     *
-     * @psalm-mutation-free
+     * calling it, and in no other. Any other callable parameter may keep it to call it later. A call of a method that
+     * isn't $non_virtual (parent::, self::, A::) may run an override of it, which has to say so too (see
+     * overridesInvokeImmediately()).
      */
-    public static function isImmediatelyInvokedCallable(?string $function_id, FunctionLikeParameter $param): bool
-    {
+    public static function isImmediatelyInvokedCallable(
+        Codebase $codebase,
+        ?string $function_id,
+        FunctionLikeParameter $param,
+        bool $non_virtual = false,
+    ): bool {
+        if ($function_id !== null && MethodIdentifier::isValidMethodIdReference($function_id)) {
+            return $param->immediately_invoked === true
+                && ($non_virtual
+                    || self::overridesInvokeImmediately($codebase, MethodIdentifier::wrap($function_id), $param));
+        }
+
         if ($param->immediately_invoked !== null) {
             return $param->immediately_invoked;
         }
@@ -1054,6 +1072,80 @@ final class ArgumentsAnalyzer
         return (self::IMMEDIATELY_INVOKING_FUNCTIONS[$function_id] ?? null) === $param->name
             || (in_array($function_id, self::ARRAY_USER_COMPARE, true)
                 && in_array($param->name, self::ARRAY_USER_COMPARE_CALLBACKS, true));
+    }
+
+    /**
+     * Whether every method a call of $method_id may run calls the callable given to the parameter immediately: the
+     * method can't be overridden (it is private or final, or its class is final), or each override in the classes
+     * extending or implementing the class of $method_id has `@param-immediately-invoked-callable` on the parameter
+     * at its position, and on the one of its name. Classes Psalm doesn't know aren't checked.
+     */
+    private static function overridesInvokeImmediately(
+        Codebase $codebase,
+        MethodIdentifier $method_id,
+        FunctionLikeParameter $param,
+    ): bool {
+        $storage_provider = $codebase->classlike_storage_provider;
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
+        if ($declaring_method_id === null || !$storage_provider->has($method_id->fq_class_name)) {
+            return false;
+        }
+
+        $method_storage = $codebase->methods->getStorage($declaring_method_id);
+        $offset = array_find_key(
+            $method_storage->params,
+            static fn(FunctionLikeParameter $declared): bool => $declared->name === $param->name,
+        );
+        if ($offset === null) {
+            return false;
+        }
+
+        $class_storage = $storage_provider->get($method_id->fq_class_name);
+        // `@final` doesn't stop code from extending the class
+        if ($method_storage->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE
+            || ($method_storage->final && !$method_storage->final_from_docblock)
+            || ($class_storage->final && !$class_storage->final_from_docblock)
+            || $class_storage->is_enum
+        ) {
+            return true;
+        }
+
+        // the direct descendants only, unless the taint analysis may run
+        $descendants = $class_storage->dependent_classlikes;
+        $seen = [];
+        while ($descendants !== []) {
+            $seen += $descendants;
+            $next_descendants = [];
+
+            foreach ($descendants as $descendant => $_) {
+                if (!$storage_provider->has($descendant)) {
+                    continue;
+                }
+
+                $override_id = $codebase->methods->getDeclaringMethodId(
+                    new MethodIdentifier($descendant, $method_id->method_name),
+                );
+                if ($override_id !== null && (string) $override_id !== (string) $declaring_method_id) {
+                    $override_params = $codebase->methods->getStorage($override_id)->params;
+                    $named_param = array_find(
+                        $override_params,
+                        static fn(FunctionLikeParameter $override_param): bool
+                            => $override_param->name === $param->name,
+                    );
+                    if (($override_params[$offset] ?? null)?->immediately_invoked !== true
+                        || ($named_param !== null && $named_param->immediately_invoked !== true)
+                    ) {
+                        return false;
+                    }
+                }
+
+                $next_descendants += $storage_provider->get($descendant)->dependent_classlikes;
+            }
+
+            $descendants = array_diff_key($next_descendants, $seen);
+        }
+
+        return true;
     }
 
     /**
