@@ -5483,6 +5483,41 @@ final class PluginTest extends DeferredAnalyzerTestCase
         $this->assertFalse($this->project_analyzer->getCodebase()->functions->dynamic_storage_provider->has('makeValue'));
     }
 
+    public function testDynamicFunctionStoragesDoNotOutliveTheirCodebase(): void
+    {
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        foreach (['string' => Type::getString(), 'int' => Type::getInt()] as $expected_type => $return_type) {
+            $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+                TestConfig::loadFromXML(dirname(__DIR__, 2) . DIRECTORY_SEPARATOR, '<?xml version="1.0"?><psalm errorLevel="1"/>'),
+            );
+            $this->project_analyzer->getCodebase()->functions->dynamic_storage_provider->registerClosure(
+                'makeValue',
+                static function () use ($return_type): DynamicFunctionStorage {
+                    $storage = new DynamicFunctionStorage();
+                    $storage->return_type = $return_type;
+
+                    return $storage;
+                },
+            );
+
+            $this->addFile(
+                $file_path,
+                '<?php
+                /** @return mixed */
+                function makeValue() { return 1; }
+
+                $value = makeValue();
+                ',
+            );
+
+            $context = new Context();
+            $this->analyzeFile($file_path, $context);
+
+            $this->assertSame($expected_type, $context->vars_in_scope['$value']->getId());
+        }
+    }
+
     public function testProviderHandlersAreThoseOfTheirCodebase(): void
     {
         $create_codebase = fn(): Codebase => $this->getProjectAnalyzerWithConfig(
