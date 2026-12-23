@@ -26,6 +26,7 @@ use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\NativeClassTaintAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
+use Psalm\Internal\Analyzer\Statements\ReturnAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\MethodSignatureInheritor;
 use Psalm\Internal\MethodIdentifier;
@@ -1200,13 +1201,6 @@ final class FunctionLikeNodeScanner
      */
     private static function alwaysInstantiatesStatic(array $stmts): bool
     {
-        if (self::hasOutsideFunctions(
-            $stmts,
-            [PhpParser\Node\Expr\Yield_::class, PhpParser\Node\Expr\YieldFrom::class],
-        )) {
-            return false;
-        }
-
         foreach ($stmts as $stmt) {
             if ($stmt instanceof PhpParser\Node\Stmt\Nop) {
                 continue;
@@ -1224,7 +1218,10 @@ final class FunctionLikeNodeScanner
 
             foreach ($exprs as $expr) {
                 if (self::alwaysEvaluatesNewStatic($expr)) {
-                    return true;
+                    return !self::hasOutsideFunctions(
+                        $stmts,
+                        [PhpParser\Node\Expr\Yield_::class, PhpParser\Node\Expr\YieldFrom::class],
+                    );
                 }
 
                 if (self::hasOutsideFunctions(
@@ -1280,9 +1277,16 @@ final class FunctionLikeNodeScanner
                 || $node instanceof PhpParser\Node\Expr\PropertyFetch
                 || $node instanceof PhpParser\Node\Expr\NullsafePropertyFetch
                 || $node instanceof PhpParser\Node\Expr\ArrayDimFetch)
-            && self::isNullsafeChain($node)
+            && ReturnAnalyzer::isNullsafeChain($node)
         ) {
             return self::alwaysEvaluatesNewStatic($node->var);
+        }
+
+        if ($node instanceof PhpParser\Node\Expr\StaticCall
+            && $node->class instanceof PhpParser\Node\Expr
+            && ReturnAnalyzer::isNullsafeChain($node)
+        ) {
+            return self::alwaysEvaluatesNewStatic($node->class);
         }
 
         foreach ($node->getSubNodeNames() as $name) {
@@ -1335,29 +1339,6 @@ final class FunctionLikeNodeScanner
                     return true;
                 }
             }
-        }
-
-        return false;
-    }
-
-    /**
-     * @psalm-capabilities read-props
-     */
-    private static function isNullsafeChain(PhpParser\Node\Expr $expr): bool
-    {
-        while ($expr instanceof PhpParser\Node\Expr\MethodCall
-            || $expr instanceof PhpParser\Node\Expr\NullsafeMethodCall
-            || $expr instanceof PhpParser\Node\Expr\PropertyFetch
-            || $expr instanceof PhpParser\Node\Expr\NullsafePropertyFetch
-            || $expr instanceof PhpParser\Node\Expr\ArrayDimFetch
-        ) {
-            if ($expr instanceof PhpParser\Node\Expr\NullsafeMethodCall
-                || $expr instanceof PhpParser\Node\Expr\NullsafePropertyFetch
-            ) {
-                return true;
-            }
-
-            $expr = $expr->var;
         }
 
         return false;
@@ -1876,7 +1857,9 @@ final class FunctionLikeNodeScanner
             $stmt->stmts,
             static fn(PhpParser\Node\Stmt $s): bool => $s instanceof PhpParser\Node\Stmt\Nop,
         );
-        $storage->instantiates_static = $stmt->stmts !== null && self::alwaysInstantiatesStatic($stmt->stmts);
+        $storage->instantiates_static = $stmt->isStatic()
+            && $stmt->stmts !== null
+            && self::alwaysInstantiatesStatic($stmt->stmts);
         $storage->only_this_properties_used = $stmt->stmts !== null
             && !$storage->stubbed
             && NativeClassTaintAnalyzer::isObjectFlowMethod($method_name_lc)
