@@ -1573,6 +1573,46 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         }
     }
 
+    public function testUnusedVariablesTurnedOffInTheConfigAreNotReported(): void
+    {
+        $this->initPsalmWithoutUnusedVariables();
+        $this->startServer();
+
+        $output = $this->callTool('psalm_check', []);
+        $this->assertStringContainsString('UnusedClass - src/FileWithErrors.php:3:', $output);
+        $this->assertStringContainsString('1 issue found', $output);
+    }
+
+    public function testTheLanguageServerDoesNotReportUnusedVariablesTurnedOffInTheConfig(): void
+    {
+        $file = $this->initPsalmWithoutUnusedVariables();
+
+        // checks that the file has no diagnostics
+        [$language_server, $pipes] = $this->startLanguageServer($file, (string) file_get_contents($file));
+
+        proc_terminate($language_server);
+        fclose($pipes[0]);
+        fclose($pipes[1]);
+        proc_close($language_server);
+    }
+
+    private function initPsalmWithoutUnusedVariables(): string
+    {
+        $file = self::$tmpDir . '/src/FileWithErrors.php';
+        file_put_contents(
+            $file,
+            "<?php\nfunction f(int \$a): int { \$unused = 5; return \$a; }\nfinal class Unused {}\n",
+        );
+        $this->initPsalm();
+        $config = (string) file_get_contents(self::$tmpDir . '/psalm.xml');
+        file_put_contents(
+            self::$tmpDir . '/psalm.xml',
+            str_replace('<psalm', '<psalm findUnusedVariablesAndParams="false"', $config),
+        );
+
+        return $file;
+    }
+
     /**
      * @param resource $input
      * @param array<string, mixed> $message
