@@ -32,6 +32,7 @@ use UnexpectedValueException;
 
 use function array_all;
 use function array_any;
+use function array_count_values;
 use function array_diff;
 use function array_diff_assoc;
 use function array_diff_key;
@@ -47,7 +48,6 @@ use function array_values;
 use function count;
 use function in_array;
 use function is_string;
-use function max;
 use function preg_match;
 use function strpos;
 use function strtolower;
@@ -1090,15 +1090,7 @@ final class TryAnalyzer
             + $finally_context->possibly_assigned_var_ids;
 
         if ($finally_assigned_var_ids !== []) {
-            $statements_analyzer->node_data->startTrial();
-            $edits_before = IssueBuffer::startDiscardedRecording();
-
-            try {
-                $statements_analyzer->analyze($finally->stmts, $post_try_context);
-            } finally {
-                IssueBuffer::stopDiscardedRecording($edits_before);
-                $statements_analyzer->node_data->rollbackTrial();
-            }
+            self::analyzeFinallyAgain($statements_analyzer, $finally, $post_try_context);
         }
 
         foreach ($finally_scope->case_scopes as $i => [$case_scope, $break_vars_before_try]) {
@@ -1187,6 +1179,25 @@ final class TryAnalyzer
     }
 
     /**
+     * The finally is analyzed from one more state it is entered with, without reporting its issues twice
+     */
+    private static function analyzeFinallyAgain(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Stmt\Finally_ $finally,
+        Context $context,
+    ): void {
+        $statements_analyzer->node_data->startTrial();
+        $edits_before = IssueBuffer::startDiscardedRecording();
+
+        try {
+            $statements_analyzer->analyze($finally->stmts, $context);
+        } finally {
+            IssueBuffer::stopDiscardedRecording($edits_before);
+            $statements_analyzer->node_data->rollbackTrial();
+        }
+    }
+
+    /**
      * What a pending break holds once the finally has run from its state
      *
      * @param array<string, Union> $break_vars
@@ -1203,9 +1214,7 @@ final class TryAnalyzer
     ): array {
         $break_references = $break_references_list === []
             ? []
-            : (count($break_references_list) === 1
-                ? $break_references_list[0]
-                : array_intersect_assoc(...$break_references_list));
+            : array_intersect_assoc(...$break_references_list);
 
         $break_context = clone $context;
         $break_context->case_scope = null;
@@ -1214,6 +1223,7 @@ final class TryAnalyzer
         $break_context->possibly_assigned_var_ids = [];
         $break_context->clauses = [];
         $break_context->references_in_scope = $break_references;
+        $break_context->referenced_counts = array_count_values($break_references);
 
         // bind variables that were references to each other at the break so a write through one updates the other
         foreach ($break_references as $reference_id => $referenced_id) {
@@ -1231,26 +1241,13 @@ final class TryAnalyzer
 
         $break_context->vars_in_scope = $break_vars;
 
-        $statements_analyzer->node_data->startTrial();
-        $edits_before = IssueBuffer::startDiscardedRecording();
-
-        try {
-            $statements_analyzer->analyze($finally->stmts, $break_context);
-        } finally {
-            IssueBuffer::stopDiscardedRecording($edits_before);
-            $statements_analyzer->node_data->rollbackTrial();
-        }
+        self::analyzeFinallyAgain($statements_analyzer, $finally, $break_context);
 
         foreach ($break_context->assigned_var_ids + $break_context->possibly_assigned_var_ids as $var_id => $_) {
             $case_scope->vars_possibly_in_scope_at_breaks[$var_id] = true;
         }
 
-        foreach ($break_context->parent_remove_vars as $var_id => $stamp) {
-            $case_scope->parent_remove_vars_at_breaks[$var_id] = max(
-                $stamp,
-                $case_scope->parent_remove_vars_at_breaks[$var_id] ?? 0,
-            );
-        }
+        $case_scope->addChangesAtBreak($break_context->parent_remove_vars);
 
         // copied one by one again: the variables the finally binds by reference share a slot
         $vars_after_finally = [];

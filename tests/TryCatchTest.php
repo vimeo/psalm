@@ -3793,6 +3793,73 @@ final class TryCatchTest extends TestCase
                         echo $a;
                     }',
             ],
+            'referenceBoundBeforeOnlyTheBreakAndUnsetInFinally' => [
+                'code' => '<?php
+                    function f(int $i, bool $c): void {
+                        $a = "s";
+                        switch ($i) {
+                            default:
+                                try {
+                                    if ($c) {
+                                        $r = &$a;
+                                        $r = "x";
+                                        break;
+                                    }
+                                    echo "no";
+                                } finally {
+                                    unset($r);
+                                }
+                        }
+
+                        /** @psalm-check-type-exact $a = "s"|"x" */;
+                        echo $a;
+                    }',
+            ],
+            'referenceBoundBeforeOnlyTheBreakAndReboundInFinally' => [
+                'code' => '<?php
+                    function f(int $i, bool $c): void {
+                        $a = "s";
+                        $b = "b";
+                        switch ($i) {
+                            default:
+                                try {
+                                    if ($c) {
+                                        $r = &$a;
+                                        $r = "x";
+                                        break;
+                                    }
+                                    echo "no";
+                                } finally {
+                                    $r = &$b;
+                                }
+                        }
+
+                        /** @psalm-check-type-exact $a = "s"|"x" */;
+                        echo $a . $r;
+                    }',
+            ],
+            'referenceUnsetWhereTheTryDoesNotBreakAndAgainInFinally' => [
+                'code' => '<?php
+                    function f(int $i, bool $c): void {
+                        $a = "s";
+                        $r = &$a;
+                        switch ($i) {
+                            default:
+                                try {
+                                    if ($c) {
+                                        $r = "x";
+                                        break;
+                                    }
+                                    unset($r);
+                                } finally {
+                                    unset($r);
+                                }
+                        }
+
+                        /** @psalm-check-type-exact $a = "s"|"x" */;
+                        echo $a;
+                    }',
+            ],
         ];
     }
 
