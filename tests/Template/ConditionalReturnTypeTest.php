@@ -578,6 +578,70 @@ final class ConditionalReturnTypeTest extends TestCase
                         return $str ?? $items[0] ?? "";
                     }',
             ],
+            'conditionalPropertyTypeWithANullBranchIsNotMadeNullableByItsNativeType' => [
+                'code' => '<?php
+                    /** @template I of bool */
+                    final class Box {
+                        /** @var (I is true ? null : string) */
+                        public ?string $p = null;
+
+                        /**
+                         * @param I $i
+                         * @param (I is true ? null : string) $s
+                         */
+                        public function __construct(public bool $i, public ?string $s) {}
+                    }
+
+                    /**
+                     * @param Box<false> $f
+                     * @param Box<true> $t
+                     * @return list{string, null, string, null}
+                     */
+                    function read(Box $f, Box $t): array {
+                        return [$f->p, $t->p, $f->s, $t->s];
+                    }
+
+                    $r = read(new Box(false, "a"), new Box(true, null));',
+                'assertions' => [
+                    '$r===' => 'list{string, null, string, null}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'conditionalParamTypeWithANullBranchTakesNull' => [
+                'code' => '<?php
+                    /**
+                     * @template I of bool
+                     * @param I $i
+                     * @param (I is true ? null : string) $s
+                     */
+                    function takes(bool $i, mixed $s): void {}
+
+                    takes(true, null);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'conditionalTypeWithAFalseBranchTakesFalse' => [
+                'code' => '<?php
+                    /**
+                     * @template I of bool
+                     * @param I $i
+                     * @param (I is true ? false : string) $s
+                     */
+                    function takes(bool $i, string|false $s): void {}
+
+                    takes(true, false);
+
+                    /** @template I of bool */
+                    final class Box {
+                        /** @var (I is true ? false : string) */
+                        public string|false $p = false;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'conditionalReturnTypeSimple' => [
                 'code' => '<?php
 
@@ -5820,6 +5884,34 @@ final class ConditionalReturnTypeTest extends TestCase
                         public function toBox($t);
                     }',
                 'error_message' => 'InvalidTemplateParam',
+            ],
+            'nullOfABranchOfAConditionalPropertyTypeIsPossiblyNull' => [
+                'code' => '<?php
+                    /** @template I of bool */
+                    final class Box {
+                        /** @var (I is true ? null : string) */
+                        public ?string $p = null;
+
+                        public function len(): int {
+                            return strlen($this->p);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'falseOfABranchOfAConditionalPropertyTypeIsPossiblyFalse' => [
+                'code' => '<?php
+                    /** @template I of bool */
+                    final class Box {
+                        /** @var (I is true ? false : string) */
+                        public string|false $p = false;
+
+                        public function len(): int {
+                            return strlen($this->p);
+                        }
+                    }',
+                'error_message' => 'PossiblyFalseArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'conditionalReturnTypeWithANonEmptyMixedBranchDoesNotTakeNull' => [
                 'code' => '<?php
