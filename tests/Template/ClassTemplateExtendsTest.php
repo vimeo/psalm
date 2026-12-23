@@ -7799,6 +7799,106 @@ final class ClassTemplateExtendsTest extends TestCase
                         return $result;
                     }',
             ],
+            'yieldTemplatedThroughAGrandparent' => [
+                'code' => '<?php
+                    /**
+                     * @template-covariant TValue
+                     * @psalm-yield TValue
+                     */
+                    interface Promise {}
+
+                    /**
+                     * @template A
+                     * @template B
+                     * @implements Promise<B>
+                     */
+                    abstract class Base implements Promise {}
+
+                    /**
+                     * @template A
+                     * @template B
+                     * @extends Base<B, A>
+                     */
+                    abstract class Swapped extends Base {}
+
+                    /** @extends Base<string, float> */
+                    abstract class Resolved extends Base {}
+
+                    abstract class ResolvedChild extends Resolved {}
+
+                    /** @param Swapped<int, string> $swapped */
+                    function f(Swapped $swapped, Resolved $resolved, ResolvedChild $child): iterable {
+                        $a = yield $swapped;
+                        /** @psalm-check-type-exact $a = int */;
+                        $b = yield $resolved;
+                        /** @psalm-check-type-exact $b = float */;
+                        $c = yield $child;
+                        /** @psalm-check-type-exact $c = float */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingTypeArguments'],
+            ],
+            'yieldOfAnObjectWithoutTypeArgumentsIsTheBoundOfTheTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @psalm-yield list<T>
+                     */
+                    interface AnyPromise {}
+
+                    /**
+                     * @template T of int
+                     * @psalm-yield T
+                     */
+                    interface IntPromise {}
+
+                    /**
+                     * @template A of string
+                     * @template B of int
+                     * @extends IntPromise<B>
+                     */
+                    interface Child extends IntPromise {}
+
+                    $any = function (AnyPromise $promise) { return yield $promise; };
+                    $int = function (IntPromise $promise) { return yield $promise; };
+                    $child = function (Child $promise) { return yield $promise; };',
+                'assertions' => [
+                    '$any===' => 'Closure[pure](AnyPromise):Generator[pure]<int, AnyPromise, mixed, list<mixed>>',
+                    '$int===' => 'Closure[pure](IntPromise):Generator[pure]<int, IntPromise<int>, mixed, int>',
+                    '$child===' => 'Closure[pure](Child):Generator[pure]<int, Child<string, int>, mixed, int>',
+                ],
+                'ignored_issues' => ['MissingTypeArguments', 'MissingClosureReturnType'],
+            ],
+            'yieldOfAUnionKeepsThePartsWithoutAYieldType' => [
+                'code' => '<?php
+                    /**
+                     * @template-covariant TValue
+                     * @psalm-yield TValue
+                     */
+                    interface Promise {}
+
+                    /** @psalm-yield float */
+                    interface Delay {}
+
+                    /**
+                     * @param Promise<int>|null $nullable
+                     * @param Promise<int>|string $orString
+                     * @param Promise<int>|int $orInt
+                     * @param Promise<int>|Promise<string>|Delay $awaitables
+                     */
+                    function f($nullable, $orString, $orInt, $awaitables): iterable {
+                        $a = yield $nullable;
+                        /** @psalm-check-type-exact $a = int|null */;
+                        $b = yield $orString;
+                        /** @psalm-check-type-exact $b = int|string */;
+                        $c = yield $orInt;
+                        /** @psalm-check-type-exact $c = int */;
+                        $d = yield $awaitables;
+                        /** @psalm-check-type-exact $d = float|int|string */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingTypeArguments'],
+            ],
             'yieldTernary' => [
                 'code' => '<?php
 

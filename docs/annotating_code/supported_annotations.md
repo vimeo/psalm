@@ -987,8 +987,6 @@ function decode(): Generator {
 ```
 Psalm only reads the types: at runtime a coroutine runner (for instance the one of amphp or Revolt) has to resume the generator with the value of the yielded object.
 
-This annotation supports only generic types, meaning that e.g. `@psalm-yield string` would be ignored.
-
 ### `@api`, `@psalm-api`
 
 Used to tell Psalm that a class or method is used, even if no references to it can be
