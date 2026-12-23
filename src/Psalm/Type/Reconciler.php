@@ -1042,7 +1042,11 @@ class Reconciler
                         // nothing says the offset exists, and reading one the array doesn't have gives null too
                         !$has_isset && !$has_inverted_isset && self::mayHoldNull($array_value_type),
                     );
-                } elseif ($key !== '$this' && $is_real) {
+                } elseif ($key !== '$this'
+                    && $is_real
+                    // a redundant assertion says nothing new of the parts of the value
+                    && ($type_changed || $failed_reconciliation === self::RECONCILIATION_EMPTY)
+                ) {
                     foreach ($existing_types as $new_key => $_) {
                         // the cheap checks come first: the calls below copy the whole scope or look up storage
                         if ($new_key === $key
@@ -3573,6 +3577,53 @@ class Reconciler
                 );
             }
         }
+    }
+
+    /**
+     * Reports a redundant assertion, or one that leaves no type, and returns $result, or never when there is none
+     *
+     * @param string[] $suppressed_issues
+     * @param self::RECONCILIATION_* $failed_reconciliation
+     * @internal
+     */
+    protected static function finishReconciliation(
+        ?Union $result,
+        bool $redundant,
+        bool $report,
+        Union $existing_var_type,
+        ?string $key,
+        Assertion $assertion,
+        bool $negated,
+        ?CodeLocation $code_location,
+        array $suppressed_issues,
+        int &$failed_reconciliation,
+    ): Union {
+        if ($redundant || $result === null) {
+            if ($report && $key !== null && $code_location) {
+                self::triggerIssueForImpossible(
+                    $existing_var_type,
+                    $existing_var_type->getId(),
+                    $key,
+                    $assertion,
+                    $redundant,
+                    $negated,
+                    $code_location,
+                    $suppressed_issues,
+                );
+            }
+
+            if ($redundant) {
+                $failed_reconciliation = self::RECONCILIATION_REDUNDANT;
+            }
+        }
+
+        if ($result !== null) {
+            return $result;
+        }
+
+        $failed_reconciliation = self::RECONCILIATION_EMPTY;
+
+        return Type::getNever();
     }
 
     /**
