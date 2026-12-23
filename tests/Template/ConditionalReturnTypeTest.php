@@ -2105,6 +2105,28 @@ final class ConditionalReturnTypeTest extends TestCase
                         use Box;
                     }',
             ],
+            'inheritedConditionalReturnTypeWithANullBranchIsKeptOverANullableNativeReturnType' => [
+                'code' => '<?php
+                    interface Container {
+                        /**
+                         * @template B of 1|2
+                         * @param B $b
+                         * @return (B is 2 ? object|null : object)
+                         */
+                        public function get(int $b = 1): ?object;
+                    }
+
+                    final class C implements Container {
+                        public function get(int $b = 1): ?object {
+                            return $b === 2 ? null : new stdClass();
+                        }
+                    }
+
+                    $o = (new C())->get();',
+                'assertions' => [
+                    '$o===' => 'object',
+                ],
+            ],
             'inheritConditional' => [
                 'code' => '<?php
                     /**
