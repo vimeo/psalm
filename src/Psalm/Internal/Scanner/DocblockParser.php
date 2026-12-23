@@ -209,9 +209,10 @@ final class DocblockParser
      *
      * @template T
      * @param array<int, string> $tags
-     * @param Closure(string, int): ?T $read
-     * @param Closure(DocblockParseException): void $report
+     * @param Closure[_](string, int): ?T $read
+     * @param Closure[_](DocblockParseException): void $report
      * @return list<T>
+     * @psalm-pure
      */
     public static function readTags(array $tags, Closure $read, Closure $report): array
     {
