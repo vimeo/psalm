@@ -2564,6 +2564,15 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         $codebase = $statements_analyzer->codebase;
         $source = $statements_analyzer->getSource();
 
+        // the first-class callable of a native function with several signatures has only the first
+        if ($var_type_part instanceof TClosure && !$stmt->isFirstClassCallable()) {
+            $var_type_part = PartialApplicationAnalyzer::getCallMapSignature(
+                $statements_analyzer,
+                $stmt->getArgs(),
+                $var_type_part,
+            ) ?? $var_type_part;
+        }
+
         $closure_capabilities = self::analyzeClosureCallCapabilities(
             $statements_analyzer,
             $context,

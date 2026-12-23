@@ -948,7 +948,12 @@ final class FunctionCallReturnTypeFetcher
             return;
         }
 
-        $params = InternalCallMapHandler::getCallablesFromCallMap($callable_id)[0]->params ?? [];
+        $params = InternalCallMapHandler::getCallableFromCallMapById(
+            $statements_analyzer->codebase,
+            $callable_id,
+            $stmt->getArgs(),
+            $statements_analyzer->node_data,
+        )->params ?? [];
 
         foreach ($params as $i => $param) {
             if ($param->sinks === 0 || ($storage->params[$i] ?? null)?->location !== null) {
