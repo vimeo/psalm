@@ -76,6 +76,7 @@ use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TResource;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTraitString;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Atomic\TVoid;
@@ -1072,6 +1073,7 @@ final class CastAnalyzer
                 : $atomic_type instanceof TNonEmptyString
                     || $atomic_type instanceof TNonEmptyNonspecificLiteralString
                     || $atomic_type instanceof TClassString
+                    || $atomic_type instanceof TTraitString
                     || $atomic_type instanceof TInt
                     || $atomic_type instanceof TFloat
                     || $atomic_type instanceof TNumeric

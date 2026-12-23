@@ -149,12 +149,15 @@ final class SprintfTest extends TestCase
             'code' => '<?php
                 /**
                  * @param class-string $class
+                 * @param trait-string $trait
                  * @param numeric $numeric
                  * @param int|non-empty-string|true $union
                  */
-                function f(string $class, $numeric, $union): void {
+                function f(string $class, string $trait, $numeric, $union): void {
                     $from_class = sprintf("%s", $class);
                     /** @psalm-check-type-exact $from_class = non-empty-string */
+                    $from_trait = sprintf("%s", $trait);
+                    /** @psalm-check-type-exact $from_trait = non-empty-string */
                     $from_numeric = sprintf("%s", $numeric);
                     /** @psalm-check-type-exact $from_numeric = non-empty-string */
                     $from_union = sprintf("%s", $union);
@@ -173,8 +176,36 @@ final class SprintfTest extends TestCase
                     /** @psalm-check-type-exact $dropped_first = string */
                     $dropped_last = sprintf("%.0s%s", $string, $non_empty);
                     /** @psalm-check-type-exact $dropped_last = non-empty-string */
+                    $not_used = sprintf("%2\$s", $non_empty, $string);
+                    /** @psalm-check-type-exact $not_used = string */
                 }
             ',
+        ];
+
+        yield 'printfAlwaysEmpty' => [
+            'code' => '<?php
+                function f(string $string): void {
+                    $length = printf("%.0s", $string);
+                    /** @psalm-check-type-exact $length = 0 */
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => ['InvalidArgument'],
+        ];
+
+        yield 'sprintfUnknownFormat' => [
+            'code' => '<?php
+                /** @param non-empty-string $non_empty */
+                function f(string $format, string $non_empty, string $string): void {
+                    $from_non_empty = sprintf($format, $string, $non_empty);
+                    /** @psalm-check-type-exact $from_non_empty = non-empty-string */
+                    $from_string = sprintf($format, $string);
+                    /** @psalm-check-type-exact $from_string = string */
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.0',
         ];
 
         yield 'sprintfZeroFlagWithoutWidthKeepsTheValue' => [
@@ -506,6 +537,14 @@ final class SprintfTest extends TestCase
                     }
                 ',
                 'error_message' => 'InvalidArgument',
+            ],
+            'sprintfAlwaysEmptyTooManyArguments' => [
+                'code' => '<?php
+                    function f(string $a, string $b): string {
+                        return sprintf("%0.0s", $a, $b);
+                    }
+                ',
+                'error_message' => 'TooManyArguments',
             ],
             'sprintfSplatOfAnArrayIsRedundant' => [
                 'code' => '<?php
