@@ -10,7 +10,6 @@ use Psalm\Context;
 use Psalm\Exception\ComplicatedExpressionException;
 use Psalm\FileSource;
 use Psalm\Internal\Algebra;
-use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState;
@@ -2077,7 +2076,7 @@ final class FormulaGenerator
      * @param array<string, true> $assigned_ids
      * @psalm-pure
      */
-    private static function mentionsAnyAssigned(Clause $clause, array $assigned_ids): bool
+    public static function mentionsAnyAssigned(Clause $clause, array $assigned_ids): bool
     {
         foreach ($clause->possibilities as $var => $_) {
             if (self::isChangedByAnyAssigned($var, $assigned_ids)) {
@@ -2232,11 +2231,7 @@ final class FormulaGenerator
                 return $array_id;
             }
 
-            $key = ArrayAnalyzer::getLiteralArrayKeyInt($target->dim->value);
-
-            return $array_id . '[' . (
-                $key === false ? ExpressionIdentifier::quoteOffset((string) $target->dim->value) : $key
-            ) . ']';
+            return $array_id . '[' . ExpressionIdentifier::getLiteralOffsetId($target->dim->value) . ']';
         }
 
         return null;
@@ -2379,7 +2374,7 @@ final class FormulaGenerator
      *
      * @param array<PhpParser\Node> $nodes
      */
-    private static function mayReassign(
+    public static function mayReassign(
         array $nodes,
         string $receiver_id,
         ?string $this_class_name,
@@ -2426,7 +2421,7 @@ final class FormulaGenerator
      * closure assigns its own variables: only what it uses by reference is the outer scope's. What a reference is taken
      * to counts as assigned, as it may be written through the reference, and so does what `global` and `static` bind.
      * With $node_data, the ids of the variables a closure that is called, or passed to a call, captures by reference
-     * are included too.
+     * are included too, and those of the properties the calls in the right operand of an `&&` may have written.
      *
      * @param array<PhpParser\Node> $nodes
      * @return list<PhpParser\Node\Expr|string>
@@ -2515,9 +2510,11 @@ final class FormulaGenerator
             $callable = $node->name;
         }
 
-        if ($callable !== null) {
-            foreach ($node_data?->getVarIdsWrittenByCall($callable) ?? [] as $var_id => $_) {
-                $targets[] = $var_id;
+        foreach ($callable === null ? [$node] : [$node, $callable] as $caller) {
+            if ($caller instanceof PhpParser\Node\Expr) {
+                foreach ($node_data?->getVarIdsWrittenByCall($caller) ?? [] as $var_id => $_) {
+                    $targets[] = $var_id;
+                }
             }
         }
 
@@ -2817,14 +2814,16 @@ final class FormulaGenerator
     }
 
     /**
-     * A comparison with null like $like, with $operand in place of the operand compared with null
+     * A comparison with null like $like, with $operand in place of the operand compared with null. It has the position
+     * of $operand, as a condition without a variable is identified by its position: the two comparisons
+     * `f()?->b !== null` expands to are not the same condition.
      */
     private static function createNullComparison(
         PhpParser\Node\Expr\BinaryOp $like,
         PhpParser\Node\Expr $operand,
     ): PhpParser\Node\Expr\BinaryOp {
         [$left, $right] = self::isNullLiteral($like->right) ? [$operand, $like->right] : [$like->left, $operand];
-        $attributes = $like->getAttributes();
+        $attributes = $operand->getAttributes();
 
         return match (true) {
             $like instanceof PhpParser\Node\Expr\BinaryOp\Identical => new VirtualIdentical($left, $right, $attributes),

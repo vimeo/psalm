@@ -1268,32 +1268,6 @@ final class ArgumentAnalyzer
     }
 
     /**
-     * Whether `$method_name` is private to the class the code is in and `$class_name` is a subclass of it: PHP
-     * resolves a callable of it from that class, whatever subclass the object is (as in a constructor that is
-     * analysed again for a subclass)
-     *
-     * @psalm-capabilities read-props
-     */
-    private static function isPrivateMethodOfScope(
-        Codebase $codebase,
-        string $class_name,
-        string $method_name,
-        ?string $scope_class,
-    ): bool {
-        if ($scope_class === null
-            || strtolower($class_name) === strtolower($scope_class)
-            || !$codebase->classlike_storage_provider->has($class_name)
-            || !isset($codebase->classlike_storage_provider->get($class_name)->parent_classes[strtolower($scope_class)])
-        ) {
-            return false;
-        }
-
-        $method = $codebase->classlike_storage_provider->get($scope_class)->methods[strtolower($method_name)] ?? null;
-
-        return $method !== null && $method->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE;
-    }
-
-    /**
      * The rest of a param that may be callable, which a value that isn't callable may fit
      *
      * @psalm-pure
@@ -1323,8 +1297,7 @@ final class ArgumentAnalyzer
             || !$pair->properties[1]->isSingleStringLiteral()
             || !$pair->properties[0]->isSingleAtomic()
             || !($receiver = $pair->properties[0]->getSingleAtomic()) instanceof TNamedObject
-            || !self::isPrivateMethodOfScope(
-                $codebase,
+            || !$codebase->methods->isPrivateMethodOfScope(
                 $receiver->value,
                 $pair->properties[1]->getSingleStringLiteral()->value,
                 $scope_class,
@@ -2237,8 +2210,7 @@ final class ArgumentAnalyzer
 
                                 if (!$codebase->methodExists($function_id_part, with_pseudo: true)
                                     && !$codebase->methodExists($call_method_id)
-                                    && !self::isPrivateMethodOfScope(
-                                        $codebase,
+                                    && !$codebase->methods->isPrivateMethodOfScope(
                                         $callable_fq_class_name,
                                         $method_name,
                                         $context->self,
