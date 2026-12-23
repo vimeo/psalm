@@ -45917,6 +45917,23 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedCustom',
             ],
+            'taintSourceOnAPropertyOfOneTypeOfAUnionReadAfterAWrite' => [
+                'code' => '<?php
+                    final class Author {
+                        /** @psalm-taint-source html */
+                        public string $bio = "";
+                    }
+
+                    final class Robot {
+                        public string $bio = "";
+                    }
+
+                    function show(Author|Robot $user, string $bio): void {
+                        $user->bio = $bio;
+                        echo $user->bio;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintSourceOnAPropertyOfAnInterfaceOfAnIntersectionReadAfterAWrite' => [
                 'code' => '<?php
                     /** @psalm-taint-sink tracking_id $id */
@@ -46598,6 +46615,71 @@ final class TaintTest extends TestCase
                         }
                     }',
                 'error_message' => 'TaintedSql',
+            ],
+            'taintSourceOnTheGetterOfAClassWhoseMixinHasThePropertyReadInScope' => [
+                'code' => '<?php
+                    final class Data {
+                        public string $name = "";
+                    }
+
+                    /** @mixin Data */
+                    final class Proxy {
+                        /** @psalm-taint-source html */
+                        public function __get(string $name): string {
+                            return $name;
+                        }
+                    }
+
+                    function show(Proxy $proxy): void {
+                        if ($proxy->name !== "") {
+                            echo $proxy->name;
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedInputWrittenToAPropertyOfAMixin' => [
+                'code' => '<?php
+                    final class Data {
+                        public string $name = "";
+                    }
+
+                    /** @mixin Data */
+                    final class Proxy {
+                        private Data $data;
+
+                        public function __construct(Data $data) {
+                            $this->data = $data;
+                        }
+
+                        public function __set(string $name, mixed $value): void {}
+                    }
+
+                    function write(Proxy $proxy): void {
+                        $proxy->name = (string) $_GET["name"];
+                    }
+
+                    function show(Data $data): void {
+                        echo $data->name;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedInputWrittenToAPropertyOfAMixinReachesTheSetter' => [
+                'code' => '<?php
+                    final class Data {
+                        public string $name = "";
+                    }
+
+                    /** @mixin Data */
+                    final class Proxy {
+                        public function __set(string $name, string $value): void {
+                            echo $value;
+                        }
+                    }
+
+                    function write(Proxy $proxy): void {
+                        $proxy->name = (string) $_GET["name"];
+                    }',
+                'error_message' => 'TaintedHtml',
             ],
             'taintedInputViaStaticFunction' => [
                 'code' => '<?php
