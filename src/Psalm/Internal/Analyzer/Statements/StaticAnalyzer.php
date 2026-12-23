@@ -16,6 +16,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\ReferenceConstraint;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\TypeVisitor\ContainsObjectShapeVisitor;
 use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Issue\ImpureStaticVariable;
@@ -133,7 +134,8 @@ final class StaticAnalyzer
      * take it by reference, and a function-like returning by reference may hand it to a caller that writes it.
      *
      * The initializer runs once, and its value is shared by every instance and (from PHP 8.1) every subclass
-     * inheriting the method, so a type naming a template or `static` holds for the first call only.
+     * inheriting the method, so a type naming a template or `static` holds for the first call only. What holds an
+     * object, a copy of the variable included, may write its properties, so an object shape does too.
      */
     private static function keepsItsInitialType(
         StatementsAnalyzer $statements_analyzer,
@@ -148,7 +150,10 @@ final class StaticAnalyzer
 
         $template_collector = new TemplateTypeCollector(true);
         $template_collector->traverse($default_type);
-        if ($template_collector->getTemplateTypes() !== [] || (new ContainsStaticVisitor())->isIn($default_type)) {
+        if ($template_collector->getTemplateTypes() !== []
+            || (new ContainsStaticVisitor())->isIn($default_type)
+            || (new ContainsObjectShapeVisitor())->isIn($default_type)
+        ) {
             return false;
         }
 
@@ -184,6 +189,9 @@ final class StaticAnalyzer
         $visitor = new class extends PhpParser\NodeVisitorAbstract {
             public bool $found = false;
 
+            /**
+             * @psalm-capabilities read-props|write-this-props|write-refs
+             */
             #[Override]
             public function enterNode(PhpParser\Node $node): ?int
             {
