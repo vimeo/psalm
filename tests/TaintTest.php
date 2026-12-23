@@ -16988,6 +16988,75 @@ final class TaintTest extends TestCase
                     echo $reflector->isBacked() ? "yes" : "no";',
                 'php_version' => '8.1',
             ],
+            'dontTaintAnObjectThroughTheFlowOfAConstructorParameterBeforeAnUnpackedArgument' => [
+                'code' => '<?php // --taint-analysis
+                    final class Url {
+                        /** @psalm-flow ($scheme) -> return */
+                        public function __construct(string $scheme = "", string $host = "") {}
+                    }
+
+                    /**
+                     * @psalm-taint-source input
+                     * @return list<string>
+                     */
+                    function getParts(): array { return []; }
+
+                    /** @psalm-taint-sink ssrf $url */
+                    function fetch(Url $url): void {}
+
+                    fetch(new Url("https", ...getParts()));',
+            ],
+            'dontTaintAnObjectFromTheElementOfAnUnpackedArrayAnotherConstructorParameterTakes' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Url {
+                        /** @psalm-flow ($host) -> return */
+                        public function __construct(string $scheme = "", string $host = "") {}
+                    }
+
+                    /** @psalm-taint-source input */
+                    function getPart(): string { return ""; }
+
+                    /** @psalm-taint-sink ssrf $url */
+                    function fetch(Url $url): void {}
+
+                    fetch(new Url(...[getPart(), "example.com"]));',
+            ],
+            'dontTaintAnObjectFromTheElementOfAnUnpackedArrayALaterConstructorParameterTakes' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Url {
+                        /** @psalm-flow ($scheme) -> return */
+                        public function __construct(string $scheme = "", string $host = "") {}
+                    }
+
+                    /** @psalm-taint-source input */
+                    function getPart(): string { return ""; }
+
+                    /** @psalm-taint-sink ssrf $url */
+                    function fetch(Url $url): void {}
+
+                    fetch(new Url(...["https", getPart()]));',
+            ],
+            'dontTaintAnObjectFromAnUnpackedArgumentBeforeTheNamedOneAConstructorParameterTakes' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Url {
+                        /** @psalm-flow ($host) -> return */
+                        public function __construct(string $scheme = "", string $host = "") {}
+                    }
+
+                    /**
+                     * @psalm-taint-source input
+                     * @return list<string>
+                     */
+                    function getParts(): array { return []; }
+
+                    /** @psalm-taint-sink ssrf $url */
+                    function fetch(Url $url): void {}
+
+                    fetch(new Url(...getParts(), host: "example.com"));',
+            ],
             'dontTaintAnObjectBuiltFromAnotherCallsArgument' => [
                 'code' => '<?php // --taint-analysis
                     final class Url {
@@ -45289,6 +45358,177 @@ final class TaintTest extends TestCase
                     $file->rewind();
                     echo (string) $file->fgets();',
                 'error_message' => 'TaintedHtml',
+            ],
+            'taintAnObjectThroughTheFlowOfAConstructorParameterAnUnpackedArgumentGoesOnTo' => [
+                'code' => '<?php // --taint-analysis
+                    final class Url {
+                        /** @psalm-flow ($host) -> return */
+                        public function __construct(string $scheme = "", string $host = "") {}
+                    }
+
+                    /**
+                     * @psalm-taint-source input
+                     * @return list<string>
+                     */
+                    function getParts(): array { return []; }
+
+                    /** @psalm-taint-sink ssrf $url */
+                    function fetch(Url $url): void {}
+
+                    fetch(new Url(...getParts()));',
+                'error_message' => 'TaintedSSRF',
+            ],
+            'taintAnObjectThroughTheFlowOfAVariadicConstructorParameterAnUnpackedArgumentGoesOnTo' => [
+                'code' => '<?php // --taint-analysis
+                    final class Url {
+                        /** @psalm-flow ($parts) -> return */
+                        public function __construct(string $scheme = "", string ...$parts) {}
+                    }
+
+                    /**
+                     * @psalm-taint-source input
+                     * @return list<string>
+                     */
+                    function getParts(): array { return []; }
+
+                    /** @psalm-taint-sink ssrf $url */
+                    function fetch(Url $url): void {}
+
+                    fetch(new Url(...getParts()));',
+                'error_message' => 'TaintedSSRF',
+            ],
+            'taintThePropertyAOfAnObjectThroughTheFlowsOfTheParametersAnUnpackedArgumentGivesItsConstructor' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Pair {
+                        public string $a = "";
+                        public string $b = "";
+
+                        /**
+                         * @psalm-flow ($a) -(property-assignment-a)-> return
+                         * @psalm-flow ($b) -(property-assignment-b)-> return
+                         */
+                        public function __construct(string $a = "", string $b = "") {}
+                    }
+
+                    /**
+                     * @psalm-taint-source input
+                     * @return list<string>
+                     */
+                    function getParts(): array { return []; }
+
+                    echo (new Pair(...getParts()))->a;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintThePropertyAOfAnObjectThroughTheFlowsOfTheParametersAnUnpackedGeneratorGivesItsConstructor' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Pair {
+                        public string $a = "";
+                        public string $b = "";
+
+                        /**
+                         * @psalm-flow ($a) -(property-assignment-a)-> return
+                         * @psalm-flow ($b) -(property-assignment-b)-> return
+                         */
+                        public function __construct(string $a = "", string $b = "") {}
+                    }
+
+                    /**
+                     * @psalm-taint-source input
+                     * @return Generator<int, string>
+                     */
+                    function getParts(): Generator { yield ""; }
+
+                    echo (new Pair(...getParts()))->a;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintThePropertyAOfAnObjectThroughTheFlowsOfTheParametersOneVariableGivesItsConstructor' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Pair {
+                        public string $a = "";
+                        public string $b = "";
+
+                        /**
+                         * @psalm-flow ($a) -(property-assignment-a)-> return
+                         * @psalm-flow ($b) -(property-assignment-b)-> return
+                         */
+                        public function __construct(string $a = "", string $b = "") {}
+                    }
+
+                    /** @psalm-taint-source input */
+                    function getPart(): string { return ""; }
+
+                    $part = getPart();
+                    echo (new Pair($part, $part))->a;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintThePropertyBOfAnObjectThroughTheFlowsOfTheParametersAnUnpackedArgumentGivesItsConstructor' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Pair {
+                        public string $a = "";
+                        public string $b = "";
+
+                        /**
+                         * @psalm-flow ($a) -(property-assignment-a)-> return
+                         * @psalm-flow ($b) -(property-assignment-b)-> return
+                         */
+                        public function __construct(string $a = "", string $b = "") {}
+                    }
+
+                    /**
+                     * @psalm-taint-source input
+                     * @return list<string>
+                     */
+                    function getParts(): array { return []; }
+
+                    echo (new Pair(...getParts()))->b;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnObjectThroughTheFlowOfAnInheritedConstructorFromAnUnpackedArgumentBeforeOthers' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    class Url {
+                        /** @psalm-flow ($host) -> return */
+                        public function __construct(string $scheme = "", string $host = "") {}
+                    }
+
+                    /** @psalm-immutable */
+                    final class ChildUrl extends Url {}
+
+                    /**
+                     * @psalm-taint-source input
+                     * @return list<string>
+                     */
+                    function getParts(): array { return []; }
+
+                    /** @psalm-taint-sink ssrf $url */
+                    function fetch(Url $url): void {}
+
+                    fetch(new ChildUrl(...getParts(), ...["/"]));',
+                'error_message' => 'TaintedSSRF',
+            ],
+            'taintAnObjectFromAnUnpackedArgumentAfterOneThatMayBeEmpty' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Url {
+                        /** @psalm-flow ($host) -> return */
+                        public function __construct(string $scheme = "", string $host = "") {}
+                    }
+
+                    /** @psalm-taint-source input */
+                    function getPart(): string { return ""; }
+
+                    /** @psalm-taint-sink ssrf $url */
+                    function fetch(Url $url): void {}
+
+                    /** @param list<string> $parts */
+                    function build(array $parts): void {
+                        fetch(new Url(...$parts, ...["https", getPart()]));
+                    }',
+                'error_message' => 'TaintedSSRF',
             ],
             'taintAnObjectThroughTheFlowOfItsConstructor' => [
                 'code' => '<?php // --taint-analysis
