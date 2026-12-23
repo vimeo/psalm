@@ -13,6 +13,7 @@ use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\MixinLookup;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\Codebase\Properties;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
@@ -38,13 +39,174 @@ use function explode;
 use function strtolower;
 
 /**
- * What reading and writing a property have in common: resolving it through `__get()`/`__set()`, and checking the
- * property once it is found or reporting that it isn't
+ * What reading and writing a property have in common: finding the part of the object that has it, resolving it through
+ * `__get()`/`__set()`, and checking the property once it is found or reporting that it isn't
  *
  * @internal
  */
 final class PropertyAccessAnalyzer
 {
+    /**
+     * The first of the types that is a class declaring the property: of an interface intersected with classes, the
+     * property accessed is the one of the class
+     *
+     * @param array<Atomic> $types
+     */
+    public static function findClassWithProperty(Codebase $codebase, array $types, string $prop_name): ?TNamedObject
+    {
+        foreach ($types as $type) {
+            if ($type instanceof TNamedObject
+                && $codebase->classExists($type->value)
+                && isset($codebase->classlike_storage_provider->get($type->value)->declaring_property_ids[$prop_name])
+            ) {
+                return $type;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The part of an intersection that declares the property: a class, or else an interface with a hook for the
+     * access, unless a part is a final class, which would have to declare the property
+     *
+     * @param array<Atomic> $parts
+     */
+    public static function findPartDeclaringProperty(
+        Codebase $codebase,
+        array $parts,
+        string $prop_name,
+        bool $is_write,
+    ): ?TNamedObject {
+        $declaring_class = self::findClassWithProperty($codebase, $parts, $prop_name);
+
+        if ($declaring_class !== null) {
+            return $declaring_class;
+        }
+
+        foreach ($parts as $part) {
+            if ($part instanceof TNamedObject
+                && $codebase->classExists($part->value)
+                && $codebase->classlike_storage_provider->get($part->value)->final
+            ) {
+                return null;
+            }
+        }
+
+        return self::findInterfaceWithPropertyHook($codebase, $parts, $prop_name, $is_write);
+    }
+
+    /**
+     * Since PHP 8.4 interfaces can declare hooked properties
+     *
+     * @param array<Atomic> $parts
+     */
+    private static function findInterfaceWithPropertyHook(
+        Codebase $codebase,
+        array $parts,
+        string $prop_name,
+        bool $is_write,
+    ): ?TNamedObject {
+        if ($codebase->analysis_php_version_id < 8_04_00) {
+            return null;
+        }
+
+        foreach ($parts as $part) {
+            if (!$part instanceof TNamedObject || !$codebase->interfaceExists($part->value)) {
+                continue;
+            }
+
+            $declaring_interface = $codebase->classlike_storage_provider->get($part->value)
+                ->declaring_property_ids[$prop_name] ?? null;
+
+            if ($declaring_interface === null) {
+                continue;
+            }
+
+            $property = $codebase->classlike_storage_provider->get($declaring_interface)->properties[$prop_name];
+
+            if (($is_write ? $property->hook_set : $property->hook_get) !== null) {
+                return $part;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The mixin of the class that has the property, real or `@property`. A `@property` is accessed through the
+     * `__get()` or `__set()` of the class, or of the mixin for an interface.
+     *
+     * @return array{type: TNamedObject, storage: ClassLikeStorage, ...}|null
+     */
+    public static function findMixinWithProperty(
+        Codebase $codebase,
+        TNamedObject $type,
+        string $prop_name,
+        bool $is_write,
+        bool $in_assignment = false,
+        ?StatementsAnalyzer $statements_analyzer = null,
+        ?Context $context = null,
+        ?CodeLocation $code_location = null,
+    ): ?array {
+        $class_storage = $codebase->classlike_storage_provider->get($type->value);
+        $magic_method = $is_write ? '__set' : '__get';
+
+        return MixinLookup::findMember(
+            $codebase,
+            $class_storage,
+            $type,
+            static fn(ClassLikeStorage $mixin_storage): bool => $codebase->propertyExists(
+                $mixin_storage->name . '::$' . $prop_name,
+                !$is_write && !$in_assignment,
+                $statements_analyzer,
+                $context,
+                $code_location,
+            ) || (isset(($is_write
+                    ? $mixin_storage->pseudo_property_set_types
+                    : $mixin_storage->pseudo_property_get_types)['$' . $prop_name])
+                && isset(($class_storage->is_interface ? $mixin_storage : $class_storage)
+                    ->declaring_method_ids[$magic_method])),
+        );
+    }
+
+    /**
+     * Whether the access calls the `__get()` or `__set()` $magic_method_id: the property is missing or inaccessible
+     * and isn't the private one of the class the code is in, which is accessed directly, whatever the child has for
+     * a magic method
+     */
+    public static function callsMagicMethod(
+        StatementsAnalyzer $statements_analyzer,
+        PropertyFetch $stmt,
+        Context $context,
+        string $fq_class_name,
+        string $prop_name,
+        bool $property_exists,
+        ?string $lhs_var_id,
+        MethodIdentifier $magic_method_id,
+        bool $is_write,
+    ): bool {
+        return ($property_exists
+                ? self::isInaccessibleFromOutside(
+                    $statements_analyzer,
+                    $stmt,
+                    $context,
+                    $fq_class_name . '::$' . $prop_name,
+                    $fq_class_name,
+                    $lhs_var_id,
+                    $is_write,
+                )
+                : !self::isPropertyOfSelfOnChild(
+                    $statements_analyzer,
+                    $stmt,
+                    $context,
+                    $fq_class_name,
+                    $prop_name,
+                    $is_write,
+                ))
+            && self::magicMethodExists($statements_analyzer, $stmt, $context, $magic_method_id);
+    }
+
     /**
      * Whether the property isn't visible from here for the access, outside the class and `$this`
      */
@@ -101,7 +263,7 @@ final class PropertyAccessAnalyzer
     /**
      * Whether the class has the `__get()` or `__set()` that an access to a missing or inaccessible property calls
      */
-    public static function magicMethodExists(
+    private static function magicMethodExists(
         StatementsAnalyzer $statements_analyzer,
         PropertyFetch $stmt,
         Context $context,
