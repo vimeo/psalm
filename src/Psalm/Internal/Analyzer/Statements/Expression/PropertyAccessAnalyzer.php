@@ -576,9 +576,13 @@ final class PropertyAccessAnalyzer
         }
 
         // a subclass declaring the property itself or through a trait, with a type or another visibility, couldn't
-        // extend the class anymore
+        // extend the class anymore, and one with __get() or __set() would no longer have them called for it
         foreach (ClassLikeStorageProvider::getAll() as $storage) {
-            if (isset($storage->parent_classes[$fq_class_name_lc], $storage->declaring_property_ids[$property_name])) {
+            if (isset($storage->parent_classes[$fq_class_name_lc])
+                && (isset($storage->declaring_property_ids[$property_name])
+                    || isset($storage->declaring_method_ids['__get'])
+                    || isset($storage->declaring_method_ids['__set']))
+            ) {
                 return;
             }
         }
