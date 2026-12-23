@@ -525,7 +525,8 @@ final class MethodSignatureInheritor
 
     /**
      * The parameters of overridden methods that document the type of a parameter, by the class declaring them, with
-     * that type: null when a variadic parameter replaces parameters of different types
+     * that type: null when a variadic parameter replaces parameters of different types, unless the first one names a
+     * template of the method, which only an argument can bind in the inherited return type
      *
      * @param list<MethodIdentifier> $overridden_method_ids
      * @return array<string, array{MethodIdentifier, FunctionLikeParameter, ?Union}>
@@ -536,18 +537,27 @@ final class MethodSignatureInheritor
         $documenting_params = [];
 
         foreach ($overridden_method_ids as $method_id) {
-            $replaced_params = self::getReplacedParams($this->codebase->methods->getStorage($method_id), $param, $i);
+            $overridden_storage = $this->codebase->methods->getStorage($method_id);
+            $replaced_params = self::getReplacedParams($overridden_storage, $param, $i);
+            $first_param = $replaced_params[0] ?? null;
 
             // the template a conditional return type makes of the parameter documents it as well
-            if (array_any(
+            if ($first_param !== null && array_any(
                 $replaced_params,
                 static fn(FunctionLikeParameter $replaced_param): bool => $replaced_param->type !== null
                     && ($replaced_param->has_docblock_type || self::isGeneratedParamTemplate($replaced_param->type)),
             )) {
+                $type = $first_param->type;
+                $binds_template = array_any(
+                    $type?->getTemplateTypes() ?? [],
+                    static fn(TTemplateParam $template): bool
+                        => isset($overridden_storage->template_types[$template->param_name][$template->defining_class]),
+                );
+
                 $documenting_params[$method_id->fq_class_name] = [
                     $method_id,
-                    $replaced_params[0],
-                    self::getSharedType(array_map(
+                    $first_param,
+                    $binds_template ? $type : self::getSharedType(array_map(
                         static fn(FunctionLikeParameter $replaced_param): ?Union => $replaced_param->type,
                         $replaced_params,
                     )),
