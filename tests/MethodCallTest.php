@@ -7492,7 +7492,7 @@ final class MethodCallTest extends TestCase
             ],
             'pdoStatementFetchKeyPair' => [
                 'code' => '<?php
-                    /** @return array<array-key,scalar|null|resource> */
+                    /** @return array<array-key,scalar|null|resource>|false */
                     function fetch_column() {
                         $p = new PDO("sqlite::memory:");
                         $sth = $p->prepare("SELECT 1");
@@ -7723,11 +7723,13 @@ final class MethodCallTest extends TestCase
                         $column = $stmt->fetch(\PDO::FETCH_COLUMN);
                         $named = $stmt->fetch(\PDO::FETCH_NAMED);
                         $pairs = $stmt->fetchAll(\PDO::FETCH_KEY_PAIR);
+                        $pair = $stmt->fetch(\PDO::FETCH_KEY_PAIR);
                         /** @psalm-check-type-exact $num = list<list<null|resource|scalar>> */
                         /** @psalm-check-type-exact $assoc = array<string, null|resource|scalar>|false */
                         /** @psalm-check-type-exact $column = false|null|resource|scalar */
                         /** @psalm-check-type-exact $named = array<string, list<null|resource|scalar>|null|resource|scalar>|false */
                         /** @psalm-check-type-exact $pairs = array<array-key, null|resource|scalar> */
+                        /** @psalm-check-type-exact $pair = array<array-key, null|resource|scalar>|false */
                     }',
             ],
             'dateTimeSecondArg' => [
