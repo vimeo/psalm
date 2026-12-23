@@ -1694,6 +1694,53 @@ final class AtomicTypeComparator
     }
 
     /**
+     * Whether a class could be of every part of two intersections: the parts that no object is of both are unrelated
+     * types that can share a child
+     */
+    public static function mayShareAChild(Codebase $codebase, TNamedObject $first, TNamedObject $second): bool
+    {
+        $second_parts = [$second->setIntersectionTypes([]), ...array_values($second->extra_types)];
+
+        foreach ([$first->setIntersectionTypes([]), ...array_values($first->extra_types)] as $first_part) {
+            foreach ($second_parts as $second_part) {
+                if ($first_part instanceof TNamedObject
+                    && $second_part instanceof TNamedObject
+                    && !self::canBeIdentical($codebase, $first_part, $second_part, false)
+                    && (!AssertionReconciler::canBeIntersected($codebase, $first_part, $second_part)
+                        || self::isClosedToTheClass($codebase, $first_part, $second_part)
+                        || self::isClosedToTheClass($codebase, $second_part, $first_part)
+                        || !self::canUnrelatedObjectsShareAChild($codebase, $first_part, $second_part))
+                ) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Whether PHP keeps $interface for its own classes and their children, and $class is not one of them
+     */
+    private static function isClosedToTheClass(Codebase $codebase, TNamedObject $interface, TNamedObject $class): bool
+    {
+        if (!$codebase->interfaceExists($interface->value) || !$codebase->classExists($class->value)) {
+            return false;
+        }
+
+        foreach (['DateTimeInterface', 'Throwable'] as $closed_interface) {
+            if ((strtolower($interface->value) === strtolower($closed_interface)
+                    || $codebase->interfaceExtends($interface->value, $closed_interface))
+                && !$codebase->classImplements($class->value, $closed_interface)
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Whether a class could be both of two types neither of which extends the other, as `Producer<int>` and
      * `Consumer<string>`: one of them is an interface, the other one is not final, and the type arguments they give the
      * generic interfaces they both extend can be the same
