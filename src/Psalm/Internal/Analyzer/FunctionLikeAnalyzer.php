@@ -4157,7 +4157,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $doc_comment = $this->function->getDocComment();
 
             if ($doc_comment !== null) {
-                $parsed_docblock = DocComment::parsePreservingLength($doc_comment);
+                $parsed_docblock = DocComment::parsePreservingLength($doc_comment, true);
 
                 foreach (['psalm-param', 'phpstan-param', 'param'] as $tag) {
                     foreach ($parsed_docblock->tags[$tag] ?? [] as $param_block) {
