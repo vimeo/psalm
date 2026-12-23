@@ -5403,6 +5403,72 @@ final class ArrayFunctionCallTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['DeprecatedSyntax'],
             ],
+            'arrayReduceKeepsTheStaticTypeOfARelativeCallback' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Box {
+                        /** @var T */
+                        public mixed $value;
+
+                        /** @return static */
+                        public static function make(mixed $carry, mixed $item): static {
+                            throw new Exception();
+                        }
+
+                        /** @return T */
+                        public function get(mixed $carry, mixed $item): mixed {
+                            return $this->value;
+                        }
+                    }
+
+                    /** @extends Box<int> */
+                    abstract class IntBox extends Box {
+                        /**
+                         * @param non-empty-list<int> $l
+                         * @return list<static>
+                         */
+                        public static function makeAll(array $l): array {
+                            return [
+                                array_reduce($l, "static::make"),
+                                array_reduce($l, "self::make"),
+                                array_reduce($l, ["static", "make"]),
+                                array_reduce($l, ["self", "make"]),
+                            ];
+                        }
+
+                        /** @param non-empty-list<int> $l */
+                        public function getInt(array $l): int {
+                            return array_reduce($l, ["parent", "get"]);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
+                'php_version' => '8.1',
+            ],
+            'arrayReduceTakesEachReceiverAndMethodOfAPair' => [
+                'code' => '<?php
+                    class A {
+                        public static function int(mixed $carry, int $item): int {
+                            return $item;
+                        }
+
+                        public static function string(mixed $carry, int $item): string {
+                            return "a" . $item;
+                        }
+                    }
+
+                    /** @param non-empty-list<int> $l */
+                    function f(array $l, ?A $maybe): void {
+                        $a = array_reduce($l, [A::class, rand(0, 1) ? "int" : "string"]);
+                        /** @psalm-check-type-exact $a = int|string */;
+
+                        $b = array_reduce($l, [$maybe, "int"]);
+                        /** @psalm-check-type-exact $b = int */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'arrayReduceTakesACallbackNamedByAVariableOrATemplate' => [
                 'code' => '<?php
                     function add(int $carry, int $item): int {
@@ -11588,7 +11654,7 @@ final class ArrayFunctionCallTest extends TestCase
                     function f(array $l): void {
                         array_reduce($l, [A::class, "add"], "a");
                     }',
-                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:42',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:52',
             ],
             'arrayReduceInitialValueOnlyPartlyAccepted' => [
                 'code' => '<?php

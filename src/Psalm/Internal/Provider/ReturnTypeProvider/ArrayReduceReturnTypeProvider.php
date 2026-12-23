@@ -10,6 +10,7 @@ use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\ArrayType;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
@@ -26,6 +27,7 @@ use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
 
@@ -34,8 +36,6 @@ use function array_any;
 use function array_filter;
 use function count;
 use function explode;
-use function implode;
-use function str_contains;
 use function strtolower;
 
 /**
@@ -112,7 +112,8 @@ final class ArrayReduceReturnTypeProvider implements FunctionReturnTypeProviderI
             $callback_return_type = Type::combineUnionTypes($callable_return_type, $callback_return_type);
         }
 
-        // the initial value is returned only if there is no element to call the callback with
+        // the initial value is returned only if there is no element to call the callback with, but the callback may
+        // return something made of it: no data flow is followed through the parameters of a named one
         return $array_atomic_type && ArrayType::isNonEmpty($array_atomic_type)
             ? $callback_return_type->addParentNodes($initial_type->parent_nodes)
             : Type::combineUnionTypes($callback_return_type, $initial_type);
@@ -136,15 +137,16 @@ final class ArrayReduceReturnTypeProvider implements FunctionReturnTypeProviderI
         ], Type::getMixed());
         $callables = [];
 
-        foreach (self::getCallbacks($statements_analyzer, $callback_type) as $callback) {
-            $callable = CallableTypeComparator::getCallableFromAtomic(
-                $codebase,
-                $callback,
-                $expected_callable,
-                $statements_analyzer,
-                $context,
-                true,
-            );
+        foreach (self::getCallbacks($callback_type) as $callback) {
+            $callable = self::getRelativeCallable($statements_analyzer, $callback, $expected_callable)
+                ?? CallableTypeComparator::getCallableFromAtomic(
+                    $codebase,
+                    $callback,
+                    $expected_callable,
+                    $statements_analyzer,
+                    $context,
+                    true,
+                );
 
             if (!$callable) {
                 return [];
@@ -157,38 +159,32 @@ final class ArrayReduceReturnTypeProvider implements FunctionReturnTypeProviderI
     }
 
     /**
-     * The callbacks of a type: one for each class of a `[$object, "method"]` pair, and those relative to the calling
-     * class (`"self::method"`, `["parent", "method"]`) with the class they stand for. A null one is reported with the
-     * arguments of the call.
+     * The callbacks of a type, one for each class and method of a `[$object, "method"]` pair. A null one is reported
+     * with the arguments of the call.
      *
      * @return list<Atomic>
+     * @psalm-pure
      */
-    private static function getCallbacks(StatementsAnalyzer $statements_analyzer, Union $callback_type): array
+    private static function getCallbacks(Union $callback_type): array
     {
         $callbacks = [];
 
         foreach ($callback_type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof TLiteralString) {
-                $callbacks[] = str_contains($atomic_type->value, '::')
-                    ? self::resolveRelativeClass($statements_analyzer, $atomic_type)
-                    : $atomic_type;
-            } elseif ($atomic_type instanceof TKeyedArray
+            if ($atomic_type instanceof TKeyedArray
                 && isset($atomic_type->properties[0], $atomic_type->properties[1])
                 && count($atomic_type->properties) === 2
             ) {
                 foreach ($atomic_type->properties[0]->getAtomicTypes() as $receiver) {
-                    if ($receiver instanceof TNull) {
-                        continue;
+                    foreach ($atomic_type->properties[1]->getAtomicTypes() as $method_name) {
+                        if (!$receiver instanceof TNull) {
+                            $callbacks[] = TKeyedArray::make(
+                                [new Union([$receiver]), new Union([$method_name])],
+                                null,
+                                null,
+                                true,
+                            );
+                        }
                     }
-
-                    $callbacks[] = TKeyedArray::make([
-                        new Union([
-                            $receiver instanceof TLiteralString
-                                ? self::resolveRelativeClass($statements_analyzer, $receiver)
-                                : $receiver,
-                        ]),
-                        $atomic_type->properties[1],
-                    ], null, null, true);
                 }
             } elseif (!$atomic_type instanceof TNull) {
                 $callbacks[] = $atomic_type;
@@ -199,27 +195,47 @@ final class ArrayReduceReturnTypeProvider implements FunctionReturnTypeProviderI
     }
 
     /**
-     * `self`, `static` or `parent`, alone or before `::`, replaced by the class it stands for
+     * The signature of `"self::method"` or `["parent", "method"]`, called on the class the code is in
      */
-    private static function resolveRelativeClass(
+    private static function getRelativeCallable(
         StatementsAnalyzer $statements_analyzer,
-        TLiteralString $name,
-    ): TLiteralString {
-        $parts = explode('::', $name->value, 2);
+        Atomic $callback,
+        TCallable $expected_callable,
+    ): ?TCallable {
+        if ($callback instanceof TLiteralString) {
+            $parts = explode('::', $callback->value);
+        } elseif ($callback instanceof TKeyedArray) {
+            $parts = [];
 
+            foreach ($callback->properties as $property) {
+                $parts[] = $property->isSingleStringLiteral() ? $property->getSingleStringLiteral()->value : '';
+            }
+        } else {
+            return null;
+        }
+
+        if (count($parts) !== 2) {
+            return null;
+        }
+
+        $calling_class = $statements_analyzer->getFQCLN();
         $class_name = match (strtolower($parts[0])) {
-            'self', 'static' => $statements_analyzer->getFQCLN(),
+            'self', 'static' => $calling_class,
             'parent' => $statements_analyzer->getParentFQCLN(),
             default => null,
         };
 
-        if ($class_name === null) {
-            return $name;
+        if ($calling_class === null || $class_name === null) {
+            return null;
         }
 
-        $parts[0] = $class_name;
-
-        return TLiteralString::make(implode('::', $parts));
+        return CallableTypeComparator::getCallableFromMethodId(
+            $statements_analyzer->codebase,
+            new MethodIdentifier($class_name, strtolower($parts[1])),
+            $expected_callable,
+            new TNamedObject($calling_class, true),
+            false,
+        );
     }
 
     /**
@@ -241,6 +257,11 @@ final class ArrayReduceReturnTypeProvider implements FunctionReturnTypeProviderI
         $carry_param = $callable->params[0] ?? null;
 
         if ($carry_param === null) {
+            // a named function or method without parameters is reported with the arguments of the call
+            if (!$callable instanceof TClosure) {
+                return;
+            }
+
             IssueBuffer::maybeAdd(
                 new InvalidArgument(
                     'The closure passed to array_reduce must take at least one parameter',
@@ -283,10 +304,10 @@ final class ArrayReduceReturnTypeProvider implements FunctionReturnTypeProviderI
         IssueBuffer::maybeAdd(
             new $issue_class(
                 'The first param of the closure passed to array_reduce must take '
-                    . Type::combineUnionTypes($return_type, $initial_type)
-                    . ' but only accepts ' . $param_type,
-                // a named function may be declared in another file
-                $callback_arg instanceof PhpParser\Node\FunctionLike && $carry_param->type_location
+                    . (string) Type::combineUnionTypes($return_type, $initial_type)
+                    . ' but only accepts ' . (string) $param_type,
+                // a function may be declared in another file
+                $carry_param->type_location?->file_path === $statements_analyzer->getFilePath()
                     ? $carry_param->type_location
                     : new CodeLocation($statements_analyzer, $callback_arg),
             ),
