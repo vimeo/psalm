@@ -1321,23 +1321,29 @@ final class AssertionFinder
             $this_class_name,
         )) {
             $if_types = $tmp_if_types;
-        } elseif ($function_id !== null
-            && isset(self::CTYPE_PATTERNS[$function_id])
-            && $first_arg !== null
-            && $source instanceof StatementsAnalyzer
-        ) {
-            $if_types = self::getCtypeAssertions(
-                $first_arg->value,
-                self::CTYPE_PATTERNS[$function_id],
-                $source,
-                $this_class_name,
-            );
         } elseif (($function_id === 'is_a' || $function_id === 'is_subclass_of')
             && $source instanceof StatementsAnalyzer
         ) {
             return self::getIsaAssertions($args, $function_id, $source, $this_class_name, $first_var_name);
         } elseif ($function_id === 'is_callable') {
-            $if_types = self::getIsCallableAssertions($first_arg?->value, $first_var_name, $source, $this_class_name);
+            if ($first_var_name) {
+                $if_types[$first_var_name] = [[new IsType(new TCallable())]];
+            } elseif ($first_arg !== null
+                && $first_arg->value instanceof PhpParser\Node\Expr\Array_
+                && isset($first_arg->value->items[0], $first_arg->value->items[1])
+                && $first_arg->value->items[1]->value instanceof PhpParser\Node\Scalar\String_
+            ) {
+                $first_var_name_in_array_argument = ExpressionIdentifier::getExtendedVarId(
+                    $first_arg->value->items[0]->value,
+                    $this_class_name,
+                    $source,
+                );
+                if ($first_var_name_in_array_argument) {
+                    $if_types[$first_var_name_in_array_argument] = [
+                        [new HasMethod($first_arg->value->items[1]->value->value, true)],
+                    ];
+                }
+            }
         } elseif ($function_id === 'class_exists') {
             if ($first_var_name) {
                 $class_string_type = new TClassString('object', null, self::isLoadedExistsCheck($args));
@@ -3202,6 +3208,20 @@ final class AssertionFinder
             }
         }
 
+        if ($if_types === []
+            && $first_arg_expr !== null
+            && $source instanceof StatementsAnalyzer
+            && $function_id !== null
+            && isset(self::CTYPE_PATTERNS[$function_id])
+        ) {
+            return self::getCtypeAssertions(
+                $first_arg_expr,
+                self::CTYPE_PATTERNS[$function_id],
+                $source,
+                $this_class_name,
+            );
+        }
+
         return $if_types;
     }
 
@@ -4938,37 +4958,6 @@ final class AssertionFinder
         $assertions = [...$assertions, ...$matches_assertions];
 
         return $assertions === [] ? [] : [$assertions];
-    }
-
-    /**
-     * @return array<string, non-empty-list<non-empty-list<Assertion>>>
-     */
-    private static function getIsCallableAssertions(
-        ?PhpParser\Node\Expr $argument,
-        ?string $var_name,
-        FileSource $source,
-        ?string $this_class_name,
-    ): array {
-        if ($var_name) {
-            return [$var_name => [[new IsType(new TCallable())]]];
-        }
-
-        if ($argument instanceof PhpParser\Node\Expr\Array_
-            && isset($argument->items[0], $argument->items[1])
-            && $argument->items[1]->value instanceof PhpParser\Node\Scalar\String_
-        ) {
-            $object_var_name = ExpressionIdentifier::getExtendedVarId(
-                $argument->items[0]->value,
-                $this_class_name,
-                $source,
-            );
-
-            if ($object_var_name) {
-                return [$object_var_name => [[new HasMethod($argument->items[1]->value->value, true)]]];
-            }
-        }
-
-        return [];
     }
 
     /**
