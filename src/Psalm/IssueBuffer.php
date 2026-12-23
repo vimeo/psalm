@@ -1193,6 +1193,8 @@ final class IssueBuffer
         // a run stopped at its deadline (--timeout) only knows the files it analysed
         $stopped = Deadline::hasStopped();
         $is_complete = $is_full && !$stopped;
+        // the statistics read the storage of every file, which the files a stopped scan didn't reach don't have
+        $add_stats = $add_stats && !$stopped;
 
         foreach ($codebase->config->config_issues as $issue) {
             self::maybeAdd($issue);
