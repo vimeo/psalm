@@ -727,6 +727,141 @@ final class ConditionalReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'conditionalReturnTypeOfTrueOrFalseOnAParamAssertsTheConditionOnIt' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $value
+                     * @return ($value is int|string ? true : false)
+                     */
+                    function isIntOrString($value): bool {
+                        return is_int($value) || is_string($value);
+                    }
+
+                    /**
+                     * @param mixed $value
+                     * @return ($value is not null ? true : false)
+                     */
+                    function isNotNull($value): bool {
+                        return $value !== null;
+                    }
+
+                    final class Check {
+                        /**
+                         * @param mixed $value
+                         * @return ($value is int ? true : false)
+                         */
+                        public function isInt($value): bool {
+                            return is_int($value);
+                        }
+
+                        /**
+                         * @param mixed $value
+                         * @return ($value is int ? true : false)
+                         */
+                        public static function isIntStatic($value): bool {
+                            return is_int($value);
+                        }
+                    }
+
+                    /** @return int|string|float */
+                    function scalar() {
+                        return 1;
+                    }
+
+                    function exception(): ?Exception {
+                        return null;
+                    }
+
+                    $u = scalar();
+                    $e = exception();
+                    $intOrString = isIntOrString($u) ? $u : null;
+                    $float = isIntOrString($u) ? null : $u;
+                    $exception = isNotNull($e) ? $e : false;
+                    $null = isNotNull($e) ? false : $e;
+                    $int = (new Check())->isInt($u) ? $u : null;
+                    $intStatic = Check::isIntStatic($u) ? $u : null;',
+                'assertions' => [
+                    '$intOrString' => 'int|null|string',
+                    '$float' => 'float|null',
+                    '$exception' => 'Exception|false',
+                    '$null' => 'false|null',
+                    '$int' => 'int|null',
+                    '$intStatic' => 'int|null',
+                ],
+            ],
+            'conditionalReturnTypeOfVoidOrNeverOnAParamAssertsTheConditionOnIt' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $value
+                     * @return ($value is int ? void : never)
+                     */
+                    function assertInt($value): void {
+                        if (!is_int($value)) {
+                            throw new Exception();
+                        }
+                    }
+
+                    /**
+                     * @param mixed $value
+                     * @return ($value is string ? never : void)
+                     */
+                    function assertNotString($value): void {
+                        if (is_string($value)) {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @return int|string|float */
+                    function scalar() {
+                        return 1;
+                    }
+
+                    $int = scalar();
+                    assertInt($int);
+                    $notString = scalar();
+                    assertNotString($notString);',
+                'assertions' => [
+                    '$int' => 'int',
+                    '$notString' => 'float|int',
+                ],
+            ],
+            'conditionalReturnTypeAssertsNothingWhereTheDocblockAssertsOrTheParamIsAReference' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $value
+                     * @psalm-assert-if-true string $value
+                     * @return ($value is int ? true : false)
+                     */
+                    function explicit($value): bool {
+                        return true;
+                    }
+
+                    /**
+                     * @param mixed $value
+                     * @param-out int $value
+                     * @return ($value is string ? true : false)
+                     */
+                    function byRef(&$value): bool {
+                        $was_string = is_string($value);
+                        $value = 1;
+
+                        return $was_string;
+                    }
+
+                    /** @return int|string|float */
+                    function scalar() {
+                        return 1;
+                    }
+
+                    $u = scalar();
+                    $string = explicit($u) ? $u : null;
+                    $v = scalar();
+                    $int = byRef($v) ? $v : null;',
+                'assertions' => [
+                    '$string' => 'null|string',
+                    '$int' => 'int|null',
+                ],
+            ],
             'negatedConditionalReturnType' => [
                 'code' => '<?php
                     /**
@@ -6385,6 +6520,23 @@ final class ConditionalReturnTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidReturnStatement',
+            ],
+            'assertionOfAConditionalReturnTypeOfVoidOrNeverThatCannotHoldIsReported' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $value
+                     * @return ($value is int ? void : never)
+                     */
+                    function assertInt($value): void {
+                        if (!is_int($value)) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function f(string $s): void {
+                        assertInt($s);
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:25 - Type string for $s is never int',
             ],
             'conditionalOfAnImplementationOnPartOfTheGuidesValuesIsComparedByBothBranches' => [
                 'code' => '<?php
