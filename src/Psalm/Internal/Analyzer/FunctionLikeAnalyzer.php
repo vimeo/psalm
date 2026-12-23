@@ -3662,10 +3662,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         Context $context,
     ): void {
         foreach ($this->function->params as $param) {
-            $this->migrateNativeType($codebase, $param->type, $context);
+            $codebase->classlikes->handleNativeTypeInMigration($codebase, $this, $param->type, $context);
         }
 
-        $this->migrateNativeType($codebase, $this->function->returnType, $context);
+        $codebase->classlikes->handleNativeTypeInMigration($codebase, $this, $this->function->returnType, $context);
 
         $codebase->classlikes->handleTemplatesInMigration(
             $codebase,
@@ -3729,38 +3729,6 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $location,
             $context->calling_method_id,
         );
-    }
-
-    private function migrateNativeType(
-        Codebase $codebase,
-        PhpParser\Node\ComplexType|PhpParser\Node\Identifier|PhpParser\Node\Name|null $type,
-        Context $context,
-    ): void {
-        if ($type instanceof PhpParser\Node\NullableType) {
-            $this->migrateNativeType($codebase, $type->type, $context);
-        } elseif ($type instanceof PhpParser\Node\UnionType || $type instanceof PhpParser\Node\IntersectionType) {
-            foreach ($type->types as $inner_type) {
-                $this->migrateNativeType($codebase, $inner_type, $context);
-            }
-        } elseif ($type instanceof PhpParser\Node\Name && $type->toLowerString() !== 'static') {
-            $resolved_name = ClassLikeAnalyzer::getFQCLNFromNameObject($type, $this->getAliases());
-
-            if ($resolved_name === 'self' && $context->self) {
-                $resolved_name = $context->self;
-            } elseif ($resolved_name === 'parent') {
-                $resolved_name = $this->getParentFQCLN() ?? $resolved_name;
-            }
-
-            $codebase->classlikes->handleClassLikeReferenceInMigration(
-                $codebase,
-                $this,
-                $type,
-                $resolved_name,
-                $context,
-                false,
-                true,
-            );
-        }
     }
 
     /**
