@@ -7,6 +7,7 @@ namespace Psalm\Internal\Codebase;
 use PhpParser\Node\Arg;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\Closure as ClosureNode;
+use PhpParser\Node\Name;
 use Psalm\Aliases;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
@@ -437,6 +438,66 @@ final class Functions
         $namespace = $source->getNamespace();
 
         return ($namespace ? $namespace . '\\' : '') . $function_name;
+    }
+
+    /**
+     * PHP falls back to the global function only for an unqualified name that `use function` doesn't import
+     */
+    public static function canBeGlobalFunction(Name $name, StatementsSource $source): bool
+    {
+        return $name->isUnqualified()
+            && !isset($source->getAliases()->functions[strtolower($name->getFirst())]);
+    }
+
+    /**
+     * The function a call of $name calls, whether or not it exists: the function of the namespace or the imported one,
+     * or the global one PHP falls back to
+     *
+     * @return non-empty-lowercase-string
+     */
+    public function getCalledFunctionId(Name $name, StatementsAnalyzer $statements_analyzer): string
+    {
+        $written_name = $name->toLowerString();
+
+        if ($name->isFullyQualified()) {
+            return $written_name;
+        }
+
+        $function_id = strtolower(
+            $this->getFullyQualifiedFunctionNameFromString($name->toString(), $statements_analyzer),
+        );
+
+        return $function_id !== $written_name
+            && self::canBeGlobalFunction($name, $statements_analyzer)
+            && !$this->functionExists($statements_analyzer, $function_id)
+                ? $written_name
+                : $function_id;
+    }
+
+    /**
+     * The one of the global functions that a call of $name calls, if it calls one of them
+     *
+     * @template T as lowercase-string
+     * @param list<T> $function_ids
+     * @return T|null
+     */
+    public function getCalledFunctionAmong(
+        Name $name,
+        StatementsAnalyzer $statements_analyzer,
+        array $function_ids,
+    ): ?string {
+        $written_name = $name->toLowerString();
+
+        // only an import gives a global function another name: most calls need no resolution
+        if (!in_array($written_name, $function_ids, true)
+            && !isset($statements_analyzer->getAliases()->functions[$written_name])
+        ) {
+            return null;
+        }
+
+        $function_id = $this->getCalledFunctionId($name, $statements_analyzer);
+
+        return in_array($function_id, $function_ids, true) ? $function_id : null;
     }
 
     /**
