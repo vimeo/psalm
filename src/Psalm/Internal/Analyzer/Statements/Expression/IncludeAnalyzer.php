@@ -294,7 +294,7 @@ final class IncludeAnalyzer
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-props
      */
     private static function skipChecksOfUnresolvableInclude(Config $config, Context $context): void
     {
@@ -378,13 +378,17 @@ final class IncludeAnalyzer
     ): ?string {
         $path_to_file = self::getPathTo($path_expr, $type_provider, $includer_path);
 
-        if ($path_to_file === null || $path_to_file === '') {
+        if ($path_to_file === null) {
             return null;
         }
 
         if (Path::isRelative($path_to_file)) {
-            $path_to_file = self::resolveIncludePath($path_to_file, dirname($includer_path))
-                ?? $config->base_dir . DIRECTORY_SEPARATOR . $path_to_file;
+            $path_to_file = self::resolveIncludePath($path_to_file, dirname($includer_path)) ?? $path_to_file;
+        }
+
+        // the include_path may have relative directories
+        if (Path::isRelative($path_to_file)) {
+            $path_to_file = $config->base_dir . DIRECTORY_SEPARATOR . $path_to_file;
         }
 
         return self::normalizeFilePath($path_to_file);
@@ -436,7 +440,7 @@ final class IncludeAnalyzer
             $left_string = self::getPathTo($stmt->left, $type_provider, $file_path);
             $right_string = self::getPathTo($stmt->right, $type_provider, $file_path);
 
-            if ($left_string && $right_string) {
+            if ($left_string !== null && $right_string !== null) {
                 return $left_string . $right_string;
             }
         } elseif ($stmt instanceof PhpParser\Node\Expr\FuncCall
@@ -465,7 +469,7 @@ final class IncludeAnalyzer
 
             $path = self::getPathTo($args[0]->value, $type_provider, $file_path);
 
-            return $path && $dir_level >= 1 ? dirname($path, $dir_level) : null;
+            return $path !== null && $dir_level >= 1 ? dirname($path, $dir_level) : null;
         } elseif ($stmt instanceof PhpParser\Node\Expr\ConstFetch) {
             $const_name = $stmt->name->toString();
 
