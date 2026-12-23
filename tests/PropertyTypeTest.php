@@ -12602,6 +12602,42 @@ final class PropertyTypeTest extends TestCase
                         /** @psalm-check-type-exact $q = \'a\' */
                     }',
             ],
+            'unsetPropertyOfACastObjectIsRemovedFromItsShape' => [
+                'code' => '<?php
+                    function f(): void {
+                        $s = (object) ["a" => "v", "b" => 1];
+                        unset($s->a);
+                        /** @psalm-check-type-exact $s = object{b: 1}&stdClass */
+                        unset($s->b);
+                        /** @psalm-check-type-exact $s = stdClass */
+                    }',
+            ],
+            'unsetPropertyOfAnObjectShapeParamIsRemovedFromItsShape' => [
+                'code' => '<?php
+                    /** @param object{a: int, b: string}|stdClass $o */
+                    function f(object $o): void {
+                        unset($o->a);
+                        /** @psalm-check-type-exact $o = object{b: string}|stdClass */
+                    }',
+            ],
+            'unsetLastPropertyOfAnObjectShapeParamLeavesAnObject' => [
+                'code' => '<?php
+                    /** @param object{a: int} $o */
+                    function f(object $o): void {
+                        unset($o->a);
+                        /** @psalm-check-type-exact $o = object */
+                    }',
+            ],
+            'unsetPropertyOfAnObjectShapeInABranchIsCombined' => [
+                'code' => '<?php
+                    /** @param object{a: int, b: string} $o */
+                    function f(object $o, bool $c): void {
+                        if ($c) {
+                            unset($o->a);
+                        }
+                        /** @psalm-check-type-exact $o = object{a: int, b: string}|object{b: string} */
+                    }',
+            ],
             'castObjectPropertyAssignedBeforeABranchWritingAnotherOfItsPropertiesKeepsItsType' => [
                 'code' => '<?php
                     function w(stdClass $o): void {

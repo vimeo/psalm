@@ -31,9 +31,12 @@ use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
+use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNonEmptyMixed;
 use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TObject;
+use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
@@ -223,6 +226,21 @@ final class UnsetAnalyzer
             // "possibly assigned" also stands for "possibly unset": either way it differs from the outer scope
             $context->possibly_assigned_var_ids[$var_id] = true;
             unset($context->references_possibly_from_confusing_scope[$var_id]);
+
+            if ($var instanceof PhpParser\Node\Expr\PropertyFetch && $var->name instanceof PhpParser\Node\Identifier) {
+                $object_var_id = ExpressionIdentifier::getExtendedVarId(
+                    $var->var,
+                    $statements_analyzer->getFQCLN(),
+                    $statements_analyzer,
+                );
+
+                if ($object_var_id !== null && isset($context->vars_in_scope[$object_var_id])) {
+                    $context->vars_in_scope[$object_var_id] = self::removeShapeProperty(
+                        $context->vars_in_scope[$object_var_id],
+                        $var->name->name,
+                    );
+                }
+            }
         } elseif ($var instanceof PhpParser\Node\Expr\PropertyFetch) {
             $object_var_id = ExpressionIdentifier::getExtendedVarId(
                 $var->var,
@@ -235,6 +253,85 @@ final class UnsetAnalyzer
                 $context->forgetFoundProperty($object_var_id . '->{}');
             }
         }
+    }
+
+    /**
+     * An object shape no longer has a property that is unset
+     *
+     * @psalm-pure
+     */
+    private static function removeShapeProperty(Union $object_type, string $property_name): Union
+    {
+        $atomic_types = [];
+        $changed = false;
+
+        foreach ($object_type->getAtomicTypes() as $atomic_type) {
+            $new_atomic_type = self::removeShapePropertyOfAtomic($atomic_type, $property_name);
+            $changed = $changed || $new_atomic_type !== $atomic_type;
+            $atomic_types[] = $new_atomic_type;
+        }
+
+        return $changed ? $object_type->setTypes($atomic_types) : $object_type;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function removeShapePropertyOfAtomic(Atomic $atomic_type, string $property_name): Atomic
+    {
+        if ($atomic_type instanceof TObjectWithProperties) {
+            $shape = self::removePropertyOfShape($atomic_type, $property_name);
+
+            if ($shape !== null) {
+                return $shape;
+            }
+
+            // what the shape was intersected with is left
+            $extra_types = $atomic_type->extra_types;
+            $first_extra_type = array_shift($extra_types);
+
+            return $first_extra_type === null
+                ? new TObject($atomic_type->from_docblock)
+                : $first_extra_type->setIntersectionTypes($extra_types);
+        }
+
+        if (!$atomic_type instanceof TNamedObject || $atomic_type->extra_types === []) {
+            return $atomic_type;
+        }
+
+        $extra_types = [];
+        foreach ($atomic_type->extra_types as $key => $extra_type) {
+            if ($extra_type instanceof TObjectWithProperties) {
+                $extra_type = self::removePropertyOfShape($extra_type, $property_name);
+
+                if ($extra_type === null) {
+                    continue;
+                }
+            }
+
+            $extra_types[$key] = $extra_type;
+        }
+
+        return $atomic_type->setIntersectionTypes($extra_types);
+    }
+
+    /**
+     * The shape without the property, or null when nothing is left of it
+     *
+     * @psalm-pure
+     */
+    private static function removePropertyOfShape(
+        TObjectWithProperties $shape,
+        string $property_name,
+    ): ?TObjectWithProperties {
+        if (!isset($shape->properties[$property_name])) {
+            return $shape;
+        }
+
+        $properties = $shape->properties;
+        unset($properties[$property_name]);
+
+        return $properties === [] && $shape->methods === [] ? null : $shape->setProperties($properties);
     }
 
     /**
