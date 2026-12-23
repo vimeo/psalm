@@ -345,15 +345,11 @@ final class ArrayMultisortParamsProvider implements FunctionParamsProviderInterf
         }
 
         [$key_type, $value_type] = $shape->fallback_params;
-        $sorted_shape = TKeyedArray::make(
-            $shape->properties,
-            $shape->class_strings,
-            [Type::combineUnionTypes($key_type, Type::getListKey()), $value_type],
-            false,
-            $shape->from_docblock,
-        );
 
-        return $sorted_shape instanceof TKeyedArray ? $sorted_shape->keepFlagsOf($shape) : $sorted_shape;
+        return $shape->withItems(
+            $shape->properties,
+            [Type::combineUnionTypes($key_type, Type::getListKey()), $value_type],
+        );
     }
 
     private static function report(
