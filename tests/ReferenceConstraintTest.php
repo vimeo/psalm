@@ -315,6 +315,50 @@ final class ReferenceConstraintTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'nullAssignedToAByRefParamWithAConditionalParamOutThatAllowsNull' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int|null
+                     * @param T $t
+                     * @param-out (T is null ? null : int) $foo
+                     */
+                    function f($t, ?int &$foo): void {
+                        if ($t === null) {
+                            $foo = null;
+                        } else {
+                            $foo = $t * 2;
+                        }
+                    }
+
+                    f(null, $null);
+                    f(2, $int);',
+                'assertions' => [
+                    '$null===' => 'null',
+                    '$int===' => 'int',
+                ],
+            ],
+            'byRefParamLeftNullOrAppendedToWithAConditionalParamOutOnItsTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of string|null
+                     * @param T $arg
+                     * @param-out (T is null ? null : non-empty-string) $arg
+                     */
+                    function maybeAppendSomething(?string &$arg): void {
+                        if ($arg !== null) {
+                            $arg .= "bar";
+                        }
+                    }
+
+                    $s = "a";
+                    maybeAppendSomething($s);
+                    $n = null;
+                    maybeAppendSomething($n);',
+                'assertions' => [
+                    '$s===' => 'non-empty-string',
+                    '$n===' => 'null',
+                ],
+            ],
             'byRefParamOfATemplateThatALaterArgumentBindsToo' => [
                 'code' => '<?php
                     /**
@@ -2629,6 +2673,18 @@ final class ReferenceConstraintTest extends TestCase
                                 $v = "s";
                             }
                         }
+                    }',
+                'error_message' => 'ReferenceConstraintViolation',
+            ],
+            'nullAssignedToAByRefParamWithAConditionalParamOutThatDoesNotAllowNull' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int|null
+                     * @param T $t
+                     * @param-out (T is null ? int : string) $foo
+                     */
+                    function f($t, ?string &$foo): void {
+                        $foo = null;
                     }',
                 'error_message' => 'ReferenceConstraintViolation',
             ],
