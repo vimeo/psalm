@@ -4691,14 +4691,27 @@ final class AssertionFinder
             return [];
         }
 
-        if ($third_arg instanceof PhpParser\Node\Expr\ConstFetch) {
+        $allow_string_certain = true;
+
+        if ($third_arg === null) {
+            $allow_string = $strict_subclass;
+        } elseif ($third_arg instanceof PhpParser\Node\Expr\ConstFetch) {
             if (!self::isBoolLiteral($third_arg)) {
                 return [];
             }
 
             $allow_string = self::isBoolLiteral($third_arg, true);
         } else {
-            $allow_string = $strict_subclass;
+            $third_arg_type = $source->node_data->getType($third_arg);
+
+            if ($third_arg_type !== null && $third_arg_type->isTrue()) {
+                $allow_string = true;
+            } elseif ($third_arg_type !== null && $third_arg_type->isFalse()) {
+                $allow_string = false;
+            } else {
+                $allow_string = $strict_subclass;
+                $allow_string_certain = false;
+            }
         }
 
         // a trait compared with the name of one of the classes using it
@@ -4738,7 +4751,7 @@ final class AssertionFinder
 
         return $classes === [] ? [] : [[$first_var_name => array_map(
             static fn(TNamedObject|TTemplateParamClass $class): array => [
-                new IsAClass($class, $allow_string, $strict_subclass),
+                new IsAClass($class, $allow_string, $strict_subclass, $allow_string_certain),
             ],
             $classes,
         )]];

@@ -67710,8 +67710,8 @@ return array (
   'pg_exec' => 
   array (
     0 => 'false|resource',
-    'connection=' => 'resource',
-    'query=' => 'string',
+    'connection' => 'resource',
+    'query' => 'string',
     -2 => 'none',
   ),
   'pg_exec\'1' => 
@@ -67723,9 +67723,9 @@ return array (
   'pg_execute' => 
   array (
     0 => 'false|resource',
-    'connection=' => 'resource',
-    'stmtname=' => 'string',
-    'params=' => 'array<array-key, mixed>',
+    'connection' => 'resource',
+    'stmtname' => 'string',
+    'params' => 'array<array-key, mixed>',
     -2 => 'none',
   ),
   'pg_execute\'1' => 
@@ -68248,9 +68248,9 @@ return array (
   'pg_prepare' => 
   array (
     0 => 'false|resource',
-    'connection=' => 'resource',
-    'stmtname=' => 'string',
-    'query=' => 'string',
+    'connection' => 'resource',
+    'stmtname' => 'string',
+    'query' => 'string',
     -2 => 'none',
   ),
   'pg_prepare\'1' => 
@@ -68263,8 +68263,8 @@ return array (
   'pg_put_line' => 
   array (
     0 => 'bool',
-    'connection=' => 'resource',
-    'query=' => 'string',
+    'connection' => 'resource',
+    'query' => 'string',
     -2 => 'none',
   ),
   'pg_put_line\'1' => 
@@ -68276,8 +68276,8 @@ return array (
   'pg_query' => 
   array (
     0 => 'false|resource',
-    'connection=' => 'resource',
-    'query=' => 'string',
+    'connection' => 'resource',
+    'query' => 'string',
     -2 => 'none',
   ),
   'pg_query\'1' => 
@@ -68289,9 +68289,9 @@ return array (
   'pg_query_params' => 
   array (
     0 => 'false|resource',
-    'connection=' => 'resource',
-    'query=' => 'string',
-    'params=' => 'array<array-key, mixed>',
+    'connection' => 'resource',
+    'query' => 'string',
+    'params' => 'array<array-key, mixed>',
     -2 => 'none',
   ),
   'pg_query_params\'1' => 

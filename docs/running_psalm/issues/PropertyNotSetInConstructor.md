@@ -22,3 +22,37 @@ class A {
     public function __construct() {}
 }
 ```
+
+A property set in a private or final method the constructor calls on `$this` is set, also through `call_user_func()` or `call_user_func_array()`:
+
+```php
+<?php
+
+final class A {
+    private int $a; // no issue
+    private int $b; // no issue
+    private int $c; // PropertyNotSetInConstructor
+
+    public function __construct(self $other) {
+        $this->initA();
+        call_user_func([$this, 'initB']);
+        call_user_func([$other, 'initC']);
+    }
+
+    private function initA(): void {
+        $this->a = 1;
+    }
+
+    private function initB(): void {
+        $this->b = 2;
+    }
+
+    private function initC(): void {
+        $this->c = 3;
+    }
+
+    public function sum(): int {
+        return $this->a + $this->b + $this->c;
+    }
+}
+```

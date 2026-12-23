@@ -28,6 +28,7 @@ use function is_array;
 use function is_int;
 use function json_encode;
 use function ksort;
+use function preg_match;
 use function str_contains;
 use function str_ends_with;
 use function strncmp;
@@ -253,7 +254,11 @@ function assertEntryParameters(
  */
 function assertParameter(string $func, array $custom, array $base): array
 {
-    if ($func !== 'version_compare') {
+    // reflection makes optional what only the calls taking another signature leave out: pg_query($query) takes the one
+    // without the connection
+    if ($func !== 'version_compare'
+        && !preg_match('/^pg_(exec|execute|prepare|put_line|query|query_params)$/', $func)
+    ) {
         $custom['optional'] = $base['optional'];
     }
     $custom['variadic'] = $base['variadic'];

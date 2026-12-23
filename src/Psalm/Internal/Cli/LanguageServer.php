@@ -328,6 +328,10 @@ final class LanguageServer
             $clientConfiguration->findUnusedCode = 'auto';
         }
 
+        if (isset($options['find-dead-code'])) {
+            $clientConfiguration->findUnusedVariables = true;
+        }
+
         $clientConfiguration->logLevel = isset($options['verbose']) ? MessageType::LOG : MessageType::INFO;
 
         $clientConfiguration->TCPServerAddress = isset($options['tcp']) && is_string($options['tcp'])

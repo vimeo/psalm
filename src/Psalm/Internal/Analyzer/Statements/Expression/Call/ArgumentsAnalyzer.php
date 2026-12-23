@@ -29,6 +29,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\DataFlowGraph;
+use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\DecodingCalls;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\InternalTaintSourceMap;
@@ -4336,6 +4337,21 @@ final class ArgumentsAnalyzer
                     $call_location,
                     $by_ref_out_type,
                 );
+            }
+
+            // a variable a column of the rows of a statement is bound to (mysqli_stmt::bind_result())
+            if (($graph = $statements_analyzer->getTaintFlowGraphWithSuppressed())
+                && ($bound_node = DatabaseTaints::getBoundResultNode(
+                    $statements_analyzer,
+                    $method_identifier !== null
+                        ? (string) ($codebase->methods->getDeclaringMethodId($method_identifier) ?? $method_identifier)
+                        : $method_id,
+                    $arg,
+                    $argument_offset,
+                )) !== null
+            ) {
+                $graph->addNode($bound_node);
+                $by_ref_out_type = $by_ref_out_type->addParentNodes([$bound_node->id => $bound_node]);
             }
 
             // a builtin reading from outside the program into this parameter (socket_recv(), ...)
