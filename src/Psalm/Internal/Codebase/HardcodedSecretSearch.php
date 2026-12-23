@@ -776,7 +776,6 @@ final class HardcodedSecretSearch
                 && !self::isDispatch($origin_id)
                 && !str_contains($origin_id, ' from ')
                 && !str_contains($origin_id, TaintFlowGraph::SPECIALIZATION_SEPARATOR)
-                && !str_starts_with($origin_id, 'specialized ' . self::DISPATCH)
             ) {
                 $this->contexts[$context][0][self::getFunction($origin_id)] = true;
                 $this->reach($context, $origin_id, $this->states[$state][2], $state);
@@ -906,7 +905,7 @@ final class HardcodedSecretSearch
         if (!isset($this->arguments[$param_id])) {
             $this->arguments[$param_id] = [];
             foreach ((array) ($this->origins[$param_id] ?? []) as $origin_id) {
-                if (self::isDispatch($origin_id) || str_starts_with($origin_id, 'specialized ' . self::DISPATCH)) {
+                if (self::isDispatch($origin_id)) {
                     $place = self::getFunction($origin_id);
                 } else {
                     [, $file_path, $start] = $this->getPlace($origin_id);
