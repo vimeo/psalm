@@ -153,6 +153,32 @@ final class ArrayAssignmentAnalyzer
     }
 
     /**
+     * What was known of a variable or an item a call writes to no longer holds, nor what was known of the array
+     * holding it when the key isn't known
+     */
+    public static function forgetClausesOfWrittenLocation(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $stmt,
+        Context $context,
+    ): void {
+        $class_name = $statements_analyzer->getFQCLN();
+        $var_id = ExpressionIdentifier::getExtendedVarId($stmt, $class_name, $statements_analyzer);
+
+        while ($var_id === null && $stmt instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+            $stmt = $stmt->var;
+            $var_id = ExpressionIdentifier::getExtendedVarId($stmt, $class_name, $statements_analyzer);
+        }
+
+        if ($var_id !== null) {
+            $context->removeVarFromConflictingClauses(
+                $var_id,
+                $context->vars_in_scope[$var_id] ?? null,
+                $statements_analyzer,
+            );
+        }
+    }
+
+    /**
      * @param bool $assigns_root_property false when a reference to the item is only taken: a property holding the
      *     array then only has its type updated, it isn't assigned
      * @param bool $by_reference whether the item is passed by reference (or a reference to it is taken)
@@ -376,15 +402,7 @@ final class ArrayAssignmentAnalyzer
 
         // the clauses of an item that is assigned are dropped by AssignmentAnalyzer
         if ($by_reference) {
-            $item_var_id = ExpressionIdentifier::getExtendedVarId(
-                $stmt,
-                $statements_analyzer->getFQCLN(),
-                $statements_analyzer,
-            );
-
-            if ($item_var_id !== null) {
-                $context->removeVarFromConflictingClauses($item_var_id, $assignment_type, $statements_analyzer);
-            }
+            self::forgetClausesOfWrittenLocation($statements_analyzer, $stmt, $context);
         }
 
         if ($root_array_expr instanceof PhpParser\Node\Expr\MethodCall
@@ -2511,7 +2529,7 @@ final class ArrayAssignmentAnalyzer
      * @param list<TLiteralInt|TLiteralString> $key_values
      * @psalm-pure
      */
-    private static function getCopyPathType(Union $array_type, array $key_values): string
+    public static function getCopyPathType(Union $array_type, array $key_values): string
     {
         return count($key_values) === 1 && !$array_type->by_ref
             ? self::getOverwritePathType($array_type, $key_values[0])
@@ -2523,7 +2541,7 @@ final class ArrayAssignmentAnalyzer
      * the write replaces what the array held under the key of $item, what $item keeps only flows through it. The
      * variable use graph follows the array through that write whatever the key.
      */
-    private static function fetchItemOfAnOverwrittenKey(
+    public static function fetchItemOfAnOverwrittenKey(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr $item,
         ?string $item_var_id,
@@ -3601,17 +3619,20 @@ final class ArrayAssignmentAnalyzer
         );
 
         $written_key_type = $current_dim ? $statements_analyzer->node_data->getType($current_dim) : null;
+
+        if ($written_key_type) {
+            $written_key_type = $written_key_type->hasMixed()
+                ? Type::getArrayKey()
+                : ArrayFetchAnalyzer::castOffsetTypeOfAWrite(
+                    ArrayFetchAnalyzer::replaceOffsetTypeWithInts($written_key_type),
+                );
+        }
+
         $child_shape = $current_dim && !$written_key_type
             ? null
             : self::writeUnknownKeyOfTheRootShape(
                 $array_type,
-                $written_key_type
-                    ? ($written_key_type->hasMixed()
-                        ? Type::getArrayKey()
-                        : ArrayFetchAnalyzer::castOffsetTypeOfAWrite(
-                            ArrayFetchAnalyzer::replaceOffsetTypeWithInts($written_key_type),
-                        ))
-                    : null,
+                $written_key_type,
                 $current_type,
                 $is_existing_offset_of_list,
                 $holds_nested_write,
@@ -3624,7 +3645,7 @@ final class ArrayAssignmentAnalyzer
             ? Type::getNonEmptyList($item_type)
             : new Union([
                 new TNonEmptyArray([
-                    $written_key_type && !$written_key_type->hasMixed() ? $written_key_type : Type::getArrayKey(),
+                    $written_key_type ?? Type::getArrayKey(),
                     $item_type,
                 ]),
             ]);
@@ -3991,7 +4012,7 @@ final class ArrayAssignmentAnalyzer
      *
      * @psalm-pure
      */
-    private static function getOnlyLiteralKey(Union $written_key_type): int|string|null
+    public static function getOnlyLiteralKey(Union $written_key_type): int|string|null
     {
         // not isSingle(): that takes several literals of one kind for a single type
         $written_atomics = $written_key_type->getAtomicTypes();
@@ -4018,7 +4039,7 @@ final class ArrayAssignmentAnalyzer
     /**
      * The type of the offset of a var id (`'k'`, `0`, `$k`), array-key when it isn't known
      */
-    private static function getTypeOfOffset(Context $context, string $offset): Union
+    public static function getTypeOfOffset(Context $context, string $offset): Union
     {
         $key = self::getLiteralKeyOfOffset($offset);
 

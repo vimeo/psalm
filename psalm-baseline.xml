@@ -483,7 +483,6 @@
   <file src="src/Psalm/Internal/Analyzer/Statements/Expression/BinaryOp/OrAnalyzer.php">
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$context->branch_point]]></code>
-      <code><![CDATA[$var_id]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/Expression/BitwiseNotAnalyzer.php">
@@ -544,18 +543,6 @@
       <code><![CDATA[!$container_class]]></code>
       <code><![CDATA[$context->calling_method_id]]></code>
       <code><![CDATA[$var_id]]></code>
-    </RiskyTruthyFalsyComparison>
-  </file>
-  <file src="src/Psalm/Internal/Analyzer/Statements/Expression/Call/ClassTemplateParamCollector.php">
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[!$template_types]]></code>
-      <code><![CDATA[!$template_types]]></code>
-      <code><![CDATA[$class_storage->template_types]]></code>
-      <code><![CDATA[$method_name]]></code>
-      <code><![CDATA[$overridden_template_types]]></code>
-      <code><![CDATA[$static_class_storage->template_extended_params]]></code>
-      <code><![CDATA[$static_class_storage->template_types]]></code>
-      <code><![CDATA[empty($non_trait_class_storage->overridden_method_ids[$method_name])]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/Expression/Call/FunctionCallAnalyzer.php">
@@ -806,7 +793,6 @@
   </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/UnsetAnalyzer.php">
     <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$root_var_id]]></code>
       <code><![CDATA[$var_id]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
