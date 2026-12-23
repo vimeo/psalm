@@ -3466,17 +3466,19 @@ final class AssertionReconciler extends Reconciler
     }
 
     /**
-     * Whether narrowing one of the types merges two object shapes
+     * Whether narrowing one of the types, or the bound of a template, merges two object shapes
      *
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function hasShapeToMerge(Union $type, TNamedObject $object): bool
     {
         return ($object->extra_types['object'] ?? null) instanceof TObjectWithProperties
             && array_any(
                 $type->getAtomicTypes(),
-                static fn(Atomic $atomic): bool => $atomic instanceof TNamedObject
-                    && ($atomic->extra_types['object'] ?? null) instanceof TObjectWithProperties,
+                static fn(Atomic $atomic): bool => $atomic instanceof TTemplateParam
+                    ? self::hasShapeToMerge($atomic->as, $object)
+                    : $atomic instanceof TNamedObject
+                        && ($atomic->extra_types['object'] ?? null) instanceof TObjectWithProperties,
             );
     }
 

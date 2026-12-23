@@ -120,6 +120,23 @@ final class IntersectionTypeTest extends TestCase
                     /** @param Card&object{last4: string} $card */
                     function otherInterface(object $card): string {
                         return isPaid($card) ? $card->last4 . $card->brand : "";
+                    }
+
+                    /**
+                     * @template T of Card&object{last4: string}
+                     * @param T $card
+                     */
+                    function boundOfATemplate(object $card): string {
+                        assertBrand($card);
+                        return $card->last4 . $card->brand;
+                    }
+
+                    /**
+                     * @template T of Card&object{last4: string}
+                     * @param T $card
+                     */
+                    function otherInterfaceThanTheBound(object $card): string {
+                        return isPaid($card) ? $card->last4 . $card->brand : "";
                     }',
             ],
             'objectShapeAssertedOnABareShapeIsMergedIntoIt' => [
@@ -1869,6 +1886,22 @@ final class IntersectionTypeTest extends TestCase
                     function assertInt(object $c): void {}
 
                     /** @param Card&object{last4: string} $card */
+                    function check(object $card): void {
+                        assertInt($card);
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'incompatibleObjectShapeAssertedOnTheBoundOfATemplateIsReported' => [
+                'code' => '<?php
+                    interface Card {}
+
+                    /** @psalm-assert Card&object{last4: int} $c */
+                    function assertInt(object $c): void {}
+
+                    /**
+                     * @template T of Card&object{last4: string}
+                     * @param T $card
+                     */
                     function check(object $card): void {
                         assertInt($card);
                     }',
