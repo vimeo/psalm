@@ -1232,6 +1232,18 @@ final class ScopeTest extends TestCase
                         return $a === 1;
                     }
 
+                    function leavingElseif(?int $a, bool $b): void {
+                        if ($a === null) {
+                            return;
+                        } elseif ($b) {
+                            echo 1;
+                        } elseif (out($a)) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $a = int|null */
+                        echo 3;
+                    }
+
                     function byReference(?int $a): void {
                         if ($a === null) {
                             return;
