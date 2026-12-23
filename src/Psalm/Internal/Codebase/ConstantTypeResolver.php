@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Codebase;
 
-use InvalidArgumentException;
 use PhpParser\Node\Expr\BinaryOp;
 use PhpParser\Node\Expr\ConstFetch;
 use PhpParser\Node\Name;
@@ -13,6 +12,7 @@ use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayCreationInfo;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BitwiseNotAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -25,7 +25,6 @@ use Psalm\Internal\Scanner\UnresolvedConstant\ClassConstant;
 use Psalm\Internal\Scanner\UnresolvedConstant\Constant;
 use Psalm\Internal\Scanner\UnresolvedConstant\EnumNameFetch;
 use Psalm\Internal\Scanner\UnresolvedConstant\EnumPropertyFetch;
-use Psalm\Internal\Scanner\UnresolvedConstant\EnumValueFetch;
 use Psalm\Internal\Scanner\UnresolvedConstant\InferredType;
 use Psalm\Internal\Scanner\UnresolvedConstant\ScalarValue;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedBinaryOp;
@@ -38,14 +37,11 @@ use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFalse;
-use Psalm\Type\Atomic\TFloat;
-use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
-use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TString;
@@ -144,28 +140,6 @@ final class ConstantTypeResolver
         }
 
         return Type::getMixed();
-    }
-
-    /**
-     * The resolver computes with one atomic: of a union, as of a ternary, the type all its members are of
-     *
-     * @psalm-pure
-     */
-    private static function toAtomic(Union $type): Atomic
-    {
-        if ($type->isSingleAtomic()) {
-            return $type->getSingleAtomic();
-        }
-
-        if ($type->isInt()) {
-            return new TInt();
-        }
-
-        if ($type->isString()) {
-            return $type->isNonEmptyString() ? new TNonEmptyString() : new TString();
-        }
-
-        return new TMixed();
     }
 
     /**
@@ -283,23 +257,6 @@ final class ConstantTypeResolver
     }
 
     /**
-     * The type of a constant expression where one atomic type is needed, such as an array key
-     */
-    public static function resolve(
-        ClassLikes $classlikes,
-        UnresolvedConstantComponent $c,
-        ?StatementsAnalyzer $statements_analyzer = null,
-        array $visited_constant_ids = [],
-        bool &$from_calculation = false,
-    ): Atomic {
-        $type = self::resolveUnion($classlikes, $c, $statements_analyzer, $visited_constant_ids);
-        // the atomic loses the flag of a constant that may be a float from an overflow
-        $from_calculation = $type->from_calculation;
-
-        return self::toAtomic($type);
-    }
-
-    /**
      * The type of a constant expression, which keeps the union of a constant it reads, such as `float|int` of a
      * division
      */
@@ -330,9 +287,12 @@ final class ConstantTypeResolver
         }
 
         if ($c instanceof UnresolvedBitwiseNot) {
-            return self::resolveBitwiseNot(
-                self::resolveUnion($classlikes, $c->operand, $statements_analyzer, $visited_constant_ids),
-            );
+            $operand_type = self::resolveUnion($classlikes, $c->operand, $statements_analyzer, $visited_constant_ids);
+
+            return $operand_type->isNever()
+                ? $operand_type
+                : BitwiseNotAnalyzer::getResultType(ProjectAnalyzer::getInstance()->getCodebase(), $operand_type)
+                    ?? Type::getMixed();
         }
 
         if ($c instanceof UnresolvedTernary) {
@@ -348,77 +308,70 @@ final class ConstantTypeResolver
                 return new Union([new TLiteralClassString($c->fqcln)]);
             }
 
-            $found_type = $classlikes->getClassConstantType(
+            return $classlikes->getClassConstantType(
                 $c->fqcln,
                 $c->name,
                 ReflectionProperty::IS_PRIVATE,
                 $statements_analyzer,
                 $visited_constant_ids,
-            );
-
-            if ($found_type) {
-                return $found_type;
-            }
+            ) ?? Type::getMixed();
         }
 
         if ($c instanceof ArrayOffsetFetch) {
-            $var_type = self::resolve(
-                $classlikes,
-                $c->array,
-                $statements_analyzer,
-                $visited_constant_ids,
+            return self::resolveArrayOffset(
+                self::resolveUnion($classlikes, $c->array, $statements_analyzer, $visited_constant_ids),
+                self::resolveUnion($classlikes, $c->offset, $statements_analyzer, $visited_constant_ids),
             );
-
-            $offset_type = self::resolve(
-                $classlikes,
-                $c->offset,
-                $statements_analyzer,
-                $visited_constant_ids,
-            );
-
-            if ($var_type instanceof TKeyedArray
-                && ($offset_type instanceof TLiteralInt
-                    || $offset_type instanceof TLiteralString)
-            ) {
-                $union = $var_type->properties[$offset_type->value] ?? null;
-
-                if ($union) {
-                    return $union;
-                }
-            }
         }
 
         if ($c instanceof Constant) {
             return self::resolveConstant($classlikes, $c, $statements_analyzer, $visited_constant_ids);
         }
 
-        if ($c instanceof EnumPropertyFetch) {
-            if ($classlikes->enumExists($c->fqcln)) {
-                $enum_storage = $classlikes->getStorageFor($c->fqcln);
-                if (isset($enum_storage->enum_cases[$c->case])) {
-                    if ($c instanceof EnumValueFetch) {
-                        $value = $enum_storage->enum_cases[$c->case]->value;
+        if ($c instanceof EnumPropertyFetch && $classlikes->enumExists($c->fqcln)) {
+            $enum_case = $classlikes->getStorageFor($c->fqcln)?->enum_cases[$c->case] ?? null;
 
-                        if ($value !== null) {
-                            if ($value instanceof UnresolvedConstantComponent) {
-                                return self::resolveUnion(
-                                    $classlikes,
-                                    $value,
-                                    $statements_analyzer,
-                                    $visited_constant_ids,
-                                );
-                            } else {
-                                return new Union([$value]);
-                            }
-                        }
-                    } elseif ($c instanceof EnumNameFetch) {
-                        return Type::getString($c->case);
-                    }
-                }
+            if ($enum_case === null) {
+                return Type::getMixed();
             }
+
+            if ($c instanceof EnumNameFetch) {
+                return Type::getString($c->case);
+            }
+
+            return $enum_case->value instanceof UnresolvedConstantComponent
+                ? self::resolveUnion($classlikes, $enum_case->value, $statements_analyzer, $visited_constant_ids)
+                : new Union([$enum_case->getValueType($classlikes)]);
         }
 
         return Type::getMixed();
+    }
+
+    /**
+     * An offset of a union type gives the value each of its types reads, of each array
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function resolveArrayOffset(Union $array_type, Union $offset_type): Union
+    {
+        $value_types = [];
+
+        foreach ($array_type->getAtomicTypes() as $array) {
+            foreach ($offset_type->getAtomicTypes() as $offset) {
+                $value_type = $array instanceof TKeyedArray
+                    && ($offset instanceof TLiteralInt || $offset instanceof TLiteralString)
+                    ? $array->properties[$offset->value] ?? null
+                    : null;
+
+                if ($value_type === null) {
+                    return Type::getMixed();
+                }
+
+                $value_types[] = $value_type;
+            }
+        }
+
+        return Type::combineUnionTypeArray($value_types, null);
     }
 
     private static function resolveBinaryOp(
@@ -484,33 +437,6 @@ final class ConstantTypeResolver
         }
 
         return self::resolveArithmeticOp($c->operator, $left_type, $right_type);
-    }
-
-    /**
-     * @psalm-capabilities read-props|write-this-props|write-refs
-     */
-    private static function resolveBitwiseNot(Union $operand_type): Union
-    {
-        if ($operand_type->isNever()) {
-            return $operand_type;
-        }
-
-        $result_types = [];
-
-        foreach ($operand_type->getAtomicTypes() as $operand) {
-            if ($operand instanceof TString) {
-                $result_types[] = new TString();
-            } elseif ($operand instanceof TLiteralInt || $operand instanceof TLiteralFloat) {
-                $int = LiteralCast::toInt($operand->value);
-                $result_types[] = $int === null ? new TInt() : new TLiteralInt(~$int);
-            } elseif ($operand instanceof TInt || $operand instanceof TFloat) {
-                $result_types[] = new TInt();
-            } else {
-                return Type::getMixed();
-            }
-        }
-
-        return TypeCombiner::combine($result_types);
     }
 
     private static function resolveTernary(
@@ -587,10 +513,6 @@ final class ConstantTypeResolver
             return new TTrue();
         }
 
-        if ($value === null) {
-            return new TNull();
-        }
-
-        throw new InvalidArgumentException('$value must be a scalar.');
+        return new TNull();
     }
 }

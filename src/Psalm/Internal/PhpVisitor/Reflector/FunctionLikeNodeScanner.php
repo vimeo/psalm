@@ -140,7 +140,6 @@ final class FunctionLikeNodeScanner
                     $this->aliases,
                     $stmt,
                     $doc_comment,
-                    $doc_comment,
                     'overload' . $entry,
                     $offset,
                     [],
@@ -1075,14 +1074,17 @@ final class FunctionLikeNodeScanner
 
         foreach ($steps as $step) {
             if (!$step instanceof PhpParser\Node\Expr) {
-                $assignment_mapper = AssignmentMapVisitor::collect([$step], $class_name);
-
-                $assigned_var_ids += $assignment_mapper->getWrittenVarIds() + $assignment_mapper->getDefinedVarIds();
+                $written_var_ids = FormulaGenerator::getRootVarIds(
+                    FormulaGenerator::getWrittenExprs([$step], false),
+                    $class_name,
+                );
+                $assigned_var_ids += $written_var_ids;
                 $assertions = self::getLastingAssertions(
                     $assertions,
                     $storage,
                     $existing_params,
-                    $assignment_mapper->getAssignedVarIds(),
+                    // with what the branch gives to calls, which may write it
+                    $written_var_ids + AssignmentMapVisitor::collect([$step], $class_name)->getAssignedVarIds(),
                 );
 
                 continue;

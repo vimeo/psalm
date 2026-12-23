@@ -26,6 +26,29 @@ use function ltrim;
 final class ClassLikeStringComparator
 {
     /**
+     * Whether a name can be of the kinds of both: a class, an interface or an enum
+     */
+    public static function canBeOfTheSameKind(Codebase $codebase, TClassString $first, TClassString $second): bool
+    {
+        if (($first->is_interface && $second->is_enum) || ($first->is_enum && $second->is_interface)) {
+            return false;
+        }
+
+        foreach ([[$first, $second], [$second, $first]] as [$class_string, $other]) {
+            // the children of an interface are of any kind, those of a class are classes
+            if (($class_string->is_interface || $class_string->is_enum)
+                && $other->as_type !== null
+                && !$codebase->interfaceExists($other->as_type->value)
+                && !($class_string->is_enum && $codebase->classlikes->enumExists($other->as_type->value))
+            ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * A literal string is a valid stand-in only when the class exists and satisfies the bound.
      * This must not make arbitrary text into a class-string in other contexts.
      */
