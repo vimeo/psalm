@@ -1184,23 +1184,23 @@ final class ReferenceTest extends TestCase
                     function f(int $i): void {
                         if ($i > 0) {
                             global $conf;
-                            /** @psalm-check-type-exact $conf = 5 */;
+                            /** @psalm-check-type-exact $conf = int */;
                         }
 
                         foreach ([$i] as $_) {
                             global $conf;
-                            /** @psalm-check-type-exact $conf = 5 */;
+                            /** @psalm-check-type-exact $conf = int */;
                         }
 
                         switch ($i) {
                             case 1:
                                 global $conf;
-                                /** @psalm-check-type-exact $conf = 5 */;
+                                /** @psalm-check-type-exact $conf = int */;
                         }
 
                         try {
                             global $conf;
-                            /** @psalm-check-type-exact $conf = 5 */;
+                            /** @psalm-check-type-exact $conf = int */;
                         } finally {
                         }
                     }
@@ -1209,7 +1209,7 @@ final class ReferenceTest extends TestCase
                         public function m(int $i): void {
                             if ($i > 0) {
                                 global $conf;
-                                /** @psalm-check-type-exact $conf = 5 */;
+                                /** @psalm-check-type-exact $conf = int */;
                             }
                         }
                     }
@@ -1217,9 +1217,36 @@ final class ReferenceTest extends TestCase
                     $g = function (int $i): void {
                         if ($i > 0) {
                             global $conf;
-                            /** @psalm-check-type-exact $conf = 5 */;
+                            /** @psalm-check-type-exact $conf = int */;
                         }
                     };',
+            ],
+            'globalMayHoldAnotherValueWhenTheFunctionIsCalled' => [
+                'code' => '<?php
+                    $debug = false;
+                    $count = 0;
+                    $config = ["debug" => false];
+
+                    function f(): string {
+                        global $debug, $count, $config;
+
+                        if ($debug) {
+                            return "debug";
+                        }
+
+                        if ($count > 3) {
+                            return "many";
+                        }
+
+                        return $config["debug"] ? "config" : "";
+                    }
+
+                    $debug = true;
+                    $count = 5;
+                    $config["debug"] = true;
+                    echo f();',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
             ],
             'globalReplacesAReferenceBoundInABranch' => [
                 'code' => '<?php

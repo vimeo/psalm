@@ -51,6 +51,7 @@ final class PluginFileExtensionsSocket implements FileExtensionsInterface
     #[Override]
     public function addFileTypeScanner(string $fileExtension, string $className): void
     {
+        /** @psalm-suppress DocblockTypeContradiction Runtime check for plugin callers */
         if (!class_exists($className) || !is_a($className, FileScanner::class, true)) {
             throw new LogicException(
                 sprintf(
@@ -88,6 +89,7 @@ final class PluginFileExtensionsSocket implements FileExtensionsInterface
     #[Override]
     public function addFileTypeAnalyzer(string $fileExtension, string $className): void
     {
+        /** @psalm-suppress DocblockTypeContradiction Runtime check for plugin callers */
         if (!class_exists($className) || !is_a($className, FileAnalyzer::class, true)) {
             throw new LogicException(
                 sprintf(
