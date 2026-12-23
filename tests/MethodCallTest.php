@@ -3332,6 +3332,26 @@ final class MethodCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'memoizedResultOfACallGivenANarrowedArgumentIsNarrowedToo' => [
+                'code' => '<?php
+                    final class Lookup {
+                        /**
+                         * @psalm-mutation-free
+                         * @return ($key is int ? int : string)
+                         */
+                        public function get(int|string $key): int|string {
+                            return $key;
+                        }
+                    }
+
+                    function f(Lookup $lookup, int|string $key): int {
+                        $lookup->get($key);
+                        return is_int($key) ? $lookup->get($key) : 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'memoizedResultForgottenWhenAPropertyOfTheObjectIsWritten' => [
                 'code' => '<?php
                     final class Tokens {

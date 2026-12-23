@@ -466,6 +466,14 @@ final class MethodCallAnalyzer extends CallAnalyzer
         // the call itself may have made the context forget it
         $known_type = $context->vars_in_scope[$method_var_id] ?? $memoized_type;
 
+        // the arguments may have been narrowed since: the call returns what both types allow, and its data flows from
+        // the arguments as they are now
+        if ($known_type !== null && $stmt->args !== [] && $result->return_type !== null) {
+            $known_type = (Type::intersectUnionTypes($known_type, $result->return_type, $codebase) ?? $known_type)
+                ->setProperties(['has_mutations' => $known_type->has_mutations])
+                ->setParentNodes($result->return_type->parent_nodes);
+        }
+
         if ($known_type !== null) {
             $result->return_type = $known_type;
             $context->vars_in_scope[$method_var_id] = $known_type;
