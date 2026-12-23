@@ -481,6 +481,29 @@ function show(Model $model): void {
   `foreach ($values as $name => $value) { $model->set($name, $value); }`, sets each property to what is under its
   name in `$values`, as `($values) -> $this->{key}` does, when `$name` and `$value` are still the key and the value of
   the loop.
++ An override that passes its parameters on to a method of the same flow, `parent::set($name, $value)` or
+  `$this->set($name, $value)`, would set every property there, its `$name` not being a literal. When the override
+  declares the same flow, and the methods it overrides declare it too, the call gets no flow of its own: each call of
+  the override sets the property of the name it is given, by its own flow. The same goes for a read,
+  `return parent::get($name);`, when the call is what the override returns:
+
+  ```php
+  final class Post extends Model
+  {
+      /** @psalm-flow ($value) -> $this->$name */
+      #[Override]
+      public function set(string $name, string $value): void {
+          if ($name === '') {
+              return;
+          }
+          parent::set($name, $value);
+      }
+  }
+  ```
+
+  After `$post->set('title', $_GET['title'])`, only `$post->get('title')` is tainted. A parameter reassigned or
+  changed before the call (`parent::set(strtolower($name), $value)`), given to another parameter, or a read used
+  otherwise than returned keeps the flows of the call.
 + For a class with [`@psalm-taint-specialize`](index.md#specializing-classes), properties
   are tracked per object.
 + `return->` in place of `$this->` sets the properties of the copy of the object that the method returns, as the
