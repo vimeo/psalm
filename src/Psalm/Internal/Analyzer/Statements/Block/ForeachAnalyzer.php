@@ -2092,7 +2092,11 @@ final class ForeachAnalyzer
      */
     private static function removeNullOfTheEnd(Union $type, ?Union $template_type): Union
     {
-        if ($template_type === null || $template_type->isMixed() || $template_type->isNullable()) {
+        if ($template_type === null
+            || $template_type->isMixed()
+            || $template_type->isNullable()
+            || $template_type->isVoid()
+        ) {
             return $type;
         }
 
