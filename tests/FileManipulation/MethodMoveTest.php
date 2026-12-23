@@ -204,6 +204,56 @@ final class MethodMoveTest extends DeferredAnalyzerTestCase
             ['Ns\A::$count' => 'Ns\A::$total'],
             'Cannot rename promoted property Ns\A::$count',
         ];
+        yield 'a property redeclared as a promoted one' => [
+            'class A { public int $count = 0; }
+            class B extends A {
+                public function __construct(public int $count) {}
+            }',
+            ['Ns\A::$count' => 'Ns\A::$total'],
+            'Cannot rename promoted property Ns\B::$count',
+        ];
+        yield 'a property of a class outside the project' => [
+            'class A extends \Exception { protected $message = "a"; }',
+            ['Ns\A::$message' => 'Ns\A::$text'],
+            'Cannot rename Ns\A::$message: Exception::$message, which is not in the project files, has to be renamed',
+        ];
+        yield 'a property redeclared by the trait of a child class' => [
+            'class A { public int $count = 0; }
+            trait T { public int $count = 0; }
+            class B extends A { use T; }',
+            ['Ns\A::$count' => 'Ns\A::$total'],
+            'Cannot rename Ns\A::$count: the trait Ns\T declares it too',
+        ];
+        yield 'a property also declared by a trait of the class' => [
+            'trait T { private int $count = 0; }
+            class A { use T; private int $count = 0; }',
+            ['Ns\A::$count' => 'Ns\A::$total'],
+            'Cannot rename Ns\A::$count: the trait Ns\T declares it too',
+        ];
+        yield 'a child class redeclaring the property has the new name' => [
+            'class A { public int $count = 0; }
+            class B extends A { public int $count = 1; public int $total = 2; }',
+            ['Ns\A::$count' => 'Ns\A::$total'],
+            'Destination property Ns\B::$total already exists',
+        ];
+        yield 'a constant of an interface outside the project' => [
+            'class A extends \DateTime { const ATOM = "Y"; }',
+            ['Ns\A::ATOM' => 'Ns\A::YEAR'],
+            'which is not in the project files, has to be renamed with it',
+        ];
+        yield 'a constant overridden by the trait of a child class' => [
+            'class A { const COUNT = 0; }
+            trait T { const COUNT = 1; }
+            class B extends A { use T; }',
+            ['Ns\A::COUNT' => 'Ns\A::TOTAL'],
+            'Cannot rename Ns\A::COUNT: the trait Ns\T declares it too',
+        ];
+        yield 'a child class overriding the constant has the new name' => [
+            'class A { const COUNT = 0; }
+            class B extends A { const COUNT = 1; const TOTAL = 2; }',
+            ['Ns\A::COUNT' => 'Ns\A::TOTAL'],
+            'Destination constant Ns\B::TOTAL already exists',
+        ];
         yield 'a class with the name of an interface' => [
             'class A {}
             interface I {}',
