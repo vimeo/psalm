@@ -447,7 +447,7 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
 
                     /**
                      * @psalm-type Al = array{x: int}
-                     * @psalm-import-type Imported from \Ns\Types
+                     * @psalm-import-type Imported from Types
                      * @template T of Al
                      * @template U of Imported
                      * @template V of \Ns\A
@@ -1063,9 +1063,13 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                      *
                      * A paragraph starting with A
                      *
+                     * @extends a class
                      * @method static A gen<T>(T $x, A $y) a gen(A)
                      * @method int bar() a bar (A)
                      * @method baz(A $a): A a baz(A)
+                     * @sealed
+                     *
+                     * A last paragraph
                      */
                     class C {}',
                 'output' => '<?php
@@ -1080,13 +1084,50 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                      *
                      * A paragraph starting with A
                      *
+                     * @extends a class
                      * @method static B gen<T>(T $x, B $y) a gen(A)
                      * @method int bar() a bar (A)
                      * @method baz(B $a): B a baz(A)
+                     * @sealed
+                     *
+                     * A last paragraph
                      */
                     class C {}',
                 'migrations' => [
                     'Ns\A' => 'Ns\B',
+                ],
+            ],
+            'moveClassWithTheTraitOfItsNamespace' => [
+                'input' => '<?php
+                    namespace Ns {
+                        trait Tr {}
+                        class Near {}
+
+                        /** @mixin Near */
+                        class C {
+                            use Tr, Far;
+                        }
+                    }
+
+                    namespace Ns {
+                        trait Far {}
+                    }',
+                'output' => '<?php
+                    namespace Other {
+                        trait Tr {}
+                        class Near {}
+
+                        /** @mixin Near */
+                        class D {
+                            use Tr, \Ns\Far;
+                        }
+                    }
+
+                    namespace Ns {
+                        trait Far {}
+                    }',
+                'migrations' => [
+                    'Ns\C' => 'Other\D',
                 ],
             ],
             'renameClassInTheParamTypeOfAParameterOfAConditionalReturnType' => [
