@@ -148,7 +148,7 @@ final class FunctionLikeParameter implements HasAttributesInterface, TypeNode
     public function resolveDefaultType(ClassLikes $classlikes, ?StatementsAnalyzer $statements_analyzer): ?Union
     {
         return $this->default_type instanceof UnresolvedConstantComponent
-            ? new Union([ConstantTypeResolver::resolve($classlikes, $this->default_type, $statements_analyzer)])
+            ? ConstantTypeResolver::resolveUnion($classlikes, $this->default_type, $statements_analyzer)
             : $this->default_type;
     }
 

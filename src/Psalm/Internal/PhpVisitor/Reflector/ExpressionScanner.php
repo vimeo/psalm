@@ -9,7 +9,6 @@ use Psalm\Aliases;
 use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\DocComment;
-use Psalm\Exception\DocblockParseException;
 use Psalm\Exception\FileIncludeException;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
@@ -38,7 +37,6 @@ use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNonFalsyString;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Union;
-use Symfony\Component\Filesystem\Path;
 
 use function array_any;
 use function array_change_key_case;
@@ -46,7 +44,6 @@ use function array_unshift;
 use function assert;
 use function count;
 use function defined;
-use function dirname;
 use function explode;
 use function implode;
 use function in_array;
@@ -57,8 +54,6 @@ use function str_starts_with;
 use function strlen;
 use function strtolower;
 use function substr;
-
-use const DIRECTORY_SEPARATOR;
 
 /**
  * @internal
@@ -1044,12 +1039,14 @@ final class ExpressionScanner
         $doc_comment = $value->getDocComment();
 
         if ($doc_comment) {
-            try {
-                $var_comments = CommentAnalyzer::getTypeFromComment($codebase, $doc_comment, $file_scanner, $aliases);
-                $const_type = $var_comments[0]->type ?? $const_type;
-            } catch (DocblockParseException) {
-                // do nothing
-            }
+            $var_comments = CommentAnalyzer::getTypeFromComment(
+                $codebase,
+                $doc_comment,
+                $file_scanner,
+                $aliases,
+                on_error: CommentAnalyzer::ignoreError(...),
+            );
+            $const_type = $var_comments[0]->type ?? $const_type;
         }
 
         $const_type ??= Type::getMixed();
@@ -1138,33 +1135,12 @@ final class ExpressionScanner
         }
 
         foreach (self::getIncludablePathExprs($stmt->expr) as $path_expr) {
-            if ($path_expr instanceof PhpParser\Node\Scalar\String_) {
-                $path_to_file = $path_expr->value;
+            $path_to_file = IncludeAnalyzer::getIncludedFilePath($path_expr, null, $file_storage->file_path, $config);
 
-                // attempts to resolve using get_include_path dirs
-                $include_path = IncludeAnalyzer::resolveIncludePath($path_to_file, dirname($file_storage->file_path));
-                $path_to_file = $include_path ?: $path_to_file;
-
-                if (Path::isRelative($path_to_file)) {
-                    $path_to_file = $config->base_dir . DIRECTORY_SEPARATOR . $path_to_file;
-                }
-            } else {
-                $path_to_file = IncludeAnalyzer::getPathTo(
-                    $path_expr,
-                    null,
-                    null,
-                    $file_storage->file_path,
-                    $config,
-                );
-            }
-
-            if ($path_to_file === null || $path_to_file === '') {
-                continue;
-            }
-
-            $path_to_file = IncludeAnalyzer::normalizeFilePath($path_to_file);
-
-            if ($file_storage->file_path === $path_to_file || !$codebase->fileExists($path_to_file)) {
+            if ($path_to_file === null
+                || $file_storage->file_path === $path_to_file
+                || !$codebase->fileExists($path_to_file)
+            ) {
                 continue;
             }
 

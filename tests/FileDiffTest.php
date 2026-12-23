@@ -100,6 +100,21 @@ final class FileDiffTest extends TestCase
         $this->assertSame([[], [], ['foo\foo', 'foo\foo'], [], [[54, 123]]], $diff);
     }
 
+    public function testAFirstClassCallableOfDefineDeclaresNoConstant(): void
+    {
+        $a = '<?php $f = define(...);';
+        $b = '<?php $f = define(...); echo 1;';
+
+        $diff = FileStatementsDiffer::diff(
+            StatementsProvider::parseStatements($a, 8_01_00),
+            StatementsProvider::parseStatements($b, 8_01_00),
+            $a,
+            $b,
+        );
+
+        $this->assertSame([[], [], [], [], [[6, 22]]], $diff);
+    }
+
     public function testChangingAHookChangesThePropertyItPromotesWithoutAVisibility(): void
     {
         $a = '<?php
@@ -165,7 +180,6 @@ final class FileDiffTest extends TestCase
         $b_stmts = StatementsProvider::parseStatements(
             $b,
             7_04_00,
-            existing_file_contents: $a,
             existing_statements: $a_stmts_copy,
             file_changes: $file_changes,
         );
@@ -1794,8 +1808,8 @@ final class FileDiffTest extends TestCase
                             throw new Exception();
                         }
                     }',
-                ['foo\a::foo'],
                 [],
+                ['foo\a::foo'],
                 ['use:Exception'],
                 [[-36, -2]],
                 [],
@@ -1902,6 +1916,41 @@ final class FileDiffTest extends TestCase
                 ['c\a::foo', 'c\a::bar', 'c\a::zap', 'c\a::top', 'c\a::rot', 'c\a::bar'],
                 [],
                 [[124, 405], [432, 711], [738, 1_016], [1_043, 1_284]],
+            ],
+            'changedImportUsedInABody' => [
+                '<?php
+                    use function X\b;
+
+                    class A {
+                        public function foo() : int {
+                            return b();
+                        }
+                        public function bar() : int {
+                            return $this->foo();
+                        }
+                        public function baz(A $a) : int {
+                            return $a->b() + A::B;
+                        }
+                    }',
+                '<?php
+                    use function Y\b;
+
+                    class A {
+                        public function foo() : int {
+                            return b();
+                        }
+                        public function bar() : int {
+                            return $this->foo();
+                        }
+                        public function baz(A $a) : int {
+                            return $a->b() + A::B;
+                        }
+                    }',
+                ['a::bar', 'a::baz'],
+                ['a::foo'],
+                ['use:b', 'use:b'],
+                [[0, 0], [0, 0], [0, 0]],
+                [],
             ],
             'noUseChange' => [
                 '<?php

@@ -870,6 +870,12 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 $pseudo_method_static_type,
             );
 
+            // the body of a `@method` or of the method of another member of the intersection is not known to return the
+            // same value each time
+            if ($all_intersection_existent_method_ids || isset($result->existent_method_ids[(string) $method_id])) {
+                MethodCallPurityAnalyzer::markUnmemoizable($stmt, $result);
+            }
+
             return;
         }
 
@@ -1198,6 +1204,10 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 ) {
                     $method_id = $lhs_type_part->methods[strtolower($stmt->name->name)];
                     $result->existent_method_ids[$method_id] = true;
+                    $codebase->analyzer->addMixedMemberName(
+                        strtolower($stmt->name->name),
+                        $context->calling_method_id ?? $statements_analyzer->getFileName(),
+                    );
                 } elseif (!$is_intersection) {
                     if ($stmt->name instanceof PhpParser\Node\Identifier) {
                         $codebase->analyzer->addMixedMemberName(
