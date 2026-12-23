@@ -64,6 +64,7 @@ use function in_array;
 use function preg_match;
 use function rtrim;
 use function str_replace;
+use function str_starts_with;
 use function strcspn;
 use function strlen;
 use function strpbrk;
@@ -210,7 +211,9 @@ final class ConcatAnalyzer
         $before = rtrim(substr($text, 0, $offset));
         $after = substr($text, $offset + 1);
 
-        if (preg_match('~^(?:\s*[)\]]|\s+(?:and|or|div|mod)\b)~', $after) === 1
+        // no literal is open before the start of a query
+        if ((!str_starts_with($text, '//')
+                && preg_match('~^(?:\s*[)\]]|\s+(?:and|or|div|mod)\b)~', $after) === 1)
             || ($before === ''
                 ? preg_match('~^(?:\s*[=<>!|+*,]|\s+-|(?:and|or)\b)~', $after) === 1
                 : preg_match('~(?:[=<>(\[,+*-]|(?:^|[\s)\]])(?:and|or|div|mod))$~', $before) !== 1)
