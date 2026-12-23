@@ -1279,9 +1279,9 @@ final class TaintFlowGraphTest extends TestCase
     }
 
     /**
-     * PHP allocates 384 bytes for an object of up to 21 properties, 448 from the 22nd.
+     * PHP allocates 320 bytes for an object of up to 17 properties, 384 from the 18th.
      */
-    public function testLocationFitsIn384Bytes(): void
+    public function testLocationFitsIn320Bytes(): void
     {
         $before = memory_get_usage();
         $locations = [];
@@ -1291,15 +1291,15 @@ final class TaintFlowGraphTest extends TestCase
         $bytes_per_location = (memory_get_usage() - $before) / 10_000;
 
         $this->assertCount(10_000, $locations);
-        // with the array holding them: ~429, ~493 with one more property
-        $this->assertLessThan(460, $bytes_per_location);
+        // with the array holding them: ~365, ~429 with 18 properties
+        $this->assertLessThan(400, $bytes_per_location);
     }
 
     public function testCompactStateReturnsTheStateItWasMadeFrom(): void
     {
         // Private, protected and public properties: their keys in (array) $this differ
         $state = [
-            'end_line_number' => 12,
+            'file_end' => 119,
             'text' => 'foo',
             'docblock_start' => 90,
             'docblock_line_number' => 8,
@@ -1314,12 +1314,20 @@ final class TaintFlowGraphTest extends TestCase
     }
 
     /**
-     * Every property but the file, raw offsets, raw line number and previous location goes in the compact state, in
-     * the order of the declarations, once it differs from its value in a location made of those alone.
+     * Every property but the file, raw offsets, raw line number, previous location and located code goes in the
+     * compact state, in the order of the declarations, once it differs from its value in a location made of those alone.
      */
     public function testCompactStateHoldsEveryOtherProperty(): void
     {
-        $kept = ['file_path', 'file_name', 'raw_line_number', 'raw_file_start', 'raw_file_end', 'previous_location'];
+        $kept = [
+            'file_path',
+            'file_name',
+            'raw_line_number',
+            'raw_file_start',
+            'raw_file_end',
+            'previous_location',
+            'located_code',
+        ];
 
         /** @var array<class-string<CodeLocation>, true> $classes */
         $classes = (new ReflectionClassConstant(CodeLocation::class, 'COMPACT_CLASSES'))->getValue();
