@@ -451,7 +451,8 @@ final class NativeClassTaintAnalyzer
 
     /**
      * Makes the variable or the property holding the object keep what flows into $object_node (a statement that
-     * prepares another query). A variable forgets what the object kept; the node of a property holds all that is put in it.
+     * prepares another query). A variable forgets what the object kept, but the node of a property holds all that is
+     * put in it.
      */
     public static function replaceObject(
         StatementsAnalyzer $statements_analyzer,
