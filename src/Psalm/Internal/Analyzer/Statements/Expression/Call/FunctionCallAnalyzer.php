@@ -90,6 +90,7 @@ use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TCallableString;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TGenericObject;
+use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
@@ -1925,7 +1926,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     /**
      * The types a part of the type of a callee is called as, before and after the other parts: those a template
      * stands for, the arrays of each method a callable array may name, the generic callable of an object of that
-     * type, which infers its templates. Null if it is called as it is.
+     * type, which infers its templates, the `callable-object` an object shape or an iterable is intersected with. Null
+     * if it is called as it is.
      *
      * @return array{list<Atomic>, list<Atomic>}|null
      */
@@ -1939,6 +1941,16 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $callable_arrays = self::splitCallableArrayByMethodName($type);
 
             return $callable_arrays === null ? null : [$callable_arrays, []];
+        }
+
+        if ($type instanceof TObjectWithProperties || $type instanceof TIterable) {
+            $callable_object = array_find(
+                $type->extra_types,
+                static fn(Atomic $extra_type): bool => $extra_type instanceof TCallableObject
+                    || $extra_type instanceof TClosure,
+            );
+
+            return $callable_object === null ? null : [[$callable_object], []];
         }
 
         $callable = $type instanceof TClosure || $type instanceof TCallable ? null : self::getGenericCallableOf($type);
@@ -1959,7 +1971,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $type = $type->as->isSingleAtomic() ? $type->as->getSingleAtomic() : null;
             } elseif ($type instanceof TCallableObject) {
                 $type = $type->callable;
-            } elseif ($type instanceof TNamedObject) {
+            } elseif ($type !== null && Type::isIntersectionType($type)) {
                 $type = array_find(
                     $type->extra_types,
                     static fn(Atomic $extra_type): bool => $extra_type instanceof TCallableObject,

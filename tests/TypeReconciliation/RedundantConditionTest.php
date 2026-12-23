@@ -6271,6 +6271,31 @@ final class RedundantConditionTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'objectShapeCanBeAFinalClassWithAMagicGetterOrDynamicProperties' => [
+                'code' => '<?php
+                    final class Magic {
+                        public function __get(string $name): mixed {
+                            return $name;
+                        }
+                    }
+
+                    #[AllowDynamicProperties]
+                    final class Dynamic {}
+
+                    /** @param object{foo: string} $s */
+                    function f(Magic $m, Dynamic $d, object $s): void {
+                        if ($m === $s) {
+                            /** @psalm-check-type-exact $m = Magic&object{foo: string} */;
+                        }
+
+                        if ($s !== $d) {
+                            echo "other";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
             'objectShapeCanBeAChildOfANonFinalClass' => [
                 'code' => '<?php
                     class Base {}
