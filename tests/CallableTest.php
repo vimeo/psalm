@@ -5596,6 +5596,96 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'highOrderMethodArgBindsTheTemplatesOfTheTraitItsClassUses' => [
+                'code' => '<?php
+                    /** @template T */
+                    trait Same {
+                        /**
+                         * @param T $x
+                         * @return T
+                         */
+                        public function __invoke(mixed $x): mixed {
+                            return $x;
+                        }
+
+                        /**
+                         * @param T $x
+                         * @return T
+                         */
+                        public static function same(mixed $x): mixed {
+                            return $x;
+                        }
+                    }
+
+                    final class SameInt {
+                        /** @use Same<int> */
+                        use Same;
+                    }
+
+                    /**
+                     * @template A
+                     * @template R
+                     * @param A $a
+                     * @param callable(A): R $c
+                     * @return R
+                     */
+                    function run(mixed $a, callable $c): mixed {
+                        return $c($a);
+                    }
+
+                    $object = run(1, new SameInt());
+                    $string = run(1, "SameInt::same");
+                ',
+                'assertions' => [
+                    '$object===' => 'int',
+                    '$string===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'highOrderInvokableArgHasThePurityTheArgumentsOfNewBind' => [
+                'code' => '<?php
+                    /** @psalm-purity-template P */
+                    final class Task {
+                        /** @param Closure[P](int): int $f */
+                        public function __construct(private Closure $f) {}
+
+                        /**
+                         * @psalm-pure
+                         * @psalm-purity-from-template P
+                         */
+                        public function __invoke(int $i): int {
+                            return $i;
+                        }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @psalm-purity-template Q
+                     * @psalm-purity-from-template Q
+                     * @param null|callable[Q](): int $c
+                     */
+                    function maybeCall(int $i, ?callable $c = null): int {
+                        return $c ? $c() : $i;
+                    }
+
+                    /**
+                     * @template R
+                     * @param pure-callable(int): R $c
+                     * @return R
+                     */
+                    function runPure(callable $c): mixed {
+                        return $c(1);
+                    }
+
+                    $int = runPure(new Task(static fn(int $i): int => $i + 1));
+                ',
+                'assertions' => [
+                    '$int===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'inferInvokableClassCallable' => [
                 'code' => '<?php
                     /**
@@ -10570,6 +10660,129 @@ final class CallableTest extends TestCase
                     run("x", "IntBox::id");
                 ',
                 'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'highOrderInvokableArgBoundToAnImpureClosureIsNotPure' => [
+                'code' => '<?php
+                    /** @psalm-purity-template P */
+                    final class Task {
+                        /** @param Closure[P](int): int $f */
+                        public function __construct(private Closure $f) {}
+
+                        /**
+                         * @psalm-pure
+                         * @psalm-purity-from-template P
+                         */
+                        public function __invoke(int $i): int {
+                            return $i;
+                        }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @psalm-purity-template Q
+                     * @psalm-purity-from-template Q
+                     * @param null|callable[Q](): int $c
+                     */
+                    function maybeCall(int $i, ?callable $c = null): int {
+                        return $c ? $c() : $i;
+                    }
+
+                    /**
+                     * @template R
+                     * @param pure-callable(int): R $c
+                     * @return R
+                     */
+                    function runPure(callable $c): mixed {
+                        return $c(1);
+                    }
+
+                    runPure(new Task(static function (int $i): int { echo $i; return $i; }));
+                ',
+                'error_message' => 'ArgumentTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'highOrderFunctionStringWithAPurityTemplateIsNotPure' => [
+                'code' => '<?php
+                    /** @psalm-purity-template P */
+                    final class Task {
+                        /** @param Closure[P](int): int $f */
+                        public function __construct(private Closure $f) {}
+
+                        /**
+                         * @psalm-pure
+                         * @psalm-purity-from-template P
+                         */
+                        public function __invoke(int $i): int {
+                            return $i;
+                        }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @psalm-purity-template Q
+                     * @psalm-purity-from-template Q
+                     * @param null|callable[Q](): int $c
+                     */
+                    function maybeCall(int $i, ?callable $c = null): int {
+                        return $c ? $c() : $i;
+                    }
+
+                    /**
+                     * @template R
+                     * @param pure-callable(int): R $c
+                     * @return R
+                     */
+                    function runPure(callable $c): mixed {
+                        return $c(1);
+                    }
+
+                    runPure("maybeCall");
+                ',
+                'error_message' => 'ArgumentTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'highOrderFirstClassFunctionWithAPurityTemplateIsNotPure' => [
+                'code' => '<?php
+                    /** @psalm-purity-template P */
+                    final class Task {
+                        /** @param Closure[P](int): int $f */
+                        public function __construct(private Closure $f) {}
+
+                        /**
+                         * @psalm-pure
+                         * @psalm-purity-from-template P
+                         */
+                        public function __invoke(int $i): int {
+                            return $i;
+                        }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @psalm-purity-template Q
+                     * @psalm-purity-from-template Q
+                     * @param null|callable[Q](): int $c
+                     */
+                    function maybeCall(int $i, ?callable $c = null): int {
+                        return $c ? $c() : $i;
+                    }
+
+                    /**
+                     * @template R
+                     * @param pure-callable(int): R $c
+                     * @return R
+                     */
+                    function runPure(callable $c): mixed {
+                        return $c(1);
+                    }
+
+                    runPure(maybeCall(...));
+                ',
+                'error_message' => 'ArgumentTypeCoercion',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],

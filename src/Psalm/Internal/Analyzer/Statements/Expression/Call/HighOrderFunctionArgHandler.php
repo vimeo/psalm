@@ -167,12 +167,18 @@ final class HighOrderFunctionArgHandler
             );
         }
 
-        // the closure of a method has the class templates of its object bound and `static` expanded, unlike its storage
-        $callable_type = $high_order_callable_info->getType() === HighOrderFunctionArgInfo::TYPE_FIRST_CLASS_CALLABLE
-            && ($arg_expr instanceof PhpParser\Node\Expr\MethodCall
-                || $arg_expr instanceof PhpParser\Node\Expr\StaticCall)
-            ? $statements_analyzer->node_data->getType($arg_expr)
-            : null;
+        // the callable form drives the template inference, but only the argument as written can be a string param's
+        $original_type = $statements_analyzer->node_data->getType($arg_expr);
+
+        // now that the argument is analysed, its type tells what binds the class templates: those of the object of a
+        // method, and those the arguments of `new` give
+        $callable_type = match (true) {
+            $arg_expr instanceof PhpParser\Node\Expr\MethodCall,
+            $arg_expr instanceof PhpParser\Node\Expr\StaticCall => $original_type,
+            $arg_expr instanceof PhpParser\Node\Expr\New_
+                => self::getInvokeType($statements_analyzer, $arg_expr, $original_type),
+            default => null,
+        };
 
         $fully_inferred_callable_type = TemplateInferredTypeReplacer::replace(
             $callable_type ?? $high_order_callable_info->getFunctionType(),
@@ -195,14 +201,47 @@ final class HighOrderFunctionArgHandler
             true,
         );
 
-        // the callable form drives the template inference, but only the argument as written can be a string param's
-        $original_type = $statements_analyzer->node_data->getType($arg_expr);
-
         if ($original_type) {
             $arg_expr->setAttribute(self::ORIGINAL_ARG_TYPE_ATTRIBUTE, $original_type);
         }
 
         $statements_analyzer->node_data->setType($arg_expr, $expanded);
+    }
+
+    /**
+     * The `__invoke()` of a new object, with the class templates the arguments of `new` bind
+     */
+    private static function getInvokeType(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\New_ $new,
+        ?Union $object_type,
+    ): ?Union {
+        $object = $object_type?->isSingleAtomic() ? $object_type->getSingleAtomic() : null;
+
+        if (!$object instanceof TNamedObject) {
+            return null;
+        }
+
+        $callable = CallableTypeComparator::getCallableFromMethodId(
+            $statements_analyzer->codebase,
+            new MethodIdentifier($object->value, '__invoke'),
+            null,
+            $object,
+            self::isOfItsExactClass($new),
+            true,
+        );
+
+        return $callable !== null ? new Union([$callable]) : null;
+    }
+
+    /**
+     * Whether the object is of the class named, not of a subclass of it as for `new static()`
+     *
+     * @psalm-mutation-free
+     */
+    private static function isOfItsExactClass(PhpParser\Node\Expr\New_ $new): bool
+    {
+        return !$new->class instanceof PhpParser\Node\Name || $new->class->toLowerString() !== 'static';
     }
 
     public static function getCallableArgInfo(
@@ -252,7 +291,7 @@ final class HighOrderFunctionArgHandler
                     $storage,
                     $function_id,
                     $input_arg_expr->isFirstClassCallable()
-                        ? self::getNativeCapabilities($statements_analyzer, $function_id, $storage)
+                        ? self::getFunctionCapabilities($statements_analyzer, $function_id, $storage)
                         : null,
                 );
             }
@@ -305,7 +344,7 @@ final class HighOrderFunctionArgHandler
                     $statements_analyzer,
                     HighOrderFunctionArgInfo::TYPE_CLASS_CALLABLE,
                     new MethodIdentifier($class_storage->name, '__invoke'),
-                    $input_arg_expr->class->toLowerString() !== 'static',
+                    self::isOfItsExactClass($input_arg_expr),
                     $class_storage->template_types ?? [],
                 );
             }
@@ -345,17 +384,17 @@ final class HighOrderFunctionArgHandler
     }
 
     /**
-     * What a native function may do, which its storage doesn't tell: the same rule direct calls follow
+     * What a function may do. The storage of a native one doesn't tell it: the same rule direct calls follow
      *
-     * @return CapabilitySet|null null for another function, or one whose purity comes from its templates
+     * @return CapabilitySet
      */
-    private static function getNativeCapabilities(
+    private static function getFunctionCapabilities(
         StatementsAnalyzer $statements_analyzer,
         string $function_id,
         FunctionLikeStorage $storage,
-    ): ?int {
-        if ($storage->purity_from_templates !== [] || !InternalCallMapHandler::inCallMap($function_id)) {
-            return null;
+    ): int {
+        if (!InternalCallMapHandler::inCallMap($function_id)) {
+            return $storage->getWorstCaseCapabilities();
         }
 
         $codebase = $statements_analyzer->codebase;
@@ -405,8 +444,7 @@ final class HighOrderFunctionArgHandler
                     new TCallable(
                         $storage->params,
                         $storage->return_type,
-                        self::getNativeCapabilities($statements_analyzer, $callable_id, $storage)
-                            ?? $storage->capabilities,
+                        self::getFunctionCapabilities($statements_analyzer, $callable_id, $storage),
                         callable_id: $callable_id,
                     ),
                 ]),
