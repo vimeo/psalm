@@ -3815,6 +3815,29 @@ final class AssertAnnotationTest extends TestCase
                         }
                     }',
             ],
+            'inferredAssertionNextToAClosureWithItsOwnVariableOfThatName' => [
+                'code' => '<?php
+                    function assertElse(?int $a, ?int $b): void {
+                        if ($a === null) {
+                            throw new Exception();
+                        } else {
+                            $show = function (): void {
+                                foreach ([1] as $b) {
+                                    echo $b;
+                                }
+                            };
+                            $show();
+                        }
+                        if ($b === null) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function f(?int $b): int {
+                        assertElse(1, $b);
+                        return $b;
+                    }',
+            ],
             'assertInstanceOfBAnnotation' => [
                 'code' => '<?php
                     namespace Bar;
@@ -9870,6 +9893,69 @@ final class AssertAnnotationTest extends TestCase
                     function f(?int $b): int {
                         assertElse(1, $b, 2);
                         return $b;
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'noInferredAssertionAboutAParameterAnotherBranchAssignsThroughAnArray' => [
+                'code' => '<?php
+                    function assertElse(?int $a, ?int $b): void {
+                        if ($a === null) {
+                            throw new Exception();
+                        } else {
+                            $holder = [&$b];
+                            $holder[0] = 2;
+                        }
+                        if ($b === null) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function f(?int $b): int {
+                        assertElse(1, $b);
+                        return $b;
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'noInferredAssertionAboutAParameterAnotherBranchAssignsInAClosure' => [
+                'code' => '<?php
+                    function assertElse(?int $a, ?int $b): void {
+                        if ($a === null) {
+                            throw new Exception();
+                        } else {
+                            $set = function () use (&$b): void {
+                                $b = 2;
+                            };
+                            $set();
+                        }
+                        if ($b === null) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function f(?int $b): int {
+                        assertElse(1, $b);
+                        return $b;
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'noInferredAssertionAboutAPropertyAnotherBranchAssignsThroughAReference' => [
+                'code' => '<?php
+                    final class A {
+                        private ?string $b = null;
+
+                        private function assertOpen(): void {
+                            if ($this->b === null) {
+                                throw new Exception();
+                            } else {
+                                $b = &$this->b;
+                                $b = null;
+                            }
+                        }
+
+                        public function run(): string {
+                            $this->assertOpen();
+                            return $this->b;
+                        }
                     }',
                 'error_message' => 'NullableReturnStatement',
             ],
