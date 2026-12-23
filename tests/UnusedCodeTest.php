@@ -284,6 +284,105 @@ final class UnusedCodeTest extends TestCase
         $this->assertSame(['3:15-17 $b', '7:16-18 $c', '11:15-17 $d'], $issues);
     }
 
+    public function testExpressionsWithoutEffectAreReportedUnused(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.4', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Text {
+                    public string $value = "";
+
+                    public function __toString(): string {
+                        return $this->value;
+                    }
+                }
+
+                /**
+                 * @param ArrayAccess<string, int> $access
+                 * @param array<string, int> $map
+                 */
+                function f(
+                    Text $text,
+                    ?Text $maybe_text,
+                    ArrayAccess $access,
+                    array $map,
+                    string $s,
+                    int $i,
+                    bool $b,
+                    mixed $m,
+                ): void {
+                    $text . "!";
+                    $text == "a";
+                    "{$text}";
+                    $access["k"];
+                    isset($access["k"]);
+                    $m + 1;
+                    @$s;
+                    $b or die();
+                    $b || throw new Exception();
+                    $text->value;
+                    $i++;
+                    (int) $s;
+                    fn(): int => 1;
+                    $b && $i + 1;
+
+                    $s;
+                    $map["k"];
+                    $s[0];
+                    $i + 1;
+                    -$i;
+                    $s === "a";
+                    $maybe_text ?? $text;
+                    $b ? $text : null;
+                    $text instanceof Text;
+                    [$i, "k" => $s];
+                    isset($map["k"]);
+                    empty($s);
+                    !$text;
+                    Text::class;
+                    PHP_EOL;
+                }
+
+                $x = 1;
+                $x;',
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $issues = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if ($issue->type === 'UnusedExpression') {
+                $issues[] = $issue->selected_text;
+            }
+        }
+
+        $this->assertSame(
+            [
+                '$b && $i + 1',
+                '$s',
+                '$map["k"]',
+                '$s[0]',
+                '$i + 1',
+                '-$i',
+                '$s === "a"',
+                '$maybe_text ?? $text',
+                '$b ? $text : null',
+                '$text instanceof Text',
+                '[$i, "k" => $s]',
+                'isset($map["k"])',
+                'empty($s)',
+                '!$text',
+                'Text::class',
+                'PHP_EOL',
+                '$x',
+            ],
+            $issues,
+        );
+    }
+
     public function testSeesClassesUsedAfterUnevaluatedCodeIssue(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
@@ -5742,6 +5841,14 @@ final class UnusedCodeTest extends TestCase
                 'code' => '<?php
                     strlen("goodbye");',
                 'error_message' => 'UnusedFunctionCall',
+            ],
+            'unusedExpression' => [
+                'code' => '<?php
+                    function f(int $a, int $b): bool {
+                        $a + $b;
+                        return $a > $b;
+                    }',
+                'error_message' => 'UnusedExpression - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - The expression has no effect, its result is not used',
             ],
             'unusedFunctionCallWithAClosureCapturingByValue' => [
                 'code' => '<?php
