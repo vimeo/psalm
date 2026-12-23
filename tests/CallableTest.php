@@ -5676,6 +5676,75 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'highOrderInvokableArgBindsTheTemplatesOfAnInheritedConstructor' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Constant {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+
+                        /** @return T */
+                        public function __invoke(int $_i): mixed {
+                            return $this->value;
+                        }
+                    }
+
+                    /**
+                     * @template U
+                     * @extends Constant<U>
+                     */
+                    final class ChildConstant extends Constant {}
+
+                    /**
+                     * @template R
+                     * @param callable(int): R $c
+                     * @return R
+                     */
+                    function run(callable $c): mixed {
+                        return $c(1);
+                    }
+
+                    $string = run(new ChildConstant("s"));
+                ',
+                'assertions' => [
+                    '$string===' => "'s'",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'highOrderInvokableArgBindsThePurityOfAnInheritedConstructor' => [
+                'code' => '<?php
+                    /** @psalm-purity-template P */
+                    abstract class Task {
+                        /** @param Closure[P](int): int $f */
+                        public function __construct(private Closure $f) {}
+
+                        /**
+                         * @psalm-pure
+                         * @psalm-purity-from-template P
+                         */
+                        public function __invoke(int $i): int {
+                            return $i;
+                        }
+                    }
+
+                    /**
+                     * @psalm-purity-template Q
+                     * @extends Task[Q]
+                     */
+                    final class ChildTask extends Task {}
+
+                    /** @param pure-callable(int): int $c */
+                    function runPure(callable $c): int {
+                        return $c(1);
+                    }
+
+                    runPure(new ChildTask(static fn(int $i): int => $i + 1));
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'inferInvokableClassCallable' => [
                 'code' => '<?php
                     /**

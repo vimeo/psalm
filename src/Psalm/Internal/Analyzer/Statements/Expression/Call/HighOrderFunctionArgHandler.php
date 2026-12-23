@@ -9,27 +9,33 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
+use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClosure;
+use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function array_keys;
+use function array_replace_recursive;
 use function is_string;
 use function str_contains;
 use function strtolower;
@@ -171,6 +177,10 @@ final class HighOrderFunctionArgHandler
         // the callable form drives the template inference, but only the argument as written can be a string param's
         $original_type = $statements_analyzer->node_data->getType($arg_expr);
 
+        if ($arg_expr instanceof PhpParser\Node\Expr\New_) {
+            self::addBoundsOfObject($statements_analyzer->codebase, $high_order_template_result, $original_type);
+        }
+
         $callable_type = match (true) {
             // the closure of a method has the class templates of its object bound and `static` expanded
             $arg_expr instanceof PhpParser\Node\Expr\MethodCall,
@@ -224,6 +234,59 @@ final class HighOrderFunctionArgHandler
         return $callable instanceof TCallable && $invoke !== null
             ? new Union([$callable->setPurity($invoke->purity)])
             : $callable_type;
+    }
+
+    /**
+     * The templates of its class an object binds without a constructor argument naming them: those a constructor
+     * inherited from a generic class takes under the name they have there
+     */
+    private static function addBoundsOfObject(
+        Codebase $codebase,
+        TemplateResult $template_result,
+        ?Union $object_type,
+    ): void {
+        $object = $object_type?->isSingleAtomic() ? $object_type->getSingleAtomic() : null;
+
+        if (!$object instanceof TGenericObject) {
+            return;
+        }
+
+        $class_template_types = $codebase->classlikes->getStorageFor($object->value)?->template_types ?? [];
+
+        foreach (array_keys($class_template_types) as $offset => $template_name) {
+            foreach ($class_template_types[$template_name] as $defining_class => $_) {
+                if (isset($object->type_params[$offset])) {
+                    $template_result->lower_bounds[$template_name][$defining_class]
+                        ??= [new TemplateBound($object->type_params[$offset])];
+                }
+            }
+        }
+    }
+
+    /**
+     * The templates the arguments of `new` bind: those of the class, and those its constructor names, which are those
+     * of another class when it is inherited
+     *
+     * @return array<string, array<string, Union>>
+     */
+    private static function getTemplateTypesOfNew(Codebase $codebase, ClassLikeStorage $class_storage): array
+    {
+        $constructor_id = $codebase->methods->getDeclaringMethodId(
+            new MethodIdentifier($class_storage->name, '__construct'),
+        );
+
+        return $constructor_id === null
+            ? $class_storage->template_types ?? []
+            : CallAnalyzer::getTemplateTypesForCall(
+                $codebase,
+                $codebase->methods->getClassLikeStorageForMethod($constructor_id),
+                $class_storage->name,
+                $class_storage,
+                array_replace_recursive(
+                    $class_storage->template_types ?? [],
+                    $codebase->methods->getStorage($constructor_id)->template_types ?? [],
+                ),
+            );
     }
 
     public static function getCallableArgInfo(
@@ -328,7 +391,7 @@ final class HighOrderFunctionArgHandler
                     new MethodIdentifier($class_storage->name, '__invoke'),
                     // `new static()` may be of a subclass
                     $input_arg_expr->class->toLowerString() !== 'static',
-                    $class_storage->template_types ?? [],
+                    self::getTemplateTypesOfNew($codebase, $class_storage),
                 );
             }
         } catch (UnexpectedValueException) {
@@ -450,7 +513,7 @@ final class HighOrderFunctionArgHandler
      *
      * @param HighOrderFunctionArgInfo::TYPE_* $type
      * @param bool $exact_static whether `static` is the class itself, not a subclass of it
-     * @param array<string, non-empty-array<string, Union>> $class_template_types those the arguments of `new` bind
+     * @param array<string, array<string, Union>> $class_template_types those the arguments of `new` bind
      */
     private static function fromMethod(
         StatementsAnalyzer $statements_analyzer,
@@ -478,7 +541,7 @@ final class HighOrderFunctionArgHandler
         return new HighOrderFunctionArgInfo(
             $type,
             new Union([$callable]),
-            [...$storage->template_types ?? [], ...$class_template_types],
+            array_replace_recursive($storage->template_types ?? [], $class_template_types),
             strtolower((string) ($codebase->methods->getDeclaringMethodId($method_id) ?? $method_id)),
         );
     }
