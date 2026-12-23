@@ -558,6 +558,7 @@ final class RedundantConditionTest extends TestCase
 
     /**
      * @return iterable<string, array{string, string, string}>
+     * @psalm-pure
      */
     public static function providerCheckOfATemplate(): iterable
     {
@@ -605,6 +606,7 @@ final class RedundantConditionTest extends TestCase
 
     /**
      * @return iterable<string, array{string}>
+     * @psalm-pure
      */
     public static function providerCheckOfDisjointShapes(): iterable
     {
@@ -1016,6 +1018,43 @@ final class RedundantConditionTest extends TestCase
                     function f($x): void {
                         if (!is_resource($x)) {}
                     }',
+            ],
+            'redundantCheckOfAnArrayKeepsWhatIsKnownOfItsItems' => [
+                'code' => '<?php
+                    /** @param array<string, ?string> $a */
+                    function f(array $a, string $k): string {
+                        return isset($a[$k]) && is_array($a) ? $a[$k] : "";
+                    }
+
+                    /** @param array<string, ?string> $a */
+                    function g(array $a, string $k): string {
+                        return isset($a[$k]) && is_countable($a) ? $a[$k] : "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantCondition', 'RedundantConditionGivenDocblockType'],
+            ],
+            'comparisonThatNarrowsNothingKeepsWhatIsKnownOfTheObject' => [
+                'code' => '<?php
+                    /** @psalm-immutable */
+                    final class A {
+                        public function __construct(private ?string $x) {}
+                        public function getX(): ?string { return $this->x; }
+                    }
+
+                    function f(A $a, object $o): string {
+                        return $a->getX() !== null && $a === $o ? $a->getX() : "";
+                    }
+
+                    /**
+                     * @template T of A
+                     * @param T $a
+                     */
+                    function g($a, object $o): string {
+                        return $a->getX() !== null && $a === $o ? $a->getX() : "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'redundantNegatedAssertionOnATemplateKeepsTheTemplate' => [
                 'code' => '<?php
