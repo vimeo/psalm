@@ -1476,6 +1476,44 @@ final class PropertyTypeTest extends TestCase
         );
     }
 
+    public function testAReturnOfACallOfAnUndefinedClassIsAReturnOfTheMethodThatConstructorCalls(): void
+    {
+        Config::getInstance()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class A {
+                    public int $a;
+
+                    public function __construct(bool $b) {
+                        if ($b) {
+                            $this->a = 1;
+
+                            return;
+                        }
+
+                        $this->log();
+                    }
+
+                    private function log(): int {
+                        return Undefined::log();
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $this->assertSame(
+            ['UndefinedClass:16', 'PropertyNotSetInConstructor:3'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testReportsAVariablePropertyAssignmentOfATraitOnce(): void
     {
         Config::getInstance()->throw_exception = false;
@@ -6484,6 +6522,46 @@ final class PropertyTypeTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['RedundantPropertyInitializationCheck', 'RedundantCondition', 'TypeDoesNotContainType'],
             ],
+            'nullablePropertyReadOnlyWhereIssetHoldsMayBeLeftUninitialisedByAReturnOfConstructor' => [
+                'code' => '<?php
+                    final class A {
+                        private ?stdClass $x;
+
+                        public function __construct(bool $b) {
+                            if ($b) {
+                                return;
+                            }
+
+                            $this->x = new stdClass();
+                        }
+
+                        public function has(): bool {
+                            return isset($this->x);
+                        }
+                    }',
+            ],
+            'nullablePropertyReadOnlyWhereIssetHoldsMayBeLeftUninitialisedByAReturnOfTheConstructorOfATrait' => [
+                'code' => '<?php
+                    trait Init {
+                        public function __construct(bool $b) {
+                            if ($b) {
+                                return;
+                            }
+
+                            $this->x = new stdClass();
+                        }
+
+                        public function has(): bool {
+                            return isset($this->x);
+                        }
+                    }
+
+                    final class A {
+                        use Init;
+
+                        private ?stdClass $x;
+                    }',
+            ],
             'propertyInitialisedBeforeEveryReturnOfConstructor' => [
                 'code' => '<?php
                     final class A {
@@ -6528,6 +6606,239 @@ final class PropertyTypeTest extends TestCase
                             }
 
                             $this->value = $v;
+                        }
+                    }',
+            ],
+            'propertyInitialisedByAMethodThatReturnsOrThrows' => [
+                'code' => '<?php
+                    final class Plain {
+                        public int $a;
+
+                        public function __construct() {
+                            $this->init();
+                        }
+
+                        private function init(): void {
+                            if (random_int(0, 1) === 1) {
+                                $this->a = 1;
+
+                                return;
+                            }
+
+                            throw new Exception();
+                        }
+                    }
+
+                    final class AfterAReturn {
+                        public int $a;
+
+                        public function __construct(bool $b) {
+                            if ($b) {
+                                $this->a = 1;
+
+                                return;
+                            }
+
+                            $this->init();
+                        }
+
+                        private function init(): void {
+                            switch (random_int(0, 1)) {
+                                case 1:
+                                    $this->a = 1;
+
+                                    return;
+                                default:
+                                    throw new Exception();
+                            }
+                        }
+                    }
+
+                    final class InACondition {
+                        public int $a;
+
+                        public function __construct(bool $b) {
+                            if ($this->init() || $b) {
+                                $this->a = 1;
+                            }
+                        }
+
+                        private function init(): bool {
+                            if (random_int(0, 1) === 1) {
+                                throw new Exception();
+                            }
+
+                            $this->a = 2;
+
+                            return random_int(0, 1) === 1;
+                        }
+                    }',
+            ],
+            'propertyInitialisedBeforeReturnOfConstructorThatElseCallsAMethodThatAlwaysThrows' => [
+                'code' => '<?php
+                    final class A {
+                        public int $a;
+
+                        public function __construct(bool $b) {
+                            if ($b) {
+                                $this->a = 1;
+
+                                return;
+                            }
+
+                            $this->fail($b);
+                        }
+
+                        private function fail(bool $b): void {
+                            if ($b) {
+                                throw new LogicException();
+                            }
+
+                            $this->throwIt();
+                        }
+
+                        private function throwIt(): void {
+                            throw new Exception();
+                        }
+                    }',
+            ],
+            'propertyInitialisedBeforeReturnOfConstructorThatElseCallsAMethodWhoseReturnIsNotReached' => [
+                'code' => '<?php
+                    final class ReturnAfterTheCall {
+                        public int $a;
+
+                        public function __construct(bool $b) {
+                            if ($b) {
+                                $this->a = 1;
+
+                                return;
+                            }
+
+                            $this->fail();
+                        }
+
+                        private function fail(): int {
+                            $this->throwIt();
+
+                            return 1;
+                        }
+
+                        private function throwIt(): void {
+                            throw new Exception();
+                        }
+                    }
+
+                    final class ReturnOfTheCall {
+                        public int $a;
+
+                        public function __construct(bool $b) {
+                            if ($b) {
+                                $this->a = 1;
+
+                                return;
+                            }
+
+                            $this->fail();
+                        }
+
+                        private function fail(): int {
+                            return $this->throwIt();
+                        }
+
+                        private function throwIt(): int {
+                            throw new Exception();
+                        }
+                    }',
+            ],
+            'propertyInitialisedBeforeReturnOfConstructorThatElseCallsAMethodOfItsParentThatAlwaysThrows' => [
+                'code' => '<?php
+                    abstract class P {
+                        protected function fail(): void {
+                            throw new Exception();
+                        }
+                    }
+
+                    final class A extends P {
+                        public int $a;
+
+                        public function __construct(bool $b) {
+                            if ($b) {
+                                $this->a = 1;
+
+                                return;
+                            }
+
+                            $this->fail();
+                        }
+                    }',
+            ],
+            'propertyInitialisedBeforeReturnOfConstructorThatElseCallsAMethodWhoseFinallyThrows' => [
+                'code' => '<?php
+                    final class A {
+                        public int $a;
+
+                        public function __construct(bool $b) {
+                            if ($b) {
+                                $this->a = 1;
+
+                                return;
+                            }
+
+                            $this->fail();
+                        }
+
+                        private function fail(): int {
+                            try {
+                                return 1;
+                            } finally {
+                                throw new Exception();
+                            }
+                        }
+                    }',
+            ],
+            'propertyInitialisedBeforeTheOnlyReachedReturnOfConstructor' => [
+                'code' => '<?php
+                    final class A {
+                        public int $a;
+
+                        public function __construct(bool $b) {
+                            if ($b) {
+                                $this->a = 1;
+
+                                return;
+                            }
+
+                            $this->throwIt();
+
+                            return;
+                        }
+
+                        private function throwIt(): void {
+                            throw new Exception();
+                        }
+                    }',
+            ],
+            'propertyInitialisedByAMethodOfATraitThatReturnsOrThrows' => [
+                'code' => '<?php
+                    trait Init {
+                        private function init(): void {
+                            if (random_int(0, 1) === 1) {
+                                $this->a = 1;
+
+                                return;
+                            }
+
+                            throw new Exception();
+                        }
+                    }
+
+                    final class A {
+                        use Init;
+
+                        public int $a;
+
+                        public function __construct() {
+                            $this->init();
                         }
                     }',
             ],
@@ -15557,6 +15868,153 @@ final class PropertyTypeTest extends TestCase
 
                         public function b(): bool {
                             return isset($this->items[$this->key]);
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+            ],
+            'notSetWhenConstructorCallsAMethodThatReturns' => [
+                'code' => '<?php
+                    final class A {
+                        private int $a;
+
+                        public function __construct(bool $b) {
+                            if ($b) {
+                                $this->a = 1;
+
+                                return;
+                            }
+
+                            $this->log();
+                        }
+
+                        private function log(): int {
+                            return print("b is false");
+                        }
+
+                        public function get(): int {
+                            return $this->a;
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+            ],
+            'notSetWhenConstructorCallsAMethodOfItsTraitThatReturnsOrThrows' => [
+                'code' => '<?php
+                    trait Logs {
+                        private function log(): void {
+                            if (random_int(0, 1) === 1) {
+                                return;
+                            }
+
+                            throw new Exception();
+                        }
+                    }
+
+                    final class A {
+                        use Logs;
+
+                        public int $a;
+
+                        public function __construct(bool $b) {
+                            if ($b) {
+                                $this->a = 1;
+
+                                return;
+                            }
+
+                            $this->log();
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+            ],
+            'notSetBeforeAReturnOfTheTraitMethodThatConstructorCalls' => [
+                'code' => '<?php
+                    trait Init {
+                        private function init(): void {
+                            if (random_int(0, 1) === 1) {
+                                return;
+                            }
+
+                            $this->a = 1;
+                        }
+                    }
+
+                    final class A {
+                        use Init;
+
+                        public int $a;
+
+                        public function __construct() {
+                            $this->init();
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+            ],
+            'notSetWhenTheConditionOfAnAssignmentCallsAMethodThatReturns' => [
+                'code' => '<?php
+                    final class A {
+                        public int $a;
+
+                        public function __construct(int $n) {
+                            if ($n > 1 || $this->isNegative($n)) {
+                                $this->a = 1;
+                            }
+                        }
+
+                        private function isNegative(int $n): bool {
+                            return $n < 0;
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+            ],
+            'notSetBeforeAReturnOfConstructorThatAGotoLeadsTo' => [
+                'code' => '<?php
+                    final class A {
+                        public int $a;
+
+                        public function __construct(int $n, bool $b) {
+                            if ($n > 1) {
+                                $this->a = 1;
+
+                                return;
+                            }
+
+                            if ($b) {
+                                goto end;
+                            }
+
+                            throw new Exception();
+
+                            end:
+
+                            return;
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+            ],
+            'notSetAtTheEndOfTheMethodThatConstructorCallsThatAGotoLeadsTo' => [
+                'code' => '<?php
+                    final class A {
+                        public int $a;
+
+                        public function __construct(bool $b) {
+                            $this->init($b);
+                        }
+
+                        private function init(bool $b): void {
+                            if (random_int(0, 1) === 1) {
+                                $this->a = 1;
+
+                                return;
+                            }
+
+                            if ($b) {
+                                goto end;
+                            }
+
+                            throw new Exception();
+
+                            end:
+                            echo "end";
                         }
                     }',
                 'error_message' => 'PropertyNotSetInConstructor',

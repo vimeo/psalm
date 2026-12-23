@@ -125,8 +125,6 @@ final class ReturnAnalyzer
 
         // what a closure wrote to a variable it captures by reference stays written when it returns
         ClosureAnalyzer::addCapturedByRefTypesAtExit($statements_analyzer, $context);
-
-        ConstructorExits::record($statements_analyzer, $context);
     }
 
     private static function analyzeReturn(
@@ -160,7 +158,7 @@ final class ReturnAnalyzer
 
         $context->finally_scope?->addVarsAtExit($context->vars_in_scope, $statements_analyzer->codebase);
 
-        $context->has_returned = true;
+        self::recordReturn($statements_analyzer, $context);
 
         $source = $statements_analyzer->getSource();
 
@@ -177,6 +175,26 @@ final class ReturnAnalyzer
             self::analyzeReturnInTraitMethod($statements_analyzer, $source, $stmt, $stmt_type, $context);
         } else {
             self::analyzeReturnInFunctionLike($statements_analyzer, $source, $stmt, $stmt_type, $context);
+        }
+    }
+
+    /**
+     * Records the state at a `return`, unless it isn't reached, e.g. after the call of a method that always throws
+     */
+    private static function recordReturn(StatementsAnalyzer $statements_analyzer, Context $context): void
+    {
+        if ($context->has_returned) {
+            return;
+        }
+
+        $context->has_returned = true;
+
+        ConstructorExits::record($statements_analyzer, $context);
+
+        $source = $statements_analyzer->getSource();
+
+        if ($source instanceof FunctionLikeAnalyzer) {
+            $source->addReturnTypes($context);
         }
     }
 
@@ -228,8 +246,6 @@ final class ReturnAnalyzer
         Context $context,
     ): void {
         $codebase = $statements_analyzer->codebase;
-
-        $source->addReturnTypes($context);
 
         $source->examineParamTypes($statements_analyzer, $context, $codebase, $stmt);
 
@@ -1355,7 +1371,7 @@ final class ReturnAnalyzer
 
         if (ExpressionAnalyzer::analyze($statements_analyzer, $expr, $context) === false) {
             $statements_analyzer->addUnanalyzedExit($expr, $context);
-            $context->has_returned = true;
+            self::recordReturn($statements_analyzer, $context);
 
             return false;
         }
