@@ -12331,6 +12331,26 @@ final class TaintTest extends TestCase
                     }
                     unlink("/tmp/" . $id);',
             ],
+            'anchoredPatternOfAStringThatIsNotEmpty' => [
+                'code' => '<?php
+                    if (rand(0, 1)) {
+                        $id = (string) $_GET["id"];
+                    }
+                    if (!empty($id) && !preg_match("/^[a-zA-Z0-9]+$/D", $id)) {
+                        exit;
+                    }
+                    unlink("/tmp/" . ($id ?? ""));',
+            ],
+            'anchoredPatternOfAPossiblyUndefinedString' => [
+                'code' => '<?php
+                    if (rand(0, 1)) {
+                        $id = (string) $_GET["id"];
+                    }
+                    if (isset($id) && !preg_match("/^[a-zA-Z0-9]+$/D", $id)) {
+                        exit;
+                    }
+                    unlink("/tmp/" . ($id ?? ""));',
+            ],
             'anchoredPatternInAnIfNestedInTheCheckOfAnEmptyString' => [
                 'code' => '<?php
                     $id = (string) $_GET["id"];
@@ -29591,6 +29611,32 @@ final class TaintTest extends TestCase
                     $id = (string) $_GET["id"];
                     if ($id === "" && !preg_match("/^[a-zA-Z0-9]+$/D", $id)) {
                         exit;
+                    }
+                    unlink("/tmp/" . $id);',
+                'error_message' => 'TaintedFile',
+            ],
+            'anchoredPatternCheckedInALoopThatMayNotRun' => [
+                'code' => '<?php
+                    /** @param list<string> $names */
+                    function remove(array $names): void {
+                        $id = (string) $_GET["id"];
+                        foreach ($names as $_) {
+                            if (!preg_match("/^[a-zA-Z0-9]+$/D", $id)) {
+                                $id = "";
+                            }
+                        }
+                        unlink("/tmp/" . $id);
+                    }',
+                'error_message' => 'TaintedFile',
+            ],
+            'inputWrittenThroughAReferenceWhereThePatternMatches' => [
+                'code' => '<?php
+                    $id = (string) $_GET["id"];
+                    $reference = &$id;
+                    if (preg_match("/^[a-zA-Z0-9]+$/D", $id)) {
+                        $reference = (string) $_GET["other"];
+                    } else {
+                        $id = "";
                     }
                     unlink("/tmp/" . $id);',
                 'error_message' => 'TaintedFile',

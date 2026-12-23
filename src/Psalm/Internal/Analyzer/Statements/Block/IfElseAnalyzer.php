@@ -681,7 +681,7 @@ final class IfElseAnalyzer
     private static function keepTaintsNarrowedInTheBranches(Context $context, IfScope $if_scope): void
     {
         // those a branch changed, and those the condition tests: only narrowed, they are not redefined
-        $var_ids = ($if_scope->possibly_redefined_vars ?? []) + $if_scope->negated_types;
+        $var_ids = $if_scope->possibly_redefined_vars + $if_scope->negated_types;
 
         foreach ($var_ids as $var_id => $_) {
             if (!isset($context->vars_in_scope[$var_id])) {
@@ -689,23 +689,30 @@ final class IfElseAnalyzer
             }
 
             $parent_nodes = [];
-            $is_narrowed = false;
 
             foreach ($if_scope->end_contexts as $end_context) {
                 if (!isset($end_context->vars_in_scope[$var_id])) {
                     continue 2;
                 }
 
-                $branch_nodes = $end_context->vars_in_scope[$var_id]->parent_nodes;
-                $parent_nodes = DataFlowNode::combineParentNodes($parent_nodes, $branch_nodes);
-
-                foreach ($branch_nodes as $branch_node) {
-                    $is_narrowed = $is_narrowed || $branch_node->getNarrowedNodeId() !== null;
-                }
+                $parent_nodes = DataFlowNode::combineParentNodes(
+                    $parent_nodes,
+                    $end_context->vars_in_scope[$var_id]->parent_nodes,
+                );
             }
 
-            if ($is_narrowed) {
-                $context->vars_in_scope[$var_id] = $context->vars_in_scope[$var_id]->setParentNodes($parent_nodes);
+            foreach ($parent_nodes as $parent_node) {
+                $narrowed_node_id = $parent_node->getNarrowedNodeId();
+
+                // every branch narrowed the value from before the if or replaced it
+                if ($narrowed_node_id !== null
+                    && !isset($parent_nodes[$narrowed_node_id])
+                    && isset($context->vars_in_scope[$var_id]->parent_nodes[$narrowed_node_id])
+                ) {
+                    $context->vars_in_scope[$var_id] = $context->vars_in_scope[$var_id]
+                        ->setParentNodes($parent_nodes);
+                    break;
+                }
             }
         }
     }
