@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Provider\AddRemoveTaints;
 
+use Generator;
 use PhpParser\Node;
 use PhpParser\Node\Arg;
 use PhpParser\Node\ArrayItem;
@@ -532,7 +533,7 @@ final class ConstantFlags
 
     /**
      * The value of the global constant a `const` statement or a define() call declares, as a statement of a file or
-     * namespace of the project, not of a stub
+     * namespace of the project, not of a stub, that runs (see getStatementsThatRun())
      */
     private function getDeclaredConstantValue(string $name): ?Expr
     {
@@ -547,9 +548,7 @@ final class ConstantFlags
                 return null;
             }
 
-            $stmts = $this->codebase->getStatementsForFile($file_storage->file_path);
-
-            foreach (FileScanner::getTopLevelStatements($stmts) as $namespace => $declaration) {
+            foreach ($this->getStatementsThatRun($file_storage->file_path) as $namespace => $declaration) {
                 $value = self::getConstantValueOfDeclaration($declaration, $namespace, $const_id);
 
                 if ($value !== null) {
@@ -762,7 +761,7 @@ final class ConstantFlags
 
     /**
      * The declaration of the class if it is one of the project, not a stub, declared once, by a statement of its file
-     * or namespace (not in a condition or a function-like)
+     * or namespace (not in a condition or a function-like) that runs (see getStatementsThatRun())
      */
     private function getKnownDeclaration(ClassLikeStorage $class): ?ClassLike
     {
@@ -777,15 +776,68 @@ final class ConstantFlags
             return null;
         }
 
-        $stmts = $this->codebase->getStatementsForFile($location->file_path);
-
-        foreach (FileScanner::getTopLevelStatements($stmts) as $declaration) {
+        foreach ($this->getStatementsThatRun($location->file_path) as $declaration) {
             if ($declaration instanceof ClassLike && $declaration->getStartFilePos() === $location->raw_file_start) {
                 return $declaration;
             }
         }
 
         return null;
+    }
+
+    /**
+     * The statements of the file, its namespaces and `declare` blocks that PHP runs when it includes it: those before
+     * the first one that may end it. A class after it may not be declared: PHP declares one while compiling the file
+     * only if it has no interface or trait and its parent, if any, is already declared, else when the declaration
+     * runs. Another declaration may then give its name other constants, so no class after it is known.
+     *
+     * @return Generator<string, Stmt>
+     */
+    private function getStatementsThatRun(string $file_path): Generator
+    {
+        $stmts = $this->codebase->getStatementsForFile($file_path);
+
+        foreach (FileScanner::getTopLevelStatements($stmts) as $namespace => $stmt) {
+            if (self::mayEndFile($stmt)) {
+                return;
+            }
+
+            yield $namespace => $stmt;
+        }
+    }
+
+    /**
+     * Whether the node may end the file: a `return`, `exit`, `throw` or `__halt_compiler()` out of a function-like,
+     * also in a condition. Any call may also throw, which isn't taken to end it.
+     */
+    private static function mayEndFile(Node $node): bool
+    {
+        if ($node instanceof Stmt\Return_
+            || $node instanceof Expr\Exit_
+            || $node instanceof Expr\Throw_
+            || $node instanceof Stmt\HaltCompiler
+        ) {
+            return true;
+        }
+
+        // their statements don't run as those of the file
+        if ($node instanceof FunctionLike || $node instanceof ClassLike) {
+            return false;
+        }
+
+        foreach ($node->getSubNodeNames() as $sub_node_name) {
+            /** @var mixed $sub_node */
+            $sub_node = $node->$sub_node_name;
+
+            /** @var mixed $child */
+            foreach (is_array($sub_node) ? $sub_node : [$sub_node] as $child) {
+                if ($child instanceof Node && self::mayEndFile($child)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
