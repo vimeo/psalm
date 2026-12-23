@@ -69,7 +69,9 @@ use const PREG_SET_ORDER;
  *   given to `table`; under integer keys, which name no column, it holds rows (`[$row]`, a list of rows), each storing
  *   its values in the columns of its own keys;
  * - `fetch`: what the call returns is from the rows the result given to `from` (or the object the method is called on)
- *   holds, as `result` says.
+ *   holds, as `result` says;
+ * - `bind_result`: the variables given from `values` on take the columns of the rows `from` (or the object the method
+ *   is called on) holds, in their order.
  *
  * A prepared statement is named by a literal given to `name` (pgsql), or else is the statement the call returns, that
  * the variables it is assigned to keep (see recordAssignment()). The values given to a statement the analysis can't
@@ -78,7 +80,7 @@ use const PREG_SET_ORDER;
  * @psalm-import-type Write from SqlStatement
  * @psalm-import-type Read from SqlStatement
  * @psalm-type Spec = array{
- *     0: 'query'|'prepare'|'execute'|'bind'|'insert'|'update'|'select'|'fetch',
+ *     0: 'query'|'prepare'|'execute'|'bind'|'insert'|'update'|'select'|'fetch'|'bind_result',
  *     sql?: int,
  *     params?: int,
  *     statement?: int,
@@ -332,6 +334,14 @@ final class DatabaseTaints
                     $spec,
                     $args_by_param,
                     $call_location,
+                    $return_type,
+                    $receiver_type,
+                ),
+                'bind_result' => self::taintBoundResults(
+                    $statements_analyzer,
+                    $graph,
+                    $spec,
+                    $args_by_param,
                     $return_type,
                     $receiver_type,
                 ),
@@ -864,6 +874,81 @@ final class DatabaseTaints
         }
 
         return $return_type->addParentNodes([$return_node->id => $return_node]);
+    }
+
+    /**
+     * The node of what the call of $function_id leaves in $arg, given to its by-reference parameter at $param_offset,
+     * if it is a variable bound to a column (see taintBoundResults(), which connects it to the rows)
+     */
+    public static function getBoundResultNode(
+        StatementsAnalyzer $statements_analyzer,
+        string $function_id,
+        Arg $arg,
+        int $param_offset,
+    ): ?DataFlowNode {
+        foreach (self::getSpecs($function_id, null) as $spec) {
+            if ($spec[0] === 'bind_result' && $param_offset >= ($spec['values'] ?? 0)) {
+                return DataFlowNode::getForAssignment(
+                    'database bound result',
+                    new CodeLocation($statements_analyzer, $arg->value),
+                );
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The columns the variables bound to the result of a statement take from its rows (mysqli_stmt::bind_result())
+     *
+     * @param Spec $spec
+     * @param array<int, list<Arg>> $args
+     */
+    private static function taintBoundResults(
+        StatementsAnalyzer $statements_analyzer,
+        TaintFlowGraph $graph,
+        array $spec,
+        array $args,
+        Union $return_type,
+        ?Union $receiver_type,
+    ): Union {
+        $from_type = isset($spec['from'])
+            ? self::getArgType($statements_analyzer, $args[$spec['from']][0] ?? null)
+            : $receiver_type;
+
+        foreach ($args as $offset => $param_args) {
+            foreach ($param_args as $index => $arg) {
+                $position = $offset - ($spec['values'] ?? 0) + $index;
+
+                if ($position < 0) {
+                    continue;
+                }
+
+                $location = new CodeLocation($statements_analyzer, $arg->value);
+                $bound_node = DataFlowNode::getForAssignment('database bound result', $location);
+                $graph->addNode($bound_node);
+
+                $column_node = $bound_node;
+                if ($arg->unpack && $position !== 0) {
+                    // the variables unpacked after others take columns at positions their keys don't tell
+                    $column_node = DataFlowNode::getForAssignment('database bound column', $location);
+                    $graph->addNode($column_node);
+                    $graph->addPath($column_node, $bound_node, 'arrayvalue-assignment');
+                }
+
+                $path = match (true) {
+                    !$arg->unpack => 'arrayvalue-fetch-\'' . $position . '\'',
+                    $position === 0 => '=',
+                    default => 'arrayvalue-fetch',
+                };
+
+                foreach ($from_type->parent_nodes ?? [] as $parent_node) {
+                    $graph->addPath($parent_node, $column_node, $path);
+                }
+            }
+        }
+
+        return $return_type;
     }
 
     /**
