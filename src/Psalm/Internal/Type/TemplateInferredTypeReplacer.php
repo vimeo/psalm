@@ -7,6 +7,7 @@ namespace Psalm\Internal\Type;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
+use Psalm\Internal\Type\Comparator\ClassLikeStringComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\TypeVisitor\ConditionalSubjectReplacer;
@@ -1773,7 +1774,14 @@ final class TemplateInferredTypeReplacer
         if ($candidate instanceof TTemplateParam) {
             return array_any(
                 $candidate->as->getAtomicTypes(),
-                static fn(Atomic $bound): bool => self::mayShareAChild($codebase, $bound, $conditional_type),
+                static fn(Atomic $bound): bool => self::mayShareAChild(
+                    $codebase,
+                    // the values of `T&Tag` are of the bound of `T` and of Tag
+                    $bound instanceof TNamedObject
+                        ? $bound->setIntersectionTypes([...$bound->extra_types, ...$candidate->extra_types])
+                        : $bound,
+                    $conditional_type,
+                ),
             );
         }
 
@@ -1789,10 +1797,8 @@ final class TemplateInferredTypeReplacer
 
         foreach ($conditional_type->getAtomicTypes() as $conditional_atomic_type) {
             if ($candidate instanceof TClassString) {
-                // a child of a class is neither an interface nor an enum
                 $conditional_atomic_type = $conditional_atomic_type instanceof TClassString
-                    && ((!$conditional_atomic_type->is_interface && !$conditional_atomic_type->is_enum)
-                        || $codebase->interfaceExists($object->value))
+                    && ClassLikeStringComparator::canBeOfTheSameKind($codebase, $candidate, $conditional_atomic_type)
                         ? $conditional_atomic_type->as_type
                         : null;
             }
