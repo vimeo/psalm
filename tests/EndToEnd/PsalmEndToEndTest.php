@@ -2736,6 +2736,20 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         yield 'with the ini defaults' => [['--use-ini-defaults']];
     }
 
+    public function testPsalterPrintsTheNoticeOfAThreadCountThatPsalmChanged(): void
+    {
+        $this->runPsalmInit(1);
+
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalter, '--issues=all', '--dry-run', '--threads=1%'],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $this->assertStringContainsString('Warning: Using 1 thread', $process->getOutput() . $process->getErrorOutput());
+    }
+
     /**
      * @param list<string> $args
      */
@@ -2761,12 +2775,13 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
      */
     public static function provideInvalidThreadsArguments(): iterable
     {
-        $message = ' expects a positive integer or "auto"';
+        $message = ' must be a positive integer, "auto", "-N" or "N%", got ';
 
-        yield 'psalm --threads=abc' => ['psalm', ['--threads=abc'], '--threads' . $message];
-        yield 'psalm --threads=0' => ['psalm', ['--threads=0'], '--threads' . $message];
-        yield 'psalm --scan-threads=-1' => ['psalm', ['--scan-threads=-1'], '--scan-threads' . $message];
-        yield 'psalter --threads=abc' => ['psalter', ['--issues=all', '--threads=abc'], '--threads' . $message];
+        yield 'psalm --threads=abc' => ['psalm', ['--threads=abc'], '--threads' . $message . '"abc"'];
+        yield 'psalm --threads=0' => ['psalm', ['--threads=0'], '--threads' . $message . '"0"'];
+        yield 'psalm --threads=101%' => ['psalm', ['--threads=101%'], '--threads' . $message . '"101%"'];
+        yield 'psalm --scan-threads=12.5%' => ['psalm', ['--scan-threads=12.5%'], '--scan-threads' . $message . '"12.5%"'];
+        yield 'psalter --threads=abc' => ['psalter', ['--issues=all', '--threads=abc'], '--threads' . $message . '"abc"'];
     }
 
     /**

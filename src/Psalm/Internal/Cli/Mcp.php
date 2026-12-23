@@ -127,8 +127,10 @@ final class Mcp
                 --php-version=PHP_VERSION
                     The PHP version to analyse the code for, as in psalm --php-version
 
-                --threads=INT
-                    The number of threads to scan and analyse with. Defaults to the CPU count
+                --threads=INT|auto|-INT|INT%
+                    The number of threads to scan and analyse with. `auto` (the default) uses the threads setting of
+                    the config, or else one thread per CPU Psalm may use (within a CPU limit of the container). `-2` is
+                    two fewer than those CPUs, `50%` half of them.
 
                 --use-ini-defaults
                     Use PHP-provided ini defaults for memory and error display
@@ -196,14 +198,19 @@ final class Mcp
 
         require_once __DIR__ . '/Psalm.php';
 
+        $threads = Psalm::getThreads($options, $config, false);
+        $scan_threads = Psalm::getThreads($options, $config, true);
+
+        CliUtils::printConfigWarningsToStderr($config);
+
         (new Worker(Session::create(
             $config,
             $current_dir,
             $options,
             $setup_files,
             $started_at,
-            Psalm::getThreads($options, $config, false),
-            Psalm::getThreads($options, $config, true),
+            $threads,
+            $scan_threads,
         )))->run();
     }
 
