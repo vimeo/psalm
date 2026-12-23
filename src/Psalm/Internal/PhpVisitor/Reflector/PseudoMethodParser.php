@@ -79,7 +79,7 @@ final class PseudoMethodParser
         $method_entry = trim((string) preg_replace(
             [
                 '/' . CommentAnalyzer::QUOTED_LITERAL . '|\/\/[^\n]*/s',
-                '/' . CommentAnalyzer::QUOTED_LITERAL . '|\s*\n[ \t]*\*?\s*|[ \t]+/s',
+                '/' . CommentAnalyzer::QUOTED_LITERAL . '|(?:\s*\n[ \t]*\*?)+\s*|[ \t]+/s',
             ],
             ['', ' '],
             $method_entry,
