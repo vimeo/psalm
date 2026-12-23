@@ -17,6 +17,7 @@ use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\CoalesceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer;
 use Psalm\Internal\Crash\CrashContext;
 use Psalm\Internal\Diff\FileStatementsDiffer;
@@ -1975,6 +1976,7 @@ final class Analyzer
         $file_analyzer->context = null;
         $file_analyzer->clearSourceBeforeDestruction();
         unset($file_analyzer);
+        CoalesceAnalyzer::clearOperands();
         NullsafeAnalyzer::clearReceivers();
 
         // the statements and contents of the file are only needed again by the few analyses of other files that look

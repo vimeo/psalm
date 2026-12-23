@@ -56,7 +56,6 @@ When an analysis would cost too much, Psalm cuts it short and knows less. Each `
 |`algebra.combine_ored_clauses`|the two sides of an `\|\|` would make more than 20,000 pairs of clauses: it says nothing|
 |`formula.expanded_ternary.condition_too_costly`|the ternaries and `match (true)` expressions in the condition of a ternary, outside of calls and closures, cost more than 255, where each costs 1 plus twice the cost of its own condition (8 ternaries each in the condition of the next): `$a ? $b : $c` is not read as `($a && $b) \|\| (!$a && $c)`|
 |`if.too_many_clauses`|the condition of an `if` has more than 256 clauses: it says nothing|
-|`elseif.too_many_clauses`|the conditions of an `if`/`elseif` chain exceed 20,000 clauses: what holds after it is forgotten|
 |`switch.too_many_negated_clauses`, `switch.too_many_case_clauses`|a `case` follows cases of 50 clauses or more, or adds its own to reach 50: they are not combined|
 |`literals.combine.int`, `.string`, `.float`|a union reaches 512 literals of one kind: they become a non-literal type|
 |`literals.bitwise`|a bitwise operation on literals has more than 512 results|

@@ -3446,7 +3446,8 @@ final class AssertionFinder
     /**
      * What the receivers of the nullsafe links of a chain are where the chain is set: not null, or set when the
      * receiver is a variable that may be undefined or an item that the array may not have (as for `isset($a)`). A
-     * receiver that cannot be null has none.
+     * receiver that cannot be null has none, nor has one that the chain reassigns once it read it
+     * (`isset($a?->b($a = c())->d)`).
      *
      * @return array<string, Assertion>
      */
@@ -3466,7 +3467,15 @@ final class AssertionFinder
 
             $receiver_id = self::getNullsafeChainVarId($receiver, $this_class_name, $source);
 
-            if ($receiver_id !== null) {
+            if ($receiver_id !== null
+                && !FormulaGenerator::mayReassign(
+                    self::getOperandsEvaluatedAfter($receiver, $chain),
+                    $receiver_id,
+                    $this_class_name,
+                    $source,
+                    $source instanceof StatementsAnalyzer ? $source->node_data : null,
+                )
+            ) {
                 $assertions[$receiver_id] = $state === NullsafeReceiverState::Undefined
                     ? new IsIsset
                     : new IsNotType(new TNull());
@@ -3474,6 +3483,37 @@ final class AssertionFinder
         }
 
         return $assertions;
+    }
+
+    /**
+     * The arguments, offsets and computed names that the chain evaluates once it read the receiver of one of its links
+     *
+     * @psalm-capabilities read-props
+     * @return list<PhpParser\Node>
+     */
+    private static function getOperandsEvaluatedAfter(PhpParser\Node\Expr $receiver, PhpParser\Node\Expr $chain): array
+    {
+        $operands = [];
+
+        while ($chain !== $receiver) {
+            if ($chain instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+                $operands[] = $chain->dim;
+            } elseif ($chain instanceof PhpParser\Node\Expr\MethodCall
+                || $chain instanceof PhpParser\Node\Expr\NullsafeMethodCall
+            ) {
+                $operands = [...$operands, $chain->name, ...$chain->args];
+            } elseif ($chain instanceof PhpParser\Node\Expr\PropertyFetch
+                || $chain instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+            ) {
+                $operands[] = $chain->name;
+            } else {
+                break;
+            }
+
+            $chain = $chain->var;
+        }
+
+        return array_values(array_filter($operands));
     }
 
     /**

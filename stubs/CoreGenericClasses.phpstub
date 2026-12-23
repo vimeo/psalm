@@ -50,7 +50,7 @@ final class Generator implements Iterator {
     /**
      * @psalm-pure
      * @psalm-purity-from-template TPurity
-     * @return TKey scalar on success, or null on failure.
+     * @return (TKey is never ? null : TKey) scalar on success, or null on failure.
      */
     public function key() {}
 

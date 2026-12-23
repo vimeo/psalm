@@ -357,7 +357,8 @@ final class AtomicTypeComparator
             return false;
         }
 
-        if ($input_type_part instanceof TNull) {
+        // null is compared with the types a conditional type stands for below, like other types are
+        if ($input_type_part instanceof TNull && !$container_type_part instanceof TConditional) {
             if ($container_type_part instanceof TNull) {
                 return true;
             }
@@ -376,7 +377,7 @@ final class AtomicTypeComparator
             return false;
         }
 
-        if ($container_type_part instanceof TNull) {
+        if ($container_type_part instanceof TNull && !$input_type_part instanceof TConditional) {
             return false;
         }
 

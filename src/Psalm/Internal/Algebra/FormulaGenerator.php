@@ -2076,7 +2076,7 @@ final class FormulaGenerator
      * @param array<string, true> $assigned_ids
      * @psalm-pure
      */
-    private static function mentionsAnyAssigned(Clause $clause, array $assigned_ids): bool
+    public static function mentionsAnyAssigned(Clause $clause, array $assigned_ids): bool
     {
         foreach ($clause->possibilities as $var => $_) {
             if (self::isChangedByAnyAssigned($var, $assigned_ids)) {
@@ -2374,7 +2374,7 @@ final class FormulaGenerator
      *
      * @param array<PhpParser\Node> $nodes
      */
-    private static function mayReassign(
+    public static function mayReassign(
         array $nodes,
         string $receiver_id,
         ?string $this_class_name,
@@ -2814,14 +2814,16 @@ final class FormulaGenerator
     }
 
     /**
-     * A comparison with null like $like, with $operand in place of the operand compared with null
+     * A comparison with null like $like, with $operand in place of the operand compared with null. It has the position
+     * of $operand, as a condition without a variable is identified by its position: the two comparisons
+     * `f()?->b !== null` expands to are not the same condition.
      */
     private static function createNullComparison(
         PhpParser\Node\Expr\BinaryOp $like,
         PhpParser\Node\Expr $operand,
     ): PhpParser\Node\Expr\BinaryOp {
         [$left, $right] = self::isNullLiteral($like->right) ? [$operand, $like->right] : [$like->left, $operand];
-        $attributes = $like->getAttributes();
+        $attributes = $operand->getAttributes();
 
         return match (true) {
             $like instanceof PhpParser\Node\Expr\BinaryOp\Identical => new VirtualIdentical($left, $right, $attributes),

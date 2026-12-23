@@ -5113,6 +5113,14 @@ final class ReturnTypeTest extends TestCase
                     }',
                 'error_message' => 'Method gen does not have a return type, expecting Generator<int, 1, mixed, null',
             ],
+            'missingReturnTypeOfAGeneratorWhoseYieldIsUnreachable' => [
+                'code' => '<?php
+                    function gen() {
+                        return;
+                        yield 1;
+                    }',
+                'error_message' => 'Method gen does not have a return type, expecting Generator<never, never, mixed, null',
+            ],
             'missingVoidReturnTypeAfterACallThatMayNotReturn' => [
                 'code' => '<?php
                     /** @return void|never */

@@ -6,7 +6,11 @@ namespace Psalm\Tests;
 
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PhpParser\Comment;
+use PhpParser\Node;
+use PhpParser\Node\Expr\PropertyFetch;
 use PhpParser\Node\Stmt;
+use PhpParser\NodeFinder;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\CacheMode;
 use Psalm\Internal\Provider\ParserCacheProvider;
@@ -15,7 +19,11 @@ use Psalm\IssueBuffer;
 
 use function array_column;
 use function array_map;
+use function array_values;
+use function implode;
+use function range;
 use function sort;
+use function substr;
 
 final class StatementsProviderTest extends TestCase
 {
@@ -156,6 +164,11 @@ final class StatementsProviderTest extends TestCase
             "<?php\nclass A {\n{$broken}    const X = 2;\n}\n",
             ["5: {$error}5"],
         ];
+        yield 'method left open' => [
+            "<?php\nclass A {\n    function a() {\n        if (1) {}\n    }\n}\n",
+            "<?php\nclass A {\n    function a() {\n        if (1) {\n    }\n}\n",
+            ['5: Syntax error, unexpected EOF on line 5'],
+        ];
         yield 'method left open with a change outside the methods' => [
             "<?php\nclass A {\n    function a() {\n        if (1) {}\n    }\n    const X = 1;\n    const Y = 1;\n}\n",
             "<?php\nclass A {\n    function a() {\n        if (1) {\n    }\n    const X = 2;\n    const Y = 1;\n}\n",
@@ -182,6 +195,92 @@ final class StatementsProviderTest extends TestCase
         }
     }
 
+    public function testMethodLeftOpenKeepsTheMethodsOfItsClassWhileItIsTyped(): void
+    {
+        $code = static fn(string $body): string
+            => "<?php\nclass A {\n    function a() {}\n    function b() {\n        $body\n    }\n}\n";
+        $this->file_provider->registerFile($this->file, $code('if (1) {}'));
+        $this->getStatements(true);
+
+        foreach (range(1, 8) as $condition) {
+            $this->file_provider->setContents($this->file, $code("if ($condition) {"));
+            $stmts = $this->getStatements(true);
+
+            $this->assertInstanceOf(Stmt\Class_::class, $stmts[0], "$condition");
+            $this->assertCount(2, $stmts[0]->getMethods(), "$condition");
+            $this->assertStringEndsWith("\n    }", $this->getCode($stmts[0]->getMethods()[1]), "$condition");
+        }
+    }
+
+    #[DataProvider('providerLineEndings')]
+    public function testMethodWithTwoUnfinishedPropertyFetches(string $line_ending): void
+    {
+        $code = static fn(string $separator, string $value): string => "<?php\nclass A {\n    function a() {\n"
+            . "        \$first$separator\n        if (1) {}\n        \$second$separator\n        if (2) {}\n"
+            . "        return $value;\n    }\n}\n";
+        $this->file_provider->registerFile($this->file, $code(';', '1'));
+        $this->getStatements(true);
+        $this->file_provider->setContents($this->file, $code('->' . $line_ending, '1'));
+
+        $fetches = array_map(
+            fn(PropertyFetch $fetch): string => $this->getCode($fetch),
+            (new NodeFinder())->findInstanceOf($this->getStatements(true), PropertyFetch::class),
+        );
+
+        $this->assertSame(['$first->', '$second->'], $fetches);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function providerLineEndings(): iterable
+    {
+        yield 'LF' => [''];
+        yield 'CRLF' => ["\r"];
+    }
+
+    #[DataProvider('providerEditsOfAMethod')]
+    public function testEditOfAMethodGivesTheStatementsOfTheWholeFile(string $old_body, string $new_body): void
+    {
+        $code = static fn(string $body): string => "<?php\n/** before */\nclass A {\n    /** a */\n    function a() {\n"
+            . $body . "    }\n\n    /** b */\n    function b() {\n        // c\n        echo 2;\n    }\n}\n"
+            . "/** after */\nfunction f() {}\n";
+        $this->file_provider->registerFile($this->file, $code($old_body));
+        $this->getStatements(true);
+        $this->file_provider->setContents($this->file, $code($new_body));
+
+        $edited = $this->getStatements(true);
+
+        $this->assertSame([], $this->takeErrors());
+        $this->assertSame(
+            self::describe(StatementsProvider::parseStatements($code($new_body), 7_04_00)),
+            self::describe($edited),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function providerEditsOfAMethod(): iterable
+    {
+        yield 'a line' => ["        echo 1;\n", "        echo 12;\n"];
+        yield 'two places' => [
+            "        echo 1;\n        foo();\n        echo 1;\n",
+            "        echo 12;\n        foo();\n\n        echo 12;\n",
+        ];
+        yield 'as many characters on one more line' => ["        echo 1;\n", "\n       echo 1;\n"];
+        yield 'a class that starts in the method' => [
+            "        echo 1;\n",
+            "    }\n}\nclass B {\n    function c() {\n        echo 1;\n",
+        ];
+        yield 'a method that starts in the method' => [
+            "        echo 1;\n",
+            "    }\n    function c() {\n        echo 1;\n",
+        ];
+    }
+
     public function testReadingTheStatementsAgainKeepsTheDiffOfTheFile(): void
     {
         $this->file_provider->registerFile($this->file, "<?php\nfunction a() { echo 1; }\nfunction b() {}\n");
@@ -204,6 +303,37 @@ final class StatementsProviderTest extends TestCase
     private function getStatements(bool $do_diff = false): array
     {
         return $this->statements_provider->getStatementsForFile($this->file, 7_04_00, $do_diff);
+    }
+
+    private function getCode(Node $node): string
+    {
+        return substr(
+            $this->file_provider->getContents($this->file),
+            $node->getStartFilePos(),
+            $node->getEndFilePos() + 1 - $node->getStartFilePos(),
+        );
+    }
+
+    /**
+     * @param list<Stmt> $stmts
+     * @return list<string> the class, the line and the position of each node and of its comments
+     */
+    private static function describe(array $stmts): array
+    {
+        return array_values(array_map(
+            static fn(Node $node): string => implode(' ', [
+                $node->getType(),
+                $node->getStartLine(),
+                $node->getStartFilePos(),
+                $node->getEndFilePos(),
+                ...array_map(
+                    static fn(Comment $comment): string
+                        => $comment->getText() . $comment->getStartLine() . ':' . $comment->getStartFilePos(),
+                    $node->getComments(),
+                ),
+            ]),
+            (new NodeFinder())->find($stmts, static fn(Node $_node): bool => true),
+        ));
     }
 
     /**

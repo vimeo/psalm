@@ -2111,6 +2111,29 @@ final class UnusedCodeTest extends TestCase
                         };
                     }',
             ],
+            'pureMethodCallNextToAYieldInAUsedExpressionIsUsed' => [
+                'code' => '<?php
+                    final class Name {
+                        /** @psalm-pure */
+                        public function get(): string {
+                            return "a";
+                        }
+                    }
+
+                    function take(string $a): void {
+                        echo $a;
+                    }
+
+                    /** @return Generator<int|string, string, string, void> */
+                    function generate(Name $name): Generator {
+                        take((yield "a") . $name->get());
+                        take((yield "k" => "a") . $name->get());
+                        yield (yield "a") . $name->get();
+                        throw new Exception((yield "a") . $name->get());
+                    }
+
+                    generate(new Name())->send("b");',
+            ],
             'usedResultOfAPureStaticMethodCall' => [
                 'code' => '<?php
                     final class Math
@@ -4256,6 +4279,21 @@ final class UnusedCodeTest extends TestCase
 
                     new A();',
             ],
+            'privateMethodsOnlyCalledOnASubclassAreUsed' => [
+                'code' => '<?php
+                    class Shape {
+                        private function area(): int { return 1; }
+                        private static function count(): int { return 1; }
+
+                        public static function test(Square $square): int {
+                            return $square->area() + Square::count();
+                        }
+                    }
+
+                    final class Square extends Shape {}
+
+                    echo Shape::test(new Square());',
+            ],
             'destructorInheritedFromAbstractParentIsUsed' => [
                 'code' => '<?php
                     abstract class P {
@@ -4944,6 +4982,20 @@ final class UnusedCodeTest extends TestCase
 
                     (new Foo())->run();',
                 'error_message' => 'UnusedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:42',
+            ],
+            'methodNamedAsThePrivateOneItsParentCallsIsUnused' => [
+                'code' => '<?php
+                    class Shape {
+                        private function area(): int { return 1; }
+                        public static function test(Square $square): int { return $square->area(); }
+                    }
+
+                    final class Square extends Shape {
+                        public function area(): int { return 2; }
+                    }
+
+                    echo Shape::test(new Square());',
+                'error_message' => 'PossiblyUnusedMethod',
             ],
             'privatePropertyNamedAsAColumnOutsideItsClassIsUnused' => [
                 'code' => '<?php

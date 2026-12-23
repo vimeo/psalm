@@ -83,7 +83,6 @@ use Psalm\Type\Union;
 use Throwable;
 use UnexpectedValueException;
 
-use function array_column;
 use function array_intersect_key;
 use function array_map;
 use function array_replace;
@@ -1370,11 +1369,13 @@ final class StatementsAnalyzer extends SourceAnalyzer
             TraitAnalyzer::analyze($this, $stmt, $context);
         } elseif ($stmt instanceof PhpParser\Node\Stmt\ClassLike) {
             $this->analyzeNestedClassLike($stmt, $context, $global_context);
-        } elseif ($stmt instanceof PhpParser\Node\Stmt\Nop
-            || $stmt instanceof PhpParser\Node\Stmt\Goto_
-            || $stmt instanceof PhpParser\Node\Stmt\Label
-        ) {
+        } elseif ($stmt instanceof PhpParser\Node\Stmt\Nop || $stmt instanceof PhpParser\Node\Stmt\Goto_) {
             // do nothing
+        } elseif ($stmt instanceof PhpParser\Node\Stmt\Label) {
+            // a goto anywhere in the function may go to it
+            if ($context->collect_initializations) {
+                $context->has_returned = false;
+            }
         } elseif ($stmt instanceof PhpParser\Node\Stmt\Declare_) {
             DeclareAnalyzer::analyze($this, $stmt, $context);
         } elseif ($stmt instanceof PhpParser\Node\Stmt\HaltCompiler) {
@@ -1760,8 +1761,6 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
         $project_analyzer = $this->getProjectAnalyzer();
 
-        $unused_var_remover = new UnusedAssignmentRemover();
-
         if ($this->variable_use_graph
             && $codebase->config->limit_method_complexity
             && $source instanceof FunctionLikeAnalyzer
@@ -1838,15 +1837,12 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 if ($codebase->alter_code
                     && $issue instanceof UnusedVariable
                     && !$this->variable_use_graph->isStoredIntoArrayElement($assignment_node)
-                    && !$unused_var_remover->checkIfVarRemoved($var_id, $original_location)
                     && isset($project_analyzer->getIssuesToFix()['UnusedVariable'])
                     && !IssueBuffer::isSuppressed($issue, $suppressed_issues)
                 ) {
-                    $unused_var_remover->findUnusedAssignment(
+                    UnusedAssignmentRemover::removeAssignment(
                         $this->getCodebase(),
                         $stmts,
-                        array_column($this->unused_var_locations, 1, 0),
-                        $var_id,
                         $original_location,
                         fn(PhpParser\Node\Expr\Variable $var): bool => $this->isUsedWrite($var, $context),
                     );
@@ -1862,7 +1858,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * Whether the value a write gives the variable is read afterwards, as for an assignment checked above
+     * Whether the value a write gives the variable is read afterwards, as for an assignment checked above, or stored
+     * into an array element, which would be left without it
      */
     private function isUsedWrite(PhpParser\Node\Expr\Variable $var, Context $context): bool
     {
@@ -1871,11 +1868,11 @@ final class StatementsAnalyzer extends SourceAnalyzer
         }
 
         $var_id = '$' . $var->name;
+        $assignment_node = DataFlowNode::getForAssignment($var_id, new CodeLocation($this->getSource(), $var));
 
         return $this->isReadOutsideOfItsScope($var_id, $context)
-            || $this->variable_use_graph->isVariableUsed(
-                DataFlowNode::getForAssignment($var_id, new CodeLocation($this->getSource(), $var)),
-            );
+            || $this->variable_use_graph->isVariableUsed($assignment_node)
+            || $this->variable_use_graph->isStoredIntoArrayElement($assignment_node);
     }
 
     /**
