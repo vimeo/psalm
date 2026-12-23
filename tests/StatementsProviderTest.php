@@ -19,6 +19,7 @@ use Psalm\IssueBuffer;
 
 use function array_column;
 use function array_map;
+use function array_values;
 use function implode;
 use function range;
 use function sort;
@@ -163,6 +164,11 @@ final class StatementsProviderTest extends TestCase
             "<?php\nclass A {\n{$broken}    const X = 2;\n}\n",
             ["5: {$error}5"],
         ];
+        yield 'method left open' => [
+            "<?php\nclass A {\n    function a() {\n        if (1) {}\n    }\n}\n",
+            "<?php\nclass A {\n    function a() {\n        if (1) {\n    }\n}\n",
+            ['5: Syntax error, unexpected EOF on line 5'],
+        ];
         yield 'method left open with a change outside the methods' => [
             "<?php\nclass A {\n    function a() {\n        if (1) {}\n    }\n    const X = 1;\n    const Y = 1;\n}\n",
             "<?php\nclass A {\n    function a() {\n        if (1) {\n    }\n    const X = 2;\n    const Y = 1;\n}\n",
@@ -206,14 +212,15 @@ final class StatementsProviderTest extends TestCase
         }
     }
 
-    public function testMethodWithTwoUnfinishedPropertyFetches(): void
+    #[DataProvider('providerLineEndings')]
+    public function testMethodWithTwoUnfinishedPropertyFetches(string $line_ending): void
     {
         $code = static fn(string $separator, string $value): string => "<?php\nclass A {\n    function a() {\n"
             . "        \$first$separator\n        if (1) {}\n        \$second$separator\n        if (2) {}\n"
             . "        return $value;\n    }\n}\n";
         $this->file_provider->registerFile($this->file, $code(';', '1'));
         $this->getStatements(true);
-        $this->file_provider->setContents($this->file, $code('->', '1'));
+        $this->file_provider->setContents($this->file, $code('->' . $line_ending, '1'));
 
         $fetches = array_map(
             fn(PropertyFetch $fetch): string => $this->getCode($fetch),
@@ -221,6 +228,16 @@ final class StatementsProviderTest extends TestCase
         );
 
         $this->assertSame(['$first->', '$second->'], $fetches);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function providerLineEndings(): iterable
+    {
+        yield 'LF' => [''];
+        yield 'CRLF' => ["\r"];
     }
 
     #[DataProvider('providerEditsOfAMethod')]
@@ -303,7 +320,7 @@ final class StatementsProviderTest extends TestCase
      */
     private static function describe(array $stmts): array
     {
-        return array_map(
+        return array_values(array_map(
             static fn(Node $node): string => implode(' ', [
                 $node->getType(),
                 $node->getStartLine(),
@@ -316,7 +333,7 @@ final class StatementsProviderTest extends TestCase
                 ),
             ]),
             (new NodeFinder())->find($stmts, static fn(Node $_node): bool => true),
-        );
+        ));
     }
 
     /**
