@@ -204,6 +204,35 @@ function isCli(): bool {
 }
 ```
 
+### Asserting with a conditional return type
+
+A [conditional return type](type_syntax/conditional_types.md) on a parameter asserts its condition, as `@psalm-assert-if-true` and `@psalm-assert-if-false` do for `true : false`, and `@psalm-assert` for `void : never`, unless the docblock asserts on that parameter:
+
+```php
+<?php
+/** @return ($value is int ? true : false) */
+function isInt(mixed $value): bool {
+  return is_int($value);
+}
+
+/** @return ($value is string ? void : never) */
+function assertString(mixed $value): void {
+  if (!is_string($value)) {
+    throw new InvalidArgumentException('not a string');
+  }
+}
+
+function f(int|string $a, mixed $b): void {
+  if (isInt($a)) {
+    /** @psalm-check-type-exact $a = int */
+  } else {
+    /** @psalm-check-type-exact $a = string */
+  }
+  assertString($b);
+  /** @psalm-check-type-exact $b = string */
+}
+```
+
 ### Asserting return values of methods
 
 You can also use the `@psalm-assert-if-true` and `@psalm-assert-if-false` annotations to assert return values of

@@ -542,7 +542,7 @@ final class FunctionLikeDocblockScanner
                 $file_storage,
             );
 
-            self::addAssertionsOfConditionalReturnType($storage);
+            self::addAssertionsOfConditionalReturnType($storage, $docblock_info);
         }
 
         if ($docblock_info->description) {
@@ -1986,8 +1986,10 @@ final class FunctionLikeDocblockScanner
      * A return type `($value is int ? true : false)` asserts what `@psalm-assert-if-true int $value` does, and
      * `($value is int ? void : never)` what `@psalm-assert int $value` does, unless the docblock asserts on $value
      */
-    private static function addAssertionsOfConditionalReturnType(FunctionLikeStorage $storage): void
-    {
+    private static function addAssertionsOfConditionalReturnType(
+        FunctionLikeStorage $storage,
+        FunctionDocblockComment $docblock_info,
+    ): void {
         $conditional = $storage->return_type?->isSingleAtomic() ? $storage->return_type->getSingleAtomic() : null;
 
         if (!$conditional instanceof TConditional
@@ -2005,7 +2007,10 @@ final class FunctionLikeDocblockScanner
             return;
         }
 
-        foreach ([$storage->assertions, $storage->if_true_assertions, $storage->if_false_assertions] as $rules) {
+        // those inferred from the body of an assert*() function are replaced by the ones the docblock writes
+        $docblock_assertions = $docblock_info->assertions !== [] ? $storage->assertions : [];
+
+        foreach ([$docblock_assertions, $storage->if_true_assertions, $storage->if_false_assertions] as $rules) {
             foreach ($rules as $rule) {
                 if ($rule->var_id === $offset || str_starts_with((string) $rule->var_id, $offset . ':')) {
                     return;

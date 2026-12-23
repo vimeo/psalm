@@ -862,6 +862,144 @@ final class ConditionalReturnTypeTest extends TestCase
                     '$int' => 'int|null',
                 ],
             ],
+            'conditionalReturnTypeOfAnOverrideKeepsTheAssertionsItInheritsOnSomethingElse' => [
+                'code' => '<?php
+                    abstract class Field {
+                        public ?string $error = null;
+
+                        /** @psalm-assert-if-false string $this->error */
+                        abstract public function accepts(mixed $value): bool;
+                    }
+
+                    final class IntField extends Field {
+                        /** @return ($value is int ? true : false) */
+                        public function accepts(mixed $value): bool {
+                            $this->error = "not an int";
+                            return is_int($value);
+                        }
+                    }
+
+                    function f(IntField $field, mixed $value): int {
+                        if (!$field->accepts($value)) {
+                            return strlen($field->error);
+                        }
+
+                        return $value;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'assertionOfAnOverrideOnAnotherParamKeepsTheTemplatedAssertionItInherits' => [
+                'code' => '<?php
+                    abstract class Base {
+                        /**
+                         * @template T of object
+                         * @param class-string<T> $class
+                         * @psalm-assert-if-true T $value
+                         */
+                        abstract public function is(mixed $value, string $class, mixed $other): bool;
+                    }
+
+                    final class Impl extends Base {
+                        /** @psalm-assert-if-true int $other */
+                        public function is(mixed $value, string $class, mixed $other): bool {
+                            return $value instanceof $class && is_int($other);
+                        }
+                    }
+
+                    function f(Impl $impl, mixed $value, mixed $other): int {
+                        if ($impl->is($value, Exception::class, $other)) {
+                            return $value->getLine() + $other;
+                        }
+
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'conditionalReturnTypeOfAnAssertFunctionAssertsAlongsideWhatItsBodyAsserts' => [
+                'code' => '<?php
+                    function isOpaque(mixed $v): bool { return is_int($v); }
+
+                    /** @return ($v is int ? void : never) */
+                    function assertInt(mixed $v): void {
+                        if ($v === null) {
+                            throw new InvalidArgumentException("null");
+                        }
+                        if (!isOpaque($v)) {
+                            throw new InvalidArgumentException("int");
+                        }
+                    }
+
+                    function g(int|string|null $v): int {
+                        assertInt($v);
+                        return $v;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'conditionalReturnTypeOnALiteralAssertsTheLiteral' => [
+                'code' => '<?php
+                    /** @return ($value is "yes" ? true : false) */
+                    function isYes(string $value): bool {
+                        return $value === "yes";
+                    }
+
+                    /** @return "yes"|null */
+                    function yes(string $answer): ?string {
+                        if (isYes($answer)) {
+                            return $answer;
+                        }
+
+                        return null;
+                    }',
+            ],
+            'conditionalReturnTypeOnALiteralArgumentIsDecidedAndAssertsOnIt' => [
+                'code' => '<?php
+                    /** @return ($value is int ? true : false) */
+                    function isInt(mixed $value): bool {
+                        return is_int($value);
+                    }
+
+                    $true = isInt(5);
+                    $false = isInt("5");',
+                'assertions' => [
+                    '$true' => 'true',
+                    '$false' => 'false',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'conditionalReturnTypeInheritedByAMethodAssertsTheCondition' => [
+                'code' => '<?php
+                    abstract class Check {
+                        /**
+                         * @param mixed $value
+                         * @return ($value is int ? true : false)
+                         */
+                        abstract public function isInt($value): bool;
+                    }
+
+                    final class IntCheck extends Check {
+                        public function isInt($value): bool {
+                            return is_int($value);
+                        }
+                    }
+
+                    /** @return int|string */
+                    function scalar() {
+                        return 1;
+                    }
+
+                    $u = scalar();
+                    $int = (new IntCheck())->isInt($u) ? $u : null;',
+                'assertions' => [
+                    '$int' => 'int|null',
+                ],
+            ],
             'negatedConditionalReturnType' => [
                 'code' => '<?php
                     /**
