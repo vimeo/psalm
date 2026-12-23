@@ -8,14 +8,11 @@ use PhpParser;
 use PhpParser\Node\Expr;
 use Psalm\CodeLocation;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Issue\UnusedExpression;
 use Psalm\IssueBuffer;
 use Psalm\Node\Stmt\VirtualExpression;
-use Psalm\Type\Atomic\Scalar;
-use Psalm\Type\Atomic\TArray;
-use Psalm\Type\Atomic\TKeyedArray;
-use Psalm\Type\Atomic\TNull;
 
 use function is_string;
 use function strtolower;
@@ -100,8 +97,11 @@ final class UnusedExpressionAnalyzer
             || $expr instanceof Expr\UnaryPlus
             || $expr instanceof Expr\BitwiseNot
         ) {
+            $type = $statements_analyzer->node_data->getType($expr->expr);
+
             return self::hasNoEffect($statements_analyzer, $expr->expr)
-                && self::cannotBeAnObject($statements_analyzer, $expr->expr);
+                && $type !== null
+                && !ArgumentAnalyzer::mayBeObject($type);
         }
 
         if ($expr instanceof Expr\Isset_) {
@@ -126,12 +126,17 @@ final class UnusedExpressionAnalyzer
         }
 
         if ($expr instanceof Expr\ArrayDimFetch) {
+            $var_type = $statements_analyzer->node_data->getType($expr->var);
+            $dim_type = $expr->dim !== null ? $statements_analyzer->node_data->getType($expr->dim) : null;
+
             // offsetGet() of an ArrayAccess object
             return $expr->dim !== null
                 && self::hasNoEffect($statements_analyzer, $expr->var)
                 && self::hasNoEffect($statements_analyzer, $expr->dim)
-                && self::cannotBeAnObject($statements_analyzer, $expr->var)
-                && self::cannotBeAnObject($statements_analyzer, $expr->dim);
+                && $var_type !== null
+                && $dim_type !== null
+                && !ArgumentAnalyzer::mayBeObject($var_type)
+                && !ArgumentAnalyzer::mayBeObject($dim_type);
         }
 
         if ($expr instanceof Expr\BinaryOp) {
@@ -142,7 +147,10 @@ final class UnusedExpressionAnalyzer
                 return false;
             }
 
-            // these never convert their operands
+            $left_type = $statements_analyzer->node_data->getType($expr->left);
+            $right_type = $statements_analyzer->node_data->getType($expr->right);
+
+            // these never convert their operands, the others may convert the objects arrays hold too
             return $expr instanceof Expr\BinaryOp\Identical
                 || $expr instanceof Expr\BinaryOp\NotIdentical
                 || $expr instanceof Expr\BinaryOp\BooleanAnd
@@ -151,34 +159,12 @@ final class UnusedExpressionAnalyzer
                 || $expr instanceof Expr\BinaryOp\LogicalOr
                 || $expr instanceof Expr\BinaryOp\LogicalXor
                 || $expr instanceof Expr\BinaryOp\Coalesce
-                || (self::cannotBeAnObject($statements_analyzer, $expr->left)
-                    && self::cannotBeAnObject($statements_analyzer, $expr->right));
+                || ($left_type !== null
+                    && $right_type !== null
+                    && $left_type->holdsNoObject()
+                    && $right_type->holdsNoObject());
         }
 
         return false;
-    }
-
-    /**
-     * @psalm-capabilities read-props
-     */
-    private static function cannotBeAnObject(StatementsAnalyzer $statements_analyzer, Expr $expr): bool
-    {
-        $type = $statements_analyzer->node_data->getType($expr);
-
-        if ($type === null) {
-            return false;
-        }
-
-        foreach ($type->getAtomicTypes() as $atomic) {
-            if (!$atomic instanceof Scalar
-                && !$atomic instanceof TNull
-                && !$atomic instanceof TArray
-                && !$atomic instanceof TKeyedArray
-            ) {
-                return false;
-            }
-        }
-
-        return true;
     }
 }
