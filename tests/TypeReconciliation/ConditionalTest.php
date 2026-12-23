@@ -1977,6 +1977,24 @@ final class ConditionalTest extends TestCase
                     '$r===' => 'bool|null',
                 ],
             ],
+            'varABranchLeavesWithOneOfSeveralLiteralsSaysNothingOfWhichOne' => [
+                'code' => '<?php
+                    function f(?string $env, string $prefix): ?string {
+                        if (null === $env) {
+                            if (!in_array($prefix, ["int", "float"], true)) {
+                                return null;
+                            }
+                        }
+
+                        if ("int" === $prefix) {
+                            if (null !== $env) {
+                                return $env;
+                            }
+                        }
+
+                        return null;
+                    }',
+            ],
             'flagOfABranchNarrowsItsCondition' => [
                 'code' => '<?php
                     $c = (bool) rand(0, 1);

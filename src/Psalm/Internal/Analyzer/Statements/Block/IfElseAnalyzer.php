@@ -56,6 +56,7 @@ use function array_unique;
 use function array_values;
 use function count;
 use function in_array;
+use function reset;
 use function str_contains;
 use function strpbrk;
 use function strtolower;
@@ -1125,14 +1126,16 @@ final class IfElseAnalyzer
      */
     private static function getAssertionOfTheValue(Union $branch_type, Union $type): ?Assertion
     {
+        $atomics = $branch_type->getAtomicTypes();
+
         if ($branch_type->possibly_undefined
-            || !$branch_type->isSingle()
+            || count($atomics) !== 1
             || $branch_type->getId() === $type->getId()
         ) {
             return null;
         }
 
-        $atomic = $branch_type->getSingleAtomic();
+        $atomic = reset($atomics);
 
         if ($atomic instanceof TTrue || $atomic instanceof TFalse) {
             if ($type->isBool()) {
