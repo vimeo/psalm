@@ -325,7 +325,10 @@ final class NegatedAssertionReconciler extends Reconciler
                 : $assertion_type;
 
             if ($object_assertion_type instanceof TNamedObject) {
-                $allow_string = $assertion instanceof IsNotAClass && $assertion->allow_string;
+                $allow_string = $assertion instanceof IsNotAClass
+                    && $assertion->allow_string
+                    && $assertion->allow_string_certain;
+                $template_type_map = $statements_analyzer->getTemplateTypeMap() ?? [];
 
                 foreach ($existing_var_type->getAtomicTypes() as $part_name => $existing_var_type_part) {
                     if ($existing_var_type_part instanceof TTemplateParam) {
@@ -339,7 +342,35 @@ final class NegatedAssertionReconciler extends Reconciler
                                 $subclass_of,
                                 $allow_string,
                                 $late_static_assertion,
+                                $template_type_map,
                             ): bool {
+                                if ($allow_string && $as_part instanceof TTemplateParamClass) {
+                                    $bound_classes = $as_part->getBoundClasses(
+                                        $template_type_map[$as_part->param_name][$as_part->defining_class] ?? null,
+                                    );
+                                    if ($bound_classes !== null) {
+                                        foreach ($bound_classes as $bound) {
+                                            $excluded = (!$late_static_assertion || self::isLateStatic($bound))
+                                                && ($subclass_of === null
+                                                    || !AssertionReconciler::mayBeOfTheClassItself(
+                                                        $codebase,
+                                                        new TClassString($bound->value, $bound),
+                                                        $subclass_of,
+                                                    ))
+                                                && AtomicTypeComparator::isContainedBy(
+                                                    $codebase,
+                                                    $bound,
+                                                    $object_assertion_type,
+                                                );
+                                            if (!$excluded) {
+                                                return true;
+                                            }
+                                        }
+
+                                        return false;
+                                    }
+                                }
+
                                 $comparable_as_part = $as_part instanceof TNamedObject
                                     ? $as_part
                                     : ($allow_string ? self::getClassStringNamedObject($as_part) : null);
@@ -367,6 +398,85 @@ final class NegatedAssertionReconciler extends Reconciler
                                 $existing_var_type->addType(
                                     $existing_var_type_part->replaceAs(new Union($remaining_as_types)),
                                 );
+                            }
+
+                            continue;
+                        }
+                    }
+
+                    if ($allow_string && $existing_var_type_part instanceof TTemplateParamClass) {
+                        $bound_classes = $existing_var_type_part->getBoundClasses(
+                            $template_type_map[$existing_var_type_part->param_name][
+                                $existing_var_type_part->defining_class
+                            ] ?? null,
+                        );
+
+                        if ($bound_classes !== null) {
+                            $remaining_bounds = [];
+                            $has_reverse_match = false;
+
+                            foreach ($bound_classes as $bound) {
+                                $forward_comparison_result = new TypeComparisonResult();
+                                $reverse_comparison_result = new TypeComparisonResult();
+
+                                if ((!$late_static_assertion || self::isLateStatic($bound))
+                                    && ($subclass_of === null
+                                        || !AssertionReconciler::mayBeOfTheClassItself(
+                                            $codebase,
+                                            new TClassString($bound->value, $bound),
+                                            $subclass_of,
+                                        ))
+                                    && AtomicTypeComparator::isContainedBy(
+                                        $codebase,
+                                        $bound,
+                                        $object_assertion_type,
+                                        false,
+                                        false,
+                                        $forward_comparison_result,
+                                    )
+                                    && !$forward_comparison_result->type_variable_lower_bounds
+                                    && !$forward_comparison_result->type_variable_upper_bounds
+                                ) {
+                                    continue;
+                                }
+
+                                $remaining_bounds[] = $bound;
+
+                                if (!$is_direct_hit
+                                    && (!$late_static_assertion || self::isLateStatic($bound))
+                                    && AtomicTypeComparator::isContainedBy(
+                                        $codebase,
+                                        $object_assertion_type,
+                                        $bound,
+                                        false,
+                                        false,
+                                        $reverse_comparison_result,
+                                    )
+                                    && !$reverse_comparison_result->type_variable_lower_bounds
+                                    && !$reverse_comparison_result->type_variable_upper_bounds
+                                ) {
+                                    $has_reverse_match = true;
+                                }
+                            }
+
+                            if ($remaining_bounds === []) {
+                                $existing_var_type->removeType($part_name);
+                            } elseif (count($remaining_bounds) !== count($bound_classes)) {
+                                $existing_var_type->removeType($part_name);
+                                $first_bound = $remaining_bounds[0];
+                                $existing_var_type->addType(new TTemplateParamClass(
+                                    $existing_var_type_part->param_name,
+                                    $first_bound->value,
+                                    $first_bound,
+                                    $existing_var_type_part->defining_class,
+                                    $existing_var_type_part->from_docblock,
+                                    $existing_var_type_part->is_interface,
+                                    $existing_var_type_part->is_enum,
+                                    $existing_var_type_part->template_bound,
+                                    $remaining_bounds,
+                                ));
+                            } elseif ($has_reverse_match) {
+                                $existing_var_type->different = true;
                             }
 
                             continue;

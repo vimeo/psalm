@@ -4754,14 +4754,33 @@ final class AssertionReconciler extends Reconciler
             return false;
         }
 
+        $target_class_lc = $codebase->classlikes->getUnAliasedNameLc($class->value);
+        $matched_class_name = null;
+
         $class_name = $codebase->classlikes->getUnAliasedName($type->value);
-        if (strtolower($class_name) !== $codebase->classlikes->getUnAliasedNameLc($class->value)) {
+        if (strtolower($class_name) === $target_class_lc) {
+            $matched_class_name = $class_name;
+        } else {
+            foreach ($type->getIntersectionTypes() as $intersection_type) {
+                if (!$intersection_type instanceof TNamedObject) {
+                    continue;
+                }
+
+                $intersection_class_name = $codebase->classlikes->getUnAliasedName($intersection_type->value);
+                if (strtolower($intersection_class_name) === $target_class_lc) {
+                    $matched_class_name = $intersection_class_name;
+                    break;
+                }
+            }
+        }
+
+        if ($matched_class_name === null) {
             return false;
         }
 
         // no object is of exactly an abstract class or an interface, but their names can be given
-        if (!$is_name && $codebase->classlike_storage_provider->has($class_name)) {
-            $storage = $codebase->classlike_storage_provider->get($class_name);
+        if (!$is_name && $codebase->classlike_storage_provider->has($matched_class_name)) {
+            $storage = $codebase->classlike_storage_provider->get($matched_class_name);
 
             return !$storage->abstract && !$storage->is_interface;
         }

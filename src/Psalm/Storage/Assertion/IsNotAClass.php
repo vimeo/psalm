@@ -25,6 +25,7 @@ final class IsNotAClass extends Assertion
         public readonly Atomic $type,
         public readonly bool $allow_string,
         public readonly bool $strict_subclass = false,
+        public readonly bool $allow_string_certain = true,
     ) {
     }
 
@@ -40,7 +41,12 @@ final class IsNotAClass extends Assertion
     #[Override]
     public function getNegation(): Assertion
     {
-        return new IsAClass($this->type, $this->allow_string, $this->strict_subclass);
+        return new IsAClass(
+            $this->type,
+            $this->allow_string,
+            $this->strict_subclass,
+            $this->allow_string_certain,
+        );
     }
 
     #[Override]
@@ -51,7 +57,8 @@ final class IsNotAClass extends Assertion
 
     public function __toString(): string
     {
-        return '!' . ($this->strict_subclass ? 'subclass-' : 'isa-') . ($this->allow_string ? 'string-' : '')
+        return '!' . ($this->strict_subclass ? 'subclass-' : 'isa-')
+            . ($this->allow_string ? ($this->allow_string_certain ? 'string-' : 'maybe-string-') : '')
             . $this->type;
     }
 
@@ -61,6 +68,7 @@ final class IsNotAClass extends Assertion
         return $assertion instanceof IsAClass
             && $this->type->getId() === $assertion->type->getId()
             && $this->allow_string === $assertion->allow_string
-            && $this->strict_subclass === $assertion->strict_subclass;
+            && $this->strict_subclass === $assertion->strict_subclass
+            && $this->allow_string_certain === $assertion->allow_string_certain;
     }
 }
