@@ -922,7 +922,6 @@ final class SimpleAssertionReconciler extends Reconciler
                             $array_atomic_type->type_params,
                             null,
                             $assertion instanceof HasAtLeastCount ? $assertion->count : null,
-                            from_docblock: $array_atomic_type->from_docblock,
                         );
 
                         $existing_var_type->addType($non_empty_array);
@@ -1005,7 +1004,6 @@ final class SimpleAssertionReconciler extends Reconciler
                     $non_empty_array = new TNonEmptyArray(
                         $array_atomic_type->type_params,
                         $assertion->count,
-                        from_docblock: $array_atomic_type->from_docblock,
                     );
 
                     $existing_var_type->removeType('array');
@@ -2819,9 +2817,7 @@ final class SimpleAssertionReconciler extends Reconciler
         }
 
         if ($array_types) {
-            return new Union($array_types, [
-                'kind_from_docblock' => $existing_var_type->from_docblock || $existing_var_type->kind_from_docblock,
-            ]);
+            return new Union($array_types);
         }
 
         if ($key && $code_location) {
@@ -2903,9 +2899,7 @@ final class SimpleAssertionReconciler extends Reconciler
         }
 
         if ($array_types) {
-            return TypeCombiner::combine($array_types)->setProperties([
-                'kind_from_docblock' => $existing_var_type->from_docblock || $existing_var_type->kind_from_docblock,
-            ]);
+            return TypeCombiner::combine($array_types);
         }
 
         if ($key && $code_location) {
@@ -3339,10 +3333,7 @@ final class SimpleAssertionReconciler extends Reconciler
         return $existing_var_type
             ->setTypes($types)
             ->setPossiblyUndefined(false, false)
-            ->setProperties([
-                'initialized' => true,
-                'kind_from_docblock' => $existing_var_type->from_docblock || $existing_var_type->kind_from_docblock,
-            ]);
+            ->setProperties(['initialized' => true]);
     }
 
     /**

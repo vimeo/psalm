@@ -1835,10 +1835,7 @@ trait UnionTrait
             return false;
         }
 
-        if ($ensure_source_equality
-            && ($this->from_docblock !== $other_type->from_docblock
-                || $this->kind_from_docblock !== $other_type->kind_from_docblock)
-        ) {
+        if ($ensure_source_equality && $this->from_docblock !== $other_type->from_docblock) {
             return false;
         }
 
