@@ -2228,7 +2228,8 @@ final class ArgumentAnalyzer
                             }
 
                             // of an intersection, one of the types having the method is enough
-                            if ($non_existent_method_ids
+                            if ($context->check_methods
+                                && $non_existent_method_ids
                                 && count($non_existent_method_ids) === count($function_id_parts)
                                 && !$param_type->hasString()
                                 && !$param_type->hasArray()
