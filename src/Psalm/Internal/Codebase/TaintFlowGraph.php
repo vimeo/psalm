@@ -1854,7 +1854,7 @@ final class TaintFlowGraph extends DataFlowGraph
 
     /**
      * Records the lowest integer key the values of $from_nodes may have in the array literal of $to, null if it isn't
-     * known (see $lowest_int_keys)
+     * known (see $lowest_int_keys). A literal analyzed more than once, as in a `finally`, keeps the lowest.
      *
      * @param array<DataFlowNode> $from_nodes
      * @psalm-external-mutation-free
@@ -1882,7 +1882,7 @@ final class TaintFlowGraph extends DataFlowGraph
      * the command of a call: its program is the first item. The keys stay unknown in the other arrays, as the
      * resolution tells apart the flows into each key, up to limits.
      *
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private function boundKeysInCommands(): void
     {
@@ -1910,7 +1910,8 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
-     * The nodes of the array literals of $lowest_int_keys that flow whole into a command, with those on the way
+     * The nodes of the array literals with a positive key in $lowest_int_keys that flow whole into a command, with
+     * those on the way
      *
      * @return array<string, true>
      * @psalm-mutation-free
@@ -1922,7 +1923,11 @@ final class TaintFlowGraph extends DataFlowGraph
         $seen = [];
 
         foreach ($this->lowest_int_keys as $keys) {
-            $seen += array_fill_keys(array_keys($keys), true);
+            foreach ($keys as $to_id => $key) {
+                if ($key > 0) {
+                    $seen[$to_id] = true;
+                }
+            }
         }
 
         $queue = array_keys($seen);
@@ -2795,13 +2800,7 @@ final class TaintFlowGraph extends DataFlowGraph
         }
 
         $this->command_sinks += $other->command_sinks;
-
-        foreach ($other->lowest_int_keys as $from_id => $keys) {
-            foreach ($keys as $to_id => $key) {
-                $this->lowest_int_keys[$from_id][$to_id] = min($this->lowest_int_keys[$from_id][$to_id] ?? $key, $key);
-            }
-        }
-
+        self::mergeMaps($this->lowest_int_keys, $other->lowest_int_keys);
         self::mergeMaps($this->cli_output_sinks, $other->cli_output_sinks);
 
         foreach ($other->cli_output_paths as $from_id => $paths) {
