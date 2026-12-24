@@ -13,7 +13,6 @@ use function array_filter;
 use function array_intersect_key;
 use function array_map;
 use function array_values;
-use function in_array;
 use function is_string;
 use function spl_object_id;
 use function str_contains;
@@ -238,8 +237,13 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
                 $this->assignment_map[$var_id][$var_id] = true;
             }
         } elseif ($node instanceof PhpParser\Node\Stmt\Expression) {
-            // the value before the write is only read where the result is used (`$b = $a++`)
-            if ($node->expr instanceof PhpParser\Node\Expr\AssignOp
+            // what is written only goes elsewhere where the result is used (`$b = $a++`, `$b = ($a = [$a])`)
+            if ($node->expr instanceof PhpParser\Node\Expr\Assign) {
+                $this->ignoreNestingInItself(
+                    $node->expr->expr,
+                    ExpressionIdentifier::getRootVarId($node->expr->var, $this->this_class_name),
+                );
+            } elseif ($node->expr instanceof PhpParser\Node\Expr\AssignOp
                 || $node->expr instanceof PhpParser\Node\Expr\PostInc
                 || $node->expr instanceof PhpParser\Node\Expr\PostDec
                 || $node->expr instanceof PhpParser\Node\Expr\PreInc
@@ -312,10 +316,6 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
             if ($is_bitwise) {
                 $this->bitwise_var_ids[$left_var_id] = true;
             }
-        }
-
-        if (!$node->var instanceof PhpParser\Node\Expr\List_ && !$node->var instanceof PhpParser\Node\Expr\Array_) {
-            $this->ignoreNestingInItself($node->expr, $left_var_ids);
         }
 
         // what the sides change themselves (`$x = $counts['one']++`, `$a[$i++] = 1`) is in the map too
@@ -481,25 +481,31 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
     /**
      * A variable whose value only goes into its own next one (`$node = ['next' => $node]`) gets one level deeper on
      * each pass: one more would tell nothing new
-     *
-     * @param list<string> $left_var_ids
      */
-    private function ignoreNestingInItself(PhpParser\Node\Expr $expr, array $left_var_ids): void
+    private function ignoreNestingInItself(PhpParser\Node\Expr $expr, ?string $var_id): void
     {
         if ($expr instanceof PhpParser\Node\Expr\Array_) {
             foreach ($expr->items as $item) {
-                $this->ignoreNestingInItself($item->value, $left_var_ids);
+                $this->ignoreNestingInItself($item->value, $var_id);
             }
         } elseif ($expr instanceof PhpParser\Node\Expr\Ternary) {
             if ($expr->if) {
-                $this->ignoreNestingInItself($expr->if, $left_var_ids);
+                $this->ignoreNestingInItself($expr->if, $var_id);
             }
 
-            $this->ignoreNestingInItself($expr->else, $left_var_ids);
-        } elseif ($expr instanceof PhpParser\Node\Expr\BinaryOp\Coalesce) {
-            $this->ignoreNestingInItself($expr->left, $left_var_ids);
-            $this->ignoreNestingInItself($expr->right, $left_var_ids);
-        } elseif (in_array(ExpressionIdentifier::getRootVarId($expr, $this->this_class_name), $left_var_ids, true)) {
+            $this->ignoreNestingInItself($expr->else, $var_id);
+        } elseif ($expr instanceof PhpParser\Node\Expr\Match_) {
+            foreach ($expr->arms as $arm) {
+                $this->ignoreNestingInItself($arm->body, $var_id);
+            }
+        } elseif ($expr instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\Plus
+        ) {
+            $this->ignoreNestingInItself($expr->left, $var_id);
+            $this->ignoreNestingInItself($expr->right, $var_id);
+        } elseif ($var_id !== null
+            && ExpressionIdentifier::getRootVarId($expr, $this->this_class_name) === $var_id
+        ) {
             $this->addWrittenNode($expr);
         }
     }
@@ -576,7 +582,6 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
         }
 
         $this->addWrittenNode($target);
-
 
         $var_id = ExpressionIdentifier::getRootVarId($target, $this->this_class_name);
 

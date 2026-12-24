@@ -1328,6 +1328,31 @@ final class WhileTest extends TestCase
                     }
                     PHP,
             ],
+            'whileReturnReadsAnAssignmentOfWhatThePreviousIterationLeft' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function r(): bool {
+                        return (bool) rand(0, 1);
+                    }
+
+                    function f(): string {
+                        $x = null;
+                        $z = null;
+                        while (true) {
+                            $n = ($z = $z ?? 'b');
+                            if (r()) {
+                                /** @psalm-check-type-exact $n = 'a'|'b' */;
+                                return $n;
+                            }
+                            if (r()) {
+                                $x = 'a';
+                                continue;
+                            }
+                            $z = $x;
+                        }
+                    }
+                    PHP,
+            ],
             'whileCompactReadsWhatThePreviousIterationLeft' => [
                 'code' => <<<'PHP'
                     <?php
