@@ -115,16 +115,17 @@ final class InterpreterArguments
     }
 
     /**
-     * Whether the list is the command of an interpreter running a script, which gets all of the next arguments. The
-     * program and the script are always there.
+     * Whether the list is the command of an interpreter running a script, which gets all of the next arguments
      *
      * @psalm-pure
      */
     public static function runsScript(TKeyedArray $list): bool
     {
-        $names = self::getProgramNames($list->properties[0]);
+        $program = $list->properties[0] ?? null;
+        $names = $program ? self::getProgramNames($program) : [];
 
-        return count($names) === count($list->properties[0]->getAtomicTypes())
+        return $program
+            && count($names) === count($program->getAtomicTypes())
             && array_all(
                 $names,
                 // `bun x` and `R CMD` run the next argument
