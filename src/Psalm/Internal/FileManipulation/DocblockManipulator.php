@@ -19,10 +19,10 @@ use function str_replace;
 use function strlen;
 use function strpos;
 use function strrpos;
-use function strtolower;
-use function trim;
 use function strspn;
+use function strtolower;
 use function substr;
+use function trim;
 
 /**
  * Rewrites the docblock of a declaration, or adds one
