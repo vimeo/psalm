@@ -489,7 +489,7 @@ final class InstancePropertyFetchAnalyzer
     }
 
     /**
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * @psalm-capabilities read-props|write-props
      */
     private static function addNodeType(
         StatementsAnalyzer $statements_analyzer,
