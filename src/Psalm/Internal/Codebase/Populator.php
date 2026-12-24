@@ -1740,7 +1740,7 @@ final class Populator
         }
 
 
-        $this->extendTemplateParams($storage, $trait_storage, false);
+        $this->extendTemplateParams($storage, $trait_storage);
         self::inheritMagicProperties($storage, $trait_storage);
 
         return $trait_storage;
@@ -1876,7 +1876,7 @@ final class Populator
 
         $storage->parent_classes = [...$storage->parent_classes, ...$parent_storage->parent_classes];
 
-        $this->extendTemplateParams($storage, $parent_storage, true);
+        $this->extendTemplateParams($storage, $parent_storage);
 
         // the empty constructor of a `@psalm-consistent-constructor` class without one stands for the lack of
         // it: where the parent has a constructor, that is the one the class has
@@ -2132,7 +2132,7 @@ final class Populator
             ...$interface_storage->invalid_dependencies,
         ];
 
-        $this->extendTemplateParams($storage, $interface_storage, false);
+        $this->extendTemplateParams($storage, $interface_storage);
 
         // the sources of the properties of the interfaces add up, whatever their order, unless the class chain declares
         // the property with `none` (an entry of 0), or the class or the trait declaring it declare its sources
@@ -2239,7 +2239,6 @@ final class Populator
     private function extendTemplateParams(
         ClassLikeStorage $storage,
         ClassLikeStorage $parent_storage,
-        bool $from_direct_parent,
     ): void {
         if ($parent_storage->yield && !$storage->yield) {
             $storage->yield = $parent_storage->yield;
@@ -2311,12 +2310,18 @@ final class Populator
                         = $type->setProperties(['from_docblock' => false]);
                 }
 
-                if ($from_direct_parent) {
-                    if ($parent_storage->template_extended_params) {
-                        $storage->template_extended_params = array_merge(
-                            $storage->template_extended_params,
-                            $parent_storage->template_extended_params,
-                        );
+                // what the class or another ancestor wrote wins over what this parent bound
+                foreach ($parent_storage->template_extended_params ?? [] as $t_storage_class => $type_map) {
+                    foreach ($type_map as $template_name => $type) {
+                        $bound_type = $storage->template_extended_params[$t_storage_class][$template_name] ?? null;
+
+                        if ($bound_type === null || !$bound_type->from_docblock) {
+                            $storage->template_extended_params[$t_storage_class][$template_name] = self::extendType(
+                                $type,
+                                $storage,
+                                $parent_storage->template_extended_params,
+                            )->setProperties(['from_docblock' => $type->from_docblock]);
+                        }
                     }
                 }
             }
