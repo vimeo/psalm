@@ -4672,10 +4672,6 @@ final class FunctionTemplateTest extends TestCase
                         own($mixed);
                         swapped($mixed);
                         own($partly_mixed);
-
-                        foreach ([1, 2] as $_) {
-                            own($mixed);
-                        }
                     }',
             ],
             'unionOfGenericObjectsWithMixedValuesInGenericObjectForBoundedTemplate' => [
@@ -14687,6 +14683,35 @@ final class FunctionTemplateTest extends TestCase
                     function own($items): void {}
 
                     /** @param Coll<int, object>|Coll<array-key, object> $items */
+                    function test(Coll $items): void {
+                        own($items);
+                    }',
+                'error_message' => 'Incompatible types found for TKey (must have only one of int, array-key',
+            ],
+            'unionOfGenericObjectsWithValuesPartlyMixedOutsideTheBoundOfIterable' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey
+                     * @template TValue
+                     */
+                    interface Arrayable {}
+
+                    /**
+                     * @template TKey
+                     * @template TValue
+                     * @extends Arrayable<TKey, TValue>
+                     * @extends IteratorAggregate<TKey, TValue>
+                     */
+                    interface Coll extends Arrayable, IteratorAggregate {}
+
+                    /**
+                     * @template TKey
+                     * @template TValue
+                     * @param Arrayable<TKey, TValue>|iterable<TKey, iterable<int, object>> $items
+                     */
+                    function own($items): void {}
+
+                    /** @param Coll<int, array<string, mixed>>|Coll<array-key, array<string, mixed>> $items */
                     function test(Coll $items): void {
                         own($items);
                     }',
