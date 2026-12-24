@@ -662,6 +662,14 @@ final class RedundantConditionTest extends TestCase
         ));
     }
 
+    public function testTypeCheckDoesNotProveTheBoolLiteralOfADocblockUnion(): void
+    {
+        self::assertSame(['RedundantConditionGivenDocblockType'], $this->getTypeCheckIssues(
+            '/** @param true|string $v */
+            function f($v): void { if (is_bool($v) && $v === true) {} }',
+        ));
+    }
+
     public function testCheckOfAnOffsetKeepsWhatWasKnownOfADocblockArray(): void
     {
         // `$v` is an object where the limit is truthy

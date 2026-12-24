@@ -48,6 +48,7 @@ use function json_encode;
 use function method_exists;
 use function preg_match;
 use function print_r;
+use function str_contains;
 use function str_ends_with;
 use function strcmp;
 use function strncmp;
@@ -721,7 +722,7 @@ final class InternalCallMapHandlerTest extends TestCase
     private function getReflectionFunction(string $functionName): ?ReflectionFunctionAbstract
     {
         try {
-            if (strpos($functionName, '::') !== false) {
+            if (str_contains($functionName, '::')) {
                 if (PHP_VERSION_ID < 8_03_00) {
                     return new ReflectionMethod($functionName);
                 }
