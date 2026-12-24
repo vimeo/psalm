@@ -93,6 +93,7 @@ use function substr;
 use function unpack;
 
 use const PHP_INT_MAX;
+use const PHP_INT_MIN;
 use const SORT_STRING;
 
 /**
@@ -536,6 +537,21 @@ final class TaintFlowGraph extends DataFlowGraph
      * @var array<string, list<string>>
      */
     private array $memory_streams = [];
+
+    /**
+     * The lowest integer key of the values that paths put in an array literal after an unpack, PHP_INT_MIN if it isn't
+     * known: from id => to id => key (see boundKeysInCommands())
+     *
+     * @var array<string, array<string, int>>
+     */
+    private array $lowest_int_keys = [];
+
+    /**
+     * The ids of the sinks of the commands run without the shell (see ShellCommandTaints)
+     *
+     * @var array<string, true>
+     */
+    private array $command_sinks = [];
 
     /**
      * The code each `psalm-suppress` of a taint issue other than TaintedInput covers, where an issue of it is
@@ -1837,6 +1853,124 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
+     * Records the lowest integer key the values of $from_nodes may have in the array literal of $to, null if it isn't
+     * known (see $lowest_int_keys)
+     *
+     * @param array<DataFlowNode> $from_nodes
+     * @psalm-external-mutation-free
+     */
+    public function addLowestIntKey(array $from_nodes, DataFlowNode $to, ?int $key): void
+    {
+        foreach ($from_nodes as $from_node) {
+            $this->lowest_int_keys[$from_node->id][$to->id] = min(
+                $this->lowest_int_keys[$from_node->id][$to->id] ?? PHP_INT_MAX,
+                $key ?? PHP_INT_MIN,
+            );
+        }
+    }
+
+    /**
+     * @psalm-external-mutation-free
+     */
+    public function addCommandSink(DataFlowNode $sink): void
+    {
+        $this->command_sinks[$sink->id] = true;
+    }
+
+    /**
+     * Keeps the values unpacked in an array literal after other items out of the keys of those, if the array may be
+     * the command of a call: its program is the first item. The keys stay unknown in the other arrays, as the
+     * resolution tells apart the flows into each key, up to limits.
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private function boundKeysInCommands(): void
+    {
+        if ($this->command_sinks !== []) {
+            $in_commands = $this->getNodesInCommands();
+
+            foreach ($this->lowest_int_keys as $from_id => $keys) {
+                foreach ($keys as $to_id => $key) {
+                    $path = $this->forward_edges[$from_id][$to_id] ?? null;
+
+                    if ($key > 0 && isset($in_commands[$to_id]) && $path?->type === 'arrayvalue-assignment') {
+                        $this->forward_edges[$from_id][$to_id] = $this->getPath(
+                            'arrayvalue-assignment-' . self::getIntKeyFrom($key),
+                            $path->length,
+                            $path->added_taints,
+                            $path->removed_taints,
+                            $path->restored_taints,
+                        );
+                    }
+                }
+            }
+        }
+
+        $this->lowest_int_keys = $this->command_sinks = [];
+    }
+
+    /**
+     * The nodes of the array literals of $lowest_int_keys that flow whole into a command, with those on the way
+     *
+     * @return array<string, true>
+     * @psalm-mutation-free
+     */
+    private function getNodesInCommands(): array
+    {
+        $origins = [];
+        $commands = [];
+        $seen = [];
+
+        foreach ($this->lowest_int_keys as $keys) {
+            $seen += array_fill_keys(array_keys($keys), true);
+        }
+
+        $queue = array_keys($seen);
+
+        while ($queue !== []) {
+            $id = array_pop($queue);
+            $next_ids = array_values($this->specializations[$id] ?? []);
+            [$unspecialized_id, $specialization_key] = self::splitSpecializedId($id);
+
+            if ($specialization_key !== null) {
+                $next_ids[] = $unspecialized_id;
+            }
+
+            foreach ($this->forward_edges[$id] ?? [] as $to_id => $path) {
+                if (isset($this->command_sinks[$to_id])) {
+                    $commands[$id] = true;
+                } elseif (!str_starts_with($path->type, 'array')
+                    || str_starts_with($path->type, self::OVERWRITE_PREFIX)
+                ) {
+                    $next_ids[] = $to_id;
+                }
+            }
+
+            foreach ($next_ids as $next_id) {
+                $origins[$next_id][] = $id;
+
+                if (!isset($seen[$next_id])) {
+                    $seen[$next_id] = true;
+                    $queue[] = $next_id;
+                }
+            }
+        }
+
+        $queue = array_keys($commands);
+
+        while ($queue !== []) {
+            foreach ($origins[array_pop($queue)] ?? [] as $id) {
+                if (!isset($commands[$id])) {
+                    $commands[$id] = true;
+                    $queue[] = $id;
+                }
+            }
+        }
+
+        return $commands;
+    }
+
+    /**
      * Whether what is given to $argument_param (see addClosureCallArgument()) is given to the parameter at $offset
      *
      * @param non-empty-array<int, array{string, string, bool}> $params see $closure_params
@@ -2660,6 +2794,14 @@ final class TaintFlowGraph extends DataFlowGraph
             $this->closure_calls[$callee_id] = ($this->closure_calls[$callee_id] ?? []) + $arguments;
         }
 
+        $this->command_sinks += $other->command_sinks;
+
+        foreach ($other->lowest_int_keys as $from_id => $keys) {
+            foreach ($keys as $to_id => $key) {
+                $this->lowest_int_keys[$from_id][$to_id] = min($this->lowest_int_keys[$from_id][$to_id] ?? $key, $key);
+            }
+        }
+
         self::mergeMaps($this->cli_output_sinks, $other->cli_output_sinks);
 
         foreach ($other->cli_output_paths as $from_id => $paths) {
@@ -2802,6 +2944,9 @@ final class TaintFlowGraph extends DataFlowGraph
 
         Perf\Collector::step('taint.prepare.closure_calls');
         $this->linkClosureCalls();
+
+        Perf\Collector::step('taint.prepare.command_keys');
+        $this->boundKeysInCommands();
 
         // the sinks of keys are taken out of the graph, which has no source for them (see HardcodedSecretSearch)
         $this->connectTimingComparisons($codebase, $this->takeKeySinks());
