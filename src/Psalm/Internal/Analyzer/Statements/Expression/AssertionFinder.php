@@ -83,6 +83,7 @@ use Psalm\Storage\Assertion\IsLessThanOrEqualTo;
 use Psalm\Storage\Assertion\IsLooselyEqual;
 use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Storage\Assertion\IsNotIsset;
+use Psalm\Storage\Assertion\IsNotLooselyEqual;
 use Psalm\Storage\Assertion\IsNotType;
 use Psalm\Storage\Assertion\IsType;
 use Psalm\Storage\Assertion\MatchesPattern;
@@ -4424,7 +4425,7 @@ final class AssertionFinder
         } elseif ($type instanceof TDependentGetDebugType) {
             $var_assertion = self::getGetdebugtypeAssertion($value->value, $codebase) ?: null;
         } else {
-            $var_assertion = $codebase->classOrInterfaceOrEnumExists($value->value)
+            $var_assertion = $codebase->classlike_storage_provider->has($value->value)
                 ? new IsClassEqual($value->value)
                 : null;
         }

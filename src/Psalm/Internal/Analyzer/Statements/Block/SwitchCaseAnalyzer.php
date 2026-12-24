@@ -44,6 +44,9 @@ use Psalm\Node\Stmt\VirtualIf;
 use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualArrayItem;
 use Psalm\Type;
+use Psalm\Type\Atomic\TDependentGetClass;
+use Psalm\Type\Atomic\TDependentGetDebugType;
+use Psalm\Type\Atomic\TDependentGetType;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TLiteralFloat;
@@ -1074,7 +1077,46 @@ final class SwitchCaseAnalyzer
     }
 
     /**
-     * A copy of $switch_condition, which the case $case_cond compares with, and the comparison
+     * The `get_class($x)`, `gettype($x)` or `get_debug_type($x)` call a switch over a value of that single dependent
+     * type compares its cases with
+     *
+     * @param array<string, mixed> $attributes
+     */
+    private static function getDependentTypeCondition(Type\Union $switch_var_type, array $attributes): ?VirtualFuncCall
+    {
+        $type_statements = [];
+
+        foreach ($switch_var_type->getAtomicTypes() as $type) {
+            if ($type instanceof TDependentGetClass) {
+                $function_name = 'get_class';
+            } elseif ($type instanceof TDependentGetType) {
+                $function_name = 'gettype';
+            } elseif ($type instanceof TDependentGetDebugType) {
+                $function_name = 'get_debug_type';
+            } else {
+                return null;
+            }
+
+            $type_statements[] = new VirtualFuncCall(
+                new VirtualFullyQualified([$function_name]),
+                [
+                    new VirtualArg(
+                        new VirtualVariable(substr($type->typeof, 1), $attributes),
+                        false,
+                        false,
+                        $attributes,
+                    ),
+                ],
+                $attributes,
+            );
+        }
+
+        return count($type_statements) === 1 ? $type_statements[0] : null;
+    }
+
+    /**
+     * The switch condition as the case $case_cond compares with it (a copy of $switch_condition, or what a condition
+     * on the type of a variable depends on), and the comparison
      *
      * @return array{PhpParser\Node\Expr, PhpParser\Node\Expr}
      */
@@ -1098,6 +1140,18 @@ final class SwitchCaseAnalyzer
 
         /** @var PhpParser\Node\Expr */
         $switch_condition = $traverser->traverse([$switch_condition])[0];
+
+        if ($switch_condition instanceof PhpParser\Node\Expr\Variable
+            && is_string($switch_condition->name)
+            && isset($context->vars_in_scope['$' . $switch_condition->name])
+        ) {
+            $dependent_type_condition = self::getDependentTypeCondition(
+                $context->vars_in_scope['$' . $switch_condition->name],
+                $stmt->cond->getAttributes(),
+            );
+
+            $switch_condition = $dependent_type_condition ?? $switch_condition;
+        }
 
         if ($fake_switch_condition && $switch_var_id !== null) {
             // the offset of an object the condition assigns is only in scope once a case narrowed its declared type
