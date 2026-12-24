@@ -3819,6 +3819,14 @@ final class AssertionReconciler extends Reconciler
             return self::narrowTemplateToClass($codebase, $type_1_atomic, $type_2_atomic);
         }
 
+        if (($type_1_atomic instanceof TTemplateParamClass && $type_1_atomic->getEffectiveUnionBound() !== null
+                && $type_2_atomic instanceof TClassString)
+            || ($type_2_atomic instanceof TTemplateParamClass && $type_2_atomic->getEffectiveUnionBound() !== null
+                && $type_1_atomic instanceof TClassString)
+        ) {
+            return self::narrowTemplateParamClassWithClassString($codebase, $type_1_atomic, $type_2_atomic);
+        }
+
         //we filter both types of standard iterables
         if (($type_2_atomic instanceof TGenericObject
                 || $type_2_atomic instanceof TArray
@@ -4014,6 +4022,49 @@ final class AssertionReconciler extends Reconciler
         $narrowed_bound = self::filterTypeWithAnother($codebase, $template->as, new Union([$class]));
 
         return $narrowed_bound === null ? null : $template->replaceAs($narrowed_bound);
+    }
+
+    private static function narrowTemplateParamClassWithClassString(
+        Codebase $codebase,
+        TClassString $type_1_atomic,
+        TClassString $type_2_atomic,
+    ): ?TTemplateParamClass {
+        if ($type_1_atomic instanceof TTemplateParamClass
+            && ($bound_1 = $type_1_atomic->getEffectiveUnionBound()) !== null
+        ) {
+            $template_class = $type_1_atomic;
+            $other_class = $type_2_atomic;
+            $existing_bound = $bound_1;
+            $other_bound = $other_class->as_type !== null ? new Union([$other_class->as_type]) : null;
+        } elseif ($type_2_atomic instanceof TTemplateParamClass
+            && ($bound_2 = $type_2_atomic->getEffectiveUnionBound()) !== null
+        ) {
+            $template_class = $type_2_atomic;
+            $other_class = $type_1_atomic;
+            $existing_bound = $other_class->as_type !== null ? new Union([$other_class->as_type]) : null;
+            $other_bound = $bound_2;
+        } else {
+            return null;
+        }
+
+        if ($existing_bound === null || $other_bound === null) {
+            return null;
+        }
+
+        $narrowed_bound = self::filterTypeWithAnother($codebase, $existing_bound, $other_bound);
+
+        if ($narrowed_bound === null) {
+            return null;
+        }
+
+        return TypeParser::getGenericParamClass(
+            $template_class->param_name,
+            $narrowed_bound,
+            $template_class->defining_class,
+            $template_class->from_docblock,
+            $type_1_atomic->is_interface || $type_2_atomic->is_interface,
+            $type_1_atomic->is_enum || $type_2_atomic->is_enum,
+        );
     }
 
     private static function refineContainedAtomicWithAnother(

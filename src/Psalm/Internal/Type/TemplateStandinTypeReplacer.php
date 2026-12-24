@@ -11,6 +11,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\Methods;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
+use Psalm\Internal\Type\Comparator\ClassLikeStringComparator;
 use Psalm\Internal\Type\Comparator\KeyedArrayComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -3200,6 +3201,9 @@ final class TemplateStandinTypeReplacer
             if ($bound_classes) {
                 $atomic_types = self::getClassStringsOfClasses($bound_classes, $atomic_type);
             }
+        } elseif (!$atomic_types && $atomic_type->union_bound !== null) {
+            $atomic_types = self::getBoundClassStrings($atomic_type, $template_result)
+                ?? ClassLikeStringComparator::expandUnionBound($atomic_type);
         }
 
         if (!$atomic_types) {
@@ -3284,6 +3288,7 @@ final class TemplateStandinTypeReplacer
             $class_string->param_name,
             match (true) {
                 $class_string->template_bound !== null => new Union([$class_string->template_bound]),
+                $class_string->union_bound !== null => $class_string->union_bound,
                 $class_string->as_type !== null => new Union([$class_string->as_type]),
                 $class_string->as === 'object' => Type::getObject(),
                 default => Type::getMixed(),
