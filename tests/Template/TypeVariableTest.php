@@ -448,6 +448,54 @@ final class TypeVariableTest extends TestCase
             ],
         ];
 
+        yield 'referenceToAVariableWrittenByACallbackAnalysedAgain' => [
+            'code' => '<?php
+                /** @template T */
+                final class Box {
+                    /** @param T $value */
+                    public function __construct(public mixed $value) {}
+                }
+
+                /**
+                 * @template U
+                 * @param U $u
+                 * @param callable(U): U $f
+                 * @return U
+                 */
+                function iterate(mixed $u, callable $f): mixed {
+                    return $f($u);
+                }
+
+                /** @return Box<int> */
+                function boxOfAnyInt(int $value): Box {
+                    return new Box($value);
+                }
+
+                /**
+                 * @template V
+                 * @param V $value
+                 * @return Box<V>
+                 */
+                function box(mixed $value): Box {
+                    return new Box($value);
+                }
+
+                function f(): void {
+                    $box = boxOfAnyInt(1);
+                    $alias = &$box;
+                    iterate(0, function (int $x) use (&$box): int {
+                        $box = box($x);
+
+                        return $x + 1;
+                    });
+                    /** @psalm-trace $box, $alias */;
+                }',
+            'expected_issues' => [
+                'Trace 40:53: $box: Box<`_2:int>|Box<int>',
+                'Trace 40:53: $alias: Box<`_2:int>|Box<int>',
+            ],
+        ];
+
         yield 'untypedCallbackOfAConstrainedTemplateBoundByAnArgument' => [
             'code' => '<?php
                 final class Response {}
