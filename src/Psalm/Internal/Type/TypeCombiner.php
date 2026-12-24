@@ -88,8 +88,10 @@ use function array_values;
 use function arsort;
 use function assert;
 use function count;
+use function implode;
 use function is_int;
 use function min;
+use function sort;
 use function strcasecmp;
 use function strcspn;
 use function strlen;
@@ -1008,6 +1010,24 @@ final class TypeCombiner
     }
 
     /**
+     * An intersection is the same type whatever the order of its parts: `A&B` and `B&A` share a key
+     *
+     * @psalm-mutation-free
+     */
+    private static function getIntersectionKey(TNamedObject $type): string
+    {
+        $parts = [$type->value];
+
+        foreach ($type->extra_types as $extra_type) {
+            $parts[] = $extra_type instanceof TCallableObject ? $extra_type->getKey() : $extra_type->getId();
+        }
+
+        sort($parts);
+
+        return implode('&', $parts);
+    }
+
+    /**
      * Keeps, of what the generic objects or iterables combined under $type_key are intersected with, only what the one
      * combined now is too: `iterable<int, string>|iterable&Countable` is not Countable
      *
@@ -1295,6 +1315,8 @@ final class TypeCombiner
             && ($type->value === 'Traversable' || $type->value === 'Generator')
         ) {
             $type_key = $type->value;
+        } elseif ($type::class === TNamedObject::class && $type->extra_types) {
+            $type_key = self::getIntersectionKey($type);
         } else {
             $type_key = $type->getKey();
         }
