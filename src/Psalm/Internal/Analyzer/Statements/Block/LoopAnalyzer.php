@@ -861,10 +861,10 @@ final class LoopAnalyzer
                 }
 
                 // the passes counted from the assignment map don't cover every chain of copies (`$a = $b; $b = $c;
-                // $c = "s";`): a type still changing in the last pass is carried to the variables it goes into by
-                // one more pass. Along a chain, the variables a pass changes aren't those the previous one changed:
-                // the same ones changing again keep changing on their own (`$e[$k] = [$e[$k] ?? null]`) and would
-                // never settle.
+                // $c = "s";`): a type still changing in the last pass is carried by one more pass to the variables it
+                // goes into, to where it is read and to the breaks. Along a chain, the variables a pass changes aren't
+                // those the previous one changed: the same ones changing again keep changing on their own
+                // (`$e[$k] = [$e[$k] ?? null]`) and would never settle.
                 if ($i + 1 === $max_passes && $propagation_passes < $max_propagation_passes) {
                     $changed_feeding_var_ids = self::getChangedVarIds(
                         $feeding_var_ids,

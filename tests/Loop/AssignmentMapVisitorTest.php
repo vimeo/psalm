@@ -63,5 +63,16 @@ final class AssignmentMapVisitorTest extends TestCase
             => ['switch (true) { case $a === 1: break; case $b: break; } $a = $b = 1;', ['$a', '$b']];
         yield 'variableReadByANestedLoopBeforeItsWriteFeeds'
             => ['while ($a) {} for (; $b;) {} do {} while ($c); $a = 1; $b = 1; $c = 1;', ['$a', '$b', '$c']];
+        yield 'variableReadByAStatementBeforeItsWriteFeeds'
+            => ['if (f()) { return $a; } echo $b; f($c); $a = $b = $c = 1;', ['$a', '$b', '$c']];
+        yield 'variableOnlyWrittenDoesNotFeed' => ['$a = 1; $b[] = 1; $c .= "s"; [$d, $e[0]] = f(); $i++;', []];
+        yield 'variableWrittenInALoopLeftByABreakFeeds' => ['if (f()) { break; } $a = 1;', ['$a']];
+        yield 'variableWrittenBeforeTheBreakDoesNotFeed' => ['$a = 1; if (f()) { break; } $b = 1; break;', ['$b']];
+        yield 'breakOfANestedLoopOrSwitchDoesNotLeaveTheLoop'
+            => ['while (f()) { break; } switch (f()) { case 1: break; default: continue 2; } $a = 1;', []];
+        yield 'variableWrittenInALoopLeftByAJumpOfANestedOneFeeds'
+            => ['while (f()) { break 2; } $a = 1;', ['$a']];
+        yield 'variableWrittenInALoopContinuingTheOneAroundItFeeds'
+            => ['if (f()) { continue 2; } $a = 1;', ['$a']];
     }
 }
