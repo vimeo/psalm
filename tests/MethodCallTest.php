@@ -10415,6 +10415,88 @@ final class MethodCallTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'ignoredNullBeforeALoopDoesNotHideTheNullableReturnReadAfterIt' => [
+                'code' => '<?php
+                    /** @psalm-ignore-nullable-return */
+                    function maybeName(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function realName(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function f(): int {
+                        $name = maybeName();
+                        while (rand(0, 1)) {
+                            $name = realName();
+                        }
+                        return strlen($name);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'ignoredFalseBeforeALoopDoesNotHideTheFalsableReturnReadAfterIt' => [
+                'code' => '<?php
+                    /** @psalm-ignore-falsable-return */
+                    function maybeName(): string|false {
+                        return rand(0, 1) ? "a" : false;
+                    }
+
+                    function realName(): string|false {
+                        return rand(0, 1) ? "a" : false;
+                    }
+
+                    function f(): int {
+                        $name = maybeName();
+                        while (rand(0, 1)) {
+                            $name = realName();
+                        }
+                        return strlen($name);
+                    }',
+                'error_message' => 'PossiblyFalseArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'ignoredNullOfACallDoesNotHideTheShortCircuitOfItsNullsafeChain' => [
+                'code' => '<?php
+                    final class User {
+                        public function self(): User {
+                            return $this;
+                        }
+
+                        /** @psalm-ignore-nullable-return */
+                        public function name(): ?string {
+                            return rand(0, 1) ? "a" : null;
+                        }
+                    }
+
+                    function f(?User $user): int {
+                        return strlen($user?->self()->name());
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'ignoredNullOfAStaticCallDoesNotHideTheShortCircuitOfItsNullsafeChain' => [
+                'code' => '<?php
+                    final class User {
+                        public function self(): User {
+                            return $this;
+                        }
+
+                        /** @psalm-ignore-nullable-return */
+                        public static function name(): ?string {
+                            return rand(0, 1) ? "a" : null;
+                        }
+                    }
+
+                    function f(?User $user): int {
+                        return strlen($user?->self()::name());
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'ignoredNullOfAReceiverDoesNotHideTheNullOfItsProperty' => [
                 'code' => '<?php
                     final class User {
