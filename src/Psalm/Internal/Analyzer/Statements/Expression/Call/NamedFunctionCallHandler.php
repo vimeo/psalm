@@ -12,6 +12,7 @@ use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\IncludeAnalyzer;
@@ -251,14 +252,12 @@ final class NamedFunctionCallHandler
         $args = ArgumentsAnalyzer::getCallMapArgs($function_id, $stmt->getArgs());
         $first_arg = $args[0] ?? null;
 
-        if ($function_id === 'method_exists') {
-            $second_arg = $args[1] ?? null;
-
-            if (!$first_arg?->value instanceof PhpParser\Node\Expr\Variable
-                || !$second_arg?->value instanceof PhpParser\Node\Scalar\String_
-            ) {
-                $context->check_methods = false;
-            }
+        if ($function_id === 'function_exists' || $function_id === 'method_exists' || $function_id === 'is_callable') {
+            $context->phantom_functions += GuardedClasses::getCheckedFunctions(
+                $statements_analyzer,
+                $function_id,
+                $args,
+            );
 
             return;
         }
@@ -304,22 +303,6 @@ final class NamedFunctionCallHandler
                 $context->check_classes = false;
             }
 
-            return;
-        }
-
-        if ($function_id === 'function_exists') {
-            if ($first_arg && $first_arg->value instanceof PhpParser\Node\Scalar\String_) {
-                $context->phantom_functions[strtolower(ltrim($first_arg->value->value, '\\'))] = true;
-            } else {
-                $context->check_functions = false;
-            }
-
-            return;
-        }
-
-        if ($function_id === 'is_callable') {
-            $context->check_methods = false;
-            $context->check_functions = false;
             return;
         }
 

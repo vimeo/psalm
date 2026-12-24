@@ -384,7 +384,8 @@ final class Context
     public array $negated_phantom_classes = [];
 
     /**
-     * A list of functions checked with function_exists
+     * The functions, and the methods whatever their class (`::method`, `::$` when their name isn't known), checked with
+     * function_exists, method_exists and is_callable
      *
      * @var array<lowercase-string,true>
      */

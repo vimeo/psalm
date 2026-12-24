@@ -5712,6 +5712,169 @@ final class MethodCallTest extends TestCase
                         }
                     }',
             ],
+            'methodExistsAndIsCallableGuardTheMethodsTheyCheck' => [
+                'code' => '<?php
+                    class A {
+                        public function getA(): A {
+                            return $this;
+                        }
+                    }
+
+                    function run(callable $callable): void {
+                        $callable();
+                    }
+
+                    function of_a_call(A $a): void {
+                        if (method_exists($a->getA(), "guarded")) {
+                            $a->getA()->guarded();
+                        }
+                    }
+
+                    function of_a_call_with_an_early_return(A $a): void {
+                        if (!method_exists($a->getA(), "guarded")) {
+                            return;
+                        }
+
+                        $a->getA()->guarded();
+                    }
+
+                    /** @param "on"|"off" $method */
+                    function of_a_variable_name(A $a, string $method): void {
+                        if (method_exists($a, $method)) {
+                            $a->$method();
+                            run([$a, $method]);
+                        }
+                    }
+
+                    function of_a_pair(A $a): void {
+                        $callable = [$a, "guarded"];
+
+                        if (!is_callable($callable)) {
+                            return;
+                        }
+
+                        run($callable);
+                    }
+
+                    function of_static_methods(): void {
+                        if (is_callable("A::first")) {
+                            A::first();
+                        }
+
+                        if (is_callable([A::class, "second"]) && rand(0, 1)) {
+                            A::second();
+                        }
+
+                        if (!method_exists(A::class, "third")) {
+                            return;
+                        }
+
+                        A::third();
+                    }
+
+                    class B {
+                        public static function run(): void {
+                            if (is_callable([static::class, "guarded"])) {
+                                static::guarded();
+                            }
+
+                            if (is_callable("self::other")) {
+                                self::other();
+                            }
+                        }
+                    }
+
+                    /** @param mixed $value */
+                    function of_mixed($value): void {
+                        if (method_exists((object) $value, "guarded")) {
+                            ((object) $value)->guarded();
+                        }
+                    }',
+            ],
+            'methodExistsAndIsCallableGuardTheMethodOfARelatedClass' => [
+                'code' => '<?php
+                    interface I {}
+                    class A {}
+                    class Child extends A {}
+
+                    trait ParentCaller {
+                        public function get(): void {
+                            if (method_exists(get_parent_class(self::class) ?: "", __FUNCTION__)) {
+                                parent::get();
+                            }
+                        }
+                    }
+
+                    class UsesParentCaller extends A {
+                        use ParentCaller;
+
+                        public function run(): void {
+                            if (is_callable([$this, "parent::run"])) {
+                                parent::run();
+                            }
+
+                            if (is_callable([$this, "other"])) {
+                                self::other();
+                            }
+                        }
+                    }
+
+                    function of_a_subclass(A $a): void {
+                        if (method_exists(A::class, "guarded") && $a instanceof Child) {
+                            $a->guarded();
+                        }
+                    }
+
+                    function get_intersection(): I&A {
+                        throw new Exception();
+                    }
+
+                    function of_an_intersection(): void {
+                        if (method_exists(get_intersection(), "guarded")) {
+                            get_intersection()->guarded();
+                        }
+                    }
+
+                    function of_a_class_string(A $a): void {
+                        $class = get_class($a);
+
+                        if (is_callable([$class, "guarded"])) {
+                            $a::guarded();
+                        }
+                    }
+
+                    class Constraint {
+                        public string $method = "";
+                    }
+
+                    function of_an_unknown_name(object $service, Constraint $constraint, string $suffix): void {
+                        if (method_exists($service, $constraint->method)) {
+                            $service->{$constraint->method}();
+                        }
+
+                        if (is_callable([$service, "set" . $suffix])) {
+                            $service->{"set" . $suffix}();
+                        }
+                    }
+
+                    /** @param array{object, string}|callable $callable */
+                    function of_a_callable_that_may_be_an_array(array|callable $callable, object $o, string $m): void {
+                        if (is_callable($callable)) {
+                            $o->$m();
+                        }
+                    }
+
+                    class Other {}
+
+                    function of_the_same_name_on_another_object(A $a, Other $other): void {
+                        if (is_callable([$a, "guarded"])) {
+                            $other->guarded();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ArgumentTypeCoercion'],
+                'php_version' => '8.1',
+            ],
             'staticReturnInheritedOrFromTheCallMapIsBoundToAPlainReceiver' => [
                 'code' => '<?php
                     interface WithX {
@@ -11668,6 +11831,110 @@ final class MethodCallTest extends TestCase
                         }
                     }',
                 'error_message' => 'TypeDoesNotContainType',
+            ],
+            'methodExistsOfAVariableNameDoesNotGuardAnotherMethodInItsBody' => [
+                'code' => '<?php
+                    class A {}
+
+                    function run(A $a, string $method): void {
+                        if (method_exists($a, $method)) {
+                            $a->unknown();
+                        }
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:33 - Method A::unknown does not exist',
+            ],
+            'methodExistsOfAVariableNameDoesNotGuardTheCodeAfterTheIf' => [
+                'code' => '<?php
+                    class A {}
+
+                    function run(A $a, string $method): void {
+                        if (method_exists($a, $method)) {
+                            $a->$method();
+                        }
+
+                        $a->unknown();
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:29 - Method A::unknown does not exist',
+            ],
+            'methodExistsOfAVariableNameDoesNotGuardTheCodeAfterAnEarlyReturn' => [
+                'code' => '<?php
+                    class A {}
+
+                    function run(A $a, string $method): void {
+                        if (!method_exists($a, $method)) {
+                            return;
+                        }
+
+                        $a->unknown();
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:29 - Method A::unknown does not exist',
+            ],
+            'methodExistsOfACallDoesNotGuardTheMethodAfterTheIf' => [
+                'code' => '<?php
+                    class A {
+                        public function getA(): A {
+                            return $this;
+                        }
+                    }
+
+                    function run(A $a): void {
+                        if (method_exists($a->getA(), "guarded")) {
+                            $a->getA()->guarded();
+                        }
+
+                        $a->getA()->guarded();
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:37 - Method A::guarded does not exist',
+            ],
+            'isCallableDoesNotGuardAnotherMethodInItsBody' => [
+                'code' => '<?php
+                    class A {}
+
+                    function run(A $a, string $value): void {
+                        if (is_callable($value)) {
+                            $a->unknown();
+                        }
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:33 - Method A::unknown does not exist',
+            ],
+            'isCallableDoesNotGuardAnotherMethodAfterTheIf' => [
+                'code' => '<?php
+                    class A {}
+
+                    function run(A $a, string $value): void {
+                        if (is_callable($value)) {
+                            $value();
+                        }
+
+                        $a->unknown();
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:29 - Method A::unknown does not exist',
+            ],
+            'isCallableDoesNotGuardAnotherMethodAfterAnEarlyReturn' => [
+                'code' => '<?php
+                    class A {}
+
+                    function run(A $a, string $value): void {
+                        if (!is_callable($value)) {
+                            return;
+                        }
+
+                        $a->unknown();
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:29 - Method A::unknown does not exist',
+            ],
+            'isCallableDoesNotGuardAStaticMethodAfterTheIf' => [
+                'code' => '<?php
+                    class A {}
+
+                    function run(): void {
+                        if (is_callable("A::guarded")) {
+                            A::guarded();
+                        }
+
+                        A::guarded();
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:25 - Method A::guarded does not exist',
             ],
             'methodExistsOfAFalsyScalarIsImpossible' => [
                 'code' => '<?php
