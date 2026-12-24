@@ -3107,6 +3107,35 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'callableStringOfAMagicStaticMethodOfTheCallingClass' => [
+                'code' => '<?php
+                    /** @method static int make(string $x) */
+                    class Foo {
+                        public static function __callStatic(string $name, array $arguments): mixed {
+                            return 1;
+                        }
+
+                        public static function take(callable $c): void {}
+
+                        public static function inside(): void {
+                            self::take(self::class . "::make");
+                            self::take("self::make");
+                            self::take(static::class . "::make");
+                            $mapped = array_map(self::class . "::make", ["a"]);
+                            /** @psalm-check-type-exact $mapped = list{int} */;
+                        }
+                    }
+
+                    final class Bar extends Foo {
+                        public static function fromChild(): void {
+                            self::take(parent::class . "::make");
+                            self::take(self::class . "::make");
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ArgumentTypeCoercion', 'DeprecatedSyntax'],
+                'php_version' => '8.0',
+            ],
             'invokeInheritedGenericFirstClassCallable' => [
                 'code' => '<?php
                     class Helpers {
@@ -8074,6 +8103,108 @@ final class CallableTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['DeprecatedSyntax'],
             ],
+            'callbackStringRelativeToTheCallingClassInAnyCase' => [
+                'code' => '<?php
+                    class A {
+                        public static function inherited(): void {}
+                    }
+
+                    class B extends A {
+                        public static function own(): void {}
+
+                        public static function f(callable $c): void {
+                            self::f("Self::own");
+                            self::f("STATIC::own");
+                            self::f("Parent::inherited");
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
+            ],
+            'callbackPairRelativeToTheCallingClassInAnyCase' => [
+                'code' => '<?php
+                    class A {
+                        public static function inherited(): void {}
+                    }
+
+                    class B extends A {
+                        public static function own(): void {}
+
+                        public static function f(callable $c): void {
+                            self::f(["Self", "own"]);
+                            self::f(["STATIC", "own"]);
+                            self::f(["Parent", "inherited"]);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
+            ],
+            'callbackRelativeToTheClassUsingTheTrait' => [
+                'code' => '<?php
+                    class A {
+                        public static function inherited(): void {}
+                    }
+
+                    trait T {
+                        public static function f(callable $c): void {
+                            self::f("self::own");
+                            self::f("static::own");
+                            self::f("parent::inherited");
+                            self::f(self::class . "::own");
+                            self::f(parent::class . "::inherited");
+                        }
+                    }
+
+                    class B extends A {
+                        use T;
+
+                        public static function own(): void {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
+            ],
+            'callbackRelativeToTheClassUsingTheTraitInAClosure' => [
+                'code' => '<?php
+                    class A {
+                        public static function inherited(): void {}
+                    }
+
+                    trait T {
+                        /** @return Closure(callable): void */
+                        public static function f(): Closure {
+                            return static function (callable $c): void {
+                                self::f()("self::own");
+                                self::f()("parent::inherited");
+                                self::f()(self::class . "::own");
+                            };
+                        }
+                    }
+
+                    class B extends A {
+                        use T;
+
+                        public static function own(): void {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
+            ],
+            'callbackRelativeToTheClassOfTheCodeWhereThisIsOfAnotherClass' => [
+                'code' => '<?php
+                    class Bound {}
+
+                    class Host {
+                        public static function own(): void {}
+
+                        public static function take(callable $c): void {}
+
+                        public function f(): void {
+                            /** @var Bound $this */
+                            Host::take("self::own");
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
+            ],
             'noFatalErrorOnClassWithSlash' => [
                 'code' => '<?php
                     class Func {
@@ -11711,6 +11842,52 @@ final class CallableTest extends TestCase
                     foo(A::class . "::barr");',
                 'error_message' => 'UndefinedMethod',
             ],
+            'undefinedCallableMethodSelfClassConcat' => [
+                'code' => '<?php
+                    class A {
+                        public static function f(callable $c): void {
+                            self::f(self::class . "::nope");
+                        }
+                    }',
+                'error_message' => 'UndefinedMethod',
+            ],
+            'undefinedCallableMethodStaticClassConcat' => [
+                'code' => '<?php
+                    class A {
+                        public static function f(callable $c): void {
+                            self::f(static::class . "::nope");
+                        }
+                    }',
+                'error_message' => 'UndefinedMethod',
+                'error_levels' => ['ArgumentTypeCoercion'],
+            ],
+            'undefinedCallableMethodParentClassConcat' => [
+                'code' => '<?php
+                    class A {}
+
+                    class B extends A {
+                        public static function own(): void {}
+
+                        public static function f(callable $c): void {
+                            self::f(parent::class . "::own");
+                        }
+                    }',
+                'error_message' => 'UndefinedMethod',
+            ],
+            'undefinedCallableMethodOfTheClassUsingTheTrait' => [
+                'code' => '<?php
+                    trait T {
+                        public static function f(callable $c): void {
+                            self::f("self::nope");
+                        }
+                    }
+
+                    class A {
+                        use T;
+                    }',
+                'error_message' => 'UndefinedMethod',
+                'error_levels' => ['DeprecatedSyntax'],
+            ],
             'undefinedCallableMethodWithAnUnderscoreClassConcat' => [
                 'code' => '<?php
                     class A {
@@ -11966,6 +12143,29 @@ final class CallableTest extends TestCase
                     function foo(callable $c): void {}
 
                     foo("trime");',
+                'error_message' => 'UndefinedFunction',
+            ],
+            'undefinedCallableMethodAfterIsCallableOfAnotherValue' => [
+                'code' => '<?php
+                    final class A {}
+
+                    function foo(callable $c): void {}
+
+                    function run(mixed $value): void {
+                        if (is_callable($value)) {
+                            foo("A::typo");
+                        }
+                    }',
+                'error_message' => 'UndefinedMethod',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'undefinedCallableFunctionHeldByAVariable' => [
+                'code' => '<?php
+                    function foo(callable $c): void {}
+
+                    $callback = "trime";
+                    foo($callback);',
                 'error_message' => 'UndefinedFunction',
             ],
             'stringFunctionCall' => [
@@ -13567,6 +13767,16 @@ final class CallableTest extends TestCase
                      */
                     public function run($callable) {
                         call_user_func($callable);
+                    }
+                }',
+                'error_message' => 'ParentNotFound',
+                'error_levels' => ['DeprecatedSyntax'],
+            ],
+            'parentCallableInAnotherCaseWithoutParent' => [
+                'code' => '<?php
+                class A {
+                    public static function run(callable $callable): void {
+                        self::run("Parent::hello");
                     }
                 }',
                 'error_message' => 'ParentNotFound',

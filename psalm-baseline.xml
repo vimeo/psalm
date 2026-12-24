@@ -485,7 +485,6 @@
       <code><![CDATA[explode('::', $cased_method_id)[1]]]></code>
     </PossiblyUndefinedIntArrayOffset>
     <RiskyTruthyFalsyComparison>
-      <code><![CDATA[!$container_class]]></code>
       <code><![CDATA[!$var_id]]></code>
       <code><![CDATA[$cased_method_id]]></code>
       <code><![CDATA[$cased_method_id]]></code>
@@ -526,7 +525,6 @@
       <code><![CDATA[$method_name]]></code>
     </PossiblyUndefinedIntArrayOffset>
     <RiskyTruthyFalsyComparison>
-      <code><![CDATA[!$container_class]]></code>
       <code><![CDATA[$context->calling_method_id]]></code>
       <code><![CDATA[$var_id]]></code>
     </RiskyTruthyFalsyComparison>
@@ -1275,7 +1273,6 @@
   </file>
   <file src="src/Psalm/Internal/Provider/ReturnTypeProvider/ArrayFilterReturnTypeProvider.php">
     <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$callable_extended_var_id]]></code>
       <code><![CDATA[$statements_source->getTemplateTypeMap()]]></code>
     </RiskyTruthyFalsyComparison>
   </file>

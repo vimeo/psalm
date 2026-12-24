@@ -125,7 +125,13 @@ final class IncDecExpressionAnalyzer
                 $context,
             );
 
-            $result_type = $return_type ?? Type::getMixed();
+            $result_type = ArithmeticOpAnalyzer::withKindFromDocblock(
+                $return_type ?? Type::getMixed(),
+                $statements_analyzer->node_data,
+                $stmt->var,
+                $fake_right_expr,
+                $stmt,
+            );
             $statements_analyzer->node_data->setType($stmt, $result_type);
 
             BinaryOpAnalyzer::addDataFlow(
@@ -205,6 +211,7 @@ final class IncDecExpressionAnalyzer
      * A variable among them is only read when the item is written.
      *
      * @return list<PhpParser\Node\Expr>
+     * @psalm-capabilities read-props
      */
     public static function getOperands(PhpParser\Node\Expr $var): array
     {

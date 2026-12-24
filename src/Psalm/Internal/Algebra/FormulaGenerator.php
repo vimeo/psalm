@@ -1472,7 +1472,6 @@ final class FormulaGenerator
 
     /**
      * @psalm-assert-if-true PhpParser\Node\Expr\CallLike $conditional
-     * @psalm-capabilities read-props
      */
     private static function isConditionalCall(PhpParser\Node\Expr $conditional, FileSource $source): bool
     {
@@ -2170,6 +2169,7 @@ final class FormulaGenerator
      * @param list<Clause> $clauses
      * @param array<string, true> $assigned_ids
      * @return list<Clause>
+     * @psalm-capabilities read-props
      */
     private static function renameAssignedHaystacks(
         array $clauses,

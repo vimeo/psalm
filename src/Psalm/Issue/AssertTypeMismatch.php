@@ -10,5 +10,5 @@ namespace Psalm\Issue;
 final class AssertTypeMismatch extends CodeIssue
 {
     public const ERROR_LEVEL = -2;
-    public const SHORTCODE = 408;
+    public const SHORTCODE = 411;
 }

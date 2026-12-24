@@ -373,9 +373,7 @@ final class ArrayFetchAnalyzer
                 );
             }
 
-            if ($stmt->dim && $statements_analyzer->node_data->getType($stmt->dim)) {
-                $statements_analyzer->node_data->setType($stmt->dim, $used_key_type);
-            }
+            self::setKeyType($statements_analyzer, $stmt->dim, $used_key_type);
 
             $statements_analyzer->node_data->setType(
                 $stmt,
@@ -593,9 +591,7 @@ final class ArrayFetchAnalyzer
 
         $statements_analyzer->node_data->setType($stmt, $stmt_type);
 
-        if ($stmt->dim && $statements_analyzer->node_data->getType($stmt->dim)) {
-            $statements_analyzer->node_data->setType($stmt->dim, $used_key_type);
-        }
+        self::setKeyType($statements_analyzer, $stmt->dim, $used_key_type);
 
         if ($can_store_result && $keyed_array_var_id !== null) {
             $context->vars_in_scope[$keyed_array_var_id] = $stmt_type;
@@ -902,6 +898,23 @@ final class ArrayFetchAnalyzer
     }
 
     /**
+     * Gives the key of a fetch the type it was used with. A key evaluated before the fetch keeps its own: the write of
+     * `$a[f()] ??= 1` needs the data flow of `f()`, not the one of the keys `$a` had.
+     */
+    private static function setKeyType(
+        StatementsAnalyzer $statements_analyzer,
+        ?PhpParser\Node\Expr $dim,
+        Union $used_key_type,
+    ): void {
+        if ($dim
+            && $statements_analyzer->node_data->getType($dim)
+            && !$statements_analyzer->node_data->isEvaluated($dim)
+        ) {
+            $statements_analyzer->node_data->setType($dim, $used_key_type);
+        }
+    }
+
+    /**
      * Whether an offset of $offset_type of a value of $type may be a character of a string
      *
      * @psalm-pure
@@ -1194,7 +1207,10 @@ final class ArrayFetchAnalyzer
 
             // a value that cannot be has no item either
             if ($type instanceof TNever) {
-                $array_access_type = Type::combineUnionTypes($array_access_type, Type::getNever());
+                $array_access_type = Type::combineUnionTypes(
+                    $array_access_type,
+                    CastAnalyzer::getNeverFrom($array_type),
+                );
                 $has_valid_expected_offset = true;
 
                 continue;

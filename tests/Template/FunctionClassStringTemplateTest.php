@@ -1766,6 +1766,421 @@ final class FunctionClassStringTemplateTest extends TestCase
                     return $source;
                 }',
             ],
+            'compareClassStringOfUnionBoundedTemplateWithSecondBoundLiteral' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function literal(string $c): int {
+                        if ($c === B::class) {
+                            return 1;
+                        }
+                        return 0;
+                    }',
+            ],
+            'compareClassStringOfUnionBoundedTemplateWithSecondBoundVariable' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     * @param class-string<B> $d
+                     */
+                    function variable(string $c, string $d): int {
+                        if ($c === $d) {
+                            return 2;
+                        }
+                        if ($d === $c) {
+                            return 3;
+                        }
+                        return 0;
+                    }',
+            ],
+            'compareClassStringOfUnionBoundedTemplateWithOverlappingTemplate' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+                    final class C {}
+
+                    /**
+                     * @template T of A|B
+                     * @template U of B|C
+                     * @param class-string<T> $c
+                     * @param class-string<U> $d
+                     */
+                    function overlapping(string $c, string $d): int {
+                        if ($c === $d) {
+                            return 1;
+                        }
+                        return 0;
+                    }',
+            ],
+            'passClassStringOfUnionBoundedTemplateToUnionClassString' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    /** @param class-string<A|B> $x */
+                    function takesAB(string $x): void {}
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function forward(string $c): void {
+                        takesAB($c);
+                    }',
+            ],
+            'unionBoundedTemplateClassStringPropertyAndMethodForwarding' => [
+                'code' => '<?php
+                    class A {}
+                    class B {}
+
+                    /** @template T of A|B */
+                    final class Repo {
+                        /** @var class-string<T> */
+                        private string $c;
+                        /** @param class-string<T> $c */
+                        public function __construct(string $c) {
+                            $this->c = $c;
+                        }
+                        /** @param class-string<T> $c */
+                        public function other(string $c): void {
+                            $this->last($c);
+                        }
+                        /** @param class-string<T> $c */
+                        private function last(string $c): void {
+                            echo $c . $this->c;
+                        }
+                    }',
+            ],
+            'unionBoundedTemplateClassStringInterfaceImplementation' => [
+                'code' => '<?php
+                    class A {}
+                    class B {}
+
+                    interface P {
+                        /**
+                         * @template T of A|B
+                         * @param class-string<T> $c
+                         */
+                        public function get(string $c): void;
+                    }
+                    final class Q implements P {
+                        /**
+                         * @template T of A|B
+                         * @param class-string<T> $c
+                         */
+                        #[Override]
+                        public function get(string $c): void {
+                            echo $c;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'unionBoundedTemplateClassStringInstantiation' => [
+                'code' => '<?php
+                    /** @psalm-consistent-constructor */
+                    class A {}
+                    /** @psalm-consistent-constructor */
+                    class B {}
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     * @return T
+                     */
+                    function create(string $c): object {
+                        return new $c();
+                    }',
+            ],
+            'unionBoundedTemplateClassStringStaticPropertyFetch' => [
+                'code' => '<?php
+                    class A { public static int $count = 0; }
+                    class B { public static int $count = 0; }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function staticProperty(string $c): int {
+                        return $c::$count;
+                    }',
+            ],
+            'unionBoundedTemplateClassStringIsANarrowing' => [
+                'code' => '<?php
+                    interface I {}
+                    class A {}
+                    class B {}
+
+                    /** @param class-string<A|B> $x */
+                    function takesAB(string $x): void { echo $x; }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function isa(string $c): void {
+                        if (is_a($c, I::class, true)) {
+                            takesAB($c);
+                        }
+                    }',
+            ],
+            'unionBoundedTemplateClassStringEqualTemplatesForwarding' => [
+                'code' => '<?php
+                    class A {}
+                    class B {}
+
+                    /** @param class-string<A|B> $x */
+                    function takesAB(string $x): void { echo $x; }
+
+                    /**
+                     * @template T of A|B
+                     * @template U of A|B
+                     * @param class-string<T> $c
+                     * @param class-string<U> $d
+                     */
+                    function same(string $c, string $d): void {
+                        if ($c === $d) {
+                            takesAB($c);
+                        }
+                    }',
+            ],
+            'unionBoundedTemplateClassStringStaticBoundExpansion' => [
+                'code' => '<?php
+                    class B {}
+
+                    class S {
+                        /**
+                         * @template T of static|B
+                         * @param class-string<T> $c
+                         */
+                        public function test(string $c): void {
+                            $this->takesSB($c);
+                        }
+
+                        /** @param class-string<S|B> $x */
+                        public function takesSB(string $x): void { echo $x; }
+                    }',
+            ],
+            'unionBoundedTemplateClassStringArrayCallable' => [
+                'code' => '<?php
+                    class A {
+                        public static function make(): int { return 1; }
+                        public static function twice(int $i): int { return $i * 2; }
+                    }
+                    class B {
+                        public static function make(): int { return 2; }
+                        public static function twice(int $i): int { return $i * 2; }
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     * @return list<int>
+                     */
+                    function mapped(string $c): array {
+                        return array_map([$c, \'twice\'], [1, 2]);
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function called(string $c): int {
+                        return call_user_func([$c, \'make\']);
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function invoked(string $c): int {
+                        return [$c, \'make\']();
+                    }',
+            ],
+            'unionBoundedTemplateClassStringNestedTemplateStaticCall' => [
+                'code' => '<?php
+                    class A {
+                        public static function make(): int { return 1; }
+                    }
+                    class B {
+                        public static function make(): int { return 2; }
+                    }
+
+                    /**
+                     * @template V of A
+                     * @template T of V|B
+                     * @param class-string<T> $c
+                     */
+                    function nested(string $c): int {
+                        return $c::make();
+                    }',
+            ],
+            'unionBoundedTemplateClassStringNarrowedArrayCallable' => [
+                'code' => '<?php
+                    interface I {}
+                    class A {
+                        public static function make(): int { return 1; }
+                    }
+                    class B {
+                        public static function make(): int { return 2; }
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function narrowed(string $c): int {
+                        return is_a($c, I::class, true) ? call_user_func([$c, \'make\']) : 0;
+                    }',
+            ],
+            'unionBoundedTemplateClassStringArrayCallableOptionalParam' => [
+                'code' => '<?php
+                    class A {
+                        public static function add(int $i): int { return $i; }
+                    }
+                    class B {
+                        public static function add(int $i, int $j = 0): int { return $i + $j; }
+                    }
+
+                    /** @param callable(int): int $f */
+                    function takesCallable(callable $f): int {
+                        return $f(1);
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function optional(string $c): int {
+                        return takesCallable([$c, \'add\']);
+                    }',
+            ],
+            'unionBoundedTemplateClassStringArrayCallableVariadicParam' => [
+                'code' => '<?php
+                    final class A {
+                        public static function rest(int $i): int { return $i; }
+                        public static function restFirst(int ...$i): int { return count($i); }
+                    }
+                    final class B {
+                        public static function rest(int ...$i): int { return count($i); }
+                        public static function restFirst(int $i): int { return $i; }
+                    }
+
+                    /** @param callable(int): int $f */
+                    function takesCallable(callable $f): int {
+                        return $f(1);
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function variadic(string $c): int {
+                        return takesCallable([$c, \'rest\']) + takesCallable([$c, \'restFirst\']);
+                    }',
+            ],
+            'unionBoundedTemplateClassStringArrayCallableOverlappingParamTypes' => [
+                'code' => '<?php
+                    final class A {
+                        public static function overlap(int|string $i): int { return (int) $i; }
+                    }
+                    final class B {
+                        public static function overlap(int|float $i): int { return (int) $i; }
+                    }
+
+                    /** @param callable(int): int $f */
+                    function takesCallable(callable $f): int {
+                        return $f(1);
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function overlapping(string $c): int {
+                        return takesCallable([$c, \'overlap\']);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'unionBoundedTemplateClassStringArrayCallableIntAndFloatParam' => [
+                'code' => '<?php
+                    final class A {
+                        public static function number(int $i): int { return $i; }
+                        public static function numberFirst(float $i): int { return (int) $i; }
+                    }
+                    final class B {
+                        public static function number(float $i): int { return (int) $i; }
+                        public static function numberFirst(int $i): int { return $i; }
+                    }
+
+                    /** @param callable(int): int $f */
+                    function takesCallable(callable $f): int {
+                        return $f(1);
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function number(string $c): int {
+                        return takesCallable([$c, \'number\']) + takesCallable([$c, \'numberFirst\']);
+                    }',
+            ],
+            'unionBoundedTemplateClassStringArrayCallableIncompatibleOptionalParams' => [
+                'code' => '<?php
+                    final class A {
+                        public static function extra(int $i, string $s = \'\'): int { return $i + strlen($s); }
+                        public static function extraVariadic(int $i, string $s = \'\'): int { return $i + strlen($s); }
+                    }
+                    final class B {
+                        public static function extra(int $i, int $j = 0): int { return $i + $j; }
+                        public static function extraVariadic(int ...$i): int { return count($i); }
+                    }
+
+                    /** @param callable(int): int $f */
+                    function takesCallable(callable $f): int {
+                        return $f(1);
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function extra(string $c): int {
+                        return takesCallable([$c, \'extra\']) + takesCallable([$c, \'extraVariadic\']);
+                    }',
+            ],
+            'unionBoundedTemplateClassStringMethodExists' => [
+                'code' => '<?php
+                    /** @psalm-consistent-constructor */
+                    class A {}
+                    /** @psalm-consistent-constructor */
+                    class B {}
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     * @return mixed
+                     */
+                    function withMethodExists(string $c) {
+                        if (method_exists($c, \'extra\')) {
+                            return $c::extra();
+                        }
+                        return null;
+                    }',
+            ],
         ];
     }
 
@@ -2464,6 +2879,221 @@ final class FunctionClassStringTemplateTest extends TestCase
                 'error_message' => 'Argument 1 of PetShelter::adopt expects class-string<Cat>|class-string<Dog>, but Fish::class',
                 'error_levels' => [],
                 'php_version' => '8.3',
+            ],
+            'compareClassStringOfUnionBoundedTemplateWithUnrelatedLiteral' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+                    final class C {}
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function literalUnrelated(string $c): int {
+                        if ($c === C::class) {
+                            return 1;
+                        }
+                        return 0;
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'compareClassStringOfUnionBoundedTemplateWithUnrelatedVariable' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+                    final class C {}
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     * @param class-string<C> $d
+                     */
+                    function variableUnrelated(string $c, string $d): int {
+                        if ($c === $d) {
+                            return 1;
+                        }
+                        return 0;
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'passClassStringOfUnionBoundedTemplateToSingleMemberClassString' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    /** @param class-string<A> $x */
+                    function takesA(string $x): void {}
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function forwardToA(string $c): void {
+                        takesA($c);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'unionBoundedTemplateClassStringUnsafeInstantiation' => [
+                'code' => '<?php
+                    /** @psalm-consistent-constructor */
+                    class A {}
+                    class B {}
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     * @return T
+                     */
+                    function createUnsafe(string $c): object {
+                        return new $c();
+                    }',
+                'error_message' => 'UnsafeInstantiation',
+            ],
+            'unionBoundedTemplateClassStringArrayCallableMissingMethod' => [
+                'code' => '<?php
+                    class A {
+                        public static function twice(int $i): int { return $i * 2; }
+                    }
+                    class B {}
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function mapped(string $c): void {
+                        array_map([$c, \'twice\'], [1, 2]);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'unionBoundedTemplateClassStringArrayCallableDifferentReturnType' => [
+                'code' => '<?php
+                    class A {
+                        public static function make(): int { return 1; }
+                    }
+                    class B {
+                        public static function make(): string { return \'x\'; }
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function called(string $c): int {
+                        return call_user_func([$c, \'make\']);
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'unionBoundedTemplateClassStringArrayCallableNonStaticSecondMember' => [
+                'code' => '<?php
+                    class A {
+                        public static function twice(int $i): int { return $i * 2; }
+                    }
+                    class B {
+                        public function twice(int $i): int { return $i * 2; }
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function asCallable(string $c): callable {
+                        return [$c, \'twice\'];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'unionBoundedTemplateClassStringArrayCallableNonPublic' => [
+                'code' => '<?php
+                    class A {
+                        private static function hidden(int $i): int { return $i; }
+                        public static function useHidden(): int { return self::hidden(1); }
+                    }
+                    class B {
+                        public static function hidden(int $i): int { return $i; }
+                    }
+
+                    /** @param callable(int): int $f */
+                    function takesCallable(callable $f): int {
+                        return $f(1);
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function notPublic(string $c): int {
+                        return takesCallable([$c, \'hidden\']);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'unionBoundedTemplateClassStringArrayCallableVariadicExtraArgMismatch' => [
+                'code' => '<?php
+                    class A {
+                        public static function rest(int $i): int { return $i; }
+                    }
+                    class B {
+                        public static function rest(int ...$i): int { return $i[0] ?? 0; }
+                    }
+
+                    /** @param callable(int, string): int $f */
+                    function takesTwo(callable $f): int {
+                        return $f(1, \'x\');
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function variadicMismatch(string $c): int {
+                        return takesTwo([$c, \'rest\']);
+                    }',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'unionBoundedTemplateClassStringArrayCallableIncompatibleOptionalSecondArgMismatch' => [
+                'code' => '<?php
+                    final class A {
+                        public static function extra(int $i, string $s = \'\'): int { return $i + strlen($s); }
+                    }
+                    final class B {
+                        public static function extra(int $i, int $j = 0): int { return $i + $j; }
+                    }
+
+                    /** @param callable(int, string): int $f */
+                    function takesTwo(callable $f): int {
+                        return $f(1, \'x\');
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function extraMismatch(string $c): int {
+                        return takesTwo([$c, \'extra\']);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'unionBoundedTemplateClassStringArrayCallableIncompatibleOptionalVariadicSecondArgMismatch' => [
+                'code' => '<?php
+                    final class A {
+                        public static function extraVariadic(int $i, string $s = \'\'): int { return $i + strlen($s); }
+                    }
+                    final class B {
+                        public static function extraVariadic(int ...$i): int { return count($i); }
+                    }
+
+                    /** @param callable(int, string): int $f */
+                    function takesTwo(callable $f): int {
+                        return $f(1, \'x\');
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function extraVariadicMismatch(string $c): int {
+                        return takesTwo([$c, \'extraVariadic\']);
+                    }',
+                'error_message' => 'InvalidArgument',
             ],
         ];
     }

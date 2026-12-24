@@ -13,6 +13,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
@@ -840,7 +841,7 @@ final class ArrayFunctionArgumentsAnalyzer
         $spliced_type = match (true) {
             $array_type !== null => new Union([$array_type]),
             // the array of a loop's first pass is not known yet: what it becomes is not an array of unknown items
-            $array_arg_type?->isNever() => Type::getNever(),
+            $array_arg_type?->isNever() === true => CastAnalyzer::getNeverFrom($array_arg_type),
             default => Type::getArray(),
         };
 
@@ -1376,21 +1377,14 @@ final class ArrayFunctionArgumentsAnalyzer
                 foreach ($function_id_parts as $function_id_part) {
                     [$callable_fq_class_name, $method_name] = explode('::', $function_id_part);
 
-                    switch ($callable_fq_class_name) {
-                        case 'self':
-                        case 'static':
-                        case 'parent':
-                            $container_class = $statements_analyzer->getFQCLN();
+                    $callable_fq_class_name = CallableStringResolver::getClassInScope(
+                        $codebase,
+                        $callable_fq_class_name,
+                        $context->self,
+                    );
 
-                            if ($callable_fq_class_name === 'parent') {
-                                $container_class = $statements_analyzer->getParentFQCLN();
-                            }
-
-                            if (!$container_class) {
-                                continue 2;
-                            }
-
-                            $callable_fq_class_name = $container_class;
+                    if ($callable_fq_class_name === null) {
+                        continue;
                     }
 
                     if (!$codebase->classOrInterfaceExists($callable_fq_class_name, null, $context)) {
@@ -1981,7 +1975,12 @@ final class ArrayFunctionArgumentsAnalyzer
             ]);
         }
 
-        return CallableTypeComparator::getCallableFromAtomic(
+        return CallableTypeComparator::getRelativeCallable(
+            $statements_analyzer->codebase,
+            $callback_atomic,
+            null,
+            $context->self,
+        ) ?? CallableTypeComparator::getCallableFromAtomic(
             $statements_analyzer->codebase,
             $callback_atomic,
             null,

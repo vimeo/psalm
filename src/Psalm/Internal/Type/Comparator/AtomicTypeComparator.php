@@ -1087,7 +1087,7 @@ final class AtomicTypeComparator
     /**
      * Whether a class, an enum or an interface extends or implements $parent
      */
-    private static function isChildOf(Codebase $codebase, string $child, string $parent): bool
+    public static function isChildOf(Codebase $codebase, string $child, string $parent): bool
     {
         // a class can exist without being scanned
         if (!$codebase->classOrInterfaceOrEnumExists($parent)
@@ -1575,6 +1575,19 @@ final class AtomicTypeComparator
         if ($template instanceof TTemplateParamClass && $other instanceof TTemplateParamClass) {
             $template = $template->getTemplateParam();
             $other = $other->getTemplateParam();
+        } elseif ($template instanceof TTemplateParamClass
+            && ($other instanceof TClassString || $other instanceof TLiteralClassString)
+        ) {
+            $bound_class_strings = ClassLikeStringComparator::expandUnionBound($template);
+
+            if ($bound_class_strings !== []) {
+                return UnionTypeComparator::canExpressionTypesBeIdentical(
+                    $codebase,
+                    new Union($bound_class_strings),
+                    new Union([$other]),
+                    $allow_interface_equality,
+                );
+            }
         }
 
         if (!$template instanceof TTemplateParam) {

@@ -18,18 +18,22 @@ use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualIdentifier;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\Scalar;
+use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
 
 use function array_all;
 use function array_any;
+use function array_search;
 use function count;
 use function is_array;
 use function is_int;
 use function is_string;
 use function ksort;
-use function strtolower;
+use function min;
+
+use const PHP_INT_MAX;
 
 /**
  * The arguments of the calls of builtin functions by the position of their parameters: what is known of the builtins
@@ -85,18 +89,10 @@ final class BuiltinCallArguments
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Name $function_name,
     ): ?string {
-        $function_id = strtolower($function_name->toString());
-
-        if (!$function_name instanceof PhpParser\Node\Name\FullyQualified) {
-            $functions = $statements_analyzer->codebase->functions;
-            $qualified_id = strtolower(
-                $functions->getFullyQualifiedFunctionNameFromString($function_name->toString(), $statements_analyzer),
-            );
-
-            if ($functions->functionExists($statements_analyzer, $qualified_id)) {
-                $function_id = $qualified_id;
-            }
-        }
+        $function_id = $statements_analyzer->codebase->functions->getCalledFunctionId(
+            $function_name,
+            $statements_analyzer,
+        );
 
         // clone() has a syntax of its own
         return $function_id !== 'clone' && InternalCallMapHandler::inCallMap($function_id) ? $function_id : null;
@@ -143,20 +139,14 @@ final class BuiltinCallArguments
 
         $callables = InternalCallMapHandler::getCallablesFromCallMap($function_id);
 
-        if ($callables === null || count($callables) !== 1) {
+        if ($callables === null) {
             return null;
         }
 
         $positional_args = [];
 
         foreach ($unpacked_args as $i => $arg) {
-            $position = $arg->name === null ? $i : null;
-
-            foreach ($arg->name === null ? [] : $callables[0]->params ?? [] as $offset => $param) {
-                if (!$param->is_variadic && $param->name === $arg->name?->name) {
-                    $position = $offset;
-                }
-            }
+            $position = $arg->name === null ? $i : self::getPositionOfParam($callables, $arg->name->name);
 
             if ($position === null || isset($positional_args[$position])) {
                 return null;
@@ -195,6 +185,33 @@ final class BuiltinCallArguments
     }
 
     /**
+     * The position of the parameter of a name, null if no signature has one or if they name the parameters up to it
+     * differently: a variadic parameter takes no name, though Psalm gives some to the arguments it splits it into
+     *
+     * @param non-empty-list<TCallable> $callables the signatures of a builtin
+     * @psalm-mutation-free
+     */
+    private static function getPositionOfParam(array $callables, string $name): ?int
+    {
+        $names = [];
+        $agreed_count = PHP_INT_MAX;
+
+        foreach ($callables as $callable) {
+            foreach ($callable->params ?? [] as $offset => $param) {
+                $names[$offset] ??= $param->name;
+
+                if ($param->is_variadic || $names[$offset] !== $param->name) {
+                    $agreed_count = min($agreed_count, $offset);
+                }
+            }
+        }
+
+        $position = array_search($name, $names, true);
+
+        return $position !== false && $position < $agreed_count ? $position : null;
+    }
+
+    /**
      * Whether a parameter taken by reference is given an element of an array literal, which is a copy
      *
      * @param lowercase-string $function_id
@@ -225,7 +242,7 @@ final class BuiltinCallArguments
      *
      * @param array<int, PhpParser\Node\Arg> $args
      */
-    private static function dependOnTheirOrder(StatementsAnalyzer $statements_analyzer, array $args): bool
+    public static function dependOnTheirOrder(StatementsAnalyzer $statements_analyzer, array $args): bool
     {
         $writing_arg = null;
 

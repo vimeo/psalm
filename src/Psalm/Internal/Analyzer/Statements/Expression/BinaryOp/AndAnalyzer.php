@@ -6,7 +6,6 @@ namespace Psalm\Internal\Analyzer\Statements\Expression\BinaryOp;
 
 use PhpParser;
 use Psalm\CodeLocation;
-use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
@@ -81,6 +80,7 @@ final class AndAnalyzer
         }
 
         $context->calculateClauseNegations();
+        $pre_left_clauses = $context->clauses;
 
         $left_context = clone $context;
         $left_context->inside_logical_operand = true;
@@ -224,7 +224,7 @@ final class AndAnalyzer
 
         $right_context->inside_logical_operand = true;
         $right_context->is_and_operand_of_and = self::isAnd($stmt->right);
-        self::guardClassesOfRight($stmt->left, $context, $right_context, $codebase);
+        self::guardClassesOfRight($statements_analyzer, $stmt->left, $context, $right_context);
 
         $partitioned_clauses = AlgebraAnalyzer::removeReconciledClauses(
             [...$left_context->clauses, ...$left_clauses],
@@ -259,6 +259,20 @@ final class AndAnalyzer
         $context->intersectNullArrayOffsets($right_context);
         $context->intersectReleasedReferences($right_context);
         $context->removeClausesOfVarsChangedIn($left_context);
+
+        // what the assignments of the left side say of their variables holds whatever the result
+        if ($left_context->assigned_var_ids) {
+            foreach ($left_context->clauses as $clause) {
+                if (!in_array($clause, $pre_left_clauses, true)
+                    && !array_any(
+                        array_keys($right_removed_vars),
+                        static fn(string $var_id): bool => Context::filterClauses($var_id, [$clause]) === [],
+                    )
+                ) {
+                    $context->clauses[] = $clause;
+                }
+            }
+        }
 
         // what a right side that never returns changes is never seen after the expression
         if (!$right_context->has_returned) {
@@ -443,18 +457,19 @@ final class AndAnalyzer
      * GuardedClasses doesn't follow (`(bool) class_exists(A::class)`), which every check adds
      */
     private static function guardClassesOfRight(
+        StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr $left,
         Context $context,
         Context $right_context,
-        Codebase $codebase,
     ): void {
         $right_context->phantom_classes = [
             ...$context->phantom_classes,
             ...GuardedClasses::notCheckedIn(
+                $statements_analyzer,
                 array_diff_key($right_context->phantom_classes, $context->phantom_classes),
                 $left,
             ),
-            ...GuardedClasses::unknownWhenResult($left, true, $codebase),
+            ...GuardedClasses::unknownWhenResult($statements_analyzer, $left, true),
         ];
     }
 
@@ -646,7 +661,9 @@ final class AndAnalyzer
         array $vars_in_scope_after,
         array $assigned_var_ids,
     ): void {
-        foreach ($assigned_var_ids as $assigned_var_id => $_) {
+        foreach ($assigned_var_ids as $assigned_var_id => $stamp) {
+            $context->forgetTypesMadeStale($assigned_var_id, $stamp);
+
             foreach ($context->vars_in_scope as $var_id => $_) {
                 if (!isset($vars_in_scope_after[$var_id])
                     && ExpressionIdentifier::dependsOnVar($var_id, $assigned_var_id)

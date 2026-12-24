@@ -106,9 +106,13 @@ final class ElseIfAnalyzer
         // the following elseifs and the else run where this condition is false
         $else_context->phantom_classes = [
             ...$phantom_classes_before_cond,
-            ...GuardedClasses::unknownWhenResult($elseif->cond, false, $codebase),
+            ...GuardedClasses::unknownWhenResult($statements_analyzer, $elseif->cond, false),
         ];
-        $else_context->phantom_functions += GuardedClasses::functionsWhenResult($elseif->cond, false);
+        $else_context->phantom_functions += GuardedClasses::functionsWhenResult(
+            $statements_analyzer,
+            $elseif->cond,
+            false,
+        );
 
         // the condition is analysed on a copy of $else_context where the earlier conditions being false narrow
         // it: what the condition assigns is assigned for the elseifs and the else after it too
@@ -386,7 +390,7 @@ final class ElseIfAnalyzer
         array $parent_remove_vars,
     ): array {
         foreach (array_diff_assoc($elseif_context->parent_remove_vars, $parent_remove_vars) as $var_id => $_) {
-            $else_context->removeVarFromConflictingClauses($var_id);
+            $else_context->removeVarFromConflictingClauses($var_id, is_written: false);
         }
 
         foreach ($else_context->getItemsForgottenIn($post_condition_context, $parent_remove_vars) as $var_id) {
