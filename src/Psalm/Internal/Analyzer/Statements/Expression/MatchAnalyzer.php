@@ -582,7 +582,8 @@ final class MatchAnalyzer
             return;
         }
 
-        $none_of_the_conditions = self::joinWithOr($conds, $stmt->cond->getAttributes());
+        // an arm is taken only by a condition identical to true, as the arms were analysed
+        $none_of_the_conditions = self::getArmCondition($conds, $stmt->cond, $stmt->cond->getAttributes());
 
         // a condition binding a reference changes what the variables it and the following ones test refer to
         if ((new NodeFinder())->findFirstInstanceOf($none_of_the_conditions, PhpParser\Node\Expr\AssignRef::class)) {

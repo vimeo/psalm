@@ -1408,6 +1408,19 @@ final class MatchTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'matchTrueOverATruthyValueThatIsNotTrueMayNotBeExhaustive' => [
+                'code' => '<?php
+                    /** @param int|true $x */
+                    function f($x): string {
+                        return match (true) {
+                            $x => "a",
+                            !$x => "b",
+                        };
+                    }',
+                'error_message' => 'PossiblyUnhandledMatchCondition',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'matchOfATemplateLeavingAValueOfItsBoundIsNotExhaustive' => [
                 'code' => '<?php
                     /**
