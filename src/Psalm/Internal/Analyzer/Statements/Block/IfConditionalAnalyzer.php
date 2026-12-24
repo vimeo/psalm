@@ -189,7 +189,7 @@ final class IfConditionalAnalyzer
         $if_context ??= clone $outer_context;
 
         if ($pre_negated_and_context !== null) {
-            $if_context->forgetSymbolChecksSince($pre_negated_and_context);
+            $if_context->forgetSymbolAndFileChecksSince($pre_negated_and_context);
         }
 
         $analyzes_cond_apart = $internally_applied_if_cond_expr !== $cond
