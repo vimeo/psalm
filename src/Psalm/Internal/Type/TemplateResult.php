@@ -43,6 +43,13 @@ final class TemplateResult
     public array $lower_bounds = [];
 
     /**
+     * The lower bounds found again, which are not recorded twice, after the name and defining class of their template
+     *
+     * @var list<array{string, string, TemplateBound}>
+     */
+    public array $repeated_lower_bounds = [];
+
+    /**
      * @var array<string, array<string, TemplateBound>>
      */
     public array $upper_bounds = [];
@@ -182,7 +189,7 @@ final class TemplateResult
      * the replacement of a template that is intersected with (`Countable&T`) isn't replaced in turn
      *
      * @param array<string, array<string, Union>> $extended_params see ClassLikeStorage::$template_extended_params
-     * @psalm-pure
+     * @psalm-external-mutation-free
      */
     public static function fromExtendedParams(array $extended_params): self
     {
@@ -191,7 +198,7 @@ final class TemplateResult
         foreach ($extended_params as $template_class => $type_map) {
             foreach ($type_map as $template_name => $extended_type) {
                 $lower_bounds[$template_name][$template_class] = $extended_type->hasTemplate()
-                    ? new Union(Methods::getExtendedTemplatedTypes(
+                    ? TypeCombiner::combine(Methods::getExtendedTemplatedTypes(
                         new TTemplateParam($template_name, Type::getMixed(), $template_class),
                         $extended_params,
                     ))

@@ -85,6 +85,19 @@ final class LanguageServerOptionsTest extends TestCase
         );
     }
 
+    public function testFindDeadCodeReportsUnusedVariablesWhateverTheConfig(): void
+    {
+        $config = $this->loadConfig();
+
+        $configuration = LanguageServer::createClientConfiguration(['find-dead-code' => false], $config);
+        $this->assertSame('auto', $configuration->findUnusedCode);
+        $this->assertTrue($configuration->findUnusedVariables);
+
+        $configuration = LanguageServer::createClientConfiguration([], $config);
+        $this->assertSame('auto', $configuration->findUnusedCode);
+        $this->assertNull($configuration->findUnusedVariables);
+    }
+
     private function loadConfig(): Config
     {
         return Config::loadFromXML(

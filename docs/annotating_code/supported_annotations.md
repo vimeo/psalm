@@ -859,6 +859,30 @@ class NormalClass {
 }
 ```
 
+On an interface, it requires each implementing class to extend the class, and an object of the interface has the public properties and instance methods of that class:
+
+```php
+<?php
+abstract class DatabaseModel {
+  public function save(): bool {
+    return true;
+  }
+}
+
+/**
+ * @psalm-require-extends DatabaseModel
+ */
+interface SoftDeletes {}
+
+class Post extends DatabaseModel implements SoftDeletes {} // valid
+
+class Comment implements SoftDeletes {} // ExtensionRequirementViolation
+
+function delete(SoftDeletes $model): bool {
+  return $model->save(); // no issue
+}
+```
+
 ### `@psalm-require-implements`
 
 Behaves the same way as `@psalm-require-extends`, but for interfaces.
@@ -985,9 +1009,25 @@ function decode(): Generator {
     return json_decode($data);
 }
 ```
-Psalm only reads the types: at runtime a coroutine runner (for instance the one of amphp or Revolt) has to resume the generator with the value of the yielded object.
+The parts of a yielded union without `@psalm-yield` are sent back as they are, unless the declared `Generator` has a send type:
 
-This annotation supports only generic types, meaning that e.g. `@psalm-yield string` would be ignored.
+```php
+<?php
+/** @param Promise<int>|null $promise */
+function f($promise): iterable {
+    $a = yield $promise; // int|null
+}
+
+/**
+ * @param Promise<int>|null $promise
+ * @return Generator<int, Promise<int>|null, int, void>
+ */
+function g($promise): Generator {
+    $a = yield $promise; // int
+}
+```
+
+Psalm only reads the types: at runtime a coroutine runner (for instance the one of amphp or Revolt) has to resume the generator with the value of the yielded object.
 
 ### `@api`, `@psalm-api`
 

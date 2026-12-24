@@ -31,6 +31,10 @@ final class ScopeAnalyzer
     public const ACTION_LEAVE_LOOP = 'LEAVE_LOOP';
     public const ACTION_NONE = 'NONE';
     public const ACTION_RETURN = 'RETURN';
+    /** a goto to a label before the statements, `JUMP_BACK:start` inside this class */
+    public const ACTION_JUMP_BACK = 'JUMP_BACK';
+    /** on a goto that jumps back: the offset of its label, see StatementsAnalyzer::markJumpsBack() */
+    public const LABEL_OFFSET_ATTRIBUTE = 'jumpsBackTo';
     /** an exit, which runs no finally; the caller gets ACTION_END */
     private const ACTION_EXIT = 'EXIT';
     /** with the name of the label, as `GOTO:end` */
@@ -92,6 +96,12 @@ final class ScopeAnalyzer
                 }
 
                 unset($actions[$action]);
+            } elseif (str_starts_with($action, self::ACTION_JUMP_BACK . ':')) {
+                if (!isset($actions[self::LABEL . substr($action, strlen(self::ACTION_JUMP_BACK))])) {
+                    $actions[self::ACTION_JUMP_BACK] = true;
+                }
+
+                unset($actions[$action]);
             }
         }
 
@@ -134,7 +144,7 @@ final class ScopeAnalyzer
     /**
      * The ways out of the statements, with ACTION_NONE if their end is reached. A `break` or `continue` of one of the
      * $depth loops and switches around them is `BREAK:n` or `CONTINUE:n`, 0 being the outermost one. A goto is
-     * `GOTO:label`, and the labels are there too, as `LABEL:label`.
+     * `GOTO:label`, or `JUMP_BACK:label`, and the labels are there too, as `LABEL:label`.
      *
      * @param array<PhpParser\Node> $stmts
      * @return array<string, true>
@@ -178,7 +188,10 @@ final class ScopeAnalyzer
                     => self::getSwitchActions($stmt, $nodes, $depth, $skip_impossible_else, $is_analysed),
                 $stmt instanceof PhpParser\Node\Stmt\Block
                     => self::getActions($stmt->stmts, $nodes, $depth, $skip_impossible_else, $is_analysed),
-                $stmt instanceof PhpParser\Node\Stmt\Goto_ => [self::ACTION_GOTO . ':' . $stmt->name->name => true],
+                $stmt instanceof PhpParser\Node\Stmt\Goto_ => [
+                    ($stmt->hasAttribute(self::LABEL_OFFSET_ATTRIBUTE) ? self::ACTION_JUMP_BACK : self::ACTION_GOTO)
+                        . ':' . $stmt->name->name => true,
+                ],
                 default => [self::ACTION_NONE => true],
             };
 

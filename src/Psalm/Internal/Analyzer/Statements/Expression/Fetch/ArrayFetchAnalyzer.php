@@ -373,9 +373,7 @@ final class ArrayFetchAnalyzer
                 );
             }
 
-            if ($stmt->dim && $statements_analyzer->node_data->getType($stmt->dim)) {
-                $statements_analyzer->node_data->setType($stmt->dim, $used_key_type);
-            }
+            self::setKeyType($statements_analyzer, $stmt->dim, $used_key_type);
 
             $statements_analyzer->node_data->setType(
                 $stmt,
@@ -593,9 +591,7 @@ final class ArrayFetchAnalyzer
 
         $statements_analyzer->node_data->setType($stmt, $stmt_type);
 
-        if ($stmt->dim && $statements_analyzer->node_data->getType($stmt->dim)) {
-            $statements_analyzer->node_data->setType($stmt->dim, $used_key_type);
-        }
+        self::setKeyType($statements_analyzer, $stmt->dim, $used_key_type);
 
         if ($can_store_result && $keyed_array_var_id !== null) {
             $context->vars_in_scope[$keyed_array_var_id] = $stmt_type;
@@ -899,6 +895,23 @@ final class ArrayFetchAnalyzer
         self::taintSuperGlobalFetch($statements_analyzer, $var, $offset_type, $stmt_type);
 
         PropertyBagTaints::taintFetch($statements_analyzer, $var, $offset_type, $stmt_type, $context);
+    }
+
+    /**
+     * Gives the key of a fetch the type it was used with. A key evaluated before the fetch keeps its own: the write of
+     * `$a[f()] ??= 1` needs the data flow of `f()`, not the one of the keys `$a` had.
+     */
+    private static function setKeyType(
+        StatementsAnalyzer $statements_analyzer,
+        ?PhpParser\Node\Expr $dim,
+        Union $used_key_type,
+    ): void {
+        if ($dim
+            && $statements_analyzer->node_data->getType($dim)
+            && !$statements_analyzer->node_data->isEvaluated($dim)
+        ) {
+            $statements_analyzer->node_data->setType($dim, $used_key_type);
+        }
     }
 
     /**
@@ -2362,6 +2375,8 @@ final class ArrayFetchAnalyzer
             && !$hasMixed
             && !$in_assignment
             && !$context->inside_isset
+            // unsetting an offset an array doesn't have does nothing
+            && !$context->inside_unset
         ) {
             IssueBuffer::maybeAdd(
                 new EmptyArrayAccess(
@@ -2585,14 +2600,11 @@ final class ArrayFetchAnalyzer
         }
 
         if ($keeps_keys) {
-            $shape = TKeyedArray::make(
+            $shape = $type->setIsCallable(false)->withItems(
                 $properties,
-                $type->class_strings,
                 $type->fallback_params === null || $existing_keys !== null
                     ? $type->fallback_params
                     : [$type->fallback_params[0], Type::combineUnionTypes($type->fallback_params[1], $value_type)],
-                $type->is_list,
-                $type->from_docblock,
             );
 
             return $shape instanceof TKeyedArray ? $shape->setNonEmpty() : null;

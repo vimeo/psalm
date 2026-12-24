@@ -32,6 +32,8 @@ use Psalm\Issue\TypeDoesNotContainType;
 use Psalm\IssueBuffer;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\Falsy;
+use Psalm\Storage\Assertion\IsIsset;
+use Psalm\Storage\Assertion\IsNotIsset;
 use Psalm\Storage\Assertion\IsNotType;
 use Psalm\Storage\Assertion\IsType;
 use Psalm\Storage\Assertion\Truthy;
@@ -56,6 +58,7 @@ use function in_array;
 use function is_array;
 use function is_string;
 use function spl_object_id;
+use function str_contains;
 use function str_starts_with;
 
 /**
@@ -63,6 +66,8 @@ use function str_starts_with;
  */
 final class IfConditionalAnalyzer
 {
+    private const MAX_NESTED_CONDITIONS = 4;
+
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr $cond,
@@ -114,7 +119,8 @@ final class IfConditionalAnalyzer
                             static fn(Clause $c): bool => count($c->possibilities) > 1
                                 || $c->wedge
                                 || (count($c->possibilities) > 0
-                                    && !isset($changed_var_ids[array_key_first($c->possibilities)])
+                                    && (!isset($changed_var_ids[array_key_first($c->possibilities)])
+                                        || self::isIssetUnknownToTheType($c, $vars_reconciled))
                                 ),
                         ),
                     );
@@ -283,6 +289,8 @@ final class IfConditionalAnalyzer
             }
         }
 
+        $types_where_false = [];
+
         foreach ($assigns_by_var_id as $assigned_var_id => $assigned_types) {
             if (!isset($post_if_context->vars_in_scope[$assigned_var_id])) {
                 continue;
@@ -304,17 +312,41 @@ final class IfConditionalAnalyzer
                 $outer_context->vars_in_scope[$assigned_var_id] = $post_if_context->vars_in_scope[$assigned_var_id];
             }
 
-            // where the assignment may be skipped, the body only runs on the paths that make the condition true;
-            // it only narrows what the analysis of the condition already left for the body
-            $body_type = isset($true_states['earlier'])
-                && !self::isWrittenOtherwise(
+            // where the assignment may be skipped, each result of the condition is only reached on some paths
+            if ((!isset($true_states['earlier']) && !isset($false_states['earlier']))
+                || self::isWrittenOtherwise(
                     $statements_analyzer,
                     $cond,
                     $assigned_var_id,
                     $assignments,
                     $outer_context->self,
                 )
-                ? self::getTypeWhereConditionIsTrue(
+            ) {
+                continue;
+            }
+
+            // another expression of the condition may write a property, or a variable through a reference
+            if (isset($false_states['earlier'])
+                && ExpressionIdentifier::isPlainVarId($assigned_var_id)
+                && !isset($outer_context->references_in_scope[$assigned_var_id])
+                && ($outer_context->referenced_counts[$assigned_var_id] ?? 0) === 0
+            ) {
+                $type_where_false = self::getTypeAfterStates(
+                    $statements_analyzer,
+                    $false_states,
+                    $pre_condition_vars_in_scope[$assigned_var_id] ?? null,
+                    $assigned_types,
+                    $outer_context->inside_loop,
+                );
+
+                if ($type_where_false !== null) {
+                    $types_where_false[$assigned_var_id] = $type_where_false;
+                }
+            }
+
+            // it only narrows what the analysis of the condition already left for the body
+            $body_type = isset($true_states['earlier'])
+                ? self::getTypeAfterStates(
                     $statements_analyzer,
                     $true_states,
                     $pre_condition_vars_in_scope[$assigned_var_id] ?? null,
@@ -345,6 +377,18 @@ final class IfConditionalAnalyzer
                 true,
                 true,
             );
+        }
+
+        // an exception thrown in a branch enters the catches and the finally with what the condition assigned, even if
+        // the branch assigns it again (0 marks what isn't written)
+        if ($post_if_context->try_scope !== null || $post_if_context->finally_scope !== null) {
+            foreach (array_filter($assigned_in_conditional_var_ids) as $var_id => $_) {
+                if (isset($post_if_context->vars_in_scope[$var_id])) {
+                    $type = $post_if_context->vars_in_scope[$var_id];
+                    $if_context->types_assigned_in_try[$var_id] = $type;
+                    $post_if_context->types_assigned_in_try[$var_id] = $type;
+                }
+            }
         }
 
         $newish_var_ids = array_fill_keys(
@@ -383,7 +427,29 @@ final class IfConditionalAnalyzer
             $entry_clauses,
             $pre_condition_vars_in_scope,
             $if_context_follows_cond,
+            $types_where_false,
         );
+    }
+
+    /**
+     * Narrows the variables that the condition may assign, in a context that follows it where it is false
+     */
+    public static function narrowVarsWhereFalse(
+        StatementsAnalyzer $statements_analyzer,
+        IfConditionalScope $if_conditional_scope,
+        Context $context,
+    ): void {
+        foreach ($if_conditional_scope->types_where_false as $var_id => $type) {
+            $type_after_condition = $context->vars_in_scope[$var_id] ?? null;
+
+            if ($type_after_condition !== null
+                && !$type->hasMixed()
+                && !$type->equals($type_after_condition, false, false)
+                && UnionTypeComparator::isContainedBy($statements_analyzer->codebase, $type, $type_after_condition)
+            ) {
+                $context->vars_in_scope[$var_id] = $type;
+            }
+        }
     }
 
     /**
@@ -478,28 +544,7 @@ final class IfConditionalAnalyzer
 
         $context->removeClausesOfVarsChangedSince($pre_cond_remove_vars);
 
-        $if_context->clauses = $body_entry_clauses
-            ? Algebra::simplifyCNF([...$body_entry_clauses, ...$simplified_if_clauses])
-            : $simplified_if_clauses;
-
-        if ($if_context->reconciled_expression_clauses) {
-            $reconciled_expression_clauses = $if_context->reconciled_expression_clauses;
-
-            $if_context->clauses = array_values(
-                array_filter(
-                    $if_context->clauses,
-                    static fn(Clause $c): bool => !in_array($c->hash, $reconciled_expression_clauses, true),
-                ),
-            );
-
-            if (count($if_context->clauses) === 1
-                && $if_context->clauses[0]->wedge
-                && !$if_context->clauses[0]->possibilities
-            ) {
-                $if_context->clauses = [];
-                $if_context->reconciled_expression_clauses = [];
-            }
-        }
+        self::setBodyClauses($if_context, $body_entry_clauses, $simplified_if_clauses);
 
         try {
             $if_scope->negated_clauses = $get_negated_clauses();
@@ -517,6 +562,38 @@ final class IfConditionalAnalyzer
             $negated_referenced_var_ids,
             $if_scope->active_negated_types,
         );
+    }
+
+    /**
+     * Gives the body the clauses that held before the condition and those of the condition, without the ones the
+     * operands of the condition reconciled
+     *
+     * @param list<Clause> $entry_clauses
+     * @param list<Clause> $cond_clauses
+     */
+    public static function setBodyClauses(Context $body_context, array $entry_clauses, array $cond_clauses): void
+    {
+        $clauses = $entry_clauses
+            ? Algebra::simplifyCNF([...$entry_clauses, ...$cond_clauses])
+            : $cond_clauses;
+
+        $reconciled_expression_clauses = $body_context->reconciled_expression_clauses;
+
+        if ($reconciled_expression_clauses) {
+            $clauses = array_values(array_filter(
+                $clauses,
+                static fn(Clause $c): bool => !in_array($c->hash, $reconciled_expression_clauses, true),
+            ));
+
+            if (count($clauses) === 1 && $clauses[0]->wedge && !$clauses[0]->possibilities) {
+                $clauses = [];
+            }
+
+            // the body may test a new value of the variable in the same way
+            $body_context->reconciled_expression_clauses = [];
+        }
+
+        $body_context->clauses = $clauses;
     }
 
     /**
@@ -595,6 +672,29 @@ final class IfConditionalAnalyzer
         ];
 
         return [$if_clauses, $get_negated_clauses, $simplified_if_clauses];
+    }
+
+    /**
+     * Whether testing again what the clause says is not reported from the type: that a property or an item is not set,
+     * or that an item or a property of unknown type is
+     *
+     * @param array<string, Union> $types
+     * @psalm-pure
+     */
+    private static function isIssetUnknownToTheType(Clause $clause, array $types): bool
+    {
+        foreach ($clause->possibilities as $var_id => $assertions) {
+            foreach ($assertions as $assertion) {
+                if (!($assertion instanceof IsNotIsset && !ExpressionIdentifier::isPlainVarId($var_id))
+                    && !($assertion instanceof IsIsset
+                        && (str_contains($var_id, '[') || ($types[$var_id] ?? null)?->hasMixed()))
+                ) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -696,7 +796,8 @@ final class IfConditionalAnalyzer
     }
 
     /**
-     * Whether the condition is only true after both operands of an `||` it negates were evaluated
+     * Whether the condition is only true after both operands of an `||` it negates, or of an `&&` it compares with
+     * `true`, were evaluated.
      *
      * @psalm-mutation-free
      */
@@ -708,8 +809,63 @@ final class IfConditionalAnalyzer
             return self::isTrueOnlyAfterANegatedOr($cond->left) || self::isTrueOnlyAfterANegatedOr($cond->right);
         }
 
-        return $cond instanceof PhpParser\Node\Expr\BooleanNot
-            && count(FormulaGenerator::getExprsEvaluatedWhere($cond, true)) > 1;
+        return count(FormulaGenerator::getExprsEvaluatedWhere($cond, true)) > 1;
+    }
+
+    /**
+     * Whether to analyse the operand of an `&&` or the condition of a loop again to derive the variables it assigns.
+     * Each level of a nested condition would double the analyses of the levels in it, so not while one is analysed
+     * again, nor for a deeply nested one.
+     *
+     * @psalm-mutation-free
+     */
+    public static function isWorthAnalyzingAgain(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $cond,
+    ): bool {
+        return !$statements_analyzer->node_data->isTrialInProgress()
+            && self::isTrueOnlyAfterANegatedOr($cond)
+            && !self::nestsConditionsDeeperThan($cond, self::MAX_NESTED_CONDITIONS);
+    }
+
+    /**
+     * Whether more than $depth `!` or comparisons apply to an `&&` or an `||` inside one another
+     *
+     * @psalm-mutation-free
+     */
+    private static function nestsConditionsDeeperThan(PhpParser\Node\Expr $expr, int $depth): bool
+    {
+        if ($expr instanceof PhpParser\Node\Expr\BooleanNot) {
+            return self::isAndOrOr($expr->expr) && $depth === 0
+                || self::nestsConditionsDeeperThan($expr->expr, $depth - (int) self::isAndOrOr($expr->expr));
+        }
+
+        if (!$expr instanceof PhpParser\Node\Expr\BinaryOp) {
+            return false;
+        }
+
+        foreach ([$expr->left, $expr->right] as $operand) {
+            $is_compared_condition = !self::isAndOrOr($expr) && self::isAndOrOr($operand);
+
+            if ($is_compared_condition && $depth === 0
+                || self::nestsConditionsDeeperThan($operand, $depth - (int) $is_compared_condition)
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isAndOrOr(PhpParser\Node\Expr $expr): bool
+    {
+        return $expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr;
     }
 
     /**
@@ -877,24 +1033,24 @@ final class IfConditionalAnalyzer
     }
 
     /**
-     * The type a variable the condition may assign has where the whole condition is true: the earlier type where
+     * The type a variable the condition may assign has where the condition has a result: the earlier type where
      * the assignment is skipped, the assigned type where it runs and nothing after it tests the variable, the part
      * the condition needs where it tests the assignment itself.
      *
-     * @param array<string, array{int, ?Assertion}> $true_states see getAssignmentStates()
+     * @param array<string, array{int, ?Assertion}> $states those of the result, see getAssignmentStates()
      * @param array<int, Union> $assigned_types the type of each assignment, by the id of its node
      * @return ?Union null when the paths can't be told
      */
-    private static function getTypeWhereConditionIsTrue(
+    private static function getTypeAfterStates(
         StatementsAnalyzer $statements_analyzer,
-        array $true_states,
+        array $states,
         ?Union $earlier_type,
         array $assigned_types,
         bool $inside_loop,
     ): ?Union {
         $types = [];
 
-        foreach ($true_states as $state => [$assign_id, $assertion]) {
+        foreach ($states as $state => [$assign_id, $assertion]) {
             $type = $state === 'earlier' ? $earlier_type : $assigned_types[$assign_id] ?? null;
 
             if ($type === null) {

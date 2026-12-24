@@ -141,9 +141,10 @@ final class ExpressionIdentifier
 
         if ($stmt instanceof PhpParser\Node\Expr\FuncCall) {
             return $stmt->name instanceof PhpParser\Node\Name
-                && strtolower($stmt->name->toString()) === 'php_sapi_name'
-                && !$stmt->isFirstClassCallable()
-                && !$stmt->getArgs()
+                && $stmt->args === []
+                && ($source instanceof StatementsAnalyzer
+                    ? $source->codebase->functions->getCalledFunctionAmong($stmt->name, $source, ['php_sapi_name'])
+                    : $stmt->name->toLowerString()) === 'php_sapi_name'
                 ? Context::PHP_SAPI_VAR_ID
                 : null;
         }

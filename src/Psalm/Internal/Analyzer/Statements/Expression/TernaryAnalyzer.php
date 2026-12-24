@@ -76,6 +76,7 @@ final class TernaryAnalyzer
 
         $context->calculateClauseNegations();
         $pre_cond_vars = $context->vars_in_scope;
+        $pre_cond_assigned_var_ids = $context->assigned_var_ids;
         $pre_cond_clauses = $context->clauses;
         $pre_cond_reconciled_clauses = $context->reconciled_expression_clauses;
         $pre_cond_remove_vars = $context->parent_remove_vars;
@@ -165,6 +166,7 @@ final class TernaryAnalyzer
         $if_start_assigned_var_ids = $if_context->assigned_var_ids;
 
         $t_else_context = clone $context;
+        IfConditionalAnalyzer::narrowVarsWhereFalse($statements_analyzer, $if_conditional_scope, $t_else_context);
 
         // the else runs when every operand of an `||` was evaluated and falsy, so what they assigned is known there
         $else_rederived_var_ids = array_fill_keys(array_keys($reassigned_var_ids), 1)
@@ -182,9 +184,20 @@ final class TernaryAnalyzer
         }
 
         if ($stmt->if) {
+            $pre_if_vars_in_scope = $if_context->vars_in_scope;
+            $pre_if_remove_vars = $if_context->parent_remove_vars;
+
             if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->if, $if_context) === false) {
                 return false;
             }
+
+            AndAnalyzer::recordPropertiesForgottenBy(
+                $statements_analyzer,
+                $stmt->if,
+                $if_context,
+                $pre_if_vars_in_scope,
+                $pre_if_remove_vars,
+            );
 
             $context->cond_referenced_var_ids += $if_context->cond_referenced_var_ids;
         }
@@ -224,9 +237,20 @@ final class TernaryAnalyzer
             : $t_else_context->vars_in_scope;
         $else_start_assigned_var_ids = $t_else_context->assigned_var_ids;
 
+        $pre_else_vars_in_scope = $t_else_context->vars_in_scope;
+        $pre_else_remove_vars = $t_else_context->parent_remove_vars;
+
         if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->else, $t_else_context) === false) {
             return false;
         }
+
+        AndAnalyzer::recordPropertiesForgottenBy(
+            $statements_analyzer,
+            $stmt->else,
+            $t_else_context,
+            $pre_else_vars_in_scope,
+            $pre_else_remove_vars,
+        );
 
         // a branch that never finishes (throw, exit) leaves the other one as the only way past the ternary
         $if_type = $stmt->if ? $statements_analyzer->node_data->getType($stmt->if) : null;
@@ -265,6 +289,7 @@ final class TernaryAnalyzer
             $pre_cond_vars,
             $pre_cond_clauses,
             $pre_cond_remove_vars,
+            $pre_cond_assigned_var_ids,
         );
 
         self::setResultType($statements_analyzer, $stmt, $context);
@@ -279,6 +304,7 @@ final class TernaryAnalyzer
      * @param array<string, Union> $pre_cond_vars
      * @param list<Clause> $pre_cond_clauses
      * @param array<string, int> $pre_cond_remove_vars
+     * @param array<string, int> $pre_cond_assigned_var_ids
      */
     private static function mergeBranches(
         StatementsAnalyzer $statements_analyzer,
@@ -289,6 +315,7 @@ final class TernaryAnalyzer
         array $pre_cond_vars,
         array $pre_cond_clauses,
         array $pre_cond_remove_vars,
+        array $pre_cond_assigned_var_ids,
     ): void {
         $codebase = $statements_analyzer->codebase;
         $assigned_in_conditional_var_ids = $if_conditional_scope->assigned_in_conditional_var_ids;
@@ -397,7 +424,13 @@ final class TernaryAnalyzer
             return;
         }
 
-        IfElseAnalyzer::addClausesOfEveryBranch($context, $if_scope->end_contexts, $pre_cond_clauses);
+        IfElseAnalyzer::addClausesOfEveryBranch(
+            $context,
+            $if_scope->end_contexts,
+            $pre_cond_clauses,
+            $statements_analyzer,
+            $pre_cond_assigned_var_ids,
+        );
 
         if (in_array($if_conditional_scope->if_context, $if_scope->end_contexts, true)) {
             IfElseAnalyzer::addConditionallyDefinedVarClauses(

@@ -88,7 +88,7 @@ class SomePlugin implements \Psalm\Plugin\EventHandler\AfterStatementAnalysisInt
 - `AfterAnalysisInterface` - called after Psalm has completed its analysis. Use this hook if you want to do something with the analysis results.
 - `AfterClassLikeAnalysisInterface` - called after Psalm has completed its analysis of a given class.
 - `AfterClassLikeExistenceCheckInterface` - called after Psalm analyzes a reference to a class, interface or trait.
-- `AfterClassLikeVisitInterface` - called after Psalm crawls the parsed Abstract Syntax Tree for a class-like (class, interface, trait). Due to caching the AST is crawled the first time Psalm sees the file, and is only re-crawled if the file changes, a plugin changes (a `<plugin filename>` file, a file under the directory of a `<pluginClass>` class, or a Composer install or update in the vendor directory of that class; only the file of the class itself when it is a project file or at the root of the project), the cache is cleared, or you're disabling cache with `--no-cache`/`--no-reflection-cache`. Use this if you want to collect or modify information about a class before Psalm begins its analysis.
+- `AfterClassLikeVisitInterface` - called after Psalm crawls the parsed Abstract Syntax Tree for a class-like (class, interface, trait). Due to caching the AST is crawled the first time Psalm sees the file, and is only re-crawled if the file changes, a plugin changes (a `<plugin filename>` file, a file under the directory of a `<pluginClass>` class, or a Composer install or update in the vendor directory of that class; only the file of the class itself when it is a project file or at the root of the project), a file the plugin [declares](#declaring-the-files-your-plugin-reads) changes, the cache is cleared, or you're disabling cache with `--no-cache`/`--no-reflection-cache`. Use this if you want to collect or modify information about a class before Psalm begins its analysis.
 - `AfterCodebasePopulatedInterface` - called after Psalm has scanned necessary files and populated codebase data.
 - `AfterEveryFunctionCallAnalysisInterface` - called after Psalm evaluates any function call. Cannot influence the call further.
 - `AfterExpressionAnalysisInterface` - called after Psalm evaluates an expression.
@@ -267,6 +267,59 @@ if ($event->getCodebase()->shouldFixIssue($issue, $source->getSuppressedIssues()
 Passing `true` as the third argument of `IssueBuffer::accepts()` makes Psalm suggest the fix at the end of its report.
 
 Only plugins enabled with `<pluginClass>` (or enabled automatically because the project requires their library) can declare fixable issues. They require `psalm/psalm-plugin-api` `^0.4.2`.
+
+## Declaring the files your plugin reads
+
+Psalm does not see the files a plugin opens itself. When one changes, the cache keeps what the plugin made of the old contents. Declare these files, and the next run after a change scans the project again:
+
+```php
+final class Plugin implements PluginEntryPointInterface, PluginFileReadsInterface
+{
+    #[Override]
+    public function getFileReads(?SimpleXMLElement $config = null): PluginFileReads
+    {
+        // every path the plugin tries, not only the one it finds
+        return PluginFileReads::only(['phpunit.xml', 'phpunit.xml.dist']);
+    }
+}
+```
+
+`only()` promises that the plugin reads no other file of the project. Use `atLeast()` if it also reads files it cannot name. The second argument of both is for what is not a file:
+
+```php
+return PluginFileReads::atLeast(['bootstrap/app.php', 'config']);                // it boots the application
+return PluginFileReads::only(['.env'], (string) getenv('APP_ENV'));              // an environment variable
+return PluginFileReads::only([(string) ($config->schema ?? 'schema.graphql')]);  // a path from the plugin config
+```
+
+Paths are absolute, or relative to the directory of the config file. They do not have to exist yet:
+
+```php
+'database/schema'        // this file, or every file below this directory
+'database/schema/*.sql'  // database/schema/mysql.sql, not database/schema/old/mysql.sql
+'config/v?.php'          // config/v1.php, not config/v10.php
+'templates/**/*.twig'    // templates/index.twig and templates/admin/user/list.twig
+```
+
+Declare every file the plugin chooses to read. The code that Psalm gives it through events and storages does not count:
+
+```php
+$codebase->getFileContents('facts.txt');       // counts, like file_get_contents()
+require 'bootstrap/app.php';                   // counts, and so does every file it reads
+new ReflectionClass(\App\Entity\User::class);  // counts: it loads src/Entity/User.php
+$event->getStorage();                          // does not count
+```
+
+Do not declare:
+
+- a file that the plugin or Psalm writes: a run that changes it makes its own caches useless.
+- a pattern such as `**/*.twig`: it also lists `vendor`. Write `templates/**/*.twig`.
+
+Psalm refuses an [overlay](../overlays.md) of a declared file (`unsupported`). Other overlay answers list the plugin in `not_modelled`, unless it returned `only()`. So if `only()` misses a file, an answer can be wrong without a hint.
+
+Psalm calls `getFileReads()` on every start, before `__invoke()`. `psalm-mcp` also calls it before each answer, and loads the project again if a declared file changed. The language server does not. Restart it after such a change.
+
+Only plugins enabled with `<pluginClass>` (or enabled automatically because the project requires their library) can declare the files they read. They require `psalm/psalm-plugin-api` `^0.5.9`.
 
 ## Reporting issues in files Psalm doesn't analyze
 

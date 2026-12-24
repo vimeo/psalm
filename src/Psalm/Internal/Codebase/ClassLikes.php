@@ -68,14 +68,18 @@ use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 use ReflectionClass;
 use ReflectionProperty;
 use UnexpectedValueException;
 
+use function array_any;
 use function array_diff_key;
 use function array_filter;
 use function array_key_exists;
+use function array_keys;
+use function array_map;
 use function array_merge;
 use function array_values;
 use function count;
@@ -631,6 +635,93 @@ final class ClassLikes
     }
 
     /**
+     * The classes each class implementing the interface extends: those its `@psalm-require-extends` and those of the
+     * interfaces it extends name, without the ones another of them extends
+     *
+     * @return list<string>
+     * @psalm-mutation-free
+     */
+    public function getRequiredParentClasses(string $fq_interface_name): array
+    {
+        $interface_name_lc = $this->getUnAliasedNameLc($fq_interface_name);
+
+        if (!$this->classlike_storage_provider->has($interface_name_lc)) {
+            return [];
+        }
+
+        $storage = $this->classlike_storage_provider->get($interface_name_lc);
+
+        if (!$storage->is_interface) {
+            return [];
+        }
+
+        $required_classes = [];
+
+        foreach ([$interface_name_lc, ...array_keys($storage->parent_interfaces)] as $name_lc) {
+            $requirement = $this->classlike_storage_provider->has($name_lc)
+                ? $this->classlike_storage_provider->get($name_lc)->extension_requirement
+                : null;
+
+            if ($requirement !== null) {
+                $required_class = $this->getUnAliasedName($requirement);
+
+                if ($this->classlike_storage_provider->has($required_class)) {
+                    $required_classes[strtolower($required_class)] = $this->classlike_storage_provider
+                        ->get($required_class);
+                }
+            }
+        }
+
+        return array_values(array_map(
+            static fn(ClassLikeStorage $required): string => $required->name,
+            array_filter(
+                $required_classes,
+                static fn(ClassLikeStorage $required): bool => !array_any(
+                    $required_classes,
+                    static fn(ClassLikeStorage $other): bool
+                        => isset($other->parent_classes[strtolower($required->name)]),
+                ),
+            ),
+        ));
+    }
+
+    /**
+     * An object of an interface that requires its implementing classes to extend a class is an object of that class
+     * too: `SampleInterface&SomeClass`
+     *
+     * @psalm-mutation-free
+     */
+    public function withRequiredParentClass(TNamedObject $object): TNamedObject
+    {
+        $parts = [$object, ...$object->extra_types];
+
+        foreach ($parts as $part) {
+            if (!$part instanceof TNamedObject) {
+                continue;
+            }
+
+            foreach ($this->getRequiredParentClasses($part->value) as $required_class) {
+                foreach ($parts as $other_part) {
+                    if ($other_part instanceof TNamedObject
+                        && $this->classlike_storage_provider->has($other_part->value)
+                        && (strtolower($this->classlike_storage_provider->get($other_part->value)->name)
+                                === strtolower($required_class)
+                            || $this->classExtends($other_part->value, $required_class))
+                    ) {
+                        continue 2;
+                    }
+                }
+
+                $required_object = new TNamedObject($required_class);
+                $object = $object->addIntersectionType($required_object);
+                $parts[] = $required_object;
+            }
+        }
+
+        return $object;
+    }
+
+    /**
      * @return array<lowercase-string, string>   all interfaces extended by $interface_name
      * @psalm-mutation-free
      */
@@ -929,7 +1020,11 @@ final class ClassLikes
                             $classlike_storage->suppressed_issues,
                         );
                     }
-                    $this->checkMethodParamReferences($classlike_storage);
+
+                    // the uses of the params are only recorded then
+                    if ($codebase->find_unused_variables) {
+                        $this->checkMethodParamReferences($classlike_storage);
+                    }
                 }
 
                 self::checkClassMustBeFinal($project_analyzer, $classlike_storage);
@@ -1863,7 +1958,7 @@ final class ClassLikes
                 [$source_namespace, $uses_flipped, $migrated_source_fqcln] = self::getMigratedNames(
                     $codebase,
                     $source,
-                    [strtolower($fq_class_name) => $new_fq_class_name],
+                    $calling_fq_class_name,
                 );
 
                 $replacement = Type::getStringFromFQCLN(
@@ -1936,18 +2031,57 @@ final class ClassLikes
         return false;
     }
 
-    /**
-     * The namespace of $source, its `use` names and its class once the classes of $class_transforms are renamed
-     *
-     * @param array<lowercase-string, string> $class_transforms
-     * @return array{?string, array<lowercase-string, string>, ?string}
-     */
-    private static function getMigratedNames(
+    public function handleNativeTypeInMigration(
         Codebase $codebase,
         StatementsSource $source,
-        array $class_transforms,
+        PhpParser\Node\ComplexType|PhpParser\Node\Identifier|PhpParser\Node\Name|null $type,
+        Context $context,
+    ): void {
+        if ($type instanceof PhpParser\Node\NullableType) {
+            $this->handleNativeTypeInMigration($codebase, $source, $type->type, $context);
+        } elseif ($type instanceof PhpParser\Node\UnionType || $type instanceof PhpParser\Node\IntersectionType) {
+            foreach ($type->types as $inner_type) {
+                $this->handleNativeTypeInMigration($codebase, $source, $inner_type, $context);
+            }
+        } elseif ($type instanceof PhpParser\Node\Name) {
+            // self and parent keep their meaning, unless their method goes to another class
+            if ($type->toLowerString() === 'static'
+                || ($type->isSpecialClassName()
+                    && !isset($codebase->methods_to_move[$context->calling_method_id ?? '']))
+            ) {
+                return;
+            }
+
+            $resolved_name = ClassLikeAnalyzer::getFQCLNFromNameObject($type, $source->getAliases());
+
+            if ($resolved_name === 'self' && $context->self !== null) {
+                $resolved_name = $context->self;
+            } elseif ($resolved_name === 'parent') {
+                $resolved_name = $source->getParentFQCLN() ?? $resolved_name;
+            }
+
+            $this->handleClassLikeReferenceInMigration(
+                $codebase,
+                $source,
+                $type,
+                $resolved_name,
+                $context,
+                false,
+                true,
+            );
+        }
+    }
+
+    /**
+     * The namespace of $source, its `use` names and its class $fq_class_name once the classes are renamed
+     *
+     * @return array{?string, array<lowercase-string, string>, ?string}
+     */
+    public static function getMigratedNames(
+        Codebase $codebase,
+        StatementsSource $source,
+        ?string $fq_class_name,
     ): array {
-        $fq_class_name = $source->getFQCLN();
         $namespace = $source->getNamespace();
         $migrated_fq_class_name = $fq_class_name === null
             ? null
@@ -1958,17 +2092,13 @@ final class ClassLikes
         }
 
         $uses_flipped = $source->getAliasedClassesFlipped();
-        $uses_flipped_replaceable = $source->getAliasedClassesFlippedReplaceable();
 
-        foreach ($class_transforms as $old_fq_class_name => $new_fq_class_name) {
-            $alias = $uses_flipped_replaceable[$old_fq_class_name] ?? null;
+        foreach ($source->getAliasedClassesFlippedReplaceable() as $old_fq_class_name => $alias) {
+            $new_fq_class_name = $codebase->class_transforms[$old_fq_class_name] ?? null;
 
-            if ($alias !== null) {
+            if ($new_fq_class_name !== null) {
                 unset($uses_flipped[$old_fq_class_name]);
-                $uses_flipped[strtolower($new_fq_class_name)]
-                    = self::getShortName($old_fq_class_name) === strtolower($alias)
-                        ? self::getShortName($new_fq_class_name)
-                        : $alias;
+                $uses_flipped[strtolower($new_fq_class_name)] = $alias;
             }
         }
 
@@ -1978,7 +2108,7 @@ final class ClassLikes
     /**
      * @psalm-pure
      */
-    private static function getShortName(string $fq_class_name): string
+    public static function getShortName(string $fq_class_name): string
     {
         return substr($fq_class_name, (int) strrpos('\\' . $fq_class_name, '\\'));
     }
@@ -2024,7 +2154,7 @@ final class ClassLikes
             [$source_namespace, $uses_flipped, $migrated_source_fqcln] = self::getMigratedNames(
                 $codebase,
                 $source,
-                $codebase->class_transforms,
+                $calling_fq_class_name,
             );
 
             foreach ($codebase->class_transforms as $old_fq_class_name => $new_fq_class_name) {

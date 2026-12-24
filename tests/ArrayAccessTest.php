@@ -5627,6 +5627,19 @@ final class ArrayAccessTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedArrayOffset'],
             ],
+            'unsetOfAnOffsetOfAnEmptyArrayIsNoEmptyArrayAccess' => [
+                'code' => '<?php
+                    /** @param array<string, int> $defaults */
+                    function withoutDefaults(array $defaults): array {
+                        $properties = [];
+                        foreach ($defaults as $key => $_default) {
+                            unset($properties[$key]);
+                            unset($properties[$key]["nested"]);
+                        }
+
+                        return $properties;
+                    }',
+            ],
             'noEmptyArrayAccessInLoop' => [
                 'code' => '<?php
                     /**

@@ -218,6 +218,171 @@ final class ThrowsAnnotationTest extends TestCase
         );
     }
 
+    public function testTypeAliasAsThrowsStandsForTheClassesOfItsType(): void
+    {
+        $this->assertSame(
+            [
+                'MissingThrowsDocblock 24: LogicException is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+                'MissingThrowsDocblock 24: RangeException is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+            ],
+            $this->analyzeThrows('<?php
+                /**
+                 * @psalm-type Failure = LogicException|RangeException
+                 * @psalm-type AnyFailure = Failure|ErrorException
+                 */
+                final class A {
+                    /** @throws Failure */
+                    public static function fail(bool $b): void {
+                        throw $b ? new LogicException() : new RangeException();
+                    }
+
+                    /** @throws AnyFailure */
+                    public static function failOtherwise(): void {
+                        throw new ErrorException();
+                    }
+
+                    /** @throws ErrorException|Failure */
+                    public static function failBoth(): void {
+                        self::fail(true);
+                        self::failOtherwise();
+                    }
+
+                    public static function declaresNothing(): void {
+                        self::fail(true);
+                    }
+                }'),
+        );
+    }
+
+    public function testTypeAliasOfAnIntersectionAsThrows(): void
+    {
+        $this->assertSame(
+            [],
+            $this->analyzeThrows('<?php
+                interface Marker {}
+                class MarkedError extends Exception implements Marker {}
+
+                /** @psalm-type Failure = Marker&Throwable */
+                final class A {
+                    /** @throws Failure */
+                    public function fail(): void {
+                        throw new MarkedError();
+                    }
+                }'),
+        );
+    }
+
+    public function testUnionInAnIntersectionAsThrowsIsIntersectedAsAWhole(): void
+    {
+        $this->assertSame(
+            [],
+            $this->analyzeThrows('<?php
+                interface MarkerA {}
+                interface MarkerB {}
+                class MarkedError extends Exception implements MarkerA {}
+
+                /**
+                 * @psalm-type Marker = MarkerA|MarkerB
+                 * @psalm-type Nullable = MarkerA|null
+                 */
+                final class A {
+                    /** @throws Nullable&Throwable */
+                    public function nullable(): void {
+                        throw new MarkedError();
+                    }
+
+                    /** @throws Marker&Throwable */
+                    public function alias(): void {
+                        throw new MarkedError();
+                    }
+
+                    /** @throws (MarkerA|MarkerB)&Throwable */
+                    public function written(): void {
+                        throw new MarkedError();
+                    }
+                }'),
+        );
+    }
+
+    public function testRelativeClassInAnyCaseAndClassWithParenthesesAsThrows(): void
+    {
+        $this->assertSame(
+            [],
+            $this->analyzeThrows('<?php
+                namespace Ns;
+
+                class ParentError extends \Exception {}
+
+                class Error extends ParentError {
+                    /** @throws Self */
+                    public static function a(): void {
+                        throw new self();
+                    }
+
+                    /** @throws STATIC */
+                    public static function b(): void {
+                        throw new self();
+                    }
+
+                    /** @throws Parent */
+                    public static function c(): void {
+                        throw new ParentError();
+                    }
+                }
+
+                /** @throws Error() */
+                function d(): void {
+                    throw new Error();
+                }
+
+                /** @throws (Error */
+                function e(): void {
+                    throw new Error();
+                }
+
+                /** @throws ParentError)|Error */
+                function f(): void {
+                    throw new Error();
+                }'),
+        );
+    }
+
+    public function testNullAloneAsThrowsIsReported(): void
+    {
+        $this->assertSame(
+            ['ReservedWord 2: null is a reserved word'],
+            $this->analyzeThrows('<?php
+                /** @throws null */
+                function foo(): void {}'),
+        );
+    }
+
+    public function testNullableAsThrowsIsTheClass(): void
+    {
+        $this->assertSame(
+            [
+                'MissingThrowsDocblock 13: LogicException is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+            ],
+            $this->analyzeThrows('<?php
+                /** @throws ?LogicException */
+                function nullable(): void {
+                    throw new LogicException();
+                }
+
+                /** @throws LogicException|null */
+                function orNull(): void {
+                    throw new LogicException();
+                }
+
+                function declaresNothing(): void {
+                    nullable();
+                }'),
+        );
+    }
+
     public function testIntersectionWithAnAliasAsThrows(): void
     {
         $this->assertSame(

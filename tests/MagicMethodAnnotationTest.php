@@ -660,6 +660,37 @@ final class MagicMethodAnnotationTest extends TestCase
                     '$level===' => '1|2|3|4',
                 ],
             ],
+            'returnTypeAfterTheParamsKeepsANonEmptyArrayAndTheTypesOfAnIntersection' => [
+                'code' => '<?php
+                    /**
+                     * @method nonEmpty(): non-empty-array<int, string>
+                     * @method nonEmptyValues(): non-empty-array<string>
+                     * @method nonEmptyMixed(): non-empty-array
+                     * @method countableIterable(): iterable<int, string>&Countable
+                     * @method countableObject(): ArrayObject<int, string>&Countable
+                     */
+                    class A {
+                        public function __call(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    $a = new A();
+                    $nonEmpty = $a->nonEmpty();
+                    $nonEmptyValues = $a->nonEmptyValues();
+                    $nonEmptyMixed = $a->nonEmptyMixed();
+                    $countableIterable = $a->countableIterable();
+                    $countableObject = $a->countableObject();',
+                'assertions' => [
+                    '$nonEmpty===' => 'non-empty-array<int, string>',
+                    '$nonEmptyValues===' => 'non-empty-array<array-key, string>',
+                    '$nonEmptyMixed===' => 'non-empty-array<array-key, mixed>',
+                    '$countableIterable===' => 'iterable<int, string>&Countable',
+                    '$countableObject===' => 'ArrayObject<int, string>&Countable',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'returnTypeAfterTheParamsNamesAClassInANamespaceNamedLikeATemplateAnImportShadows' => [
                 'code' => '<?php
                     namespace Vendor\\Package\\Item {
@@ -4837,6 +4868,33 @@ final class MagicMethodAnnotationTest extends TestCase
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:15',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'methodParamOfANonEmptyArrayRejectsAnEmptyOne' => [
+                'code' => '<?php
+                    /**
+                     * @method void takes(non-empty-array<string, int> $values)
+                     */
+                    class A {
+                        public function __call(string $name, array $args) {}
+                    }
+
+                    (new A())->takes([]);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'methodParamOfAnIterableIntersectionRejectsAnIterableAlone' => [
+                'code' => '<?php
+                    /**
+                     * @method void takes(iterable<string, int>&Countable $values)
+                     */
+                    class A {
+                        public function __call(string $name, array $args) {}
+                    }
+
+                    /** @param Generator<string, int> $values */
+                    function f(Generator $values): void {
+                        (new A())->takes($values);
+                    }',
+                'error_message' => 'InvalidArgument',
             ],
             'methodParamOfAnUnsealedShapeChecksItsFallbackTypes' => [
                 'code' => <<<'PHP'
