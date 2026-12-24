@@ -1438,6 +1438,21 @@ final class ComparisonAssertionTest extends TestCase
                         return "";
                     }
 
+                    function passedToAParameterOfAnotherType(mixed $a): string {
+                        $type = gettype($a);
+
+                        if (rand(0, 1)) {
+                            echo strlen($a);
+                        }
+
+                        switch ($type) {
+                            case "string":
+                                return $a;
+                        }
+
+                        return "";
+                    }
+
                     function leavingALoop(int|string|null $a): string {
                         $type = gettype($a);
 
@@ -1470,7 +1485,7 @@ final class ComparisonAssertionTest extends TestCase
                         return "";
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['MixedArgument'],
                 'php_version' => '8.0',
             ],
             'classOfAVariableKeptInItself' => [
@@ -2114,6 +2129,27 @@ final class ComparisonAssertionTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'typeOfAVariableReassignedRightOfAnAnd' => [
+                'code' => '<?php
+                    function f(int|string $a, int|string $b): string {
+                        $type = gettype($a);
+                        $x = rand(0, 1) && ($a = $b);
+                        return $type === "string" ? $a : (string) $x;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'typeOfAVariableReassignedInANegatedAnd' => [
+                'code' => '<?php
+                    function f(int|string $a, int|string $b): string {
+                        $type = gettype($a);
+                        return !(rand(0, 1) && ($a = $b)) && $type === "string" ? $a : "";
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'typeOfAVariableReassignedBeforeABreak' => [
                 'code' => '<?php
                     function f(int|string $a, int|string $b): string {
@@ -2126,6 +2162,25 @@ final class ComparisonAssertionTest extends TestCase
                         }
 
                         return $type === "string" ? $a : "";
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'typeOfAVariableReassignedBeforeAThrow' => [
+                'code' => '<?php
+                    function f(int|string $a, int|string $b): string {
+                        $type = gettype($a);
+                        try {
+                            if (rand(0, 1)) {
+                                $a = $b;
+                                throw new Exception();
+                            }
+                        } catch (Exception) {
+                            return $type === "string" ? $a : "";
+                        }
+
+                        return "";
                     }',
                 'error_message' => 'InvalidReturnStatement',
                 'error_levels' => [],

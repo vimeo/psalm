@@ -242,9 +242,9 @@ final class IfConditionalAnalyzer
 
             // what the operands analysed only here changed is dropped by the analyser of the condition once checked,
             // and by the scope enclosing an elseif once its body was analysed
-            $outer_context->markVarsChangedIn($if_conditional_context);
+            $outer_context->markVarsChangedWith($if_conditional_context->parent_remove_vars);
             $if_context->releaseKeysReleasedIn($if_conditional_context);
-            $if_context->markVarsChangedIn($if_conditional_context);
+            $if_context->markVarsChangedWith($if_conditional_context->parent_remove_vars);
 
             $cond_referenced_var_ids = array_merge(
                 $first_cond_referenced_var_ids,

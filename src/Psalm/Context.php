@@ -2492,12 +2492,13 @@ final class Context
     /**
      * Marks what a nested scope changed as changed here, without dropping the clauses about it
      *
+     * @param array<string, int> $parent_remove_vars the stamps of the nested scope
      * @internal
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    public function markVarsChangedIn(Context $nested_context): void
+    public function markVarsChangedWith(array $parent_remove_vars): void
     {
-        foreach ($nested_context->parent_remove_vars as $var_id => $stamp) {
+        foreach ($parent_remove_vars as $var_id => $stamp) {
             if (($this->parent_remove_vars[$var_id] ?? null) !== $stamp) {
                 $this->markChanged($var_id, $stamp);
             }
@@ -2606,7 +2607,12 @@ final class Context
         }
 
         foreach ($branch->parent_remove_vars as $changed_var_id => $stamp) {
-            if (($parent_remove_vars[$changed_var_id] ?? null) === $stamp || self::isChangeStampId($changed_var_id)) {
+            if (($parent_remove_vars[$changed_var_id] ?? null) === $stamp) {
+                continue;
+            }
+
+            if (self::isChangeStampId($changed_var_id)) {
+                $this->forgetTypesMadeStale($changed_var_id, $stamp);
                 continue;
             }
 

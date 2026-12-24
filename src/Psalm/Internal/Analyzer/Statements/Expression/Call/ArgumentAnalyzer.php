@@ -2385,7 +2385,7 @@ final class ArgumentAnalyzer
         }
 
         if ($was_cloned) {
-            $context->removeVarFromConflictingClauses($var_id, null, $statements_analyzer);
+            $context->removeVarFromConflictingClauses($var_id, null, $statements_analyzer, false);
         }
 
         if ($unpacked_array instanceof TArray || $unpacked_array instanceof TKeyedArray) {
