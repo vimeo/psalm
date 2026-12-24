@@ -110,7 +110,9 @@ final class BitwiseNotAnalyzer
                 // a TString and a TNonEmptyString share a key, so they are combined rather than put in a Union
                 $statements_analyzer->node_data->setType(
                     $stmt,
-                    TypeCombiner::combine($acceptable_types, $statements_analyzer->codebase),
+                    TypeCombiner::combine($acceptable_types, $statements_analyzer->codebase)->setProperties([
+                        'kind_from_docblock' => ArithmeticOpAnalyzer::isKindFromDocblock($stmt->expr, $stmt_expr_type),
+                    ]),
                 );
             }
         }

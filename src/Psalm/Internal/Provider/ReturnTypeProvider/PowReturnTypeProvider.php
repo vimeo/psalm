@@ -68,7 +68,12 @@ final class PowReturnTypeProvider implements FunctionReturnTypeProviderInterface
             }
         }
 
-        return Type::combineUnionTypeArray($result_types, $source->getCodebase());
+        return ArithmeticOpAnalyzer::withKindFromDocblock(
+            Type::combineUnionTypeArray($result_types, $source->getCodebase()),
+            $source->getNodeTypeProvider(),
+            $call_args[0]->value,
+            $call_args[1]->value,
+        );
     }
 
     /**
