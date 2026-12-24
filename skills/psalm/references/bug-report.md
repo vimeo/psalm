@@ -41,8 +41,8 @@ Locally, the same file in a scratch directory:
 </psalm>
 ```
 
-`vendor/bin/psalm --no-cache -c /tmp/repro/psalm.xml --root=/tmp/repro`, with the file in `/tmp/repro/src/`. Judge
-the run by its exit code: empty output can be a clean run or a crash.
+`vendor/bin/psalm --no-cache -c /tmp/repro/psalm.xml --root=/tmp/repro`, with the file in `/tmp/repro/src/`. Exit code
+`1` means that Psalm failed, not that the code is fine.
 
 ## Reporting
 

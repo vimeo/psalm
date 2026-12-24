@@ -42,139 +42,58 @@ function ids(array $ids): array {}         // @return ignored: second tag on the
 
 | Type | Means |
 |---|---|
-| `list<T>` | keys `0..n-1` without gaps. `array_filter()` and `unset()` break this, `array_values()` restores it |
+| `list<T>` | keys `0..n-1` without gaps |
 | `non-empty-list<T>` | a list with at least one element; `$list[0]` is safe |
-| `array<K, V>` | any keys of type `K` |
-| `array{id: int, name?: string}` | shape: `id` always set, `name` optional; other keys are not allowed |
+| `array{id: int, name?: string}` | shape: `name` is optional; other keys are not allowed |
 | `array{id: int, ...<string, mixed>}` | shape that allows more keys |
-| `list{int, string}` | tuple |
 
-A function that builds an array with fixed keys should return a shape, so that callers get typed values:
-
-```php
-/** @return array{sku: string, qty: int} */
-function parseLine(string $line): array { … }
-```
-
-Name a shape used in several places with `@psalm-type` and reuse it with `@psalm-import-type`:
+A function that builds an array with fixed keys should return a shape. Name one used in several places with
+`@psalm-type` and reuse it with `@psalm-import-type`:
 
 ```php
 /** @psalm-type OrderRow = array{sku: string, qty: int} */
 final class OrderImporter {}
 
 /** @psalm-import-type OrderRow from OrderImporter */
-final class OrderPrinter {
-    /** @param OrderRow $row */
-    public function print(array $row): void {}
-}
+final class OrderPrinter {}
 ```
+
+More: `docs/annotating_code/type_syntax/array_types.md`. Scalars such as `non-empty-string`, `int<0, max>` and
+`literal-string`, and `key-of<T>`, `value-of<T>`: the other pages of `docs/annotating_code/type_syntax/`.
 
 ## Generics
 
-```php
-/**
- * @template T
- */
-final class Collection
-{
-    /** @var list<T> */
-    private array $items = [];
-
-    /** @param T $item */
-    public function add(mixed $item): void { $this->items[] = $item; }
-
-    /** @return T|null */
-    public function first(): mixed { return $this->items[0] ?? null; }
-}
-
-/** @return Collection<string> */
-function names(): Collection { … }
-```
-
-- `new Collection()` needs no annotation: Psalm infers `T` from how the function uses the object
-  (`docs/annotating_code/type_variables.md`).
-- Extending: `@extends Collection<User>`, `@implements IteratorAggregate<int, User>`, `@use SomeTrait<User>`.
-- A class name as an argument: `@param class-string<T> $class` with `@return T`. A container that looks
-  the object up checks it, and Psalm narrows to `T` without a `@var`:
-  `if (!$service instanceof $class) { throw … }`.
-- `@template-covariant T` when `Collection<Child>` must be accepted where `Collection<Parent>` is expected;
-  `T` may then only appear in return positions, or in parameters of methods that can't change the object
-  (`@psalm-immutable` class, `@psalm-mutation-free` method).
-- A parameter that takes a `Collection` of any type: `Collection<*>`. What it returns as `T` has the
-  template's bound (`mixed`, or `object` for `T of object`), and its `T` parameters accept nothing.
-- A parameter that takes a `Collection` of `Parent` or of any subtype, for reading:
-  `Collection<covariant Parent>`. Of `Child` or of any supertype, for writing:
-  `Collection<contravariant Child>`.
-- A callable whose each call infers its own templates: `Closure<T>(T): T`, `callable<T of int = 0>(T): T`
-  (also `pure-Closure<T>`, `Closure[pure]<T>`). A closure literal declaring `@template`, an untyped
-  `fn($x) => $x` given for one, and a first-class callable of a generic function (`id(...)`) have such a type;
-  `fn(int $x): int => $x` is not accepted for `Closure<T>(T): T`. Its templates hide templates of the same name
-  and can't have the name of a type alias (`InvalidDocblock`). A union of callables calls it with its templates at their bounds. Details:
-  `docs/annotating_code/type_syntax/callable_types.md`.
-- Details: `docs/annotating_code/templated_annotations.md`.
-
-## Assertions
-
-A function that throws unless its argument has a type tells Psalm so with `@psalm-assert`:
+Details: `docs/annotating_code/templated_annotations.md`.
 
 ```php
-/** @psalm-assert User $value */
-function assertUser(mixed $value): void
-{
-    if (!$value instanceof User) {
-        throw new InvalidArgumentException('Expected a User');
-    }
-}
-
-/** @psalm-assert-if-true non-empty-string $value */
-function isFilled(?string $value): bool { return $value !== null && $value !== ''; }
-```
-
-`@psalm-assert-if-false` works the same way for a `false` result. Psalm infers simple assertions on its own
-for functions that can't be overridden. See `docs/annotating_code/adding_assertions.md`.
-
-## Conditional return types
-
-```php
-/** @return ($asString is true ? string : int) */
-function id(bool $asString): string|int { … }
-
 /**
  * @template T of object
  * @param class-string<T> $class
  * @return T
  */
-function make(string $class): object { … }
+function make(string $class): object { … } // a check `$service instanceof $class` narrows to T
 ```
 
-## Scalar and utility types
+- `new Collection()` needs no annotation: Psalm infers `T` from how the function uses the object.
+- Extending: `@extends Collection<User>`, `@implements IteratorAggregate<int, User>`, `@use SomeTrait<User>`.
+- To accept `Collection<Child>` for `Collection<Parent>`: `@template-covariant T` on a class whose methods only return
+  `T` (its constructor may take it), or `Collection<covariant Parent>` on one parameter. Any `Collection`: `Collection<*>`.
+- A callable with its own templates: `Closure<T>(T): T` (`docs/annotating_code/type_syntax/callable_types.md`).
 
-`non-empty-string`, `numeric-string`, `class-string`, `literal-string`, `lowercase-string`,
-`positive-int`, `non-negative-int`, `int<1, 100>`, `int<0, max>`, `'a'|'b'` literal unions,
-`key-of<T>`, `value-of<T>`, `Foo::BAR_*` constants. See `docs/annotating_code/type_syntax/`.
+## Assertions and conditional types
 
-## Properties and purity
+- `@psalm-assert User $value`: the function throws unless `$value` is a `User`. `@psalm-assert-if-true` and
+  `@psalm-assert-if-false`: it is when the function returns that. See `docs/annotating_code/adding_assertions.md`.
+- `@return ($asString is true ? string : int)`: `docs/annotating_code/type_syntax/conditional_types.md`, and "Variable
+  templates" in `docs/annotating_code/type_syntax/utility_types.md`.
 
-- `@readonly` on a property: assignable only in the constructor. Prefer the native `readonly`.
-- `@psalm-immutable` on a class: all properties read-only, methods may only read properties. The
-  constructor must be pure too, default values of its parameters included:
-  `__construct(Options $o = new Options())` and `$o ?? Options::default()` are `ImpureMethodCall` unless
-  that constructor or factory is pure.
-- `@pure` on a function: the result depends only on its arguments.
-- `@psalm-capabilities read-props|io` lists the side effects a function may have (replaces
-  `@psalm-mutation-free` and `@psalm-external-mutation-free`, which still work). See
-  `docs/annotating_code/purity_model.md`.
+## Other tags
 
-## Dead-code annotations
-
-- `@api` on a class: used from outside the analysed code; its public members are not reported as unused.
-  Put it on the class rather than on single members. `@psalm-api` means the same to Psalm.
-- `@internal` on a symbol: code outside the symbol's top-level namespace may not use it.
-  `@psalm-internal Vendor\Package` narrows that to the given namespace or class. A violation is
-  `InternalClass`, `InternalFunction`, `InternalMethod` or `InternalProperty`.
-
-## Variables
-
-- `/** @var Foo $x */` before an assignment overrides the inferred type without a check: for a value whose
-  type a library guarantees but its signature doesn't say.
+- `@psalm-immutable`, `@pure`, `@psalm-capabilities`: `docs/annotating_code/purity_model.md`. Default values of the
+  parameters of an immutable class's constructor must be pure: `new Options()` is `ImpureMethodCall` if that
+  constructor has side effects.
+- `@api` on a class: used from outside the analysed code, so its public members are not reported as unused.
+- `@internal`: only for the symbol's top-level namespace. `@psalm-internal Vendor\Package` narrows it to that namespace.
+- `/** @var Foo $x */` before an assignment overrides the inferred type without a check: only for a type a library
+  guarantees but its signature doesn't say.
 - `@param-out T $ref` for by-reference parameters.
