@@ -3991,6 +3991,16 @@ final class PropertyTypeTest extends TestCase
                             } elseif ($this instanceof MethodAnalyzer && $x) {
                                 echo $this->function->name;
                             }
+
+                            if ($this instanceof MethodAnalyzer && $this->function->name !== "") {
+                                echo "named";
+                            }
+
+                            while ($this instanceof MethodAnalyzer && $this->function->name !== "") {
+                                break;
+                            }
+
+                            echo $this instanceof MethodAnalyzer && $this->function->name !== "" ? "named" : "";
                         }
                     }
 

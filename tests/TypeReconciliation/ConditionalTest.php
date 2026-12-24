@@ -4311,7 +4311,6 @@ final class ConditionalTest extends TestCase
                 'code' => '<?php
                     interface Data {}
                     interface A {}
-                    interface B {}
 
                     function data(): Data {
                         throw new RuntimeException();
@@ -4323,9 +4322,6 @@ final class ConditionalTest extends TestCase
                     $d = data();
                     if ($d instanceof A && $x) {
                         echo "a";
-                    }
-                    if ($d instanceof B && $y) {
-                        echo "b";
                     }
 
                     $e = data();

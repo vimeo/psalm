@@ -384,14 +384,41 @@ final class IfAnalyzer
         array $cond_referenced_var_ids,
         array $asserted_types,
     ): void {
-        $codebase = $statements_analyzer->codebase;
-
         $branch_context->clauses = AlgebraAnalyzer::removeReconciledClauses(
             $branch_context->clauses,
             $reconciled_var_ids,
             $branch_context->vars_in_scope,
             $statements_analyzer,
         )[0];
+
+        self::readAgainWhatDependsOnReconciledVars(
+            $statements_analyzer,
+            $branch_context,
+            $reconciled_var_ids,
+            $types_before,
+            $cond_referenced_var_ids,
+            $asserted_types,
+        );
+    }
+
+    /**
+     * After a condition narrowed some variables, updates the other variables that depend on them: `$this->function`
+     * once `$this` is narrowed
+     *
+     * @param array<string, bool> $reconciled_var_ids
+     * @param array<string, Union> $types_before
+     * @param array<string, bool> $cond_referenced_var_ids
+     * @param array<string, mixed> $asserted_types the types the condition asserted, by variable id
+     */
+    public static function readAgainWhatDependsOnReconciledVars(
+        StatementsAnalyzer $statements_analyzer,
+        Context $branch_context,
+        array $reconciled_var_ids,
+        array $types_before,
+        array $cond_referenced_var_ids,
+        array $asserted_types,
+    ): void {
+        $codebase = $statements_analyzer->codebase;
 
         foreach ($reconciled_var_ids as $changed_var_id => $_) {
             foreach ($branch_context->vars_in_scope as $var_id => $_) {

@@ -198,6 +198,8 @@ final class AndAnalyzer
         }
 
         if ($left_type_assertions) {
+            $types_before_left = $right_context->vars_in_scope;
+
             // while in an and, we allow scope to boil over to support
             // statements of the form if ($x && $x->foo())
             [$right_context->vars_in_scope, $right_context->references_in_scope] =
@@ -219,6 +221,19 @@ final class AndAnalyzer
                     new CodeLocation($statements_analyzer->getSource(), $stmt->left),
                     $context->inside_negation,
                 );
+
+            if ($changed_var_ids) {
+                IfAnalyzer::readAgainWhatDependsOnReconciledVars(
+                    $statements_analyzer,
+                    $right_context,
+                    $changed_var_ids,
+                    $types_before_left,
+                    // what the left side asserts through a variable (`$set = isset($a[$k]); $set && ...`) is as set
+                    // as what it reads
+                    $left_referenced_var_ids + array_fill_keys(array_keys($left_type_assertions), true),
+                    $left_type_assertions,
+                );
+            }
         }
 
         $right_context->inside_logical_operand = true;
