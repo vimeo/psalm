@@ -770,7 +770,7 @@ final class ArgumentsAnalyzer
      * What an output parameter (`T|null &$result`) is given, for binding its templates: the null it holds before the
      * call is no value of them. Null when nothing is left.
      *
-     * @psalm-pure
+     * @psalm-capabilities read-props
      */
     private static function withoutNullOfOutputParam(FunctionLikeParameter $param, ?Union $arg_type): ?Union
     {
@@ -1046,7 +1046,12 @@ final class ArgumentsAnalyzer
     ): array {
         if (!$args[$argument_offset]->unpack) {
             $offset = self::getParamOffsetOfArg($function_params, $args[$argument_offset], $argument_offset);
-            $param_type = $offset === null ? null : $function_params[$offset]->type;
+
+            if ($offset === null) {
+                return [];
+            }
+
+            $param_type = $function_params[$offset]->type;
 
             return $param_type ? [$offset => [$param_type, $arg_type]] : [];
         }
