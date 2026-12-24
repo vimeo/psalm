@@ -1874,7 +1874,8 @@ final class ArrayAssignmentAnalyzer
      * had null
      *
      * @param non-empty-list<TLiteralInt|TLiteralString> $key_values
-     * @param (Closure(Union): ?Union)|null $write_below as in updateTypeWithKeyValues()
+     * @param (Closure[_](Union): ?Union)|null $write_below as in updateTypeWithKeyValues()
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function addArrayOfTheWrittenOffsets(
         Codebase $codebase,
