@@ -6994,8 +6994,6 @@ final class MethodCallTest extends TestCase
             ],
             'pdoStatementSetFetchModeClassType' => [
                 'code' => '<?php
-                    final class Foo {}
-
                     /** @param PDOStatement<mixed> $stmt */
                     function set_mode(PDOStatement $stmt): void {
                         $stmt->setFetchMode(PDO::FETCH_CLASS | PDO::FETCH_CLASSTYPE);
@@ -7003,8 +7001,6 @@ final class MethodCallTest extends TestCase
             ],
             'pdoStatementSetFetchModeClassTypePropsLate' => [
                 'code' => '<?php
-                    final class Foo {}
-
                     /** @param PDOStatement<mixed> $stmt */
                     function set_mode(PDOStatement $stmt): void {
                         $stmt->setFetchMode(PDO::FETCH_CLASS | PDO::FETCH_CLASSTYPE | PDO::FETCH_PROPS_LATE);
@@ -7012,8 +7008,6 @@ final class MethodCallTest extends TestCase
             ],
             'pdoStatementSetFetchModeColumnGroup' => [
                 'code' => '<?php
-                    final class Foo {}
-
                     /** @param PDOStatement<mixed> $stmt */
                     function set_mode(PDOStatement $stmt): void {
                         $stmt->setFetchMode(PDO::FETCH_COLUMN | PDO::FETCH_GROUP, 1);
@@ -7021,11 +7015,29 @@ final class MethodCallTest extends TestCase
             ],
             'pdoStatementSetFetchModeColumnUnique' => [
                 'code' => '<?php
+                    /** @param PDOStatement<mixed> $stmt */
+                    function set_mode(PDOStatement $stmt): void {
+                        $stmt->setFetchMode(PDO::FETCH_COLUMN | PDO::FETCH_UNIQUE, 1);
+                    }',
+            ],
+            'pdoStatementSetFetchModeIntoGroup' => [
+                'code' => '<?php
                     final class Foo {}
 
                     /** @param PDOStatement<mixed> $stmt */
                     function set_mode(PDOStatement $stmt): void {
-                        $stmt->setFetchMode(PDO::FETCH_COLUMN | PDO::FETCH_UNIQUE, 1);
+                        $stmt->setFetchMode(PDO::FETCH_INTO | PDO::FETCH_GROUP, new Foo());
+                    }',
+            ],
+            'pdoStatementSetFetchModePhp85FlagValues' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /** @param PDOStatement<mixed> $stmt */
+                    function set_mode(PDOStatement $stmt): void {
+                        $stmt->setFetchMode(8 | 256, Foo::class); // FETCH_CLASS | FETCH_PROPS_LATE
+                        $stmt->setFetchMode(8 | 128); // FETCH_CLASS | FETCH_CLASSTYPE
+                        $stmt->setFetchMode(7 | 64, 1); // FETCH_COLUMN | FETCH_UNIQUE
                     }',
             ],
             'pdoStatementSetFetchModeSimpleModes' => [
@@ -7047,11 +7059,13 @@ final class MethodCallTest extends TestCase
 
                     /** @var PDOStatement<mixed> $stmt */
                     $row = $stmt->fetch(PDO::FETCH_CLASS | PDO::FETCH_PROPS_LATE);
+                    $row_php85 = $stmt->fetch(8 | 256);
                     $objects = $stmt->fetchAll(PDO::FETCH_CLASS | PDO::FETCH_PROPS_LATE);
                     $foos = $stmt->fetchAll(PDO::FETCH_CLASS | PDO::FETCH_PROPS_LATE, Foo::class, [1]);
                     $groups = $stmt->fetchAll(PDO::FETCH_CLASS | PDO::FETCH_GROUP, Foo::class);',
                 'assertions' => [
                     '$row===' => 'false|object',
+                    '$row_php85===' => 'false|object',
                     '$objects===' => 'list<object>',
                     '$foos===' => 'list<Foo>',
                     '$groups===' => 'array<array-key, mixed>',
@@ -12327,23 +12341,21 @@ final class MethodCallTest extends TestCase
             ],
             'pdoStatementSetFetchModeClassPropsLateWithoutClass' => [
                 'code' => '<?php
-                    final class Foo {}
-
                     /** @param PDOStatement<mixed> $stmt */
                     function set_mode(PDOStatement $stmt): void {
                         $stmt->setFetchMode(PDO::FETCH_CLASS | PDO::FETCH_PROPS_LATE);
                     }',
                 'error_message' => 'TooFewArguments',
             ],
-            'pdoStatementSetFetchModeClassPropsLateUnknownClass' => [
+            'pdoStatementSetFetchModeClassPropsLateInvalidConstructorArgs' => [
                 'code' => '<?php
                     final class Foo {}
 
                     /** @param PDOStatement<mixed> $stmt */
                     function set_mode(PDOStatement $stmt): void {
-                        $stmt->setFetchMode(PDO::FETCH_CLASS | PDO::FETCH_PROPS_LATE, Missing::class);
+                        $stmt->setFetchMode(PDO::FETCH_CLASS | PDO::FETCH_PROPS_LATE, Foo::class, "a");
                     }',
-                'error_message' => 'UndefinedClass',
+                'error_message' => 'InvalidArgument',
             ],
             'pdoStatementSetFetchModeClassTypeWithClass' => [
                 'code' => '<?php
@@ -12357,8 +12369,6 @@ final class MethodCallTest extends TestCase
             ],
             'pdoStatementSetFetchModeAssocWithArgument' => [
                 'code' => '<?php
-                    final class Foo {}
-
                     /** @param PDOStatement<mixed> $stmt */
                     function set_mode(PDOStatement $stmt): void {
                         $stmt->setFetchMode(PDO::FETCH_ASSOC, 1);
