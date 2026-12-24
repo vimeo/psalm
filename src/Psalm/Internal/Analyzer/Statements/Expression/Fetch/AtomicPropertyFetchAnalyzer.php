@@ -873,6 +873,23 @@ final class AtomicPropertyFetchAnalyzer
                     through_magic_getter: true,
                 );
 
+                // the `@property` documents what __get() returns, which also carries what flows out of the call
+                if (!$in_assignment && $statements_analyzer->taint_flow_graph) {
+                    $getter_nodes = self::getNodesOfDocumentedGetterCall(
+                        $statements_analyzer,
+                        $stmt,
+                        $context,
+                        $lhs_type_part,
+                        $prop_name,
+                    );
+
+                    $stmt_type = $statements_analyzer->node_data->getType($stmt);
+
+                    if ($getter_nodes !== [] && $stmt_type !== null) {
+                        $statements_analyzer->node_data->setType($stmt, $stmt_type->addParentNodes($getter_nodes));
+                    }
+                }
+
                 $has_valid_fetch_type = true;
 
                 return false;
@@ -988,12 +1005,12 @@ final class AtomicPropertyFetchAnalyzer
     }
 
     /**
-     * What flows out of the `__get()` of $lhs_type_part for a property its mixin documents. The read is checked as one
-     * of that property, not as a call: the issues and the effects of the call are dropped.
+     * What flows out of the `__get()` of $lhs_type_part for a property a `@property` of it or of its mixin documents.
+     * The read is checked as one of that property, not as a call: the issues and the effects of the call are dropped.
      *
      * @return array<string, DataFlowNode>
      */
-    private static function getNodesOfDocumentedGetterCall(
+    public static function getNodesOfDocumentedGetterCall(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\PropertyFetch $stmt,
         Context $context,
