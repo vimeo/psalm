@@ -534,6 +534,8 @@ final class HighOrderFunctionArgHandler
 
     /**
      * The method a call names, when its class is known before the call is analysed
+     *
+     * @psalm-capabilities read-props
      */
     private static function getCalledMethodId(
         StatementsAnalyzer $statements_analyzer,
@@ -579,6 +581,8 @@ final class HighOrderFunctionArgHandler
 
     /**
      * The class a class name in the code stands for: `self` and `static` the class the code is in, `parent` its parent
+     *
+     * @psalm-capabilities read-props
      */
     private static function getClassName(
         StatementsAnalyzer $statements_analyzer,

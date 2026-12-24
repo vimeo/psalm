@@ -1739,7 +1739,7 @@ final class ArrayAssignmentAnalyzer
                     $type->as,
                     $current_type,
                     $key_values,
-                    null,
+                    $write_below,
                     $in_loop,
                 ));
                 $has_matching_objectlike_property = true;
@@ -1864,6 +1864,7 @@ final class ArrayAssignmentAnalyzer
                 $key_values,
                 $adds_offset,
                 $had_null,
+                $item_may_be_missing ? null : $write_below,
             )
             : $child_stmt_type;
     }
@@ -1873,6 +1874,7 @@ final class ArrayAssignmentAnalyzer
      * had null
      *
      * @param non-empty-list<TLiteralInt|TLiteralString> $key_values
+     * @param (Closure[_](Union): ?Union)|null $write_below as in updateTypeWithKeyValues()
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function addArrayOfTheWrittenOffsets(
@@ -1882,6 +1884,7 @@ final class ArrayAssignmentAnalyzer
         array $key_values,
         bool $adds_offset,
         bool $had_null,
+        ?Closure $write_below,
     ): Union {
         $properties = [];
         $classStrings = [];
@@ -1910,6 +1913,12 @@ final class ArrayAssignmentAnalyzer
         }
 
         if ($had_null) {
+            if ($write_below && count($properties) > 1) {
+                // $current_type holds what is under each of the keys, the array made of null only what is written
+                $written_type = ($write_below(Type::getNull()) ?? $current_type)->setPossiblyUndefined(true);
+                $properties = array_map(static fn(Union $_): Union => $written_type, $properties);
+            }
+
             // the other offsets of the array may be missing
             $child_stmt_type = Type::combineUnionTypes(
                 $child_stmt_type,
@@ -2777,9 +2786,7 @@ final class ArrayAssignmentAnalyzer
                             $offset_type_part->defining_class => new Union([
                                 new TTemplateParam(
                                     $class_string_map->param_name,
-                                    $offset_type_part->as_type
-                                        ? new Union([$offset_type_part->as_type])
-                                        : Type::getObject(),
+                                    $offset_type_part->getTemplateParam()->as,
                                     'class-string-map',
                                 ),
                             ]),
@@ -3490,10 +3497,14 @@ final class ArrayAssignmentAnalyzer
                 $new_child_type->possibly_missing_offset = false;
                 $new_child_type = $new_child_type->freeze();
             }
-            if (self::writeMakesAnArrayOf($child_stmt_type)) {
-                $child_stmt_type = $new_child_type;
-                $statements_analyzer->node_data->setType($child_stmt, $new_child_type);
-            }
+            // an object that may be missing is replaced by an array where it is, as one that may be null, unless the
+            // key is an object, which an array doesn't take
+            $child_stmt_type = self::writeMakesAnArrayOf($child_stmt_type)
+                || ($items_may_be_missing[$i]
+                    && !($current_dim && $statements_analyzer->node_data->getType($current_dim)?->isObjectType()))
+                ? $new_child_type
+                : $child_stmt_type->setPossiblyUndefined(false);
+            $statements_analyzer->node_data->setType($child_stmt, $child_stmt_type);
 
             $current_type = $child_stmt_type;
             $current_dim = $child_stmt->dim;

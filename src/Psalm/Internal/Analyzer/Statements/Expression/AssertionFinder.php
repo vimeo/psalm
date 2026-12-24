@@ -25,6 +25,7 @@ use Psalm\FileSource;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\ConditionIssueFactory;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
@@ -47,10 +48,7 @@ use Psalm\Internal\Type\PatternCharacters;
 use Psalm\Internal\Type\PatternGroups;
 use Psalm\Internal\Type\SimpleAssertionReconciler;
 use Psalm\Internal\Type\TypeExpander;
-use Psalm\Issue\DocblockTypeContradiction;
 use Psalm\Issue\InvalidDocblock;
-use Psalm\Issue\RedundantCondition;
-use Psalm\Issue\RedundantConditionGivenDocblockType;
 use Psalm\Issue\RedundantIdentityWithTrue;
 use Psalm\Issue\TypeDoesNotContainNull;
 use Psalm\Issue\TypeDoesNotContainType;
@@ -83,6 +81,7 @@ use Psalm\Storage\Assertion\IsLessThanOrEqualTo;
 use Psalm\Storage\Assertion\IsLooselyEqual;
 use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Storage\Assertion\IsNotIsset;
+use Psalm\Storage\Assertion\IsNotLooselyEqual;
 use Psalm\Storage\Assertion\IsNotType;
 use Psalm\Storage\Assertion\IsType;
 use Psalm\Storage\Assertion\MatchesPattern;
@@ -96,6 +95,7 @@ use Psalm\Storage\Possibilities;
 use Psalm\Storage\PropertyStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\DependentType;
 use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TArrayKey;
@@ -106,6 +106,8 @@ use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TClosedResource;
 use Psalm\Type\Atomic\TDecimalIntString;
+use Psalm\Type\Atomic\TDependentGetDebugType;
+use Psalm\Type\Atomic\TDependentGetType;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TGenericObject;
@@ -1233,36 +1235,17 @@ final class AssertionFinder
             : $var_type->getId() . ' ' . $value_type->getId();
 
         if ($negated) {
-            $issue = $var_type->from_docblock
-                ? new RedundantConditionGivenDocblockType(
-                    'Docblock-defined type ' . $var_type->getId() . ' can never be ' . $value_name,
-                    $code_location,
-                    $dupe_key,
-                )
-                : new RedundantCondition(
-                    $var_type->getId() . ' can never be ' . $value_name,
-                    $code_location,
-                    $dupe_key,
-                );
-        } elseif ($var_type->from_docblock) {
-            $issue = new DocblockTypeContradiction(
-                $var_type->getId() . ' does not contain ' . $value_name,
-                $code_location,
-                $dupe_key,
-            );
-        } elseif ($value_type->isNull()) {
-            $issue = new TypeDoesNotContainNull(
-                $var_type->getId() . ' does not contain ' . $value_name,
-                $code_location,
-                $dupe_key,
-            );
+            $from_docblock = $var_type->from_docblock;
+            $message = ($from_docblock ? 'Docblock-defined type ' : '')
+                . $var_type->getId() . ' can never be ' . $value_name;
         } else {
-            $issue = new TypeDoesNotContainType(
-                $var_type->getId() . ' does not contain ' . $value_name,
-                $code_location,
-                $dupe_key,
-            );
+            $from_docblock = self::isMismatchGivenByDocblock($var_type, $value_type);
+            $message = $var_type->getId() . ' does not contain ' . $value_name;
         }
+
+        $issue = !$negated && !$from_docblock && $value_type->isNull()
+            ? new TypeDoesNotContainNull($message, $code_location, $dupe_key)
+            : ConditionIssueFactory::create($negated, $from_docblock, $message, $code_location, $dupe_key);
 
         IssueBuffer::maybeAdd($issue, $source->getSuppressedIssues());
     }
@@ -1715,6 +1698,8 @@ final class AssertionFinder
 
     /**
      * The class named by a string literal or a `Foo::class` constant.
+     *
+     * @psalm-capabilities read-props
      */
     public static function getLiteralClassName(PhpParser\Node\Expr $expr): ?string
     {
@@ -1796,25 +1781,25 @@ final class AssertionFinder
         $code_location = new CodeLocation($source, $expr);
         $dupe_key = $type_id . ' ' . $expected_id;
 
-        if ($always_holds !== $negate) {
-            if ($always_holds) {
-                $message = $type_id . ' always contains ' . $expected_id;
-            } else {
-                $message = $type_id . ' can never contain ' . $expected_id;
-            }
+        $redundant = $always_holds !== $negate;
+        $from_docblock = $first_var_type->from_docblock;
 
-            $issue = $first_var_type->from_docblock
-                ? new RedundantConditionGivenDocblockType('Docblock type ' . $message, $code_location, $dupe_key)
-                : new RedundantCondition($message, $code_location, $dupe_key);
+        if ($redundant) {
+            $message = $type_id . ($always_holds ? ' always contains ' : ' can never contain ') . $expected_id;
         } else {
             $message = ($always_holds ? '!' : '') . $type_id . ' does not contain ' . $expected_id;
-
-            $issue = $first_var_type->from_docblock
-                ? new DocblockTypeContradiction('Docblock type ' . $message, $code_location, $dupe_key)
-                : new TypeDoesNotContainType($message, $code_location, $dupe_key);
         }
 
-        IssueBuffer::maybeAdd($issue, $source->getSuppressedIssues());
+        IssueBuffer::maybeAdd(
+            ConditionIssueFactory::create(
+                $redundant,
+                $from_docblock,
+                ($from_docblock ? 'Docblock type ' : '') . $message,
+                $code_location,
+                $dupe_key,
+            ),
+            $source->getSuppressedIssues(),
+        );
     }
 
     /**
@@ -2284,6 +2269,7 @@ final class AssertionFinder
 
     /**
      * @return list<Assertion>
+     * @psalm-capabilities read-props
      */
     private static function getInstanceOfAssertions(
         PhpParser\Node\Expr\Instanceof_ $stmt,
@@ -4364,6 +4350,72 @@ final class AssertionFinder
     }
 
     /**
+     * What get_debug_type() returning the string says of its argument
+     *
+     * @return Assertion|null|false null if it says nothing, false if get_debug_type() never returns the value
+     */
+    private static function getGetdebugtypeAssertion(string $type_name, ?Codebase $codebase): Assertion|null|false
+    {
+        if ($type_name === 'class@anonymous') {
+            return new IsIdentical(new TObject());
+        }
+
+        if ($type_name === 'resource (closed)') {
+            return new IsType(new TClosedResource());
+        }
+
+        if (str_starts_with($type_name, 'resource (')) {
+            return new IsIdentical(new TResource());
+        }
+
+        $atomic = self::getGetdebugtypeAtomic($type_name, $codebase);
+
+        // the class get_debug_type() returns is the exact one, not a parent of it, which a final class or an enum
+        // has none of
+        return match (true) {
+            !$atomic => $atomic,
+            $atomic instanceof TNamedObject && !self::isFinalClass($codebase, $atomic->value)
+                => new IsClassEqual($atomic->value),
+            default => new IsType($atomic),
+        };
+    }
+
+    /**
+     * What an assertion on the result of `get_class($a)`, `gettype($a)` or `get_debug_type($a)` says of `$a`
+     */
+    public static function getAssertionOnDependedVar(
+        DependentType $type,
+        Assertion $assertion,
+        Codebase $codebase,
+    ): ?Assertion {
+        $negated = $assertion instanceof IsNotIdentical || $assertion instanceof IsNotLooselyEqual;
+
+        if (!$negated && !$assertion instanceof IsIdentical && !$assertion instanceof IsLooselyEqual) {
+            return null;
+        }
+
+        $value = $assertion->getAtomicType();
+
+        // not being identical to a variable excludes none of the values the variable may have
+        if (!$value instanceof TLiteralString || ($negated && $assertion->comparand !== null)) {
+            return null;
+        }
+
+        if ($type instanceof TDependentGetType) {
+            $atomic = self::getGettypeAtomic($value->value);
+            $var_assertion = $atomic ? new IsType($atomic) : null;
+        } elseif ($type instanceof TDependentGetDebugType) {
+            $var_assertion = self::getGetdebugtypeAssertion($value->value, $codebase) ?: null;
+        } else {
+            $var_assertion = $codebase->classlike_storage_provider->has($value->value)
+                ? new IsClassEqual($value->value)
+                : null;
+        }
+
+        return $var_assertion ? self::withPolarity($var_assertion, $negated) : null;
+    }
+
+    /**
      * @param Identical|Equal|NotIdentical|NotEqual $conditional
      * @return list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>
      */
@@ -4418,36 +4470,22 @@ final class AssertionFinder
             return [];
         }
 
-        if ($type_name === 'class@anonymous') {
-            $assertion = new IsIdentical(new TObject());
-        } elseif ($type_name === 'resource (closed)') {
-            $assertion = new IsType(new TClosedResource());
-        } elseif (str_starts_with($type_name, 'resource (')) {
-            $assertion = new IsIdentical(new TResource());
-        } else {
-            $atomic = self::getGetdebugtypeAtomic($type_name, $codebase);
+        $assertion = self::getGetdebugtypeAssertion($type_name, $codebase);
 
-            if ($atomic === false) {
-                IssueBuffer::maybeAdd(
-                    new UnevaluatedCode(
-                        'get_debug_type cannot return this value',
-                        new CodeLocation($source, $whichclass_expr),
-                    ),
-                    $source instanceof StatementsAnalyzer ? $source->getSuppressedIssues() : [],
-                );
+        if ($assertion === false) {
+            IssueBuffer::maybeAdd(
+                new UnevaluatedCode(
+                    'get_debug_type cannot return this value',
+                    new CodeLocation($source, $whichclass_expr),
+                ),
+                $source instanceof StatementsAnalyzer ? $source->getSuppressedIssues() : [],
+            );
 
-                return [];
-            }
+            return [];
+        }
 
-            if ($atomic === null) {
-                return [];
-            }
-
-            // the class get_debug_type() returns is the exact one, not a parent of it, which a final class or an enum
-            // has none of
-            $assertion = $atomic instanceof TNamedObject && !self::isFinalClass($codebase, $atomic->value)
-                ? new IsClassEqual($atomic->value)
-                : new IsType($atomic);
+        if ($assertion === null) {
+            return [];
         }
 
         if ($var_name === null) {
@@ -5017,8 +5055,6 @@ final class AssertionFinder
 
         if ($haystack_arg === null
             || $needle_arg === null
-            || $haystack_arg->name !== null
-            || $needle_arg->name !== null
             || $needle_type === null
             || !$needle_type->allStringLiterals()
         ) {
@@ -6155,27 +6191,20 @@ final class AssertionFinder
                             $instanceof_type,
                             self::withoutTypeArguments($var_type),
                         )) {
-                            if ($var_type->from_docblock) {
-                                IssueBuffer::maybeAdd(
-                                    new RedundantConditionGivenDocblockType(
-                                        $var_type->getId() . ' does not contain '
+                            $from_docblock = self::isMismatchGivenByDocblock($var_type, $instanceof_type);
+
+                            IssueBuffer::maybeAdd(
+                                ConditionIssueFactory::create(
+                                    true,
+                                    $from_docblock,
+                                    $var_type->getId()
+                                        . ($from_docblock ? ' does not contain ' : ' cannot be identical to ')
                                         . $instanceof_type->getId(),
-                                        new CodeLocation($source, $conditional),
-                                        $var_type->getId() . ' ' . $instanceof_type->getId(),
-                                    ),
-                                    $source->getSuppressedIssues(),
-                                );
-                            } else {
-                                IssueBuffer::maybeAdd(
-                                    new RedundantCondition(
-                                        $var_type->getId() . ' cannot be identical to '
-                                        . $instanceof_type->getId(),
-                                        new CodeLocation($source, $conditional),
-                                        $var_type->getId() . ' ' . $instanceof_type->getId(),
-                                    ),
-                                    $source->getSuppressedIssues(),
-                                );
-                            }
+                                    new CodeLocation($source, $conditional),
+                                    $var_type->getId() . ' ' . $instanceof_type->getId(),
+                                ),
+                                $source->getSuppressedIssues(),
+                            );
                         }
                     }
                 }
@@ -6285,33 +6314,34 @@ final class AssertionFinder
         $other_type_id = $other_type->getId();
         $code_location = new CodeLocation($source, $conditional);
         $dupe_key = $var_type_id . ' ' . $other_type_id;
-        $from_docblock = $var_type->from_docblock || $other_type->from_docblock;
+        $from_docblock = self::isMismatchGivenByDocblock($var_type, $other_type)
+            || self::isMismatchGivenByDocblock($other_type, $var_type);
+        $redundant = $conditional instanceof NotEqual || $conditional instanceof NotIdentical;
 
-        if ($conditional instanceof NotEqual || $conditional instanceof NotIdentical) {
-            $message = $var_type_id . ' can never contain ' . $other_type_id;
-
-            $issue = $from_docblock
-                ? new RedundantConditionGivenDocblockType(
-                    'Docblock-defined type ' . $message,
-                    $code_location,
-                    $dupe_key,
-                )
-                : new RedundantCondition($message, $code_location, $dupe_key);
+        if ($redundant) {
+            $message = ($from_docblock ? 'Docblock-defined type ' : '')
+                . $var_type_id . ' can never contain ' . $other_type_id;
         } else {
-            $issue = $from_docblock
-                ? new DocblockTypeContradiction(
-                    $var_type_id . ' does not contain ' . $other_type_id,
-                    $code_location,
-                    $dupe_key,
-                )
-                : new TypeDoesNotContainType(
-                    $var_type_id . ' cannot be identical to ' . $other_type_id,
-                    $code_location,
-                    $dupe_key,
-                );
+            $message = $var_type_id
+                . ($from_docblock ? ' does not contain ' : ' cannot be identical to ')
+                . $other_type_id;
         }
 
-        IssueBuffer::maybeAdd($issue, $source->getSuppressedIssues());
+        IssueBuffer::maybeAdd(
+            ConditionIssueFactory::create($redundant, $from_docblock, $message, $code_location, $dupe_key),
+            $source->getSuppressedIssues(),
+        );
+    }
+
+    /**
+     * Whether only the docblock of a type says that it never contains the other one
+     *
+     * @psalm-pure
+     */
+    private static function isMismatchGivenByDocblock(Union $type, Union $other_type): bool
+    {
+        // that a value is not empty is no news where a condition checked it, whatever its docblock says
+        return $type->from_docblock || ($type->kind_from_docblock && !$other_type->isAlwaysFalsy());
     }
 
     /**

@@ -541,17 +541,19 @@ final class ReturnTypeAnalyzer
             return;
         }
 
+        // Psalter can be given a path with ignored files, and a method may come from an ignored trait
         $write_return_type = static fn(
             Union $type,
             bool $docblock_only = false,
-        ): bool => self::addOrUpdateReturnType(
-            $function,
-            $project_analyzer,
-            $type,
-            $source,
-            $docblock_only || self::isDocblockOnlyFix($project_analyzer, $unsafe_return_type, $type),
-            $function_like_storage,
-        );
+        ): bool => $codebase->config->mustBeIgnored($source->getFilePath())
+            || self::addOrUpdateReturnType(
+                $function,
+                $project_analyzer,
+                $type,
+                $source,
+                $docblock_only || self::isDocblockOnlyFix($project_analyzer, $unsafe_return_type, $type),
+                $function_like_storage,
+            );
 
         if (!$return_type) {
             if ($function instanceof Closure || $function instanceof ArrowFunction) {
@@ -755,7 +757,7 @@ final class ReturnTypeAnalyzer
                     return;
                 }
 
-                if (IssueBuffer::accepts(
+                IssueBuffer::maybeAdd(
                     new InvalidReturnType(
                         'The declared return type \''
                         . $declared_return_type->getId()
@@ -765,9 +767,9 @@ final class ReturnTypeAnalyzer
                     ),
                     $suppressed_issues,
                     true,
-                )) {
-                    return;
-                }
+                );
+
+                return;
             }
 
             // the purity of the generator a generator function-like returns is the declared one:
@@ -1456,6 +1458,7 @@ final class ReturnTypeAnalyzer
      *
      * @param Closure|Function_|ClassMethod|ArrowFunction $function
      * @param string[] $compatible_method_ids
+     * @psalm-capabilities read-props
      */
     private static function checksForLessSpecificType(
         Codebase $codebase,
@@ -1592,7 +1595,7 @@ final class ReturnTypeAnalyzer
     /**
      * The native type written for $type, which may be wider: `array` for a `list<int>`
      */
-    private static function getNativeType(Codebase $codebase, Union $type, ?string $fqcln): Union
+    public static function getNativeType(Codebase $codebase, Union $type, ?string $fqcln): Union
     {
         $php_type = (string) $type->toPhpString(null, [], $fqcln, $codebase->analysis_php_version_id);
 
@@ -1729,6 +1732,8 @@ final class ReturnTypeAnalyzer
      * A method no other can override, as private ones: final, or of a final class (enums included), and not declared
      * in a trait, whose methods each class using it may override. A class `@final` only in its docblock may still be
      * extended.
+     *
+     * @psalm-capabilities read-props
      */
     private static function cannotBeOverridden(
         Codebase $codebase,

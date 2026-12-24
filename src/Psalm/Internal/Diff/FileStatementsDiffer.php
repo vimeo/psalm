@@ -293,6 +293,7 @@ final class FileStatementsDiffer extends AstDiffer
      * @param array<int, PhpParser\Node\Stmt> $a
      * @param array<int, PhpParser\Node\Stmt> $b
      * @return non-empty-string|null
+     * @psalm-capabilities read-props
      */
     private static function getChangedImportsRegex(array $a, array $b): ?string
     {
@@ -313,6 +314,7 @@ final class FileStatementsDiffer extends AstDiffer
     /**
      * @param array<int, PhpParser\Node\Stmt> $statements
      * @return array<string, string> the kind of the import and its alias => the name it imports
+     * @psalm-capabilities read-props
      */
     private static function getImports(array $statements): array
     {
@@ -553,6 +555,7 @@ final class FileStatementsDiffer extends AstDiffer
 
     /**
      * @param array<int, PhpParser\Node\Stmt> $statements
+     * @psalm-capabilities read-props
      */
     private static function getDeclaresCode(array $statements, string $code): string
     {
@@ -571,6 +574,8 @@ final class FileStatementsDiffer extends AstDiffer
 
     /**
      * The docblocks, attributes, modifiers, name and parents of a class-like
+     *
+     * @psalm-capabilities read-props
      */
     private static function getClassHeader(PhpParser\Node\Stmt\ClassLike $node, string $code): string
     {

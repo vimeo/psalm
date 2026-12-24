@@ -33,7 +33,7 @@ use const STDERR;
  * @psalm-import-type Removed from RuntimeDeclarations
  * @internal
  */
-final class Engine
+final readonly class Engine
 {
     /**
      * @param array<string, string> $project_files
@@ -45,15 +45,15 @@ final class Engine
      * @param Closure(): ProjectAnalyzer $rebootstrap a new, configured, unscanned ProjectAnalyzer
      */
     public function __construct(
-        public readonly ProjectAnalyzer $project_analyzer,
-        public readonly array $project_files,
-        public readonly ReferenceIndex $index,
-        private readonly array $baseline,
-        private readonly array $registry_files,
-        private readonly array $not_checked,
-        private readonly array $not_modelled,
-        private readonly bool $taint,
-        private readonly Closure $rebootstrap,
+        public ProjectAnalyzer $project_analyzer,
+        public array $project_files,
+        public ReferenceIndex $index,
+        private array $baseline,
+        private array $registry_files,
+        private array $not_checked,
+        private array $not_modelled,
+        private bool $taint,
+        private Closure $rebootstrap,
     ) {
     }
 

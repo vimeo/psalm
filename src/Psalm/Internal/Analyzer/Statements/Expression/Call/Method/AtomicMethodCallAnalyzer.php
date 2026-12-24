@@ -12,13 +12,14 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ByRefArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallTargetsVars;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Expression\Call\UnionReceiverAssertions;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
@@ -57,6 +58,7 @@ use Psalm\Type\Union;
 
 use function array_any;
 use function array_filter;
+use function array_map;
 use function array_merge;
 use function array_shift;
 use function array_values;
@@ -216,6 +218,103 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
     }
 
     /**
+     * The receivers a type stands for, one for each type of the union that bounds a template in it: `T of A|B` is
+     * called as `A|B` is, `Foo&T` as `(Foo&A)|(Foo&B)`. The templates of each have a single type as their bound.
+     *
+     * @param bool $is_intersection whether the type is a member of an intersection, or the bound of one
+     * @return non-empty-list<Atomic>
+     * @psalm-pure
+     */
+    public static function splitUnionBounds(Atomic $type, bool $is_intersection = false): array
+    {
+        if (!$type instanceof TNamedObject
+            && !$type instanceof TTemplateParam
+            && !$type instanceof TIterable
+            && !$type instanceof TCallableObject
+            // the methods of a shape are looked up in the classes it is intersected with
+            && (!$type instanceof TObjectWithProperties || !array_any(
+                $type->extra_types,
+                static fn(Atomic $member): bool => $member instanceof TNamedObject,
+            ))
+        ) {
+            return [$type];
+        }
+
+        return self::splitUnionBoundsOfMembers($type, $is_intersection);
+    }
+
+    /**
+     * @return non-empty-list<TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject>
+     * @psalm-pure
+     */
+    private static function splitUnionBoundsOfMembers(
+        TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject $type,
+        bool $is_intersection,
+    ): array {
+        $receivers = [$type];
+
+        if ($type instanceof TTemplateParam) {
+            $is_intersection = $is_intersection || $type->extra_types !== [];
+            $bounds = array_values($type->as->getAtomicTypes());
+
+            // `T&Foo` with `T of A|null` is never null
+            if ($is_intersection) {
+                $bounds = array_values(array_filter($bounds, self::mayBeAnObject(...))) ?: $bounds;
+            }
+
+            $split_bounds = array_merge(...array_map(
+                static fn(Atomic $bound): array => self::splitUnionBounds($bound, $is_intersection),
+                $bounds,
+            ));
+
+            if ($split_bounds !== [$type->as->getSingleAtomic()]) {
+                $receivers = array_map(
+                    static fn(Atomic $bound): TTemplateParam => $type->replaceAs(new Union([$bound])),
+                    $split_bounds,
+                );
+            }
+        }
+
+        foreach ($type->extra_types as $key => $member) {
+            $split_members = self::splitUnionBoundsOfMembers($member, true);
+
+            if ($split_members === [$member]) {
+                continue;
+            }
+
+            $receivers_with_member = [];
+
+            foreach ($receivers as $receiver) {
+                foreach ($split_members as $split_member) {
+                    $receivers_with_member[] = $receiver->setIntersectionTypes(
+                        [...$receiver->extra_types, $key => $split_member],
+                    );
+                }
+            }
+
+            $receivers = $receivers_with_member;
+        }
+
+        return $receivers;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    public static function isTemplateOrIntersectsOne(Atomic $type): bool
+    {
+        return $type instanceof TTemplateParam
+            || (($type instanceof TNamedObject
+                    || $type instanceof TObjectWithProperties
+                    || $type instanceof TIterable
+                    || $type instanceof TCallableObject)
+                && array_any(
+                    $type->extra_types,
+                    static fn(Atomic $member): bool => $member instanceof TTemplateParam,
+                ));
+    }
+
+    /**
      * @psalm-pure
      */
     private static function mayBeAnObject(Atomic $type): bool
@@ -298,37 +397,6 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         if ($lhs_type_part instanceof TTemplateParam
             && ($lhs_type_part->extra_types || !$lhs_type_part->as->isMixed())
         ) {
-            // every type of a union bound has to have the method
-            if (!$lhs_type_part->as->isSingleAtomic()) {
-                $bound_types = $lhs_type_part->as->getAtomicTypes();
-
-                // `T&Foo` with `T of A|null` is never null
-                if ($lhs_type_part->extra_types) {
-                    $bound_types = array_filter($bound_types, self::mayBeAnObject(...)) ?: $bound_types;
-                }
-
-                foreach ($bound_types as $bound_atomic_type) {
-                    UnionReceiverAssertions::forCall($stmt, $context)?->startReceiverBound();
-
-                    self::analyze(
-                        $statements_analyzer,
-                        $stmt,
-                        $codebase,
-                        $context,
-                        $lhs_type,
-                        $lhs_type_part->replaceAs(new Union([$bound_atomic_type])),
-                        $static_type,
-                        $is_intersection,
-                        $lhs_var_id,
-                        $result,
-                        $inferred_template_result,
-                        $intersection_siblings,
-                    );
-                }
-
-                return;
-            }
-
             $template = $lhs_type_part;
             $lhs_type_part = $template->as->getSingleAtomic();
 
@@ -367,8 +435,6 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             }
 
             $lhs_type_part = $lhs_type_part->setFromDocblock(true);
-
-            $result->has_mixed_method_call = true;
         }
 
         if ($lhs_type_part instanceof TNamedObject) {
@@ -1229,7 +1295,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                         );
                     }
 
-                    if ($context->check_methods) {
+                    if ($context->check_methods && !GuardedClasses::isMethodChecked($context, $stmt->name)) {
                         // `object` and an object shape are known types that have no method table; the wording is
                         // that of the whole receiver, so that all its parts give one message
                         $known_type = $lhs_type_part instanceof TObject
@@ -1282,7 +1348,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                     // a method of a value that can't exist is never called (a loop's first pass narrowing null away),
                     // and one of a value a loop may not have set yet (isset() in its first pass) returns such a value
                     $result->return_type = $lhs_type_part instanceof TNever
-                        ? Type::getNever()
+                        ? CastAnalyzer::getNeverFrom($lhs_type)
                         : Type::getMixed($lhs_type_part instanceof TMixed && $lhs_type_part->from_loop_isset);
                 }
                 return;

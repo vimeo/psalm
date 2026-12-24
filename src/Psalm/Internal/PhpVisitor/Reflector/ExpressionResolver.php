@@ -317,6 +317,8 @@ final class ExpressionResolver
 
     /**
      * The class the name stands for, null when it is not known before the analysis
+     *
+     * @psalm-capabilities read-props
      */
     private static function resolveClassName(
         PhpParser\Node\Name $name,
@@ -423,6 +425,9 @@ final class ExpressionResolver
         return self::functionEvaluatesToTrue($codebase, $file_path, $expr, $declared_classlikes);
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private static function isPhpVersionId(Expr $expr): bool
     {
         return $expr instanceof ConstFetch && $expr->name->getParts() === ['PHP_VERSION_ID'];
@@ -516,6 +521,7 @@ final class ExpressionResolver
      * `Foo::class . '::BAR'`
      *
      * @return array{string, string}|null
+     * @psalm-capabilities read-props
      */
     private static function getClassConstantOfDefined(PhpParser\Node\Expr $arg): ?array
     {
@@ -661,6 +667,9 @@ final class ExpressionResolver
         return $declares;
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private static function classLikeDeclaresClassConstant(
         Stmt\ClassLike $class_like,
         string $constant_name,

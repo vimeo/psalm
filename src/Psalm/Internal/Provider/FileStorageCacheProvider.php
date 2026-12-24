@@ -18,10 +18,10 @@ use const DIRECTORY_SEPARATOR;
 /**
  * @internal
  */
-final class FileStorageCacheProvider
+final readonly class FileStorageCacheProvider
 {
     /** @var Cache<FileStorage> */
-    private readonly Cache $cache;
+    private Cache $cache;
 
     private const FILE_STORAGE_CACHE_DIRECTORY = 'file_cache';
 

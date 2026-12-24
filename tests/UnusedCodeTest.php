@@ -23,7 +23,7 @@ use function getcwd;
 use function ksort;
 use function preg_quote;
 use function sort;
-use function strpos;
+use function str_contains;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -47,7 +47,7 @@ final class UnusedCodeTest extends TestCase
     public function testValidCode(string $code, array $ignored_issues = []): void
     {
         $test_name = $this->getTestName();
-        if (strpos($test_name, 'SKIPPED-') !== false) {
+        if (str_contains($test_name, 'SKIPPED-')) {
             $this->markTestSkipped('Skipped due to a bug.');
         }
 
@@ -81,7 +81,7 @@ final class UnusedCodeTest extends TestCase
         array $error_levels = [],
         ?string $php_version = null,
     ): void {
-        if (strpos($this->getTestName(), 'SKIPPED-') !== false) {
+        if (str_contains($this->getTestName(), 'SKIPPED-')) {
             $this->markTestSkipped();
         }
 

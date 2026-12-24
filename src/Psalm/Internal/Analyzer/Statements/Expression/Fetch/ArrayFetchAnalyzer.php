@@ -1207,7 +1207,10 @@ final class ArrayFetchAnalyzer
 
             // a value that cannot be has no item either
             if ($type instanceof TNever) {
-                $array_access_type = Type::combineUnionTypes($array_access_type, Type::getNever());
+                $array_access_type = Type::combineUnionTypes(
+                    $array_access_type,
+                    CastAnalyzer::getNeverFrom($array_type),
+                );
                 $has_valid_expected_offset = true;
 
                 continue;
@@ -1319,7 +1322,11 @@ final class ArrayFetchAnalyzer
                             $statements_analyzer->getSuppressedIssues(),
                         );
 
-                        $array_access_type = new Union([new TNever]);
+                        // the array the write makes of the null doesn't have the item
+                        $array_access_type = Type::combineUnionTypes(
+                            $array_access_type,
+                            Type::getNever()->setPossiblyUndefined(true),
+                        );
                     }
                 } else {
                     if (!$context->inside_isset

@@ -35,6 +35,8 @@ final class PdoStatementReturnTypeProvider implements MethodReturnTypeProviderIn
     private const FETCH_CLASS = 8;
     private const FETCH_NAMED = 11;
     private const FETCH_KEY_PAIR = 12;
+    // its value changed in PHP 8.5
+    private const FETCH_PROPS_LATE_FLAGS = 1_048_576 | 256;
 
     /**
      * @psalm-pure
@@ -114,11 +116,16 @@ final class PdoStatementReturnTypeProvider implements MethodReturnTypeProviderIn
         return $row_type === null ? null : new Union([Type::getListAtomic($row_type)]);
     }
 
+    /**
+     * The mode without PDO::FETCH_PROPS_LATE, which doesn't change what is fetched
+     */
     private static function getFetchMode(MethodReturnTypeProviderEvent $event, Arg $arg): ?int
     {
         $type = $event->getSource()->getNodeTypeProvider()->getType($arg->value);
 
-        return $type !== null && $type->isSingleIntLiteral() ? $type->getSingleIntLiteral()->value : null;
+        return $type !== null && $type->isSingleIntLiteral()
+            ? $type->getSingleIntLiteral()->value & ~self::FETCH_PROPS_LATE_FLAGS
+            : null;
     }
 
     /**

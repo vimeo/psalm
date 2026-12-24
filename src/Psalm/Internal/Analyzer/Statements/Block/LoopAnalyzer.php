@@ -391,7 +391,7 @@ final class LoopAnalyzer
             // what the code not analysed writes may no longer be in the context, which is no change of its own
             $force_pass = $statements_analyzer->analysis_stopped;
             // what the variables held where the pass being checked started, before the conditions
-            $pass_start_types = self::copyWithoutReferences($pre_loop_context->vars_in_scope);
+            $pass_start_types = Context::copyVarsWithoutReferences($pre_loop_context->vars_in_scope);
             $settled = false;
 
             // what the post-expressions (`$i++`) assign starts the next iteration, after the continues
@@ -475,7 +475,7 @@ final class LoopAnalyzer
                             );
 
                             // if there's a change, invalidate related clauses
-                            $pre_loop_context->removeVarFromConflictingClauses($var_id);
+                            $pre_loop_context->removeVarFromConflictingClauses($var_id, is_written: false);
 
                             $loop_parent_context->possibly_assigned_var_ids[$var_id] = true;
                         }
@@ -487,7 +487,7 @@ final class LoopAnalyzer
                             $next_type = Type::combineUnionTypes($next_type, $loop_context->vars_in_scope[$var_id]);
 
                             // if there's a change, invalidate related clauses
-                            $pre_loop_context->removeVarFromConflictingClauses($var_id);
+                            $pre_loop_context->removeVarFromConflictingClauses($var_id, is_written: false);
                         }
 
                         // a pass that would start as the last one did goes the same way, so the variable keeps
@@ -667,7 +667,7 @@ final class LoopAnalyzer
                     self::startNextClosureCall($loop_scope, $continue_context, $pre_loop_context);
                 }
 
-                $pass_start_types = self::copyWithoutReferences($continue_context->vars_in_scope);
+                $pass_start_types = Context::copyVarsWithoutReferences($continue_context->vars_in_scope);
 
                 $analyzer->setMixedCountsForFile($statements_analyzer->getFilePath(), $original_mixed_counts);
                 $bounds_at_kept_pass_start = $type_variable_tracker->snapshotBounds();
@@ -725,7 +725,7 @@ final class LoopAnalyzer
 
                 // only compared when the pass may be followed by one for the data-flow graph
                 $vars_at_pass_start = $statements_analyzer->data_flow_graph && !$data_flow_pass_added
-                    ? self::copyWithoutReferences($continue_context->vars_in_scope)
+                    ? Context::copyVarsWithoutReferences($continue_context->vars_in_scope)
                     : [];
 
                 self::analyzeBody(
@@ -1047,7 +1047,7 @@ final class LoopAnalyzer
                     $loop_context->vars_in_scope[$var_id],
                 );
 
-                $loop_parent_context->removeVarFromConflictingClauses($var_id);
+                $loop_parent_context->removeVarFromConflictingClauses($var_id, is_written: false);
             } else {
                 $loop_parent_context->vars_in_scope[$var_id]
                     = $loop_parent_context->vars_in_scope[$var_id]->addParentNodes(
@@ -1093,7 +1093,7 @@ final class LoopAnalyzer
                     if (($continue_context->parent_remove_vars[$var_id] ?? 0)
                         > ($loop_parent_context->parent_remove_vars[$var_id] ?? 0)
                     ) {
-                        $loop_parent_context->removeVarFromConflictingClauses($var_id);
+                        $loop_parent_context->removeVarFromConflictingClauses($var_id, is_written: false);
                     }
 
                     continue;
@@ -1105,7 +1105,7 @@ final class LoopAnalyzer
                         $continue_context->vars_in_scope[$var_id],
                     );
 
-                    $loop_parent_context->removeVarFromConflictingClauses($var_id);
+                    $loop_parent_context->removeVarFromConflictingClauses($var_id, is_written: false);
                 } else {
                     $loop_parent_context->vars_in_scope[$var_id] =
                         $loop_parent_context->vars_in_scope[$var_id]->setParentNodes([
@@ -1535,19 +1535,6 @@ final class LoopAnalyzer
         $loop_parent_context->keepReferencesReleasedOnEveryPath(
             Context::withoutReferencesReboundIn($released_references, $exprs_after_the_body),
         );
-    }
-
-    /**
-     * A copy of the types of a context that writes through a reference don't change: a copied array shares its PHP
-     * references with the original
-     *
-     * @param array<string, Union> $vars_in_scope
-     * @return array<string, Union>
-     * @psalm-pure
-     */
-    private static function copyWithoutReferences(array $vars_in_scope): array
-    {
-        return array_map(static fn(Union $type): Union => $type, $vars_in_scope);
     }
 
     /**
@@ -2005,7 +1992,7 @@ final class LoopAnalyzer
                     : $vars_in_scope_reconciled[$var_id];
             }
 
-            $context->removeVarFromConflictingClauses($var_id);
+            $context->removeVarFromConflictingClauses($var_id, is_written: false);
         }
     }
 
@@ -2976,7 +2963,7 @@ final class LoopAnalyzer
         bool $decides = true,
         bool $forgets_mixed_items = false,
     ): void {
-        $vars_before_condition = $is_do ? self::copyWithoutReferences($loop_context->vars_in_scope) : [];
+        $vars_before_condition = $is_do ? Context::copyVarsWithoutReferences($loop_context->vars_in_scope) : [];
         $pre_referenced_var_ids = $loop_context->cond_referenced_var_ids;
         $loop_context->cond_referenced_var_ids = [];
 
@@ -3432,7 +3419,7 @@ final class LoopAnalyzer
     /**
      * Types that read the same may still differ: closures made from different functions or methods do, and so do
      * an empty array an unanalyzed include may have filled, what comes from a type variable, arrays of different
-     * known sizes and mixed values of which one is known to be a number
+     * known sizes, mixed values of which one is known to be a number and a null or false that is ignored or not
      *
      * @psalm-pure
      */
@@ -3449,6 +3436,8 @@ final class LoopAnalyzer
             || $type->reference_free !== $other_type->reference_free
             || $type->closure_state !== $other_type->closure_state
             || $type->allow_mutations !== $other_type->allow_mutations
+            || $type->ignore_nullable_issues !== $other_type->ignore_nullable_issues
+            || $type->ignore_falsable_issues !== $other_type->ignore_falsable_issues
             || array_diff_key($type->getAtomicTypes(), $other_type->getAtomicTypes()) !== []
             || array_diff_key($other_type->getAtomicTypes(), $type->getAtomicTypes()) !== []
             || $type->containsFromTypeVariable() !== $other_type->containsFromTypeVariable()
@@ -3499,6 +3488,7 @@ final class LoopAnalyzer
      *
      * @param array<CodeIssue> $issues
      * @return array<int, list<CodeIssue>>
+     * @psalm-capabilities read-props
      */
     private static function getIssuesAtStop(StatementsAnalyzer $statements_analyzer, array $issues): array
     {
@@ -3527,6 +3517,7 @@ final class LoopAnalyzer
      * @param list<CodeIssue> $issues_at_stop the issues of the first pass that stopped there
      * @param array<CodeIssue> $issues
      * @return list<CodeIssue>
+     * @psalm-capabilities read-props
      */
     private static function mergeIssuesAtStop(
         array $issues_at_stop,
@@ -3564,6 +3555,9 @@ final class LoopAnalyzer
             || $issue instanceof MissingDependency;
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private static function isIssueIn(CodeIssue $issue, PhpParser\Node $node): bool
     {
         return $issue->code_location->raw_file_start >= $node->getStartFilePos()

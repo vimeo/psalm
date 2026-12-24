@@ -11,6 +11,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\Methods;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
+use Psalm\Internal\Type\Comparator\ClassLikeStringComparator;
 use Psalm\Internal\Type\Comparator\KeyedArrayComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -72,6 +73,7 @@ use function in_array;
 use function max;
 use function reset;
 use function spl_object_id;
+use function str_contains;
 use function str_starts_with;
 use function strcspn;
 use function strpos;
@@ -2718,7 +2720,7 @@ final class TemplateStandinTypeReplacer
                 // read back by the template name, and also under `T&Foo`, where the upper bound is compared
                 $lower_bound_keys = [$atomic_type->param_name];
 
-                if (strpos($key, '&') !== false) {
+                if (str_contains($key, '&')) {
                     $lower_bound_keys[] = $key;
                 }
 
@@ -3200,6 +3202,9 @@ final class TemplateStandinTypeReplacer
             if ($bound_classes) {
                 $atomic_types = self::getClassStringsOfClasses($bound_classes, $atomic_type);
             }
+        } elseif (!$atomic_types && $atomic_type->union_bound !== null) {
+            $atomic_types = self::getBoundClassStrings($atomic_type, $template_result)
+                ?? ClassLikeStringComparator::expandUnionBound($atomic_type);
         }
 
         if (!$atomic_types) {
@@ -3284,6 +3289,7 @@ final class TemplateStandinTypeReplacer
             $class_string->param_name,
             match (true) {
                 $class_string->template_bound !== null => new Union([$class_string->template_bound]),
+                $class_string->union_bound !== null => $class_string->union_bound,
                 $class_string->as_type !== null => new Union([$class_string->as_type]),
                 $class_string->as === 'object' => Type::getObject(),
                 default => Type::getMixed(),
@@ -3527,6 +3533,16 @@ final class TemplateStandinTypeReplacer
 
             $first_template = $mapped_type_atomic_types[0];
 
+            // a template an argument gave is the caller's own when the receiver already bound the one it is named like
+            if (self::isFromArgumentsOnly($template_types[$param_name][$defining_class])
+                && isset($template_types[$first_template->param_name][$first_template->defining_class])
+                && self::isFromReceiverOnly(
+                    $template_types[$first_template->param_name][$first_template->defining_class],
+                )
+            ) {
+                return $mapped_type;
+            }
+
             return self::getRootTemplateType(
                 $template_types,
                 $first_template->param_name,
@@ -3537,6 +3553,24 @@ final class TemplateStandinTypeReplacer
         }
 
         return null;
+    }
+
+    /**
+     * @param non-empty-list<TemplateBound> $lower_bounds
+     * @psalm-capabilities read-props
+     */
+    private static function isFromArgumentsOnly(array $lower_bounds): bool
+    {
+        return array_all($lower_bounds, static fn(TemplateBound $bound): bool => $bound->arg_offset !== null);
+    }
+
+    /**
+     * @param non-empty-list<TemplateBound> $lower_bounds
+     * @psalm-capabilities read-props
+     */
+    private static function isFromReceiverOnly(array $lower_bounds): bool
+    {
+        return array_all($lower_bounds, static fn(TemplateBound $bound): bool => $bound->arg_offset === null);
     }
 
     /**
@@ -4171,7 +4205,7 @@ final class TemplateStandinTypeReplacer
                             ? array_values(
                                 array_filter(
                                     Methods::getExtendedTemplatedTypes($extended_template, $template_extends),
-                                    static fn(Atomic $a) => $a instanceof TTemplateParam,
+                                    static fn(Atomic $a): bool => $a instanceof TTemplateParam,
                                 ),
                             )
                             : [];
@@ -4190,8 +4224,9 @@ final class TemplateStandinTypeReplacer
                             $old_params_offset = $template_offsets[$template->param_name];
 
                             $candidate_offsets[] = $old_params_offset;
-                            $candidate_param_types[] = ($read_type_params[$old_params_offset] ?? Type::getMixed())
-                                ->setProperties(['from_template_default' => true]);
+                            // an argument the input gives is compared as given, `mixed` included
+                            $candidate_param_types[] = $read_type_params[$old_params_offset]
+                                ?? Type::getMixed()->setProperties(['from_template_default' => true]);
                         }
 
                         $new_input_param = Type::combineUnionTypes(

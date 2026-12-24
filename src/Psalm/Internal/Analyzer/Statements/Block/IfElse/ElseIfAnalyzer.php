@@ -398,7 +398,7 @@ final class ElseIfAnalyzer
         array $parent_remove_vars,
     ): array {
         foreach (array_diff_assoc($elseif_context->parent_remove_vars, $parent_remove_vars) as $var_id => $_) {
-            $else_context->removeVarFromConflictingClauses($var_id);
+            $else_context->removeVarFromConflictingClauses($var_id, is_written: false);
         }
 
         foreach ($else_context->getItemsForgottenIn($post_condition_context, $parent_remove_vars) as $var_id) {
