@@ -10,5 +10,5 @@ namespace Psalm\Issue;
 final class PossiblyUnhandledMatchCondition extends CodeIssue
 {
     public const ERROR_LEVEL = 2;
-    public const SHORTCODE = 409;
+    public const SHORTCODE = 412;
 }
