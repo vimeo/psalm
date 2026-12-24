@@ -2584,7 +2584,7 @@ final class ArgumentsAnalyzer
         $analyzer = $statements_analyzer->codebase->analyzer;
         $file_path = $statements_analyzer->getFilePath();
         $mixed_counts_before = $analyzer->getMixedCountsForFile($file_path);
-        $vars_in_scope_before = $context->vars_in_scope;
+        $vars_in_scope_before = Context::copyVarsWithoutReferences($context->vars_in_scope);
 
         for ($attempt = 1;; ++$attempt) {
             $bounds_before = $type_variable_tracker->snapshotBounds();
@@ -2619,7 +2619,11 @@ final class ArgumentsAnalyzer
 
             // the next analysis makes the edits, writes the variables captured by reference and records the bounds,
             // the mixed counts and the node types again
-            $context->vars_in_scope = $vars_in_scope_before;
+            $context->vars_in_scope = array_intersect_key($context->vars_in_scope, $vars_in_scope_before);
+            foreach ($vars_in_scope_before as $var_id => $type) {
+                $context->vars_in_scope[$var_id] = $type;
+            }
+
             $analyzer->setMixedCountsForFile($file_path, $mixed_counts_before);
             FileManipulationBuffer::restoreEdits($edits_before);
             $type_variable_tracker->discardBoundsRecordedBetween($bounds_before);
