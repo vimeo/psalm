@@ -314,7 +314,7 @@ final class TypeComparatorTest extends TestCase
         $basic_types['list{123}'] = true;
 
         return array_map(
-            static fn($type): array => [$type],
+            static fn(int|string $type): array => [$type],
             array_keys($basic_types),
         );
     }

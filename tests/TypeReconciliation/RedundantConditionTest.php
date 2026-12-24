@@ -228,7 +228,7 @@ final class RedundantConditionTest extends TestCase
                 ['RedundantConditionGivenDocblockType', 7, 25],
             ],
             array_map(
-                static fn($issue): array => [$issue->type, $issue->line_from, $issue->column_from],
+                static fn(IssueData $issue): array => [$issue->type, $issue->line_from, $issue->column_from],
                 IssueBuffer::getIssuesDataForFile($file_path),
             ),
         );
@@ -264,7 +264,7 @@ final class RedundantConditionTest extends TestCase
                 ['TypeDoesNotContainType', 7, 25],
             ],
             array_map(
-                static fn($issue): array => [$issue->type, $issue->line_from, $issue->column_from],
+                static fn(IssueData $issue): array => [$issue->type, $issue->line_from, $issue->column_from],
                 IssueBuffer::getIssuesDataForFile($file_path),
             ),
         );
@@ -302,7 +302,7 @@ final class RedundantConditionTest extends TestCase
                 ['RedundantCondition', 14, 34],
             ],
             array_map(
-                static fn($issue): array => [$issue->type, $issue->line_from, $issue->column_from],
+                static fn(IssueData $issue): array => [$issue->type, $issue->line_from, $issue->column_from],
                 IssueBuffer::getIssuesDataForFile($file_path),
             ),
         );
