@@ -347,12 +347,14 @@ final class ArrayFetchAnalyzer
                 }
             }
 
+            $tainted_key_type = $used_key_type;
+
             self::taintArrayFetch(
                 $statements_analyzer,
                 $stmt->var,
                 $keyed_array_var_id,
                 $stmt_type,
-                $used_key_type,
+                $tainted_key_type,
                 $context,
                 key_prefix_path_suffix: $statements_analyzer->data_flow_graph
                     ? self::getKeyPrefixPathSuffix($statements_analyzer, $stmt->dim)
@@ -372,8 +374,6 @@ final class ArrayFetchAnalyzer
                     self::callOffsetMethodsOfRememberedItem($statements_analyzer, $stmt, $stmt_var_type, $context),
                 );
             }
-
-            self::setKeyType($statements_analyzer, $stmt->dim, $used_key_type);
 
             $statements_analyzer->node_data->setType(
                 $stmt,
@@ -571,12 +571,14 @@ final class ArrayFetchAnalyzer
             $context->vars_in_scope[$dim_var_id] = $new_offset_type;
         }
 
+        $tainted_key_type = $used_key_type;
+
         self::taintArrayFetch(
             $statements_analyzer,
             $stmt->var,
             $keyed_array_var_id,
             $stmt_type,
-            $used_key_type,
+            $tainted_key_type,
             $context,
             key_prefix_path_suffix: $statements_analyzer->data_flow_graph
                 ? self::getKeyPrefixPathSuffix($statements_analyzer, $stmt->dim)
@@ -591,7 +593,9 @@ final class ArrayFetchAnalyzer
 
         $statements_analyzer->node_data->setType($stmt, $stmt_type);
 
-        self::setKeyType($statements_analyzer, $stmt->dim, $used_key_type);
+        if ($stmt->dim && $statements_analyzer->node_data->getType($stmt->dim)) {
+            $statements_analyzer->node_data->setType($stmt->dim, $used_key_type);
+        }
 
         if ($can_store_result && $keyed_array_var_id !== null) {
             $context->vars_in_scope[$keyed_array_var_id] = $stmt_type;
@@ -895,23 +899,6 @@ final class ArrayFetchAnalyzer
         self::taintSuperGlobalFetch($statements_analyzer, $var, $offset_type, $stmt_type);
 
         PropertyBagTaints::taintFetch($statements_analyzer, $var, $offset_type, $stmt_type, $context);
-    }
-
-    /**
-     * Gives the key of a fetch the type it was used with. A key evaluated before the fetch keeps its own: the write of
-     * `$a[f()] ??= 1` needs the data flow of `f()`, not the one of the keys `$a` had.
-     */
-    private static function setKeyType(
-        StatementsAnalyzer $statements_analyzer,
-        ?PhpParser\Node\Expr $dim,
-        Union $used_key_type,
-    ): void {
-        if ($dim
-            && $statements_analyzer->node_data->getType($dim)
-            && !$statements_analyzer->node_data->isEvaluated($dim)
-        ) {
-            $statements_analyzer->node_data->setType($dim, $used_key_type);
-        }
     }
 
     /**
