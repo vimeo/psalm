@@ -1306,6 +1306,50 @@ final class WhileTest extends TestCase
                     }
                     PHP,
             ],
+            'whileValueOfACoalesceAssignmentIsWhatThePreviousIterationLeft' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function r(): bool {
+                        return (bool) rand(0, 1);
+                    }
+
+                    function f(): void {
+                        $x = null;
+                        $z = null;
+                        while (r()) {
+                            $n = ($z ??= 'b');
+                            /** @psalm-check-type-exact $n = 'a'|'b' */;
+                            if (r()) {
+                                $x = 'a';
+                                continue;
+                            }
+                            $z = $x;
+                        }
+                    }
+                    PHP,
+            ],
+            'whileCompactReadsWhatThePreviousIterationLeft' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function r(): bool {
+                        return (bool) rand(0, 1);
+                    }
+
+                    function f(): void {
+                        $x = null;
+                        $z = null;
+                        while (r()) {
+                            $n = compact('z');
+                            /** @psalm-check-type-exact $n = array{z: 'a'|null} */;
+                            if (r()) {
+                                $x = 'a';
+                                continue;
+                            }
+                            $z = $x;
+                        }
+                    }
+                    PHP,
+            ],
             'nestedWhileTrueReturnReadsWhatThePreviousIterationLeft' => [
                 'code' => <<<'PHP'
                     <?php
