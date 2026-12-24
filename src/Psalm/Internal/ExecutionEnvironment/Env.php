@@ -14,12 +14,12 @@ use function strtolower;
  * @psalm-immutable
  * @internal
  */
-final class Env
+final readonly class Env
 {
     /**
      * @param array<array-key, mixed> $values
      */
-    public function __construct(private readonly array $values)
+    public function __construct(private array $values)
     {
     }
 
