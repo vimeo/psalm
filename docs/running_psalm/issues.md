@@ -181,6 +181,7 @@
  - [NonStaticSelfCall](issues/NonStaticSelfCall.md)
  - [NonVariableReferenceReturn](issues/NonVariableReferenceReturn.md)
  - [NoValue](issues/NoValue.md)
+ - [NoValueGivenDocblockType](issues/NoValueGivenDocblockType.md)
  - [NullableReturnStatement](issues/NullableReturnStatement.md)
  - [NullArgument](issues/NullArgument.md)
  - [NullArrayAccess](issues/NullArrayAccess.md)

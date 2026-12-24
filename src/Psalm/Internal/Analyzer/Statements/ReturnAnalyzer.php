@@ -21,6 +21,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ReturnsThisAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\ReturnTypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
@@ -38,6 +39,7 @@ use Psalm\Issue\HiddenGeneratorReturn;
 use Psalm\Issue\InvalidReturnStatement;
 use Psalm\Issue\MixedReturnStatement;
 use Psalm\Issue\NoValue;
+use Psalm\Issue\NoValueGivenDocblockType;
 use Psalm\Issue\NonVariableReferenceReturn;
 use Psalm\IssueBuffer;
 use Psalm\Storage\FunctionLikeStorage;
@@ -221,16 +223,21 @@ final class ReturnAnalyzer
 
         if ($type->isNever()) {
             IssueBuffer::maybeAdd(
-                new NoValue(
-                    'All possible types for this return were invalidated - This may be dead code',
-                    new CodeLocation($statements_analyzer, $stmt),
-                ),
+                $type->kind_from_docblock
+                    ? new NoValueGivenDocblockType(
+                        'The docblock types leave no possible value for this return',
+                        new CodeLocation($statements_analyzer, $stmt),
+                    )
+                    : new NoValue(
+                        'All possible types for this return were invalidated - This may be dead code',
+                        new CodeLocation($statements_analyzer, $stmt),
+                    ),
                 $statements_analyzer->getSuppressedIssues(),
             );
 
             return $type->isFromTypeVariable()
                 ? Type::getNever()->setParentNodes($type->parent_nodes)->setFromTypeVariable(true)
-                : Type::getNever();
+                : CastAnalyzer::getNeverFrom($type);
         }
 
         return $type->isVoid() ? Type::getNull() : $type;

@@ -182,6 +182,7 @@ These issues become info (non-blocking) at level 3 and higher.
  - [MissingPropertyType](issues/MissingPropertyType.md)
  - [MissingReturnType](issues/MissingReturnType.md)
  - [MissingTypeArguments](issues/MissingTypeArguments.md)
+ - [NoValueGivenDocblockType](issues/NoValueGivenDocblockType.md)
  - [NullOperand](issues/NullOperand.md)
  - [PrivateFinalMethod](issues/PrivateFinalMethod.md)
  - [PropertyNotSetInConstructor](issues/PropertyNotSetInConstructor.md)
