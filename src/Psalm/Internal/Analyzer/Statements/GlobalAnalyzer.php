@@ -52,6 +52,19 @@ final class GlobalAnalyzer
     private static ?WeakMap $globals_written_by = null;
 
     /**
+     * The function-likes each function-like calls by name, transitively
+     *
+     * @see getFunctionLikesCalledBy()
+     * @var ?WeakMap<FunctionLikeStorage, list<FunctionLikeStorage>>
+     */
+    private static ?WeakMap $function_likes_called_by = null;
+
+    /**
+     * The root and checked file paths of the function-like caches
+     */
+    private static ?string $function_likes_file = null;
+
+    /**
      * The root and checked file paths of $globals_written_by
      */
     private static ?string $globals_written_by_file = null;
@@ -63,6 +76,8 @@ final class GlobalAnalyzer
     {
         self::$globals_written_by = null;
         self::$globals_written_by_file = null;
+        self::$function_likes_called_by = null;
+        self::$function_likes_file = null;
     }
 
     public static function analyze(
@@ -511,6 +526,24 @@ final class GlobalAnalyzer
         StatementsAnalyzer $statements_analyzer,
         FunctionLikeStorage $storage,
     ): array {
+        if (!$storage->called_function_like_ids) {
+            return [];
+        }
+
+        $file_key = $statements_analyzer->getRootFilePath() . "\0" . $statements_analyzer->getFilePath();
+
+        if (self::$function_likes_called_by === null || self::$function_likes_file !== $file_key) {
+            /** @var WeakMap<FunctionLikeStorage, list<FunctionLikeStorage>> */
+            self::$function_likes_called_by = new WeakMap();
+            self::$function_likes_file = $file_key;
+        }
+
+        $memoized = self::$function_likes_called_by[$storage] ?? null;
+
+        if ($memoized !== null) {
+            return $memoized;
+        }
+
         $codebase = $statements_analyzer->codebase;
         $callee_storages = [];
         $seen = new WeakMap();
@@ -528,6 +561,8 @@ final class GlobalAnalyzer
                 }
             }
         }
+
+        self::$function_likes_called_by[$storage] = $callee_storages;
 
         return $callee_storages;
     }

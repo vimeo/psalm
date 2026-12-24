@@ -20,6 +20,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallProhibitionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ParamPropertyMutationResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\UnionReceiverAssertions;
+use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\Clause;
@@ -527,6 +528,17 @@ abstract class CallAnalyzer
                 continue;
             }
 
+            $callable_storage = ObjectHandOffAnalyzer::getCallableStorage($statements_analyzer, $closure->callable_id);
+
+            if ($callable_storage instanceof FunctionStorage) {
+                self::forgetStaticPropertiesWrittenByFunctionLike(
+                    $statements_analyzer,
+                    $context,
+                    $callable_storage,
+                    null,
+                );
+            }
+
             // a closure declared in another file captured none of the variables of this one
             $storage = $statements_analyzer->codebase->file_storage_provider
                 ->get($statements_analyzer->getFilePath())
@@ -578,13 +590,29 @@ abstract class CallAnalyzer
             ? (string) CallableTypeComparator::getCallableMethodIdFromTKeyedArray($callable_type, $codebase)
             : $callable_type->callable_id ?? '';
 
-        $storage = str_contains($callable_id, '::')
-            ? ObjectHandOffAnalyzer::getCallableStorage($statements_analyzer, $callable_id)
-            : null;
+        $storage = ObjectHandOffAnalyzer::getCallableStorage($statements_analyzer, $callable_id);
 
         if (!$storage instanceof MethodStorage) {
+            if ($storage instanceof FunctionStorage) {
+                self::forgetStaticPropertiesWrittenByFunctionLike(
+                    $statements_analyzer,
+                    $context,
+                    $storage,
+                    null,
+                );
+            }
+
             return;
         }
+
+        $method_id = MethodIdentifier::wrap($callable_id);
+
+        self::forgetStaticPropertiesWrittenByFunctionLike(
+            $statements_analyzer,
+            $context,
+            $storage,
+            $method_id,
+        );
 
         if ($callable instanceof PhpParser\Node\Expr\MethodCall) {
             $object = $callable->var;
@@ -620,6 +648,104 @@ abstract class CallAnalyzer
             $context,
             $object_id,
             ParamPropertyMutationResolver::getReceiverPropertyMutations($statements_analyzer, $storage),
+        );
+    }
+
+    /**
+     * Forgets what is known of the static properties a function-like writes, itself or through the function-likes
+     * it calls
+     */
+    public static function forgetStaticPropertiesWrittenByFunctionLike(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        MethodStorage|FunctionStorage $storage,
+        ?MethodIdentifier $method_id,
+    ): void {
+        self::forgetStaticPropertiesWrittenDirectlyByFunctionLike(
+            $statements_analyzer,
+            $context,
+            $storage,
+            $method_id,
+        );
+
+        // the static writes of the methods a method calls are merged into its storage when the codebase is populated;
+        // those of a closure or function are only reached through the calls its scan recorded
+        if (!$storage instanceof FunctionStorage || !$storage->called_function_like_ids) {
+            return;
+        }
+
+        foreach ($storage->called_function_like_ids as $function_like_id => $_) {
+            $callee_storage = ObjectHandOffAnalyzer::getCallableStorage($statements_analyzer, $function_like_id);
+
+            if (!$callee_storage instanceof MethodStorage && !$callee_storage instanceof FunctionStorage) {
+                continue;
+            }
+
+            self::forgetStaticPropertiesWrittenDirectlyByFunctionLike(
+                $statements_analyzer,
+                $context,
+                $callee_storage,
+                $callee_storage instanceof MethodStorage && str_contains($function_like_id, '::')
+                    ? MethodIdentifier::wrap($function_like_id)
+                    : null,
+            );
+
+            $nested_storages = GlobalAnalyzer::getFunctionLikesCalledBy($statements_analyzer, $callee_storage);
+
+            foreach ($nested_storages as $nested_storage) {
+                if (!$nested_storage instanceof MethodStorage && !$nested_storage instanceof FunctionStorage) {
+                    continue;
+                }
+
+                self::forgetStaticPropertiesWrittenDirectlyByFunctionLike(
+                    $statements_analyzer,
+                    $context,
+                    $nested_storage,
+                    null,
+                );
+            }
+        }
+    }
+
+    /**
+     * Forgets what is known of the static properties the body of a function-like writes, without those of the
+     * function-likes it calls that are not already merged into its storage
+     */
+    private static function forgetStaticPropertiesWrittenDirectlyByFunctionLike(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        MethodStorage|FunctionStorage $storage,
+        ?MethodIdentifier $method_id,
+    ): void {
+        $mutations = ParamPropertyMutationResolver::getStaticPropertyMutations($statements_analyzer, $storage);
+
+        if ($mutations === []) {
+            return;
+        }
+
+        if ($method_id !== null) {
+            $called_class = $method_id->fq_class_name;
+            $appearing_class = $statements_analyzer->codebase->methods->getAppearingMethodId($method_id)
+                ->fq_class_name ?? $called_class;
+        } elseif ($storage instanceof FunctionStorage && $storage->defining_fqcln !== null) {
+            $called_class = $context->self ?? $storage->defining_fqcln;
+            $appearing_class = $context->self !== null
+                && $statements_analyzer->codebase->classlikes->traitExists($storage->defining_fqcln)
+                ? $context->self
+                : $storage->defining_fqcln;
+        } elseif ($storage instanceof MethodStorage && $storage->defining_fqcln !== null) {
+            $called_class = $storage->defining_fqcln;
+            $appearing_class = $called_class;
+        } else {
+            $called_class = $context->self ?? '';
+            $appearing_class = $called_class;
+        }
+
+        $context->resetMutatedStaticProperties(
+            $mutations,
+            $called_class,
+            $appearing_class,
+            $statements_analyzer->codebase,
         );
     }
 
