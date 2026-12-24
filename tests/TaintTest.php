@@ -15224,6 +15224,50 @@ final class TaintTest extends TestCase
                     echo store_get("pf");
                     echo store_get("other");',
             ],
+            'keyedStoreKeyStartOfAClassIsNotThatOfTheParentOfAClassInIt' => [
+                'code' => '<?php
+                    /** @psalm-flow ($value) -> Store::$data[$key] */
+                    function store_set(string $key, string $value): void {}
+
+                    /** @psalm-flow Store::$data[$key] -> return */
+                    function store_get(string $key): string {}
+
+                    class Prefixed {
+                        public function __construct(private string $prefix) {}
+
+                        public function write(string $id, string $value): void {
+                            store_set($this->prefix . $id, $value);
+                        }
+                    }
+
+                    final class Writer {
+                        public static function make(): Prefixed {
+                            return new Prefixed("pfx_");
+                        }
+                    }
+
+                    class Other {
+                        public function __construct(public string $name) {}
+                    }
+
+                    final class Sub extends Prefixed {
+                        public function __construct() {
+                            parent::__construct("pfx_");
+                        }
+
+                        public function other(): Other {
+                            return new class extends Other {
+                                public function __construct() {
+                                    parent::__construct("other");
+                                }
+                            };
+                        }
+                    }
+
+                    (new Sub())->write((string) $_GET["id"], (string) $_GET["x"]);
+
+                    echo store_get("other");',
+            ],
             'keyedStoreKeyStartsOfAppendedItemsDoNotReachOtherKeys' => [
                 'code' => '<?php
                     /** @psalm-flow ($value) -> Store::$data[$key] */
@@ -39694,6 +39738,111 @@ final class TaintTest extends TestCase
                     }
 
                     (new All())->write((string) $_GET["id"], (string) $_GET["x"]);
+
+                    echo store_get("all_1");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'keyedStoreKeyStartFromAParentConstructorArgumentInATrait' => [
+                'code' => '<?php
+                    /** @psalm-flow ($value) -> Store::$data[$key] */
+                    function store_set(string $key, string $value): void {}
+
+                    /** @psalm-flow Store::$data[$key] -> return */
+                    function store_get(string $key): string {}
+
+                    class Prefixed {
+                        public function __construct(private string $prefix) {}
+
+                        public function write(string $id, string $value): void {
+                            store_set($this->prefix . $id, $value);
+                        }
+                    }
+
+                    final class Writer {
+                        public static function make(): Prefixed {
+                            return new Prefixed("pfx_");
+                        }
+                    }
+
+                    trait InnerTrait {
+                        public function __construct() {
+                            parent::__construct("all_");
+                        }
+                    }
+
+                    trait OuterTrait {
+                        use InnerTrait;
+                    }
+
+                    final class All extends Prefixed {
+                        use OuterTrait;
+                    }
+
+                    (new All())->write((string) $_GET["id"], (string) $_GET["x"]);
+
+                    echo store_get("all_1");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'keyedStoreKeyStartFromAConstructorArgumentOfSelfInATrait' => [
+                'code' => '<?php
+                    /** @psalm-flow ($value) -> Store::$data[$key] */
+                    function store_set(string $key, string $value): void {}
+
+                    /** @psalm-flow Store::$data[$key] -> return */
+                    function store_get(string $key): string {}
+
+                    class Prefixed {
+                        use Makes;
+
+                        public function __construct(private string $prefix) {}
+
+                        public function write(string $id, string $value): void {
+                            store_set($this->prefix . $id, $value);
+                        }
+                    }
+
+                    final class Writer {
+                        public static function make(): Prefixed {
+                            return new Prefixed("pfx_");
+                        }
+                    }
+
+                    trait Makes {
+                        public static function all(): self {
+                            return new self("all_");
+                        }
+                    }
+
+                    Prefixed::all()->write((string) $_GET["id"], (string) $_GET["x"]);
+
+                    echo store_get("all_1");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'keyedStoreKeyStartFromAConstructorArgumentOfAClassAlias' => [
+                'code' => '<?php
+                    /** @psalm-flow ($value) -> Store::$data[$key] */
+                    function store_set(string $key, string $value): void {}
+
+                    /** @psalm-flow Store::$data[$key] -> return */
+                    function store_get(string $key): string {}
+
+                    class Prefixed {
+                        public function __construct(private string $prefix) {}
+
+                        public function write(string $id, string $value): void {
+                            store_set($this->prefix . $id, $value);
+                        }
+                    }
+
+                    final class Writer {
+                        public static function make(): Prefixed {
+                            return new Prefixed("pfx_");
+                        }
+                    }
+
+                    class_alias(Prefixed::class, "PrefixedAlias");
+
+                    (new PrefixedAlias("all_"))->write((string) $_GET["id"], (string) $_GET["x"]);
 
                     echo store_get("all_1");',
                 'error_message' => 'TaintedHtml',
