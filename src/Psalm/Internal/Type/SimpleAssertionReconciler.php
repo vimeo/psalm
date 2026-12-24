@@ -2325,7 +2325,12 @@ final class SimpleAssertionReconciler extends Reconciler
                 );
             } elseif ($type->hasTraversableInterface($codebase)) {
                 if ($narrower_type !== null
-                    && !AtomicTypeComparator::isContainedBy($codebase, $type, $narrower_type)
+                    && !AtomicTypeComparator::isContainedBy(
+                        $codebase,
+                        $type,
+                        $narrower_type,
+                        allow_float_int_equality: false,
+                    )
                 ) {
                     $type = self::narrowTraversable($codebase, $type, $narrower_type);
                     $redundant = false;
@@ -2377,12 +2382,57 @@ final class SimpleAssertionReconciler extends Reconciler
         TNamedObject $type,
         TGenericObject $narrower_type,
     ): Atomic {
-        if (AtomicTypeComparator::isContainedBy($codebase, $narrower_type, $type)) {
+        if (AtomicTypeComparator::isContainedBy(
+            $codebase,
+            $narrower_type,
+            $type,
+            allow_float_int_equality: false,
+        )) {
             return $narrower_type;
         }
 
-        if (!$type instanceof TGenericObject) {
-            return $type->addIntersectionType($narrower_type);
+        $narrowed_type = self::narrowTraversableTypeParams($codebase, $type, $narrower_type);
+
+        if ($narrowed_type === null) {
+            // `Foo&Traversable` is a `Foo&Traversable<K, V>`
+            $other_types = array_filter(
+                $type->extra_types,
+                static fn(Atomic $extra_type): bool => !AtomicTypeComparator::isContainedBy(
+                    $codebase,
+                    $narrower_type,
+                    $extra_type,
+                    allow_float_int_equality: false,
+                ),
+            );
+
+            return $type->setIntersectionTypes($other_types)->addIntersectionType($narrower_type);
+        }
+
+        foreach ($narrower_type->extra_types as $extra_type) {
+            if (!AtomicTypeComparator::isContainedBy($codebase, $narrowed_type, $extra_type)) {
+                $narrowed_type = $narrowed_type->addIntersectionType($extra_type);
+            }
+        }
+
+        return $narrowed_type;
+    }
+
+    /**
+     * Null when the type arguments of the class can't express the asserted `Traversable<K, V>`
+     */
+    private static function narrowTraversableTypeParams(
+        Codebase $codebase,
+        TNamedObject $type,
+        TGenericObject $narrower_type,
+    ): ?TGenericObject {
+        // the arguments of a `Pair<K, V>&Traversable` say nothing about what it iterates over
+        if (!$type instanceof TGenericObject
+            || ($type->value !== 'Traversable'
+                && (!$codebase->classlike_storage_provider->has($type->value)
+                    || !isset($codebase->classlike_storage_provider->get($type->value)
+                        ->template_extended_params['Traversable'])))
+        ) {
+            return null;
         }
 
         $offsets = [];
@@ -2394,16 +2444,21 @@ final class SimpleAssertionReconciler extends Reconciler
         );
         $type_params = $type->type_params;
 
-        foreach (array_slice($narrower_type->type_params, 0, 2) as $i => $asserted_param) {
+        foreach ($narrower_type->type_params as $i => $asserted_param) {
             if (isset($iterated_types[$i])
-                && UnionTypeComparator::isContainedBy($codebase, $iterated_types[$i], $asserted_param)
+                && UnionTypeComparator::isContainedBy(
+                    $codebase,
+                    $iterated_types[$i],
+                    $asserted_param,
+                    allow_float_int_equality: false,
+                )
             ) {
                 continue;
             }
 
-            // a key or value that isn't a type argument of the class, as the int keys of SplObjectStorage
-            if (!isset($offsets[$i], $type_params[$offsets[$i]])) {
-                return $type->addIntersectionType($narrower_type);
+            // the purity, or a key or value that isn't a type argument of the class (the int keys of SplObjectStorage)
+            if ($i > 1 || !isset($offsets[$i], $type_params[$offsets[$i]])) {
+                return null;
             }
 
             $narrowed_param = AssertionReconciler::filterTypeWithAnother(
@@ -2414,7 +2469,7 @@ final class SimpleAssertionReconciler extends Reconciler
 
             // an empty Traversable can be of both types
             if ($narrowed_param === null || $narrowed_param->isNever()) {
-                return $type->addIntersectionType($narrower_type);
+                return null;
             }
 
             $type_params[$offsets[$i]] = $narrowed_param;
