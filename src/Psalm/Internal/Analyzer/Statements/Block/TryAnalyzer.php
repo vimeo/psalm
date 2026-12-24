@@ -369,6 +369,9 @@ final class TryAnalyzer
         return null;
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private static function createTryScope(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Stmt\TryCatch $stmt,
