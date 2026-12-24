@@ -1596,6 +1596,469 @@ final class FunctionTemplateTest extends TestCase
                     '$last===' => 'list{mixed}',
                 ],
             ],
+            'carryStartingAtALiteralIsWidenedForATypedClosure' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $init
+                     * @param callable(T): T $f
+                     * @return T
+                     */
+                    function iterate(mixed $init, callable $f): mixed {
+                        return $f($init);
+                    }
+
+                    $int = iterate(0, fn(int $x): int => $x + 1);
+                    $bool = iterate(false, fn(bool $x): bool => !$x);
+                    $null = iterate(null, fn(?int $x): int => ($x ?? 0) + 1);
+                    $shape = iterate(["n" => 0], fn(array $x): array => ["n" => $x["n"] + 1]);
+                    $pair = iterate([0, 1], fn(array $x): array => [$x[1], $x[0] + $x[1]]);
+                    $named = iterate(f: fn(int $x): int => $x + 1, init: 0);',
+                'assertions' => [
+                    '$int===' => 'int',
+                    '$bool===' => 'bool',
+                    '$null===' => 'int|null',
+                    '$shape===' => 'array{n: int}',
+                    '$pair===' => 'list{int, int}',
+                    '$named===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'carryStartingAtALiteralIsWidenedForAnUntypedClosure' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $init
+                     * @param callable(T): T $f
+                     * @return T
+                     */
+                    function iterate(mixed $init, callable $f): mixed {
+                        return $f($init);
+                    }
+
+                    $int = iterate(0, fn($x) => $x + 1);
+                    $returned = iterate(0, fn($x): string => "a" . (string) $x);',
+                'assertions' => [
+                    '$int===' => 'int',
+                    '$returned===' => '0|non-falsy-string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'carryStartingAtALiteralIsWidenedInMethods' => [
+                'code' => '<?php
+                    final class Fold {
+                        /**
+                         * @template T
+                         * @param T $init
+                         * @param Closure(T): T $f
+                         * @return T
+                         */
+                        public function run(mixed $init, Closure $f): mixed {
+                            return $f($init);
+                        }
+
+                        /**
+                         * @template T
+                         * @param T $init
+                         * @param Closure(T): T $f
+                         * @return T
+                         */
+                        public static function make(mixed $init, Closure $f): mixed {
+                            return $f($init);
+                        }
+                    }
+
+                    $method = (new Fold())->run(0, fn(int $x): int => $x + 1);
+                    $static = Fold::make(0, fn(int $x): int => $x + 1);',
+                'assertions' => [
+                    '$method===' => 'int',
+                    '$static===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'carryStartingAtALiteralIsWidenedInAConstructor' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Fold {
+                        /**
+                         * @param T $value
+                         * @param callable(T): T $f
+                         */
+                        public function __construct(public mixed $value, callable $f) {
+                            $this->value = $f($value);
+                        }
+                    }
+
+                    $value = (new Fold(1, fn(int $x): int => $x + 1))->value;',
+                'assertions' => [
+                    '$value===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'carryOfATypedClosureBeforeTheLiteralItStartsAt' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param callable(T): T $f
+                     * @param T $init
+                     * @return T
+                     */
+                    function iterate(callable $f, mixed $init): mixed {
+                        return $f($init);
+                    }
+
+                    $int = iterate(fn(int $x): int => $x + 1, 0);',
+                'assertions' => [
+                    '$int===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'carryStartingAtAnEmptyArrayHoldsWhatTheClosureAdds' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $init
+                     * @param callable(T): T $f
+                     * @return T
+                     */
+                    function iterate(mixed $init, callable $f): mixed {
+                        return $f($init);
+                    }
+
+                    $array = iterate([], fn(array $x): array => [...$x, 1]);
+                    $grouped = iterate(["ok" => [], "n" => 0], function (array $x): array {
+                        $x["ok"][] = "a";
+                        $x["n"]++;
+
+                        return $x;
+                    });',
+                'assertions' => [
+                    '$array===' => 'list<int>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'carryOfAReduceStartingAtAnEmptyStringIsWidened' => [
+                'code' => '<?php
+                    /**
+                     * @template TItem
+                     * @template TCarry
+                     * @param array<TItem> $items
+                     * @param TCarry $init
+                     * @param callable(TCarry, TItem): TCarry $f
+                     * @return TCarry
+                     */
+                    function reduce(array $items, mixed $init, callable $f): mixed {
+                        foreach ($items as $item) {
+                            $init = $f($init, $item);
+                        }
+
+                        return $init;
+                    }
+
+                    $typed = reduce(["a"], "", fn(string $carry, string $item): string => $carry . strtoupper($item));
+                    $untyped = reduce(["a"], "", fn($carry, $item) => $carry . strtoupper($item));',
+                'assertions' => [
+                    '$typed===' => 'string',
+                    '$untyped===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'carryIsWidenedNoFurtherThanTheBoundOfItsTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of positive-int
+                     * @param T $init
+                     * @param callable(T): T $f
+                     * @return T
+                     */
+                    function grow(int $init, callable $f): int {
+                        return $f($init);
+                    }
+
+                    /**
+                     * @template T of "asc"|"desc"
+                     * @param T $init
+                     * @param callable(T): T $f
+                     * @return T
+                     */
+                    function turn(string $init, callable $f): string {
+                        return $f($init);
+                    }
+
+                    $grown = grow(1, fn($x) => $x + 1);
+                    $turned = turn("asc", fn($x) => $x === "asc" ? "desc" : "asc");',
+                'assertions' => [
+                    '$turned===' => "'asc'|'desc'",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'carryTakesTheParentClassTheClosureReturns' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /**
+                     * @template T
+                     * @param T $init
+                     * @param callable(T): T $f
+                     * @return T
+                     */
+                    function iterate(mixed $init, callable $f): mixed {
+                        return $f($init);
+                    }
+
+                    $animal = iterate(new Dog(), fn(Animal $x): Animal => $x instanceof Dog ? new Animal() : $x);',
+                'assertions' => [
+                    '$animal===' => 'Animal',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'carryStartingAtNullHoldsWhatAnUntypedClosureReturns' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $init
+                     * @param callable(T): T $f
+                     * @return T
+                     */
+                    function iterate(mixed $init, callable $f): mixed {
+                        return $f($init);
+                    }
+
+                    $last = iterate(null, fn($x) => $x === null ? 1 : 2);',
+                'assertions' => [
+                    '$last===' => '1|2|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'carryKeepsTheTypeArgumentsOfAnObjectForAClosureReturningItsClass' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $init
+                     * @param callable(T): T $f
+                     * @return T
+                     */
+                    function iterate(mixed $init, callable $f): mixed {
+                        return $f($init);
+                    }
+
+                    /** @param ArrayObject<int, string> $strings */
+                    function same(ArrayObject $strings): string {
+                        return iterate($strings, fn(ArrayObject $x): ArrayObject => $x)[0] ?? "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'carryBoundByAnotherTemplateKeepsItsInitialValue' => [
+                'code' => '<?php
+                    /**
+                     * @template U
+                     * @template T of U
+                     * @param U $_values
+                     * @param T $init
+                     * @param callable(T): T $f
+                     * @return T
+                     */
+                    function pick(mixed $_values, mixed $init, callable $f): mixed {
+                        return $f($init);
+                    }
+
+                    $picked = pick(1, 1, fn(int $x): int => $x);',
+                'assertions' => [
+                    '$picked===' => '1',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'carryOfTheClassTemplateOfTheReceiverIsWhatTheReceiverHolds' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(private mixed $value) {}
+
+                        /** @param callable(T): T $f */
+                        public function transform(callable $f): void {
+                            $this->value = $f($this->value);
+                        }
+                    }
+
+                    /**
+                     * @param "a"|"b" $x
+                     * @return "a"|"b"
+                     */
+                    function turn(string $x): string {
+                        return $x === "a" ? "b" : "a";
+                    }
+
+                    /** @param Box<"a"|"b"> $box */
+                    function turnBox(Box $box): void {
+                        $box->transform(fn(string $x): string => turn($x));
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'carryAClosureGivesBackKeepsItsLiterals' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $init
+                     * @param callable(T): T $f
+                     * @return T
+                     */
+                    function iterate(mixed $init, callable $f): mixed {
+                        return $f($init);
+                    }
+
+                    /**
+                     * @param "asc"|"desc" $x
+                     * @return "asc"|"desc"
+                     */
+                    function turn(string $x): string {
+                        return $x === "asc" ? "desc" : "asc";
+                    }
+
+                    /** @param "asc"|"desc" $direction */
+                    function untyped(string $direction): string {
+                        return iterate($direction, fn($x) => turn($x));
+                    }
+
+                    /** @param "asc"|"desc" $direction */
+                    function typed(string $direction): string {
+                        return iterate($direction, fn(string $x): string => turn($x));
+                    }
+
+                    $turned = iterate("asc", fn(string $x): string => turn($x));',
+                'assertions' => [
+                    '$turned===' => "'asc'|'desc'",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'carryIsWhatTheClosureReturnsRatherThanWhatItDeclares' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {
+                        public function bark(): self {
+                            return $this;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $init
+                     * @param callable(T): T $f
+                     * @return T
+                     */
+                    function iterate(mixed $init, callable $f): mixed {
+                        return $f($init);
+                    }
+
+                    /**
+                     * @param positive-int $x
+                     * @return positive-int
+                     */
+                    function increment(int $x): int {
+                        return $x + 1;
+                    }
+
+                    /** @param positive-int $int */
+                    function incrementOnce(int $int): int {
+                        return iterate($int, fn(int $x): int => increment($x));
+                    }
+
+                    $dog = iterate(new Dog(), fn($x): Animal => $x->bark());',
+                'assertions' => [
+                    '$dog===' => 'Dog',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'elementsAClosureMapsKeepTheirLiterals' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param list<T> $items
+                     * @param callable(T): T $f
+                     * @return list<T>
+                     */
+                    function map(array $items, callable $f): array {
+                        return array_map($f, $items);
+                    }
+
+                    /**
+                     * @param "asc"|"desc" $x
+                     * @return "asc"|"desc"
+                     */
+                    function turn(string $x): string {
+                        return $x === "asc" ? "desc" : "asc";
+                    }
+
+                    $turned = map(["asc", "desc"], fn($x) => turn($x));
+                    $rows = map([["id" => 1, "parent" => null]], fn($row) => $row);',
+                'assertions' => [
+                    '$turned===' => "list<'asc'|'desc'>",
+                    '$rows===' => 'list<array{id: 1, parent: null}>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'carryStartingAtAnArrayMayGetMoreItems' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $init
+                     * @param callable(T): T $f
+                     * @return T
+                     */
+                    function iterate(mixed $init, callable $f): mixed {
+                        return $f($init);
+                    }
+
+                    $grown = iterate(["a" => 0], fn(array $x): array => $x + ["b" => 1]);
+                    $longer = iterate([1], fn(array $x): array => [...$x, 2]);
+                    iterate(["a" => null], fn(array $x): array => ["a" => $x]);',
+                'assertions' => [
+                    '$grown===' => 'array{a: 0, b?: 1}',
+                    '$longer===' => 'non-empty-list<int>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'carryKeepsTheItemsOfAnArrayForAClosureReturningANativeArray' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $init
+                     * @param callable(T): T $f
+                     * @return T
+                     */
+                    function iterate(mixed $init, callable $f): mixed {
+                        return $f($init);
+                    }
+
+                    /** @var list<int> $ints */
+                    $ints = [];
+                    $list = iterate($ints, fn(array $x): array => [...$x, 1]);',
+                'assertions' => [
+                    '$list===' => 'list<int>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'closureBeforeAnAssigningArgumentIsAnalysedFirst' => [
                 'code' => '<?php
                     /**
@@ -14632,6 +15095,57 @@ final class FunctionTemplateTest extends TestCase
                         return $parameter($value);
                     }',
                 'error_message' => 'InvalidArgument',
+            ],
+            'carryOfATypedClosureReturningAnotherType' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $init
+                     * @param callable(T): T $f
+                     * @return T
+                     */
+                    function iterate(mixed $init, callable $f): mixed {
+                        return $f($init);
+                    }
+
+                    iterate(0, fn(int $x): string => "a");',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:21' . ' - Type \'a\'|0 should be a subtype of int',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'carryOfAnUntypedClosureThatCannotTakeWhatItReturns' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $init
+                     * @param callable(T): T $f
+                     * @return T
+                     */
+                    function iterate(mixed $init, callable $f): mixed {
+                        return $f($init);
+                    }
+
+                    iterate(0, fn($x) => "a" . (string) ($x + 1));',
+                'error_message' => 'PossiblyInvalidOperand - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:58',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'carryStartingAtAValueTheClosureDoesNotTake' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $init
+                     * @param callable(T): T $f
+                     * @return T
+                     */
+                    function iterate(mixed $init, callable $f): mixed {
+                        return $f($init);
+                    }
+
+                    iterate("a", fn(int $x): int => $x);',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:21' . ' - Type \'a\'|int should be a subtype of int',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'templateBoundedByItselfRejectsAnObjectOfTheBoundOfAnother' => [
                 'code' => '<?php

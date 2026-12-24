@@ -614,7 +614,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         // an unpacked argument may be empty and leave the default of a parameter, which is only read when the arguments
         // are matched
-        if (array_any($stmt->getArgs(), static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack)) {
+        if (!$is_first_class_callable
+            && array_any($stmt->getArgs(), static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack)
+        ) {
             foreach ($already_inferred_lower_bounds as $template_name => $bounds_by_class) {
                 foreach ($bounds_by_class as $defining_class => $bounds) {
                     $already_inferred_lower_bounds[$template_name][$defining_class] = [
