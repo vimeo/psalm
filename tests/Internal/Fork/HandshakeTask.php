@@ -22,12 +22,12 @@ use function getmypid;
  * @psalm-api
  * @implements Task<string, true, array{string, int}>
  */
-final class HandshakeTask implements Task
+final readonly class HandshakeTask implements Task
 {
     /**
      * @psalm-mutation-free
      */
-    public function __construct(private readonly string $input)
+    public function __construct(private string $input)
     {
     }
 

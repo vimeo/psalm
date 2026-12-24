@@ -31,8 +31,8 @@ use function preg_quote;
 use function set_include_path;
 use function set_time_limit;
 use function sort;
+use function str_contains;
 use function str_replace;
-use function strpos;
 use function sys_get_temp_dir;
 use function tempnam;
 use function unlink;
@@ -96,7 +96,7 @@ final class IncludeTest extends TestCase
         string $error_message,
         array $directories = [],
     ): void {
-        if (strpos($this->getTestName(), 'SKIPPED-') !== false) {
+        if (str_contains($this->getTestName(), 'SKIPPED-')) {
             $this->markTestSkipped();
         }
 
