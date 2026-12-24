@@ -63,7 +63,8 @@ When `composer.json` has a script running Psalm, use it for `vendor/bin/psalm`, 
 Reading a run:
 
 - Exit code `0`: no errors, but INFO issues may be left. `2`: errors, or a type coverage below the minimum. `1`:
-  Psalm itself failed, which says nothing about the code. Read it straight after the command: a pipe such as
+  Psalm itself failed, which says nothing about the code. `124`: the run stopped at its `--timeout`, and only the
+  files it analysed were checked. Read it straight after the command: a pipe such as
   `| tail` reports its own, and empty output can be a clean run or a crash.
 - The command line hides INFO issues without `--show-info=true`; `psalm_check` and the JSON report have them. The
   command line also shows the issues of the baseline as INFO, which `psalm_check` leaves out.
