@@ -15,6 +15,7 @@ use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElse\IfAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
@@ -80,6 +81,7 @@ final class IfConditionalAnalyzer
         $entry_clauses = [];
         $condition_context = $outer_context;
         $negated_phantom_classes_before_cond = $outer_context->negated_phantom_classes;
+        $phantom_functions_before_cond = $outer_context->phantom_functions;
 
         // used when evaluating elseifs
         if ($if_scope->negated_clauses) {
@@ -206,6 +208,14 @@ final class IfConditionalAnalyzer
         }
         if ($codebase->alter_code) {
             $if_context->branch_point = $branch_point;
+        }
+
+        if ($outer_context->phantom_functions !== $phantom_functions_before_cond) {
+            // the functions that exist where the condition holds may be missing in the else and after the if
+            $outer_context->phantom_functions = $phantom_functions_before_cond + array_diff_key(
+                $outer_context->phantom_functions,
+                GuardedClasses::functionsWhenResult($statements_analyzer, $cond, true),
+            );
         }
 
         // we need to clone the current context so our ongoing updates

@@ -1097,7 +1097,9 @@ final class AtomicStaticCallAnalyzer
                 return true;
             }
 
-            if (!$context->check_methods) {
+            if (!$context->check_methods
+                || (!$naive_method_exists && isset($context->phantom_functions[strtolower((string) $method_id)]))
+            ) {
                 if (!$args_analyzed && ArgumentsAnalyzer::analyze(
                     $statements_analyzer,
                     $args,
