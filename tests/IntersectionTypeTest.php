@@ -59,6 +59,75 @@ final class IntersectionTypeTest extends TestCase
                     '$generic===' => 'G<int>&B|null',
                 ],
             ],
+            'intersectionsOfTheSameTypesInAnotherOrderAreOneTypeOfAUnion' => [
+                'code' => '<?php
+                    interface Data {}
+                    interface A {}
+                    interface B {}
+
+                    /** @return A&Data */
+                    function aData(): Data {
+                        throw new Exception();
+                    }
+
+                    /** @return Data&A */
+                    function dataA(): Data {
+                        throw new Exception();
+                    }
+
+                    /** @return Data&A&B */
+                    function dataAB(): Data {
+                        throw new Exception();
+                    }
+
+                    /** @return Data&B&A */
+                    function dataBA(): Data {
+                        throw new Exception();
+                    }
+
+                    /** @return Data&B */
+                    function dataB(): Data {
+                        throw new Exception();
+                    }
+
+                    $two = rand(0, 1) ? aData() : dataA();
+                    $three = rand(0, 1) ? dataAB() : dataBA();
+                    $other = rand(0, 1) ? dataA() : dataB();',
+                'assertions' => [
+                    '$two===' => 'A&Data',
+                    '$three===' => 'Data&A&B',
+                    '$other===' => 'Data&A|Data&B',
+                ],
+            ],
+            'unionNarrowedToAnInterfaceHoldsTheIntersectionOnce' => [
+                'code' => '<?php
+                    interface Data {}
+                    interface A {}
+
+                    /** @return Data|Data&A */
+                    function dataOrA(): Data {
+                        throw new Exception();
+                    }
+
+                    function data(): Data {
+                        throw new Exception();
+                    }
+
+                    $d = dataOrA();
+                    $narrowed = $d instanceof A ? $d : null;
+
+                    $e = data();
+                    $x = (bool) rand(0, 1);
+                    $inLoop = null;
+                    while ($e instanceof A && $x) {
+                        $inLoop = $e;
+                        $x = (bool) rand(0, 1);
+                    }',
+                'assertions' => [
+                    '$narrowed===' => 'A&Data|null',
+                    '$inLoop===' => 'A&Data|null',
+                ],
+            ],
             'objectShapesOfAnIntersectionAreMerged' => [
                 'code' => '<?php
                     class Card {}
