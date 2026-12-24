@@ -926,7 +926,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
     ): ?PhpParser\Node\Expr {
         foreach ($node->getSubNodeNames() as $name) {
             $is_sub_target = self::isTarget($node, $name, $is_target);
-            // what is assigned is analysed before where it goes
+            // what is assigned is analysed before where it goes, except for the keys there (they are analysed first)
             $sub_position = ($node instanceof PhpParser\Node\Expr\Assign
                     || $node instanceof PhpParser\Node\Expr\AssignRef)
                 && $name === 'var'

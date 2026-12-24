@@ -2130,6 +2130,27 @@ final class PropertyTypeTest extends TestCase
                     '$k===' => '1',
                 ],
             ],
+            'keysOfTheObjectOfAPropertyWrittenFromItsValueAreEvaluatedOnce' => [
+                'code' => '<?php
+                    final class Node {
+                        public int $n = 0;
+                        /** @var array<int, int> */
+                        public array $list = [0];
+                        /** @var array<int, Node> */
+                        public array $nodes = [];
+                    }
+
+                    $node = new Node();
+                    $i = 0;
+                    $node->nodes[$i++]->list[0]++;
+
+                    $j = 0;
+                    $node->nodes[$j++]->nodes[$j++]->n += 1;',
+                'assertions' => [
+                    '$i===' => '1',
+                    '$j===' => '2',
+                ],
+            ],
             'nameOfAnIncrementedStaticPropertyIsEvaluatedOnce' => [
                 'code' => '<?php
                     final class Counter {
