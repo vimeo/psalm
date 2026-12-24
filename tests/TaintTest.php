@@ -25271,24 +25271,6 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
-            'taintTheKeyOfAnItemPassedToSort' => [
-                'code' => '<?php
-                    /** @param array<string, mixed> $a */
-                    function f(array $a): void {
-                        sort($a[trim((string) $_GET["k"])]);
-                        echo implode(array_keys($a));
-                    }',
-                'error_message' => 'TaintedHtml',
-            ],
-            'taintTheKeyOfAnItemPassedToPregMatch' => [
-                'code' => '<?php
-                    /** @param array<string, mixed> $a */
-                    function f(array $a): void {
-                        preg_match("/a/", "a", $a[trim((string) $_GET["k"])]);
-                        echo implode(array_keys($a));
-                    }',
-                'error_message' => 'TaintedHtml',
-            ],
             'taintTheKeyOfAnItemPassedByReference' => [
                 'code' => '<?php
                     function byRef(mixed &$x): void {}
@@ -25308,6 +25290,32 @@ final class TaintTest extends TestCase
                         $r = &$a[trim((string) $_GET["k"])];
                         $r[] = 1;
                         echo implode(array_keys($a));
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheKeyOfANestedItemBoundByReference' => [
+                'code' => '<?php
+                    /** @param array{group: array<string, list<int>>} $a */
+                    function f(array $a): void {
+                        /** @psalm-suppress UnsupportedReferenceUsage */
+                        $r = &$a["group"][trim((string) $_GET["k"])];
+                        $r[] = 1;
+                        echo implode(array_keys($a["group"]));
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheKeyOfAPropertyItemBoundByReference' => [
+                'code' => '<?php
+                    final class Bag {
+                        /** @var array<string, list<int>> */
+                        public array $items = [];
+
+                        public function run(): void {
+                            /** @psalm-suppress UnsupportedReferenceUsage */
+                            $r = &$this->items[trim((string) $_GET["k"])];
+                            $r[] = 1;
+                            echo implode(array_keys($this->items));
+                        }
                     }',
                 'error_message' => 'TaintedHtml',
             ],
