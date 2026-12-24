@@ -17,7 +17,6 @@ use function implode;
 use function ksort;
 use function str_starts_with;
 use function strlen;
-use function strpos;
 use function substr;
 
 /**
@@ -410,19 +409,19 @@ final class ClosureCallSearch
                     $steps[$to_id] = $effect;
                 }
             }
+        }
 
+        [$unspecialized_id, $call] = TaintFlowGraph::splitSpecializedId($id);
+
+        if (isset($edges[$id]) && ($call === null || !DataFlowNode::isGivenToBody($unspecialized_id))) {
             return $steps;
         }
 
-        $separator = strpos($id, TaintFlowGraph::SPECIALIZATION_SEPARATOR);
-
-        if ($separator !== false) {
-            $call = substr($id, $separator + strlen(TaintFlowGraph::SPECIALIZATION_SEPARATOR));
-
+        if ($call !== null) {
             // the calls of an impure function-like share its body: it is left through any of them
-            return [
-                substr($id, 0, $separator) => isset($despecialized_calls[$call]) ? self::NOTHING : self::ENTER . $call,
-            ];
+            $steps[$unspecialized_id] = isset($despecialized_calls[$call]) ? self::NOTHING : self::ENTER . $call;
+
+            return $steps;
         }
 
         foreach ($specializations[$id] ?? [] as $call => $to_id) {
