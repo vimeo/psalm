@@ -242,7 +242,7 @@ final class BuiltinCallArguments
      *
      * @param array<int, PhpParser\Node\Arg> $args
      */
-    private static function dependOnTheirOrder(StatementsAnalyzer $statements_analyzer, array $args): bool
+    public static function dependOnTheirOrder(StatementsAnalyzer $statements_analyzer, array $args): bool
     {
         $writing_arg = null;
 
