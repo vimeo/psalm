@@ -1024,6 +1024,34 @@ final class ClassTemplateExtendsTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'inheritedConstructorBindsATemplateGivenInsideAnExtendedTypeByAnUnpackedArgument' => [
+                'code' => '<?php
+                    /** @template A */
+                    class Holder {
+                        /**
+                         * @param A $first
+                         * @param A ...$rest
+                         */
+                        public function __construct(public mixed $first, mixed ...$rest) {}
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Holder<list<T>>
+                     */
+                    final class ListHolder extends Holder {}
+
+                    /** @var list<list<int>> $lists */
+                    $lists = [];
+                    $beside_another = new ListHolder(["a"], ...$lists);
+                    $alone = new ListHolder(...[["a"], [1]]);',
+                'assertions' => [
+                    '$beside_another' => 'ListHolder<int|string>',
+                    '$alone' => 'ListHolder<int|string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'inheritedConstructorBindsTheTemplatesOfAMapGivenInsideAnExtendedType' => [
                 'code' => '<?php
                     /** @template A */
