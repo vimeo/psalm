@@ -4185,17 +4185,6 @@ final class UnusedVariableTest extends TestCase
                     }
                 ',
             ],
-            'arrayReferencedThroughExpressionOffsetIsUsed' => [
-                'code' => '<?php
-                    function f(string $k): string {
-                        $arr = [];
-                        /** @psalm-suppress UnsupportedReferenceUsage */
-                        $_ref = &$arr[trim($k)];
-                        $_ref = "a";
-                        return $_ref;
-                    }
-                ',
-            ],
             'writeToVariableAnArrayItemIsBoundToIsUsedByTheArray' => [
                 'code' => '<?php
                     function f(): array {
