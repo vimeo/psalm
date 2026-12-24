@@ -1306,7 +1306,7 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                 'output' => '<?php
                     class A {
                         /**
-                         * @param static|null $a
+                         * @param null|static $a
                          */
                         public function foo($a = null): void {
                         }
