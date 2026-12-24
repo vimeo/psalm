@@ -681,7 +681,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $context->cond_referenced_var_ids[$call_var_id] = true;
 
                 // on the call as written, which conditions read: its arguments may be named
-                $real_stmt->setAttribute('memoizable', $call_var_id);
+                $real_stmt->setAttribute('function_call_id', $call_var_id);
             }
 
             // not remembered: the next call may be where the check doesn't hold

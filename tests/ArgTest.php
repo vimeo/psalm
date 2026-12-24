@@ -1404,16 +1404,6 @@ final class ArgTest extends TestCase
                 'ignored_issues' => ['DeprecatedMethod', 'InsecureCookie'],
                 'php_version' => '8.1',
             ],
-            'namedArgumentsOfParametersTheSignaturesHaveAtDifferentPositions' => [
-                'code' => '<?php
-                    /** @param resource $dba */
-                    function fetch($dba): string|false {
-                        return dba_fetch(skip: 1, dba: $dba, key: "a");
-                    }',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.2',
-            ],
             'argumentUnpackingLiteral' => [
                 'code' => '<?php
                     function add(int $a, int $b, int $c) : int {
@@ -3591,6 +3581,35 @@ final class ArgTest extends TestCase
                 'error_message' => 'InvalidNamedArgument',
                 'error_levels' => ['InsecureCookie'],
                 'php_version' => '8.0',
+            ],
+            'namedArgumentOfTheVariadicParameterOfArrayUdiff' => [
+                'code' => '<?php
+                    array_udiff(array: [1], rest: [2], arr3: static fn(int $a, int $b): int => $a <=> $b);',
+                'error_message' => 'InvalidNamedArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'namedArgumentOfTheVariadicParameterOfArrayUdiffUassoc' => [
+                'code' => '<?php
+                    array_udiff_uassoc(
+                        array: [1],
+                        arr2: [2],
+                        value_compare_func: static fn(int $a, int $b): int => $a <=> $b,
+                        key_compare_func: static fn(int $a, int $b): int => $a <=> $b,
+                    );',
+                'error_message' => 'InvalidNamedArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'namedArgumentOfDbaFetchForTheHandleHasTheNameOfPhp82' => [
+                'code' => '<?php
+                    /** @param resource $dba */
+                    function fetch($dba): string|false {
+                        return dba_fetch(key: "a", skip: $dba);
+                    }',
+                'error_message' => 'InvalidNamedArgument',
+                'error_levels' => [],
+                'php_version' => '8.2',
             ],
             'namedArgumentWithANameOnlyPsalmGaveToASignature' => [
                 'code' => '<?php
