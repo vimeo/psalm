@@ -219,6 +219,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
      * The receivers a type stands for, one for each type of the union that bounds a template in it: `T of A|B` is
      * called as `A|B` is, `Foo&T` as `(Foo&A)|(Foo&B)`. The templates of each have a single type as their bound.
      *
+     * @param bool $is_intersection whether the type is a member of an intersection, or the bound of one
      * @return non-empty-list<Atomic>
      * @psalm-pure
      */
@@ -237,17 +238,32 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             return [$type];
         }
 
+        return self::splitUnionBoundsOfMembers($type, $is_intersection);
+    }
+
+    /**
+     * @return non-empty-list<TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject>
+     * @psalm-pure
+     */
+    private static function splitUnionBoundsOfMembers(
+        TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject $type,
+        bool $is_intersection,
+    ): array {
         $receivers = [$type];
 
         if ($type instanceof TTemplateParam) {
+            $is_intersection = $is_intersection || $type->extra_types !== [];
             $bounds = array_values($type->as->getAtomicTypes());
 
             // `T&Foo` with `T of A|null` is never null
-            if ($is_intersection || $type->extra_types) {
+            if ($is_intersection) {
                 $bounds = array_values(array_filter($bounds, self::mayBeAnObject(...))) ?: $bounds;
             }
 
-            $split_bounds = array_merge(...array_map(self::splitUnionBounds(...), $bounds));
+            $split_bounds = array_merge(...array_map(
+                static fn(Atomic $bound): array => self::splitUnionBounds($bound, $is_intersection),
+                $bounds,
+            ));
 
             if ($split_bounds !== [$type->as->getSingleAtomic()]) {
                 $receivers = array_map(
@@ -258,7 +274,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         }
 
         foreach ($type->extra_types as $key => $member) {
-            $split_members = self::splitUnionBounds($member, true);
+            $split_members = self::splitUnionBoundsOfMembers($member, true);
 
             if ($split_members === [$member]) {
                 continue;
