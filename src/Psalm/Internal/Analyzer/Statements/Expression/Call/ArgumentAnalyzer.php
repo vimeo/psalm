@@ -2283,6 +2283,7 @@ final class ArgumentAnalyzer
                                         $method_name,
                                         $context->self,
                                     )
+                                    && !isset($context->phantom_functions[strtolower((string) $function_id_part)])
                                 ) {
                                     $non_existent_method_ids[] = $function_id_part;
                                 }
@@ -2293,9 +2294,7 @@ final class ArgumentAnalyzer
                                 && count($non_existent_method_ids) === count($function_id_parts)
                                 && !$param_type->hasString()
                                 && !$param_type->hasArray()
-                                // is_callable() and method_exists() may guard the callable a variable holds
-                                && ($context->check_methods
-                                    || CallAnalyzer::getFunctionIdsFromCallableArg($statements_analyzer, $input_expr))
+                                && $context->check_methods
                             ) {
                                 if (MethodAnalyzer::checkMethodExists(
                                     $codebase,
