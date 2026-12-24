@@ -312,6 +312,30 @@ final class MissingPropertyTypeTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingPropertyType'],
                 'safe_types' => true,
             ],
+            'StaticPropertyTypeForbidden' => [
+                'input' => '<?php
+                    class A {
+                        public $v;
+
+                        public function __construct() {
+                            $this->v = $this;
+                        }
+                    }',
+                'output' => '<?php
+                    class A {
+                        /**
+                         * @var static
+                         */
+                        public $v;
+
+                        public function __construct() {
+                            $this->v = $this;
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
             'addMissingUnionTypeSetInBranches74' => [
                 'input' => '<?php
                     class A {
