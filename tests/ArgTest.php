@@ -2416,6 +2416,68 @@ final class ArgTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'variadicParamTakesNothingFromTheShapesOfAUnionTheOtherParamsUseUp' => [
+                'code' => '<?php
+                    function join_all(string $first, string ...$rest): void {
+                        echo $first, count($rest);
+                    }
+
+                    function add(string $label, int ...$numbers): void {
+                        echo $label, count($numbers);
+                    }
+
+                    /** @param list{string}|ArrayIterator<int, mixed> $args */
+                    function f(array|ArrayIterator $args): void {
+                        join_all(...$args);
+                    }
+
+                    /** @param array{0: string, 5: int}|array{3: string} $args */
+                    function g(array $args): void {
+                        add(...$args);
+                    }
+
+                    add("total", ...[]);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'variadicParamTakesNothingFromAnUnpackedListOrNullTheOtherParamsUseUp' => [
+                'code' => '<?php
+                    function add(string $label, int ...$numbers): void {
+                        echo $label, count($numbers);
+                    }
+
+                    /** @param list{string}|null $args */
+                    function f(?array $args): void {
+                        add(...$args);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArgument'],
+            ],
+            'variadicParamOfAClosureTakesTheNamedElementsNoOtherParamTakes' => [
+                'code' => '<?php
+                    $add = function (string $label, int ...$numbers): void {
+                        echo $label, count($numbers);
+                    };
+
+                    $add(...["label" => "total", "first" => 1]);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'variadicByRefParamTakesTheElementsAfterTheOtherParams' => [
+                'code' => '<?php
+                    final class Sum {
+                        public function __construct(string $label, int &...$numbers) {
+                            echo $label, count($numbers);
+                        }
+                    }
+
+                    /** @param array{5: string, 2: int} $args */
+                    function f(array $args): void {
+                        new Sum(...$args);
+                    }',
+            ],
             'nonEmptyScalarParamAcceptsTruthyScalars' => [
                 'code' => '<?php
                     /** @param non-empty-scalar $n */
