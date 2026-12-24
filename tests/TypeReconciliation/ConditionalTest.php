@@ -15619,6 +15619,24 @@ final class ConditionalTest extends TestCase
                     }',
                 'error_message' => 'UndefinedConstant',
             ],
+            'ifBodyOfNegatedAndDoesNotKnowTheInterfaceItChecked' => [
+                'code' => '<?php
+                    function run(bool $y): void {
+                        if (!(interface_exists("MissingInterface") && $y)) {
+                            echo MissingInterface::class;
+                        }
+                    }',
+                'error_message' => 'UndefinedClass',
+            ],
+            'ifBodyOfNegatedAndDoesNotKnowTheFileItChecked' => [
+                'code' => '<?php
+                    function run(bool $y): void {
+                        if (!(!file_exists("missing_file.php") && $y)) {
+                            require "missing_file.php";
+                        }
+                    }',
+                'error_message' => 'MissingFile',
+            ],
             'mixedVarTestedByAConditionThatMayAssignAnotherVarIsReported' => [
                 'code' => '<?php
                     function run(array $row): void {
