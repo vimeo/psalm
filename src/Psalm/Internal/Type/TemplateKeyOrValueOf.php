@@ -77,12 +77,32 @@ final class TemplateKeyOrValueOf
     }
 
     /**
-     * What key-of<properties-of<T>> or value-of<properties-of<T>> of a template T stands for until T is known: what
-     * it was narrowed to, or the keys or values of any properties; null if it isn't of properties-of<T>
+     * Whether the type is key-of<properties-of<T>> or value-of<properties-of<T>> of a template T
+     *
+     * @psalm-assert-if-true TKeyOf|TValueOf $type
+     * @psalm-pure
      */
-    public static function getPropertiesOfBound(TKeyOf|TValueOf $type, Codebase $codebase): ?Union
+    public static function isOfPropertiesOfATemplate(Atomic $type): bool
     {
-        if (!self::holdsPropertiesOfATemplate($type->type)) {
+        return ($type instanceof TKeyOf || $type instanceof TValueOf) && self::holdsPropertiesOfATemplate($type->type);
+    }
+
+    /**
+     * What key-of<T> or value-of<T> of a template T, or key-of<properties-of<T>> or value-of<properties-of<T>>,
+     * stands for until T is known: the keys or values of T's `as`, or what the properties were narrowed to, or the keys
+     * or values of any properties; null for another type
+     */
+    public static function getBound(Atomic $type, Codebase $codebase): ?Union
+    {
+        if ($type instanceof TTemplateKeyOf) {
+            return TKeyOf::getArrayKeyType($type->as);
+        }
+
+        if ($type instanceof TTemplateValueOf) {
+            return TValueOf::getValueType($type->as, $codebase);
+        }
+
+        if (!self::isOfPropertiesOfATemplate($type)) {
             return null;
         }
 

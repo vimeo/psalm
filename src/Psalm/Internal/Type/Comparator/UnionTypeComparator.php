@@ -33,7 +33,6 @@ use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIntersection;
 use Psalm\Type\Atomic\TIterable;
-use Psalm\Type\Atomic\TKeyOf;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
@@ -50,7 +49,6 @@ use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\Atomic\TTypeVariable;
-use Psalm\Type\Atomic\TValueOf;
 use Psalm\Type\RecursiveUnion;
 use Psalm\Type\Union;
 
@@ -932,7 +930,8 @@ final class UnionTypeComparator
             if ($expand_template_projections
                 && ($input_part instanceof TTemplateKeyOf
                     || $input_part instanceof TTemplateValueOf
-                    || $input_part instanceof TTemplateIndexedAccess)
+                    || $input_part instanceof TTemplateIndexedAccess
+                    || TemplateKeyOrValueOf::isOfPropertiesOfATemplate($input_part))
             ) {
                 $bound_parts = self::getTypeParts($codebase, new Union([$input_part]), true);
 
@@ -1129,6 +1128,7 @@ final class UnionTypeComparator
                 || $part instanceof TTemplateKeyOf
                 || $part instanceof TTemplateValueOf
                 || $part instanceof TTemplateIndexedAccess
+                || TemplateKeyOrValueOf::isOfPropertiesOfATemplate($part)
                 || self::isExpandable($codebase, $part)
             ) {
                 return true;
@@ -1908,7 +1908,10 @@ final class UnionTypeComparator
     public static function hasTemplateKeyOrValueOf(Union $type): bool
     {
         foreach ($type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof TTemplateKeyOf || $atomic_type instanceof TTemplateValueOf) {
+            if ($atomic_type instanceof TTemplateKeyOf
+                || $atomic_type instanceof TTemplateValueOf
+                || TemplateKeyOrValueOf::isOfPropertiesOfATemplate($atomic_type)
+            ) {
                 return true;
             }
         }
@@ -2065,33 +2068,15 @@ final class UnionTypeComparator
     ): array {
         $atomic_types = [];
         foreach ($union_type->getAtomicTypes() as $atomic_type) {
-            if ($expand_template_projections
-                && ($atomic_type instanceof TTemplateKeyOf
-                    || $atomic_type instanceof TTemplateValueOf
-                    || $atomic_type instanceof TTemplateIndexedAccess)
-            ) {
-                if ($atomic_type instanceof TTemplateKeyOf) {
-                    $bound = TKeyOf::getArrayKeyType($atomic_type->as);
-                } elseif ($atomic_type instanceof TTemplateValueOf) {
-                    $bound = TValueOf::getValueType($atomic_type->as, $codebase);
-                } else {
-                    $value_of = $atomic_type->getValueOf();
-                    $bound = $value_of ? TValueOf::getValueType($value_of->as, $codebase) : null;
-                }
+            if ($expand_template_projections) {
+                // T[K] is one of the values of T
+                $value_of = $atomic_type instanceof TTemplateIndexedAccess ? $atomic_type->getValueOf() : $atomic_type;
+                $bound = $value_of ? TemplateKeyOrValueOf::getBound($value_of, $codebase) : null;
 
                 if ($bound !== null) {
                     array_push($atomic_types, ...self::getTypeParts($codebase, $bound, true));
                     continue;
                 }
-            }
-
-            // like key-of<T>: the properties of a template are known once it is
-            if ($expand_template_projections
-                && ($atomic_type instanceof TKeyOf || $atomic_type instanceof TValueOf)
-                && ($bound = TemplateKeyOrValueOf::getPropertiesOfBound($atomic_type, $codebase)) !== null
-            ) {
-                array_push($atomic_types, ...self::getTypeParts($codebase, $bound, true));
-                continue;
             }
 
             if (!self::isExpandable($codebase, $atomic_type)) {

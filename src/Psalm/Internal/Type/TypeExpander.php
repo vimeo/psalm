@@ -671,15 +671,7 @@ final class TypeExpander
                 $atomic = $atomic->getValueOf() ?? $atomic;
             }
 
-            if ($atomic instanceof TTemplateKeyOf || $atomic instanceof TTemplateValueOf) {
-                $bound = $atomic instanceof TTemplateKeyOf
-                    ? TKeyOf::getArrayKeyType($atomic->as)
-                    : TValueOf::getValueType($atomic->as, $codebase);
-            } elseif ($atomic instanceof TKeyOf || $atomic instanceof TValueOf) {
-                $bound = TemplateKeyOrValueOf::getPropertiesOfBound($atomic, $codebase);
-            } else {
-                continue;
-            }
+            $bound = TemplateKeyOrValueOf::getBound($atomic, $codebase);
 
             if ($bound === null) {
                 continue;

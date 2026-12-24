@@ -1909,9 +1909,8 @@ final class TypeCombiner
         if ($type instanceof TKeyOf || $type instanceof TValueOf) {
             $existing_type = $combination->value_types[$type_key] ?? null;
 
-            // the narrowed keys or values of properties-of<T> are joined
-            if ((($type instanceof TKeyOf && $existing_type instanceof TKeyOf)
-                    || ($type instanceof TValueOf && $existing_type instanceof TValueOf))
+            // the narrowed keys or values of properties-of<T> are joined: a type under the same key is of the same kind
+            if (($existing_type instanceof TKeyOf || $existing_type instanceof TValueOf)
                 && ($existing_type->bound !== null || $type->bound !== null)
             ) {
                 $type = TemplateKeyOrValueOf::withBound(
