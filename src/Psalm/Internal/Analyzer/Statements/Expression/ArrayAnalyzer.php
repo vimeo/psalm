@@ -13,6 +13,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\DataFlowGraph;
+use Psalm\Internal\Codebase\InterpreterArguments;
 use Psalm\Internal\Codebase\NosqlEqualityOperand;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Perf;
@@ -684,11 +685,11 @@ final class ArrayAnalyzer
                         && $key_type->isSingleAtomic()
                         && ($single_key_type = $key_type->getSingleAtomic()) instanceof TIntRange
                     ) {
-                        $statements_analyzer->getTaintFlowGraphWithSuppressed()?->addLowestIntKey(
+                        $array_creation_info->lowest_int_keys[] = [
                             $item_value_type->parent_nodes,
                             $item_node,
                             $single_key_type->min_bound,
-                        );
+                        ];
                     }
                 }
 
@@ -1199,7 +1200,7 @@ final class ArrayAnalyzer
                     }
 
                     $graph->addPath($value_node, $unpacked_node, 'arrayvalue-assignment');
-                    $taint_flow_graph?->addLowestIntKey([$value_node], $unpacked_node, $min_int_key);
+                    $array_creation_info->lowest_int_keys[] = [[$value_node], $unpacked_node, $min_int_key];
                     $graph->addPath($key_node, $unpacked_node, 'arraykey-assignment');
                 } elseif (!$has_item_paths) {
                     continue;
@@ -1207,6 +1208,17 @@ final class ArrayAnalyzer
 
                 $graph->addNode($unpacked_node);
                 $parent_nodes[$unpacked_node->id] = $unpacked_node;
+            }
+        }
+
+        if ($array_creation_info->lowest_int_keys !== []
+            && ($taint_flow_graph = $statements_analyzer->getTaintFlowGraphWithSuppressed())
+        ) {
+            // the type of a command built apart from its call may not tell the code an interpreter runs (`bash -c`)
+            $runs_code = $array_type instanceof TKeyedArray && InterpreterArguments::getSinks($array_type) !== [];
+
+            foreach ($array_creation_info->lowest_int_keys as [$from_nodes, $node, $lowest_int_key]) {
+                $taint_flow_graph->addLowestIntKey($from_nodes, $node, $runs_code ? null : $lowest_int_key);
             }
         }
 
