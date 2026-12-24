@@ -24,7 +24,7 @@ Times are integer microseconds (`_us`), sizes integer bytes (`_bytes`). Every `s
 
 |Key|Content|
 |---|---|
-|`env`|Psalm, PHP and OS versions, whether this is the process Psalm restarted (`restarted`; the restart itself happens before it and is not in the profile), extensions, thread counts, cache mode, the process id (`pid`), the names of the options given, and `traceparent` when the `TRACEPARENT` environment variable holds a valid W3C trace context|
+|`env`|Psalm, PHP and OS versions, whether this is the process Psalm restarted (`restarted`; the restart itself happens before it and is not in the profile), extensions, thread counts, cache mode, the process id (`pid`), and the names of the options given|
 |`totals`|Wall and CPU time, peak memory, file and issue counts|
 |`stages`|The main process, stage by stage|
 |`steps`|Finer parts of some stages, in the main process|

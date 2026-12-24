@@ -17,12 +17,10 @@ use function basename;
 use function count;
 use function dirname;
 use function getcwd;
-use function getenv;
 use function getmypid;
 use function getrusage;
 use function hrtime;
 use function intdiv;
-use function is_string;
 use function ksort;
 use function max;
 use function memory_get_peak_usage;
@@ -1000,20 +998,6 @@ final class Collector
         }
 
         return self::isAbsolute($path) ? $path : $base . '/' . $path;
-    }
-
-    /**
-     * The `TRACEPARENT` environment variable if it is a valid W3C Trace Context header (version 00)
-     */
-    public static function traceparent(): ?string
-    {
-        $value = getenv('TRACEPARENT');
-
-        // version 00, and neither id is all zeros
-        return is_string($value)
-            && preg_match('/^00-(?!0{32}-)[0-9a-f]{32}-(?!0{16}-)[0-9a-f]{16}-[0-9a-f]{2}\z/', $value) === 1
-            ? $value
-            : null;
     }
 
     private static function addHook(string $handler, string $hook, int $calls, int $wall_ns): void

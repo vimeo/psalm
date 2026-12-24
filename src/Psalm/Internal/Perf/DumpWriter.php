@@ -52,7 +52,9 @@ use const STDERR;
  * Prints the `--debug-performance` summary and writes its performance profile
  *
  * @internal
+ * @psalm-import-type FileRecord from Collector
  * @psalm-import-type Measurements from Collector
+ * @psalm-import-type PoolRecord from Collector
  * @psalm-type Counts = array{
  *     classlikes: int,
  *     functions: int,
@@ -243,31 +245,7 @@ final class DumpWriter
         }
 
         foreach ($measurements['pools'] as $pool) {
-            $count = 0;
-            $busy_sum = 0;
-            $busy_max = 0;
-            $first_end = PHP_INT_MAX;
-            $last_end = 0;
-            foreach ($pool['workers'] as $worker) {
-                ++$count;
-                $busy_sum += $worker['busy_us'];
-                $busy_max = max($busy_max, $worker['busy_us']);
-                $first_end = min($first_end, $worker['end_us']);
-                $last_end = max($last_end, $worker['end_us']);
-            }
-
-            if ($count === 0) {
-                continue;
-            }
-
-            $out .= sprintf(
-                "\n%s pool: %d workers, %d tasks, busy imbalance %.2f (max / mean), tail %s\n",
-                $pool['role'],
-                $count,
-                $pool['tasks'],
-                $busy_sum > 0 ? $busy_max * $count / $busy_sum : 1.0,
-                self::seconds($last_end - $first_end),
-            );
+            $out .= self::poolSummary($pool, $measurements['files']);
         }
 
         $files = $measurements['files'];
@@ -348,7 +326,7 @@ final class DumpWriter
         $extensions = get_loaded_extensions();
         sort($extensions);
 
-        $env = [
+        return [
             'psalm' => PSALM_VERSION,
             'php' => PHP_VERSION,
             'os' => PHP_OS_FAMILY,
@@ -375,13 +353,72 @@ final class DumpWriter
             'restarted' => XdebugHandler::getRestartSettings() !== null,
             'options' => Collector::optionNames(),
         ];
+    }
 
-        $traceparent = Collector::traceparent();
-        if ($traceparent !== null) {
-            $env['traceparent'] = $traceparent;
+    /**
+     * @param PoolRecord $pool
+     * @param list<FileRecord> $files
+     * @psalm-pure
+     */
+    private static function poolSummary(array $pool, array $files): string
+    {
+        $workers = [];
+        $busy_sum = 0;
+        $busy_max = 0;
+        $first_end = PHP_INT_MAX;
+        $last_end = 0;
+        foreach ($pool['workers'] as $worker) {
+            $workers[$worker['pid']] = $worker;
+            $busy_sum += $worker['busy_us'];
+            $busy_max = max($busy_max, $worker['busy_us']);
+            $first_end = min($first_end, $worker['end_us']);
+            $last_end = max($last_end, $worker['end_us']);
         }
 
-        return $env;
+        if ($workers === []) {
+            return '';
+        }
+
+        $cpu_us = 0;
+        $last_file = null;
+        foreach ($files as $file) {
+            $worker = $workers[$file['pid']] ?? null;
+
+            // the system can give the pid of a worker to one of a later pool
+            if ($worker === null
+                || $file['op'] !== $pool['role']
+                || $file['start_us'] < $worker['start_us']
+                || $file['start_us'] > $worker['end_us']
+            ) {
+                continue;
+            }
+
+            $cpu_us += $file['cpu_us'];
+
+            if ($last_file === null
+                || $file['start_us'] + $file['wall_us'] > $last_file['start_us'] + $last_file['wall_us']
+            ) {
+                $last_file = $file;
+            }
+        }
+
+        $count = count($workers);
+
+        return sprintf(
+            "\n%s pool: %d workers, %d tasks, busy imbalance %.2f (max / mean), cpu %.0f%% of busy time\n  tail %s%s\n",
+            $pool['role'],
+            $count,
+            $pool['tasks'],
+            $busy_sum > 0 ? $busy_max * $count / $busy_sum : 1.0,
+            $busy_sum > 0 ? 100.0 * (float) $cpu_us / (float) $busy_sum : 100.0,
+            self::seconds($last_end - $first_end),
+            $last_file === null ? '' : sprintf(
+                ', last file: %s (%s, started %s into the run)',
+                $last_file['path'],
+                self::seconds($last_file['wall_us']),
+                self::seconds($last_file['start_us']),
+            ),
+        );
     }
 
     /**

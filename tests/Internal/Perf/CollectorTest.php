@@ -13,6 +13,7 @@ use Psalm\Codebase;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ConcatAnalyzer;
 use Psalm\Internal\EventDispatcher;
 use Psalm\Internal\Perf\Collector;
+use Psalm\Internal\Perf\DumpWriter;
 use Psalm\Internal\Type\IntMask;
 use Psalm\Plugin\EventHandler\ClassFilePathProviderInterface;
 use Psalm\Plugin\EventHandler\Event\AddRemoveCallTaintsEvent;
@@ -22,8 +23,6 @@ use Psalm\Type\TaintKind;
 
 use function array_column;
 use function array_map;
-use function getenv;
-use function putenv;
 use function range;
 use function strval;
 
@@ -124,6 +123,54 @@ final class CollectorTest extends TestCase
         $this->assertSame(
             ['parses' => 4, 'cache_hits' => 6],
             $result['parser'],
+        );
+    }
+
+    public function testThePoolSummaryNamesTheFileThatEndedLastAndTheCpuShare(): void
+    {
+        Collector::start(null, []);
+        Collector::poolStart('analysis', 3);
+        Collector::addWorkerData(['end_us' => 3_000_000] + self::workerPerf(101, [
+            ['start_us' => 100_000, 'cpu_us' => 500_000] + self::file('analysis', 'src/A.php', 101, 1_000_000),
+            ['start_us' => 1_100_000, 'cpu_us' => 1_000_000] + self::file('analysis', 'src/Slow.php', 101, 1_900_000),
+            // inside the analysis of src/Slow.php
+            ['start_us' => 2_900_000] + self::file('scan', 'src/Lazy.php', 101, 100_000),
+        ]));
+        Collector::addWorkerData(['end_us' => 1_200_000] + self::workerPerf(102, [
+            ['start_us' => 100_000, 'cpu_us' => 620_000] + self::file('analysis', 'src/B.php', 102, 1_100_000),
+        ]));
+        Collector::poolEnd();
+        // a later pool with a worker of the same pid
+        Collector::poolStart('analysis', 1);
+        Collector::addWorkerData(['start_us' => 4_000_000, 'end_us' => 5_000_000] + self::workerPerf(101, [
+            ['start_us' => 4_000_000] + self::file('analysis', 'src/Later.php', 101, 1_000_000),
+        ]));
+        Collector::poolEnd();
+        // a worker that got no file
+        Collector::poolStart('scan', 0);
+        Collector::addWorkerData(['role' => 'scan'] + self::workerPerf(103, []));
+        Collector::poolEnd();
+        // a pool without the data of its workers
+        Collector::poolStart('scan', 1);
+        Collector::poolEnd();
+
+        $result = Collector::finish(0, 0);
+
+        $this->assertNotNull($result);
+        $summary = DumpWriter::summary(
+            $result,
+            ['classlikes' => 0, 'functions' => 0, 'methods' => 0, 'file_storages' => 0],
+            null,
+        );
+        $this->assertStringContainsString(
+            "\nanalysis pool: 2 workers, 3 tasks, busy imbalance 1.45 (max / mean), cpu 53% of busy time\n"
+            . "  tail 1.80 s, last file: src/Slow.php (1.90 s, started 1.10 s into the run)\n"
+            . "\nanalysis pool: 1 workers, 1 tasks, busy imbalance 1.00 (max / mean), cpu 100% of busy time\n"
+            . "  tail 0.00 s, last file: src/Later.php (1.00 s, started 4.00 s into the run)\n"
+            . "\nscan pool: 1 workers, 0 tasks, busy imbalance 1.00 (max / mean), cpu 100% of busy time\n"
+            . "  tail 0.00 s\n"
+            . "\nSlowest files by CPU\n",
+            $summary,
         );
     }
 
@@ -499,33 +546,6 @@ final class CollectorTest extends TestCase
         string $expected,
     ): void {
         $this->assertSame($expected, Collector::displayPath($file_path, $file_name, $psalm_root));
-    }
-
-    /**
-     * @return array<string, array{?string, ?string}>
-     * @psalm-pure
-     */
-    public static function traceparents(): array
-    {
-        $valid = '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01';
-
-        return [
-            'valid' => [$valid, $valid],
-            'malformed' => ['00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331', null],
-        ];
-    }
-
-    #[DataProvider('traceparents')]
-    public function testTraceparentIsOnlyAcceptedWhenItIsAValidW3cHeader(?string $value, ?string $expected): void
-    {
-        $previous = getenv('TRACEPARENT');
-        putenv($value === null ? 'TRACEPARENT' : 'TRACEPARENT=' . $value);
-
-        try {
-            $this->assertSame($expected, Collector::traceparent());
-        } finally {
-            putenv($previous === false ? 'TRACEPARENT' : 'TRACEPARENT=' . $previous);
-        }
     }
 
     /**
