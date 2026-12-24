@@ -2125,6 +2125,168 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'methodTemplateIsBoundByAnUnpackedArgumentBesideAnother' => [
+                'code' => '<?php
+                    final class Num {
+                        /**
+                         * @template T
+                         * @param T $first
+                         * @param T ...$rest
+                         * @return T
+                         */
+                        public function last(mixed $first, mixed ...$rest): mixed {
+                            return $rest === [] ? $first : end($rest);
+                        }
+
+                        /**
+                         * @template T
+                         * @param T $first
+                         * @param T ...$rest
+                         * @return T
+                         */
+                        public static function max(mixed $first, mixed ...$rest): mixed {
+                            return max($first, ...$rest);
+                        }
+                    }
+
+                    /** @var list<int> $ints */
+                    $ints = [];
+                    /** @var array{string, bool} $shape */
+                    $shape = ["a", true];
+
+                    $instance = (new Num())->last(0, ...$ints);
+                    $static = Num::max(0, ...$ints);
+                    $of_a_shape = Num::max(0, ...$shape);
+                    $several = Num::max(0, ...$ints, ...$shape);
+                    $compared = Num::max(0, ...$ints);
+                    if ($compared > 0) {
+                        echo "positive";
+                    }',
+                'assertions' => [
+                    '$instance===' => 'int',
+                    '$static===' => 'int',
+                    '$of_a_shape===' => '0|bool|string',
+                    '$several===' => 'bool|int|string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'methodTemplateIsBoundByAByReferenceArgumentBesideAnother' => [
+                'code' => '<?php
+                    final class Lists {
+                        /**
+                         * @template T
+                         * @param list<T> $list
+                         * @param T $value
+                         * @return T
+                         */
+                        public static function push(array &$list, mixed $value): mixed {
+                            $list[] = $value;
+                            return $list[0];
+                        }
+
+                        /**
+                         * @template T
+                         * @param T $default
+                         * @param T $value
+                         * @return T
+                         */
+                        public function orDefault(mixed $default, mixed &$value): mixed {
+                            return $value ?? $default;
+                        }
+                    }
+
+                    /** @var list<string> $strings */
+                    $strings = [];
+                    $pushed = Lists::push($strings, 5);
+                    $string = "a";
+                    $either = (new Lists())->orDefault(5, $string);
+                    $of_undefined = (new Lists())->orDefault(5, $undefined);',
+                'assertions' => [
+                    '$pushed===' => '5|string',
+                    '$strings===' => 'list<5|string>',
+                    '$either===' => "'a'|5",
+                    '$of_undefined===' => '5|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'methodTemplateIsBoundByAByReferenceAndAnUnpackedArgumentBesideAnother' => [
+                'code' => '<?php
+                    final class Lists {
+                        /**
+                         * @template T
+                         * @param list<T> $list
+                         * @param T $value
+                         * @param T ...$values
+                         * @return T
+                         */
+                        public static function push(array &$list, mixed $value, mixed ...$values): mixed {
+                            $list = [...$list, $value, ...array_values($values)];
+                            return $list[0];
+                        }
+
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @param T ...$values
+                         */
+                        public static function count(int &$count, mixed $value, mixed ...$values): void {
+                            $count = $value === null ? 0 : count($values);
+                        }
+                    }
+
+                    /** @var list<string> $strings */
+                    $strings = [];
+                    /** @var list<int> $ints */
+                    $ints = [];
+                    $pushed = Lists::push($strings, 1.5, ...$ints);
+
+                    /** @var list<string> $others */
+                    $others = [];
+                    $args = [$others, 1.5];
+                    Lists::push(...$args, ...$ints);
+                    $count_args = [0, "a"];
+                    Lists::count(...$count_args, ...$ints);',
+                'assertions' => [
+                    '$pushed===' => 'float(1.5)|int|string',
+                    '$strings===' => 'list<float(1.5)|int|string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureParamTakesWhatAnUnpackedArgumentBindsTheTemplateTo' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param callable(T): void $callback
+                     * @param T $first
+                     * @param T ...$rest
+                     */
+                    function each(callable $callback, mixed $first, mixed ...$rest): void {
+                        array_map($callback, [$first, ...array_values($rest)]);
+                    }
+
+                    final class Each {
+                        /**
+                         * @template T
+                         * @param callable(T): void $callback
+                         * @param T $first
+                         * @param T ...$rest
+                         */
+                        public static function run(callable $callback, mixed $first, mixed ...$rest): void {
+                            array_map($callback, [$first, ...array_values($rest)]);
+                        }
+                    }
+
+                    /** @var list<int> $ints */
+                    $ints = [];
+                    each(function (int $i): void { echo $i > 0 ? "positive" : ""; }, 0, ...$ints);
+                    Each::run(function (int $i): void { echo $i > 0 ? "positive" : ""; }, 0, ...$ints);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'templateBoundNamingATemplateDeclaredAfterIt' => [
                 'code' => '<?php
                     /** @template-covariant TValue */
@@ -15382,6 +15544,47 @@ final class FunctionTemplateTest extends TestCase
                     ids(1, 1.5);',
                 'error_message' => 'InvalidScalarArgument',
                 'error_levels' => [],
+            ],
+            'unpackedArgumentOutsideTheClassTemplateTheReceiverBinds' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /**
+                         * @param T $first
+                         * @param T ...$rest
+                         */
+                        public function add(mixed $first, mixed ...$rest): void {}
+                    }
+
+                    /**
+                     * @param Collection<int> $ints
+                     * @param list<string> $strings
+                     */
+                    function add(Collection $ints, array $strings): void {
+                        $ints->add(0, ...$strings);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'unpackedArgumentOutsideTheBoundOfAMethodTemplate' => [
+                'code' => '<?php
+                    final class Num {
+                        /**
+                         * @template T of int
+                         * @param T $first
+                         * @param T ...$rest
+                         */
+                        public static function sum(int $first, int ...$rest): void {}
+                    }
+
+                    /** @param list<string> $strings */
+                    function sum(array $strings): void {
+                        Num::sum(0, ...$strings);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'objectOutsideTheBoundOfATemplateBesideAStringIsStillCastToAString' => [
                 'code' => '<?php

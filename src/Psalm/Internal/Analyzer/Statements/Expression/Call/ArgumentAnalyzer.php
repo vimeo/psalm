@@ -674,7 +674,7 @@ final class ArgumentAnalyzer
     /**
      * What an unpacked argument gives the parameter, for binding its templates
      */
-    private static function getUnpackedTemplateArgType(
+    public static function getUnpackedTemplateArgType(
         StatementsAnalyzer $statements_analyzer,
         FunctionLikeParameter $function_param,
         Union $arg_value_type,
