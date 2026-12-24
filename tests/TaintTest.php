@@ -2939,6 +2939,9 @@ final class TaintTest extends TestCase
             'unlink(keep(conf() . substr(encode($x), 0, 8)));' => [],
             'unlink(rtrim(strtr(base64_encode($x), ["+" => "-", "/" => "_"]), "="));' => [],
             'unlink(str_replace(["+", "/", "="], ["-", "_", ""], base64_encode($x)));' => [],
+            'unlink(rtrim(strtr(string: base64_encode($x), from: "+/", to: "-_"), "="));' => [],
+            'unlink(rtrim(characters: "=", string: strtr(to: "-_", string: base64_encode($x), from: "+/")));' => [],
+            'unlink(rtrim(strtr(string: base64_encode($x), from: "+/", to: "./"), "="));' => $file,
             'unlink(strtr(rtrim(base64_encode($x), "="), "+/", "-_"));' => [],
             'header("Location: https://a.com/" . encode($x));' => [],
             $url . 'encode($x));' => [],
@@ -2994,6 +2997,7 @@ final class TaintTest extends TestCase
         }
 
         $this->addFile($file_path, $code);
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
         $this->project_analyzer->trackTaintedInputs();
 
         $this->analyzeFile($file_path, new Context(), false);
@@ -19489,6 +19493,27 @@ final class TaintTest extends TestCase
                     $exported = var_export($_GET["x"], true);
                     $printed = print_r($_GET["x"], true);
                     $named = print_r(value: $_GET["x"], return: true);',
+            ],
+            'dontTaintNamedArgumentsOfABuiltinWithSeveralSignatures' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    $input = (string) $_GET["a"];
+                    redirectTo(str_replace(search: " ", replace: "%20", subject: "https://example.com/?x=" . $input));
+
+                    /** @psalm-cli-only */
+                    function import(): void {
+                        print_r(value: (string) $_GET["file"]);
+                    }',
+            ],
+            'dontTaintAUrlWhoseStartIsCheckedWithNamedArguments' => [
+                'code' => '<?php // --taint-analysis
+                    $url = (string) $_GET["url"];
+                    if (str_starts_with(needle: "https://", haystack: $url)) {
+                        echo "<a href=\"" . htmlspecialchars($url) . "\">";
+                    }',
+                'php_version' => '8.1',
             ],
             'dontTaintAClosureMadeFromAClosure' => [
                 'code' => '<?php
@@ -53918,6 +53943,14 @@ final class TaintTest extends TestCase
                     $query = "pg_query";
                     $query("SELECT * FROM users WHERE name = " . (string) $_GET["name"]);',
                 'error_message' => 'TaintedSql',
+            ],
+            'pgEscapeStringWithNamedArguments' => [
+                'code' => '<?php
+                    function show(PgSql\Connection $connection): void {
+                        echo pg_escape_string(connection: $connection, string: (string) $_GET["name"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
             ],
             'taintSinkWithComments' => [
                 'code' => '<?php

@@ -1457,8 +1457,8 @@ return array (
   array (
     0 => 'array<string, int>',
     -1 => 'array<array-key, mixed>|bool',
-    'values' => 'array<string, mixed>',
-    'unused=' => 'mixed',
+    'key' => 'array<string, mixed>',
+    'value=' => 'mixed',
     'ttl=' => 'int',
   ),
   'apcu_cache_info' => 
@@ -1519,7 +1519,7 @@ return array (
   array (
     0 => 'array<array-key, mixed>',
     -1 => 'array<array-key, mixed>|bool',
-    'keys' => 'array<array-key, string>',
+    'key' => 'array<array-key, string>',
   ),
   'apcu_fetch' => 
   array (
@@ -1565,8 +1565,8 @@ return array (
   array (
     0 => 'array<array-key, mixed>',
     -1 => 'array<array-key, mixed>|bool',
-    'values' => 'array<array-key, mixed>',
-    'unused=' => 'mixed',
+    'key' => 'array<array-key, mixed>',
+    'value=' => 'mixed',
     'ttl=' => 'int',
   ),
   'apcuiterator::__construct' => 
@@ -12606,7 +12606,7 @@ return array (
   array (
     0 => 'string',
     -1 => 'array<array-key, mixed>|string',
-    'input' => 'string',
+    'string' => 'string',
     'mode=' => '3|4',
   ),
   'countable::count' => 
@@ -13920,8 +13920,8 @@ return array (
   'dateperiod::__construct\'2' => 
   array (
     0 => 'void',
-    'iso' => 'string',
-    'options=' => 'int',
+    'start' => 'string',
+    'interval=' => 'int',
     -2 => 'none',
   ),
   'dateperiod::__set_state' => 
@@ -13969,7 +13969,7 @@ return array (
   'datetime::__construct\'1' => 
   array (
     0 => 'void',
-    'time' => 'null|string',
+    'datetime' => 'null|string',
     'timezone' => 'DateTimeZone|null',
     -2 => 'none',
   ),
@@ -45553,7 +45553,7 @@ return array (
     'string1' => 'string',
     'string2' => 'string',
     'insertion_cost' => 'int',
-    'repetition_cost' => 'int',
+    'replacement_cost' => 'int',
     'deletion_cost' => 'int',
   ),
   'libxml_clear_errors' => 
@@ -61810,7 +61810,7 @@ return array (
   array (
     -1 => 'PDOStatement|false',
     'query' => 'string',
-    'fetch_column' => 'int',
+    'fetchMode' => 'int',
     'colno=' => 'int',
     -2 => 'tentative',
   ),
@@ -61818,7 +61818,7 @@ return array (
   array (
     -1 => 'PDOStatement|false',
     'query' => 'string',
-    'fetch_class' => 'int',
+    'fetchMode' => 'int',
     'classname' => 'string',
     'constructorArgs' => 'array<array-key, mixed>',
     -2 => 'tentative',
@@ -61827,7 +61827,7 @@ return array (
   array (
     -1 => 'PDOStatement|false',
     'query' => 'string',
-    'fetch_into' => 'int',
+    'fetchMode' => 'int',
     'object' => 'object',
     -2 => 'tentative',
   ),
@@ -73880,7 +73880,7 @@ return array (
   'reflectionmethod::__construct\'1' => 
   array (
     0 => 'void',
-    'class_method' => 'string',
+    'objectOrMethod' => 'string',
     -2 => 'none',
   ),
   'reflectionmethod::__tostring' => 
@@ -74676,7 +74676,7 @@ return array (
   'reflectionproperty::setvalue\'1' => 
   array (
     -1 => 'void',
-    'value' => 'mixed',
+    'objectOrValue' => 'mixed',
     -2 => 'tentative',
   ),
   'reflectionreference::__clone' => 
@@ -77078,7 +77078,7 @@ return array (
   'session_set_cookie_params\'1' => 
   array (
     -1 => 'bool',
-    'options' => 'array{domain?: null|string, httponly?: bool|null, lifetime?: int|null, path?: null|string, samesite?: null|string, secure?: bool|null}',
+    'lifetime_or_options' => 'array{domain?: null|string, httponly?: bool|null, lifetime?: int|null, path?: null|string, samesite?: null|string, secure?: bool|null}',
   ),
   'session_set_save_handler' => 
   array (
@@ -77280,7 +77280,7 @@ return array (
     -1 => 'bool',
     'name' => 'string',
     'value=' => 'string',
-    'options=' => 'array<array-key, mixed>',
+    'expires_or_options=' => 'array<array-key, mixed>',
   ),
   'setleftfill' => 
   array (
@@ -77333,7 +77333,7 @@ return array (
     -1 => 'bool',
     'name' => 'string',
     'value=' => 'string',
-    'options=' => 'array<array-key, mixed>',
+    'expires_or_options=' => 'array<array-key, mixed>',
   ),
   'setrightfill' => 
   array (
@@ -107087,7 +107087,7 @@ return array (
   array (
     -1 => 'bool',
     'namespace' => 'string',
-    'options' => 'array<array-key, mixed>',
+    'name' => 'array<array-key, mixed>',
     -2 => 'tentative',
   ),
   'xsltprocessor::setprofiling' => 

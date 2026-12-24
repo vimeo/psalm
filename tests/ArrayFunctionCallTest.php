@@ -648,6 +648,30 @@ final class ArrayFunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'namedArgumentsOfABuiltinWithSeveralSignatures' => [
+                'code' => '<?php
+                    /**
+                     * @param 0|3 $mode
+                     * @param list<string> $list
+                     */
+                    function f(int $mode, array $list): void {
+                        $chars = count_chars(string: "foo", mode: $mode);
+                        $imploded = implode(separator: ",", array: ["a", "b"]);
+                        $reordered = implode(array: ["a", "b"], separator: ",");
+                        $replaced = str_replace(search: "a", replace: "b", subject: "aa");
+                        array_walk(array: $list, callback: static function (string $value, $key): void {
+                            /** @psalm-check-type-exact $key = int<0, max> */
+                            echo $key . $value;
+                        });
+                        /** @psalm-check-type-exact $chars = array<int, int>|string */;
+                        /** @psalm-check-type-exact $imploded = "a,b" */;
+                        /** @psalm-check-type-exact $reordered = "a,b" */;
+                        /** @psalm-check-type-exact $replaced = "bb" */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'arrayMultisortMovesTheValuesOfAllItsArrays' => [
                 'code' => '<?php
                     $a = ["b", rand()];
