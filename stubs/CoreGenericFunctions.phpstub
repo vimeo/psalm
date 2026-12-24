@@ -763,6 +763,22 @@ function pathinfo(string $path, int $flags = 15) {}
 function getenv(string $name = '', bool $local_only = false) {}
 
 /**
+ * It returns false only for a setting nothing has registered, which can't happen to these core settings
+ *
+ * @return (
+ *     $option is 'date.timezone'|'default_socket_timeout'|'max_execution_time'|'max_input_time'|'memory_limit'|'precision'
+ *     ? string
+ *     : (
+ *         $option is 'max_memory_limit'
+ *         ? (PHP_VERSION_ID is int<80500, max> ? string : string|false)
+ *         : string|false
+ *     )
+ * )
+ * @psalm-ignore-falsable-return
+ */
+function ini_get(string $option) {}
+
+/**
  * @psalm-pure
  *
  * @return (
@@ -2089,6 +2105,18 @@ function mb_convert_encoding(array|string $string, string $to_encoding, array|st
  * @return ($substitute_character is null ? (int|"none"|"long"|"entity") : bool)
  */
 function mb_substitute_character(string|int|null $substitute_character = null): string|int|bool {}
+
+if (PHP_VERSION_ID < 80000) {
+    /**
+     * @return (func_num_args() is 0 ? string : bool)
+     */
+    function mb_internal_encoding(string $encoding = '') {}
+} else {
+    /**
+     * @return ($encoding is null ? string : true)
+     */
+    function mb_internal_encoding(?string $encoding = null) {}
+}
 
 /**
  * @template TRead of null|array<array-key, resource>
