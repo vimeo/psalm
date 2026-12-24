@@ -172,7 +172,31 @@ final class AtomicStaticCallAnalyzer
                 return;
             }
 
+            $typeof_type_atomic = ClassLikeAnalyzer::putExistingClassFirst(
+                $statements_analyzer->codebase,
+                $typeof_type_atomic,
+                static fn(ClassLikeStorage $storage): bool => !$stmt->name instanceof PhpParser\Node\Identifier
+                    || ClassLikeAnalyzer::declaresMethod($storage, $stmt->name->name),
+            );
             $fq_class_name = $typeof_type_atomic->value;
+
+            if (!$statements_analyzer->codebase->classlikes->traitExists($fq_class_name)) {
+                $class_exists = ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
+                    $statements_analyzer,
+                    $fq_class_name,
+                    new CodeLocation($statements_analyzer, $stmt->class),
+                    $context,
+                    $statements_analyzer->getSuppressedIssues(),
+                    new ClassLikeNameOptions(context: $context),
+                );
+
+                if ($class_exists !== true) {
+                    $class_is_missing = $class_exists === false;
+
+                    return;
+                }
+            }
+
             $intersection_types = $typeof_type_atomic->extra_types;
         } elseif ($lhs_type_part instanceof TLiteralClassString) {
             $fq_class_name = $lhs_type_part->value;
