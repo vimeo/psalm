@@ -2431,6 +2431,10 @@ final class ClosureTest extends TestCase
                         })->call(newThis: $target, b: 1, a: 2);
                     }
 
+                    function callWithNewThisAssignedByTheArgumentBefore(): mixed {
+                        return (fn(Target $a): bool => $a == new Target(1))->call(a: $target = new Target(1), newThis: $target);
+                    }
+
                     $bound = Closure::bind(newThis: null, closure: static fn(): int => 1);
                     $called = (fn(): int => 1)->call(newThis: new stdClass());',
                 'assertions' => [

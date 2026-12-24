@@ -45,9 +45,9 @@ use function interface_exists;
 use function is_array;
 use function is_int;
 use function json_encode;
+use function method_exists;
 use function preg_match;
 use function print_r;
-use function str_contains;
 use function str_ends_with;
 use function strcmp;
 use function strncmp;
@@ -323,11 +323,13 @@ final class InternalCallMapHandlerTest extends TestCase
 
             $function_id = substr($key, 0, -2);
 
-            try {
-                $function = str_contains($function_id, '::')
-                    ? new ReflectionMethod(...explode('::', $function_id))
-                    : new ReflectionFunction($function_id);
-            } catch (ReflectionException) {
+            [$name, $method] = [...explode('::', $function_id), null];
+
+            if ($method !== null && class_exists($name) && method_exists($name, $method)) {
+                $function = new ReflectionMethod($name, $method);
+            } elseif ($method === null && function_exists($name)) {
+                $function = new ReflectionFunction($name);
+            } else {
                 // of an extension that isn't loaded
                 continue;
             }

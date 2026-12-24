@@ -12,6 +12,7 @@ use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentMapPopulator;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\BuiltinCallArguments;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
@@ -154,6 +155,9 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             && $method_name_lc === 'call'
             && !$stmt->isFirstClassCallable()
             && ($new_this_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, 0, 'newThis')) !== null
+            // it is analysed first
+            && ($new_this_arg === $args[0]
+                || !BuiltinCallArguments::dependOnTheirOrder($statements_analyzer, $args))
         ) {
             MethodCallProhibitionAnalyzer::checkForbidden(
                 $statements_analyzer,
