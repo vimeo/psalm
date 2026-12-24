@@ -126,7 +126,6 @@ final class EncapsulatedStringAnalyzer
                         $never_part_type = $casted_part_type;
                     }
 
-
                     if ($graph = $statements_analyzer->getDataFlowGraphWithSuppressed()) {
                         $parent_node = self::addPartFlow(
                             $statements_analyzer,
