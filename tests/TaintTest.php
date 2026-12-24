@@ -121,6 +121,77 @@ final class TaintTest extends TestCase
         $this->assertSame([], IssueBuffer::getIssuesData());
     }
 
+    public function testUnsupportedArrayReferenceBindingDoesNotAffectUnusedVariableWithTaintAnalysis(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->project_analyzer->getCodebase()->find_unused_variables = true;
+        $this->testConfig->setCustomErrorLevel('UnsupportedReferenceUsage', Config::REPORT_SUPPRESS);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @return "x"|"y" */
+                function key1(): string {
+                    return "x";
+                }
+
+                function f(): void {
+                    $a = ["x" => "y"];
+                    $r = &$a[key1()];
+                }',
+        );
+        $this->project_analyzer->trackTaintedInputs();
+        $this->analyzeFile('somefile.php', new Context(), false);
+
+        $issues = IssueBuffer::getIssuesData();
+        $unused_messages = [];
+        foreach ($issues as $file_issues) {
+            foreach ($file_issues as $issue) {
+                if ($issue->type === 'UnusedVariable') {
+                    $unused_messages[] = $issue->message;
+                }
+            }
+        }
+
+        $this->assertContains('$a is never referenced or the value is not used', $unused_messages);
+    }
+
+    public function testUnsupportedArrayReferenceBindingDoesNotChangeInferredPropertyTypeWithTaintAnalysis(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->testConfig->setCustomErrorLevel('UnsupportedReferenceUsage', Config::REPORT_SUPPRESS);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Bag {
+                    public $items = [];
+
+                    public function run(string $k): void {
+                        $r = &$this->items[trim($k)];
+                        $r = 1;
+                    }
+                }',
+        );
+        $this->project_analyzer->trackTaintedInputs();
+        $this->analyzeFile('somefile.php', new Context(), false);
+
+        $issues = IssueBuffer::getIssuesData();
+        $missing_property_messages = [];
+        foreach ($issues as $file_issues) {
+            foreach ($file_issues as $issue) {
+                if ($issue->type === 'MissingPropertyType') {
+                    $missing_property_messages[] = $issue->message;
+                }
+            }
+        }
+
+        $this->assertSame(
+            ['Property Bag::$items does not have a declared type - consider array'],
+            $missing_property_messages,
+        );
+    }
+
     public function testTheResultOfAValidationRemovesTheTaintsOfTheValueValidated(): void
     {
         $this->testConfig->throw_exception = false;
@@ -14209,6 +14280,42 @@ final class TaintTest extends TestCase
                     $array[$key] = (string) $_GET["value"];
                     echo (string) ($array["b"] ?? "");',
             ],
+            'taintFreeOtherKeyAfterUnsupportedReferenceBinding' => [
+                'code' => '<?php
+                    /** @return "x"|"y" */
+                    function key1(): string {
+                        return "x";
+                    }
+
+                    /** @param array<string, string> $a */
+                    function f(array $a): void {
+                        $a["x"] = (string) $_GET["x"];
+                        /** @psalm-suppress UnsupportedReferenceUsage */
+                        $r = &$a[key1()];
+                        echo strlen($r);
+                        echo $a["safe"] ?? "";
+                    }',
+            ],
+            'taintFreeOtherPropertyKeyAfterUnsupportedReferenceBinding' => [
+                'code' => '<?php
+                    /** @return "x"|"y" */
+                    function key1(): string {
+                        return "x";
+                    }
+
+                    final class Bag {
+                        /** @var array<string, string> */
+                        public array $items = [];
+
+                        public function run(): void {
+                            $this->items["x"] = (string) $_GET["x"];
+                            /** @psalm-suppress UnsupportedReferenceUsage */
+                            $r = &$this->items[key1()];
+                            echo strlen($r);
+                            echo $this->items["safe"] ?? "";
+                        }
+                    }',
+            ],
             'keyOfAnArrayGivenToAValueSink' => [
                 // Only the values of the array are a sink: its keys (the names of the templates here) aren't.
                 'code' => '<?php
@@ -25316,6 +25423,18 @@ final class TaintTest extends TestCase
                             $r[] = 1;
                             echo implode(array_keys($this->items));
                         }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheKeyOfAnItemBoundToAnUnsupportedArrayOffset' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $a */
+                    function f(array $a): void {
+                        $k = (string) $_GET["k"];
+                        $b = [];
+                        /** @psalm-suppress UnsupportedReferenceUsage */
+                        $b[trim("z")] = &$a[$k];
+                        echo implode(array_keys($a));
                     }',
                 'error_message' => 'TaintedHtml',
             ],
