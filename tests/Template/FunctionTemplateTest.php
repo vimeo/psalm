@@ -319,7 +319,7 @@ final class FunctionTemplateTest extends TestCase
                     /**
                      * @template T
                      * @param iterable<T> $iterable
-                     * @return ($iterable is non-empty-array ? false : true)
+                     * @return ($iterable is non-empty-array ? false : bool)
                      */
                     function is_empty(iterable $iterable): bool {
                         if (is_array($iterable)) {
@@ -11316,6 +11316,274 @@ final class FunctionTemplateTest extends TestCase
                     '$a===' => 'array{user_id: int}',
                     '$b===' => 'array{id?: never, ...<string, string>}',
                 ],
+            ],
+            'templateOfSeveralItemsIsBoundByEachWhateverItsDepth' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param array{a: T, b: list<T>} $x
+                     * @return T
+                     */
+                    function shape(array $x) {
+                        return $x["a"];
+                    }
+
+                    /**
+                     * @template T
+                     * @param list{T, list<T>} $x
+                     * @return T
+                     */
+                    function pair(array $x) {
+                        return $x[0];
+                    }
+
+                    /**
+                     * @template T
+                     * @param array{a: list<list<T>>, b: T, ...<string, list<T>>} $x
+                     * @return T
+                     */
+                    function unsealed(array $x) {
+                        return $x["b"];
+                    }
+
+                    /**
+                     * @template T of array-key
+                     * @param array<T, list<T>> $x
+                     * @return list<T>
+                     */
+                    function keyAndValue(array $x) {
+                        return array_keys($x);
+                    }
+
+                    /**
+                     * @template T
+                     * @param object{a: T, b: list<T>} $x
+                     * @return T
+                     */
+                    function objectShape(object $x) {
+                        return $x->a;
+                    }
+
+                    $shape = shape(["a" => 1, "b" => ["s"]]);
+                    $emptyList = shape(["a" => 1, "b" => []]);
+                    $pair = pair([1, ["s"]]);
+                    $unsealed = unsealed(["a" => [["s"]], "b" => 1, "x" => [true]]);
+                    $keyAndValue = keyAndValue([1 => ["s"]]);
+                    $objectShape = objectShape((object) ["a" => 1, "b" => ["s"]]);',
+                'assertions' => [
+                    '$shape===' => "'s'|1",
+                    '$emptyList===' => '1',
+                    '$pair===' => "'s'|1",
+                    '$unsealed===' => "'s'|1|true",
+                    '$keyAndValue===' => "list<'s'|1>",
+                    '$objectShape===' => "'s'|1",
+                ],
+            ],
+            'alternativesInsideAnItemStillBindByTheirDeepestOne' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param array{a: T, b: T|iterable<T>} $x
+                     * @return T
+                     */
+                    function alternatives(array $x) {
+                        return $x["a"];
+                    }
+
+                    $list = alternatives(["a" => 1, "b" => ["s"]]);
+                    $bare = alternatives(["a" => 1, "b" => "s"]);',
+                'assertions' => [
+                    '$list===' => "'s'|1",
+                    '$bare===' => "'s'|1",
+                ],
+            ],
+            'alternativeOfAnItemBoundAsAnotherItemIsStaysTheDeepest' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param array{a: list<T>, b: T|iterable<int, T>} $x
+                     * @return T
+                     */
+                    function alternativeLast(array $x) {
+                        return $x["a"][0];
+                    }
+
+                    /**
+                     * @template T
+                     * @param array{b: T|iterable<int, T>, a: list<T>} $x
+                     * @return T
+                     */
+                    function alternativeFirst(array $x) {
+                        return $x["a"][0];
+                    }
+
+                    /**
+                     * @template T
+                     * @param array{a: T|iterable<int, T>, b: T} $x
+                     * @return T
+                     */
+                    function bareLast(array $x) {
+                        return $x["b"];
+                    }
+
+                    $last = alternativeLast(["a" => ["s"], "b" => ["k" => "s"]]);
+                    $first = alternativeFirst(["b" => ["k" => "s"], "a" => ["s"]]);
+                    $bareLast = bareLast(["a" => ["k" => "s"], "b" => ["k" => "s"]]);',
+                'assertions' => [
+                    '$last===' => "'s'",
+                    '$first===' => "'s'",
+                    '$bareLast===' => "'s'|array{k: 's'}",
+                ],
+            ],
+            'alternativesTakingPartsOfAnItemAreKeptWhateverTheOrderOfTheItems' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param array{a: list<T>, b: T|list<T>} $x
+                     * @return T
+                     */
+                    function listLast(array $x) {
+                        return $x["a"][0];
+                    }
+
+                    /**
+                     * @template T
+                     * @param array{b: T|list<T>, a: list<T>} $x
+                     * @return T
+                     */
+                    function listFirst(array $x) {
+                        return $x["a"][0];
+                    }
+
+                    /**
+                     * @template T
+                     * @param array{a: iterable<T>, b: T|iterable<T>} $x
+                     * @return T
+                     */
+                    function iterableLast(array $x) {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @template T
+                     * @param array{b: T|iterable<T>, a: iterable<T>} $x
+                     * @return T
+                     */
+                    function iterableFirst(array $x) {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @param list<string> $list
+                     * @param list<string>|int $list_or_int
+                     * @param iterable<string> $iterable
+                     * @param iterable<string>|int $iterable_or_int
+                     */
+                    function test(array $list, $list_or_int, iterable $iterable, $iterable_or_int): void {
+                        $listLast = listLast(["a" => $list, "b" => $list_or_int]);
+                        /** @psalm-check-type-exact $listLast = int|string */
+                        $listFirst = listFirst(["b" => $list_or_int, "a" => $list]);
+                        /** @psalm-check-type-exact $listFirst = int|string */
+                        $iterableLast = iterableLast(["a" => $iterable, "b" => $iterable_or_int]);
+                        /** @psalm-check-type-exact $iterableLast = int|string */
+                        $iterableFirst = iterableFirst(["b" => $iterable_or_int, "a" => $iterable]);
+                        /** @psalm-check-type-exact $iterableFirst = int|string */
+                    }',
+            ],
+            'emptyAlternativeOfAnItemLeavesTheTypeToTheOtherItems' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param array{a: T, b: T|iterable<T>} $x
+                     * @return T
+                     */
+                    function emptyLast(array $x) {
+                        return $x["a"];
+                    }
+
+                    /**
+                     * @template T
+                     * @param array{b: T|iterable<T>, a: T} $x
+                     * @return T
+                     */
+                    function emptyFirst(array $x) {
+                        return $x["a"];
+                    }
+
+                    $last = emptyLast(["a" => 1, "b" => []]);
+                    $first = emptyFirst(["b" => [], "a" => 1]);',
+                'assertions' => [
+                    '$last===' => '1',
+                    '$first===' => '1',
+                ],
+            ],
+            'templateOfSeveralMembersOfAnIntersectionIsBoundByEach' => [
+                'code' => '<?php
+                    /** @template-covariant T */
+                    interface Source {}
+
+                    /** @template-covariant T */
+                    interface Group {}
+
+                    /**
+                     * @template T
+                     * @param Source<T>&Group<list<T>> $x
+                     * @return T
+                     */
+                    function first($x) {
+                        throw new Exception();
+                    }
+
+                    /** @param Source<int>&Group<list<string>> $x */
+                    function test($x): void {
+                        $first = first($x);
+                        /** @psalm-check-type-exact $first = int|string */
+                    }',
+            ],
+            'itemPinnedByAnInvariantArgumentTakesTheTypeOfTheArgument' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @var T */
+                        public $value;
+
+                        /** @param T $value */
+                        public function __construct($value) {
+                            $this->value = $value;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param array{a: T, b: Box<T>} $x
+                     * @return T
+                     */
+                    function boxed(array $x) {
+                        return $x["a"];
+                    }
+
+                    /**
+                     * @template T
+                     * @param array{a: T, b: list<T>} $x
+                     * @param Box<T> $box
+                     * @return Box<T>
+                     */
+                    function besideABox(array $x, Box $box): Box {
+                        return $box;
+                    }
+
+                    /** @param Box<float> $box */
+                    function testArguments(Box $box): void {
+                        $pinned = besideABox(["a" => 1, "b" => [1.5]], $box);
+                        /** @psalm-check-type-exact $pinned = Box<float> */
+                    }
+
+                    /** @param Box<float> $box */
+                    function test(Box $box): float {
+                        $pinned = boxed(["a" => 1, "b" => $box]);
+                        /** @psalm-check-type-exact $pinned = float */
+                        return $pinned;
+                    }',
             ],
             'templateOfTheItemsAShapeDoesNotList' => [
                 'code' => '<?php
