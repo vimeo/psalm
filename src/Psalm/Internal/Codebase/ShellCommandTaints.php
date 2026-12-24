@@ -30,9 +30,6 @@ use function substr;
  */
 final class ShellCommandTaints
 {
-    /** Marks an array literal given as the command, the only one whose keys after an unpack are bounded */
-    public const COMMAND_ATTRIBUTE = 'psalm-shell-command';
-
     /** The function-likes running a command, by lowercase id, with the name of the parameter of the command */
     private const COMMANDS = [
         'proc_open' => 'command',
@@ -96,6 +93,7 @@ final class ShellCommandTaints
                 $sink = DataFlowNode::getForAssignment($label . $cased_function_id . $element, $arg_location)
                     ->setTaints($taint);
                 $graph->addSink($sink);
+                $graph->addCommandSink($sink);
                 $graph->addPath($argument_node, $sink, $path);
             }
         }

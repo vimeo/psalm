@@ -14,7 +14,6 @@ use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\DataFlowGraph;
 use Psalm\Internal\Codebase\NosqlEqualityOperand;
-use Psalm\Internal\Codebase\ShellCommandTaints;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Type\AtomicParts;
@@ -99,7 +98,6 @@ final class ArrayAnalyzer
         $codebase = $statements_analyzer->codebase;
 
         $array_creation_info = new ArrayCreationInfo();
-        $array_creation_info->is_command = $stmt->hasAttribute(ShellCommandTaints::COMMAND_ATTRIBUTE);
 
         // the array built with each shape kept apart in the arrays unpacked, once one has such shapes
         $shape_creation_infos = null;
@@ -591,9 +589,7 @@ final class ArrayAnalyzer
             $codebase,
         );
 
-        // a command is run with its values in order, so those unpacked come after the items before them
-        $min_int_key = $array_creation_info->is_command
-            && $array_creation_info->int_offset_bounded
+        $min_int_key = $array_creation_info->int_offset_bounded
             && $array_creation_info->int_key_seen
             && $array_creation_info->int_offset < PHP_INT_MAX
             ? $array_creation_info->int_offset + 1
@@ -670,18 +666,7 @@ final class ArrayAnalyzer
                         ? '-\'' . $item_key_value . '\''
                         : ArrayFetchAnalyzer::getKeyPrefixPathSuffix($statements_analyzer, $item->key) ?? '';
 
-                    // without an explicit key, a ranged key comes from the offset after an unpack
-                    if ($key_path_suffix === ''
-                        && $item->key === null
-                        && $array_creation_info->is_command
-                        && $key_type->isSingleAtomic()
-                        && ($single_key_type = $key_type->getSingleAtomic()) instanceof TIntRange
-                        && $single_key_type->min_bound !== null
-                    ) {
-                        $key_path_suffix = '-' . DataFlowGraph::getIntKeyFrom($single_key_type->min_bound);
-                    }
-
-                    self::addItemPaths(
+                    $item_node = self::addItemPaths(
                         $statements_analyzer,
                         $context,
                         $array_creation_info,
@@ -692,6 +677,19 @@ final class ArrayAnalyzer
                         'arrayvalue-assignment' . $key_path_suffix,
                         NosqlEqualityOperand::getRemovedTaints($statements_analyzer, $item),
                     );
+
+                    // without an explicit key, a ranged key comes from the offset after an unpack
+                    if ($key_path_suffix === ''
+                        && $item->key === null
+                        && $key_type->isSingleAtomic()
+                        && ($single_key_type = $key_type->getSingleAtomic()) instanceof TIntRange
+                    ) {
+                        $statements_analyzer->getTaintFlowGraphWithSuppressed()?->addLowestIntKey(
+                            $item_value_type->parent_nodes,
+                            $item_node,
+                            $single_key_type->min_bound,
+                        );
+                    }
                 }
 
                 if ($item_key_type
@@ -771,6 +769,7 @@ final class ArrayAnalyzer
      * Makes the value or the key of an item, of type $type, flow into the array
      *
      * @param int $removed_input_taints the taints the item loses, whatever its type
+     * @return DataFlowNode the node of the item in the array
      */
     private static function addItemPaths(
         StatementsAnalyzer $statements_analyzer,
@@ -782,7 +781,7 @@ final class ArrayAnalyzer
         string $label,
         string $path_type,
         int $removed_input_taints = 0,
-    ): void {
+    ): DataFlowNode {
         $item_node = DataFlowNode::getForAssignment($label, new CodeLocation($statements_analyzer, $item));
         $graph->addNode($item_node);
 
@@ -809,6 +808,8 @@ final class ArrayAnalyzer
         }
 
         $array_creation_info->parent_taint_nodes += [$item_node->id => $item_node];
+
+        return $item_node;
     }
 
     /**
@@ -1197,11 +1198,8 @@ final class ArrayAnalyzer
                         $graph->addPath($unpacked_parent_node, $key_node, 'arraykey-fetch', 0, $removed_taints);
                     }
 
-                    $assignment_path_type = $min_int_key !== null
-                        ? 'arrayvalue-assignment-' . DataFlowGraph::getIntKeyFrom($min_int_key)
-                        : 'arrayvalue-assignment';
-
-                    $graph->addPath($value_node, $unpacked_node, $assignment_path_type);
+                    $graph->addPath($value_node, $unpacked_node, 'arrayvalue-assignment');
+                    $taint_flow_graph?->addLowestIntKey([$value_node], $unpacked_node, $min_int_key);
                     $graph->addPath($key_node, $unpacked_node, 'arraykey-assignment');
                 } elseif (!$has_item_paths) {
                     continue;
