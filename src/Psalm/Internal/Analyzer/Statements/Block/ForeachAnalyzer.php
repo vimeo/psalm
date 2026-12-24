@@ -67,6 +67,7 @@ use Psalm\Issue\MixedAssignment;
 use Psalm\Issue\MixedMethodCall;
 use Psalm\Issue\MixedPropertyFetch;
 use Psalm\Issue\NoValue;
+use Psalm\Issue\NoValueGivenDocblockType;
 use Psalm\Issue\NullIterator;
 use Psalm\Issue\ParadoxicalCondition;
 use Psalm\Issue\PossibleRawObjectIteration;
@@ -158,6 +159,7 @@ final class ForeachAnalyzer
         MixedPropertyFetch::class => true,
         UnanalyzedCode::class => true,
         NoValue::class => true,
+        NoValueGivenDocblockType::class => true,
         ParadoxicalCondition::class => true,
         RedundantCondition::class => true,
         TypeDoesNotContainType::class => true,

@@ -38,6 +38,7 @@ use Psalm\Issue\HiddenGeneratorReturn;
 use Psalm\Issue\InvalidReturnStatement;
 use Psalm\Issue\MixedReturnStatement;
 use Psalm\Issue\NoValue;
+use Psalm\Issue\NoValueGivenDocblockType;
 use Psalm\Issue\NonVariableReferenceReturn;
 use Psalm\IssueBuffer;
 use Psalm\Storage\FunctionLikeStorage;
@@ -221,10 +222,15 @@ final class ReturnAnalyzer
 
         if ($type->isNever()) {
             IssueBuffer::maybeAdd(
-                new NoValue(
-                    'All possible types for this return were invalidated - This may be dead code',
-                    new CodeLocation($statements_analyzer, $stmt),
-                ),
+                $type->kind_from_docblock
+                    ? new NoValueGivenDocblockType(
+                        'The docblock types leave no possible value for this return',
+                        new CodeLocation($statements_analyzer, $stmt),
+                    )
+                    : new NoValue(
+                        'All possible types for this return were invalidated - This may be dead code',
+                        new CodeLocation($statements_analyzer, $stmt),
+                    ),
                 $statements_analyzer->getSuppressedIssues(),
             );
 

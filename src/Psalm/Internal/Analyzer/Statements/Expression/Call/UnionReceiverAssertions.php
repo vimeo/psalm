@@ -18,6 +18,7 @@ use Psalm\Internal\PhpVisitor\NodeCleanerVisitor;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\DocblockTypeContradiction;
 use Psalm\Issue\NoValue;
+use Psalm\Issue\NoValueGivenDocblockType;
 use Psalm\Issue\ParadoxicalCondition;
 use Psalm\Issue\RedundantCast;
 use Psalm\Issue\RedundantCastGivenDocblockType;
@@ -349,6 +350,7 @@ final class UnionReceiverAssertions
             RedundantFunctionCall::class,
             RedundantFunctionCallGivenDocblockType::class => 'redundant-function-call',
             NoValue::class,
+            NoValueGivenDocblockType::class,
             ParadoxicalCondition::class,
             RedundantFlag::class,
             RedundantIdentityWithTrue::class,
