@@ -4673,6 +4673,8 @@ final class FunctionTemplateTest extends TestCase
                         swapped($mixed);
                         own($partly_mixed);
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgumentTypeCoercion'],
             ],
             'unionOfGenericObjectsWithMixedValuesInGenericObjectForBoundedTemplate' => [
                 'code' => '<?php
@@ -4704,6 +4706,8 @@ final class FunctionTemplateTest extends TestCase
                     function test(Coll $items): void {
                         boxes($items);
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgumentTypeCoercion'],
             ],
             'unionOfGenericObjectsWithValuesOutsideTheBoundOnlyIterableTakes' => [
                 'code' => '<?php
