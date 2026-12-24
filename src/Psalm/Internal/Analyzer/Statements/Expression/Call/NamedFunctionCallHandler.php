@@ -768,7 +768,7 @@ final class NamedFunctionCallHandler
         $location = new CodeLocation($statements_analyzer, $function_name);
 
         IssueBuffer::maybeAdd(
-            $first_arg_type->from_docblock
+            $first_arg_type->from_docblock || $first_arg_type->kind_from_docblock
                 ? new RedundantFunctionCallGivenDocblockType($docblock_message, $location)
                 : new RedundantFunctionCall($message, $location),
             $statements_analyzer->getSuppressedIssues(),
