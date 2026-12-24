@@ -8168,8 +8168,7 @@ final class FunctionCallTest extends TestCase
                     $f = str_replace(["a", "b"], $replacements, $subject);
                     $g = str_replace(["a", "b"], $optional, $subject);
                     $h = str_replace("a", "x", $subject);
-                    $i = str_replace(...["a", "x", $subject]);
-                    $j = str_replace(subject: $subject, replace: ["x"], search: ["a", "b"]);',
+                    $i = str_replace(...["a", "x", $subject]);',
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -9156,6 +9155,25 @@ final class FunctionCallTest extends TestCase
                             $changed = lookup(name: $name, prefix: $prefix);
                             /** @psalm-check-type-exact $changed = string|null */;
                         }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'conditionOnAPureMethodThenOnABuiltinThatLeaves' => [
+                'code' => '<?php
+                    /** @psalm-immutable */
+                    final class A {
+                        public function __construct(private ?string $s) {}
+                        public function has(): bool { return $this->s !== null; }
+                    }
+
+                    function f(A $a, string $s): string {
+                        if (!$a->has() || !preg_match("/a/", $s, $m)) {
+                            return "";
+                        }
+
+                        return $m[0];
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -12819,6 +12837,13 @@ final class FunctionCallTest extends TestCase
                     $replace = ["x", "y"];
                     echo str_replace($search, $replace, $subject);',
                 'error_message' => 'InvalidArgument',
+            ],
+            'strReplaceWithFewerReplacementsThanSearchesInNamedArguments' => [
+                'code' => '<?php
+                    echo str_replace(subject: "Hello", replace: ["x"], search: ["a", "b"]);',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'strIreplaceWithFewerReplacementsThanSearches' => [
                 'code' => '<?php
