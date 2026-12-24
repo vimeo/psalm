@@ -47,7 +47,6 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
 
         $project_analyzer = $this->file_analyzer->project_analyzer;
         $codebase = $project_analyzer->getCodebase();
-        $config = $project_analyzer->getConfig();
 
         self::registerDocblockSuppressions($this->storage, $this->getFilePath(), $codebase);
 
@@ -210,10 +209,7 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
 
                 $method_analyzer->analyze($interface_context, $type_provider);
 
-                if ($stmt->name->name !== '__construct'
-                    && $stmt->name->name !== '__destruct'
-                    && $config->reportIssueInFile('InvalidReturnType', $this->getFilePath())
-                ) {
+                if ($stmt->name->name !== '__construct' && $stmt->name->name !== '__destruct') {
                     $actual_method_id = $method_analyzer->getMethodId();
 
                     ClassAnalyzer::analyzeClassMethodReturnType(
