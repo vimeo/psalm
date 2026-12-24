@@ -299,6 +299,7 @@ final class RedundantConditionTest extends TestCase
         yield 'boolval()' => ['string', 'if (!is_string($v)) { takes(boolval($v)); }'];
         yield 'item' => ['string', 'if (!is_string($v)) { takes($v[0]); }'];
         yield 'property' => ['string', 'if (!is_string($v)) { takes($v->foo); }'];
+        yield 'spliced array' => ['array<int>', 'if (!is_array($v)) { array_splice($v, 0, 1); takes($v); }'];
         yield 'static property' => ['string', 'if (!is_string($v)) { takes($v::$foo); }'];
         yield 'method call' => ['string', 'if (!is_string($v)) { takes($v->foo()); }'];
         yield 'result of a closure' => ['string', 'if (!is_string($v)) { $f = fn() => $v; takes($f()); }'];
@@ -407,19 +408,23 @@ final class RedundantConditionTest extends TestCase
      */
     public static function statementWithoutValueProvider(): iterable
     {
-        yield 'function call' => ['intval($v);'];
-        yield 'method call' => ['$v->foo();'];
-        yield 'assignment' => ['$v = (int) $v;'];
+        yield 'function call' => ['if (!is_string($v)) { $x = 5; intval($v); }'];
+        yield 'method call' => ['if (!is_string($v)) { $x = 5; $v->foo(); }'];
+        yield 'assignment' => ['if (!is_string($v)) { $x = 5; $v = (int) $v; }'];
+        yield 'ternary' => ['is_string($v) ? 1 : $v->foo($x = 5);'];
+        yield 'match' => ['match (true) { is_string($v) => 1, default => $v->foo($x = 5) };'];
     }
 
     #[DataProvider('statementWithoutValueProvider')]
     public function testWhatABranchOnlyADocblockRulesOutAssignsIsKept(string $statement): void
     {
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
         self::assertContains('InvalidScalarArgument', $this->getIssues(
             '/** @param string $v */
             function f($v): void {
                 $x = "a";
-                if (!is_string($v)) { $x = 5; ' . $statement . ' }
+                ' . $statement . '
                 strlen($x);
             }',
         ));
@@ -460,6 +465,14 @@ final class RedundantConditionTest extends TestCase
              * @psalm-suppress NoValue
              */
             function f($v): void { if (!is_string($v)) { takes($v); } }',
+        ));
+    }
+
+    public function testCountOfANonEmptyListADocblockGives(): void
+    {
+        self::assertSame(['RedundantCondition'], $this->getTypeCheckIssues(
+            '/** @param list<int> $v */
+            function f(array $v): void { if ($v !== []) { if (count($v) > 0) {} } }',
         ));
     }
 
