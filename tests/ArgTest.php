@@ -4962,6 +4962,58 @@ final class ArgTest extends TestCase
                     }',
                 'error_message' => 'InvalidArgument',
             ],
+            'trueParamCoercesBool' => [
+                'code' => '<?php
+                    /** @param true $t */
+                    function takesTrue(bool $t): void {}
+
+                    function f(bool $b): void {
+                        takesTrue($b);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'nativeTrueParamCoercesBool' => [
+                'code' => '<?php
+                    declare(strict_types=1);
+
+                    function takesTrue(true $t): void {}
+
+                    function f(bool $b): void {
+                        takesTrue($b);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'stringOrFalseParamCoercesBool' => [
+                'code' => '<?php
+                    /** @param string|false $s */
+                    function takesStringOrFalse($s): void {}
+
+                    function f(bool $b): void {
+                        takesStringOrFalse($b);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'stringOrFalseParamRejectsTrue' => [
+                'code' => '<?php
+                    /** @param string|false $s */
+                    function takesStringOrFalse($s): void {}
+
+                    takesStringOrFalse(true);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'literalsParamCoercesScalar' => [
+                'code' => '<?php
+                    /** @param "a"|"b" $s */
+                    function takesLiteral(string $s): void {}
+
+                    /** @param scalar $s */
+                    function f($s): void {
+                        takesLiteral($s);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
             'trueParamRejectsEmptyScalar' => [
                 'code' => '<?php
                     function takesTrue(true $t): void {}

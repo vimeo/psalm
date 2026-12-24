@@ -1892,7 +1892,7 @@ final class AtomicTypeComparator
      * A list has every key below the highest it has, so it can only be identical to a shape that allows all the
      * keys below the highest int key the shape requires (`array{0: int, 2: int}` is not a list).
      */
-    private static function listCanHaveTheRequiredKeysOf(
+    public static function listCanHaveTheRequiredKeysOf(
         Codebase $codebase,
         TKeyedArray $list,
         TKeyedArray $other,
