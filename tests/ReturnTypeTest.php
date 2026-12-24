@@ -2247,6 +2247,29 @@ final class ReturnTypeTest extends TestCase
                     '$blah' => 'null|string',
                 ],
             ],
+            'nullableReturnTypeOfAnEndlessLoopWithInvalidReturnTypeSuppressed' => [
+                'code' => '<?php
+                    function foo(): ?int {
+                        while (true) {
+                            echo "a";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidReturnType'],
+                'php_version' => '8.1',
+            ],
+            'nullableReturnTypeOfAnEndlessLoopWithInvalidReturnTypeSuppressedInTheDocblock' => [
+                'code' => '<?php
+                    /** @psalm-suppress InvalidReturnType */
+                    function foo(): ?int {
+                        while (true) {
+                            echo "a";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'returnTypeOfAnEmptyBodyWithInvalidReturnTypeSuppressed' => [
                 'code' => '<?php
                     function foo(): string {}
