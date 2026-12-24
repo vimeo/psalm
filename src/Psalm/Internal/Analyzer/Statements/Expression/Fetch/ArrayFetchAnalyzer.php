@@ -3205,7 +3205,7 @@ final class ArrayFetchAnalyzer
             return;
         }
 
-        foreach ($array_type->getAtomicTypes() as $t) {
+        foreach (self::replaceTemplatesWithBounds($array_type)->getAtomicTypes() as $t) {
             if ($t instanceof TKeyedArray) {
                 return;
             }
