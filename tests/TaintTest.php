@@ -25262,6 +25262,55 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintTheKeyOfAnItemPassedToArrayPush' => [
+                'code' => '<?php
+                    /** @param array<string, list<int>> $a */
+                    function f(array $a): void {
+                        array_push($a[trim((string) $_GET["k"])], 1);
+                        echo implode(array_keys($a));
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheKeyOfAnItemPassedToSort' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $a */
+                    function f(array $a): void {
+                        sort($a[trim((string) $_GET["k"])]);
+                        echo implode(array_keys($a));
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheKeyOfAnItemPassedToPregMatch' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $a */
+                    function f(array $a): void {
+                        preg_match("/a/", "a", $a[trim((string) $_GET["k"])]);
+                        echo implode(array_keys($a));
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheKeyOfAnItemPassedByReference' => [
+                'code' => '<?php
+                    function byRef(mixed &$x): void {}
+
+                    /** @param array<string, mixed> $a */
+                    function f(array $a): void {
+                        byRef($a[trim((string) $_GET["k"])]);
+                        echo implode(array_keys($a));
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheKeyOfAnItemBoundByReference' => [
+                'code' => '<?php
+                    /** @param array<string, list<int>> $a */
+                    function f(array $a): void {
+                        /** @psalm-suppress UnsupportedReferenceUsage */
+                        $r = &$a[trim((string) $_GET["k"])];
+                        $r[] = 1;
+                        echo implode(array_keys($a));
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintTheVariableOneOfTheMethodsOfCallUserFuncArrayWritesByReference' => [
                 'code' => '<?php
                     final class Ops {

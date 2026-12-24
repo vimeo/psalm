@@ -2504,7 +2504,7 @@ final class ArrayAssignmentAnalyzer
      * Adds the paths of the key of type $key_type an element is written under at $location to the keys of the array
      * written to, of type $array_type: through a node of their own, as the value written may have the nodes of the key
      */
-    private static function taintKey(
+    public static function taintKey(
         StatementsAnalyzer $statements_analyzer,
         Union $key_type,
         Union $array_type,
