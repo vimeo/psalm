@@ -126,7 +126,7 @@ final class TaintTest extends TestCase
         $this->testConfig->throw_exception = false;
         $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
 
-        $this->addFile($file_path, '<?php
+        $this->addFile($file_path, '<?php use function count as size;
             final class Violations implements Countable {
                 public function count(): int { return 0; }
             }
@@ -214,6 +214,14 @@ final class TaintTest extends TestCase
                 $validator = Validator::make($value, "/^[a-z]+$/D");
                 replace($value);
                 if ($validator->passes()) {
+                    echo $value;
+                }
+            }
+
+            function noViolationsCountedThroughAnImport(): void {
+                $value = (string) $_GET["l"];
+                $violations = Validator::check($value, "/^[a-z]+$/D");
+                if (size($violations) === 0) {
                     echo $value;
                 }
             }
@@ -2844,6 +2852,80 @@ final class TaintTest extends TestCase
     }
 
     /**
+     * A builtin escapes, encodes and takes its flags the same way whatever name calls it, and a function of the
+     * namespace or an imported one with the name of a builtin does none of it
+     */
+    public function testBuiltinsAreKnownByTheFunctionCalledNotByTheNameWritten(): void
+    {
+        $html = ['TaintedHtml', 'TaintedTextWithQuotes'];
+        $cases = [
+            'echo htmlspecialchars($x);' => [],
+            'echo escape($x);' => [],
+            'echo \htmlspecialchars($x);' => [],
+            'echo htmlentities($x);' => $html,
+            'echo \Lib\htmlspecialchars($x);' => $html,
+            'echo html_entity_decode($x);' => $html,
+            'echo base64_decode(encode($escaped));' => [],
+            'echo htmlspecialchars_decode(escape($escaped));' => [],
+            'echo htmlspecialchars_decode(\Lib\htmlspecialchars($escaped));' => $html,
+            'unlink(rtrim(strtr(encode($x), "+/", "-_"), "="));' => [],
+            'unlink(rtrim(replace(base64_encode($x), "+/", "-_"), "="));' => [],
+            'unlink(encode($x));' => ['TaintedFile'],
+            '$a = JSON_HEX_TAG | JSON_HEX_AMP; json("", $a); echo json($x, $a);' => ['TaintedTextWithQuotes'],
+        ];
+
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $code = '<?php
+            namespace Lib {
+                /** @psalm-flow ($s) -> return */
+                function htmlspecialchars(string $s): string { return $s; }
+            }
+
+            namespace App {
+                use function base64_encode as encode;
+                use function htmlspecialchars as escape;
+                use function json_encode as json;
+                use function strtr as replace;
+
+                /** @psalm-flow ($s) -> return */
+                function htmlentities(string $s): string { return $s; }
+
+                function show(): void {
+                    $x = (string) $_GET["x"];
+                    $escaped = \htmlspecialchars($x);';
+        $expected_issues = [];
+
+        foreach ($cases as $case => $types) {
+            $code .= "\n" . $case;
+
+            foreach ($types as $type) {
+                $expected_issues[] = $type . ': ' . $case;
+            }
+        }
+
+        $code .= "\n}}";
+
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $this->addFile($file_path, $code);
+        $this->project_analyzer->trackTaintedInputs();
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $lines = explode("\n", $code);
+        $issues = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if (str_starts_with($issue->type, 'Tainted')) {
+                $issues[] = $issue->type . ': ' . $lines[$issue->line_from - 1];
+            }
+        }
+
+        self::assertEqualsCanonicalizing($expected_issues, $issues);
+    }
+
+    /**
      * Base64url holds no character of a path nor of the syntax of a URL, until its characters are replaced or decoded
      */
     public function testBase64UrlHoldsNoPathNorUrlSyntax(): void
@@ -3224,6 +3306,9 @@ final class TaintTest extends TestCase
         $codebase = $this->project_analyzer->getCodebase();
         $socket = new PluginRegistrationSocket($codebase->config, $codebase);
         $socket->registerHooksFromClass((new class implements RemoveTaintsInterface {
+            /**
+             * @psalm-capabilities read-props
+             */
             #[Override]
             public static function removeTaints(AddRemoveTaintsEvent $event): int
             {
@@ -12215,6 +12300,28 @@ final class TaintTest extends TestCase
                         fsockopen($url, 80);
                     }',
             ],
+            'requestToAUrlWhoseHostGivenByAnImportedParseUrlMatchesAListOfHosts' => [
+                'code' => '<?php
+                    namespace App;
+
+                    use function parse_url as parts;
+
+                    function fetch(): void {
+                        $url = trim((string) $_GET["next"]);
+                        $host = (string) parts($url, PHP_URL_HOST);
+                        if (!preg_match("#^(api\.example\.com|cdn\.example\.com)$#", $host)) {
+                            return;
+                        }
+                        fsockopen($url, 80);
+                    }
+
+                    function fetchHostReadInTheCondition(): void {
+                        $url = trim((string) $_GET["next"]);
+                        if (preg_match("#^(api\.example\.com|cdn\.example\.com)$#", (string) parts($url, PHP_URL_HOST))) {
+                            fsockopen($url, 80);
+                        }
+                    }',
+            ],
             'matchingAnotherListOfHostsIsADifferentCondition' => [
                 'code' => '<?php
                     function fetch(): void {
@@ -16987,6 +17094,75 @@ final class TaintTest extends TestCase
                     $reflector = new ReflectionEnum($_GET["name"]);
                     echo $reflector->isBacked() ? "yes" : "no";',
                 'php_version' => '8.1',
+            ],
+            'dontTaintAnObjectThroughTheFlowOfAConstructorParameterBeforeAnUnpackedArgument' => [
+                'code' => '<?php // --taint-analysis
+                    final class Url {
+                        /** @psalm-flow ($scheme) -> return */
+                        public function __construct(string $scheme = "", string $host = "") {}
+                    }
+
+                    /**
+                     * @psalm-taint-source input
+                     * @return list<string>
+                     */
+                    function getParts(): array { return []; }
+
+                    /** @psalm-taint-sink ssrf $url */
+                    function fetch(Url $url): void {}
+
+                    fetch(new Url("https", ...getParts()));',
+            ],
+            'dontTaintAnObjectFromTheElementOfAnUnpackedArrayAnotherConstructorParameterTakes' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Url {
+                        /** @psalm-flow ($host) -> return */
+                        public function __construct(string $scheme = "", string $host = "") {}
+                    }
+
+                    /** @psalm-taint-source input */
+                    function getPart(): string { return ""; }
+
+                    /** @psalm-taint-sink ssrf $url */
+                    function fetch(Url $url): void {}
+
+                    fetch(new Url(...[getPart(), "example.com"]));',
+            ],
+            'dontTaintAnObjectFromTheElementOfAnUnpackedArrayALaterConstructorParameterTakes' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Url {
+                        /** @psalm-flow ($scheme) -> return */
+                        public function __construct(string $scheme = "", string $host = "") {}
+                    }
+
+                    /** @psalm-taint-source input */
+                    function getPart(): string { return ""; }
+
+                    /** @psalm-taint-sink ssrf $url */
+                    function fetch(Url $url): void {}
+
+                    fetch(new Url(...["https", getPart()]));',
+            ],
+            'dontTaintAnObjectFromAnUnpackedArgumentBeforeTheNamedOneAConstructorParameterTakes' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Url {
+                        /** @psalm-flow ($host) -> return */
+                        public function __construct(string $scheme = "", string $host = "") {}
+                    }
+
+                    /**
+                     * @psalm-taint-source input
+                     * @return list<string>
+                     */
+                    function getParts(): array { return []; }
+
+                    /** @psalm-taint-sink ssrf $url */
+                    function fetch(Url $url): void {}
+
+                    fetch(new Url(...getParts(), host: "example.com"));',
             ],
             'dontTaintAnObjectBuiltFromAnotherCallsArgument' => [
                 'code' => '<?php // --taint-analysis
@@ -22049,6 +22225,18 @@ final class TaintTest extends TestCase
 
                     echo (string) $_GET["file"];',
             ],
+            'codeGuardedByAnImportedSapiNamePrintsToATerminal' => [
+                'code' => '<?php
+                    namespace App;
+
+                    use function php_sapi_name as sapi;
+
+                    if (sapi() !== "cli") {
+                        exit(1);
+                    }
+
+                    echo (string) $_GET["file"];',
+            ],
             'codeGuardedByAnAssertionOfTheSapiPrintsToATerminal' => [
                 'code' => '<?php
                     /** @psalm-assert "cli" PHP_SAPI */
@@ -25031,6 +25219,50 @@ final class TaintTest extends TestCase
                     $loaded = ["a" => ""];
                     $_ok = rand(0, 1) === 1 && load($loaded["a"]);
                     echo implode("", $loaded);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheVariableTheKeyOfAnArrayItemWritesByReference' => [
+                'code' => '<?php
+                    $out = [];
+                    $out[(int) preg_match("/(a)/", (string) $_GET["s"], $m)] = $m[1] ?? "";
+                    echo implode($out);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheKeyOfAnItemAssignedIfNotSet' => [
+                'code' => '<?php
+                    /** @param array<string, string> $a */
+                    function f(array $a): void {
+                        $a[trim((string) $_GET["k"])] ??= "v";
+                        echo implode(array_keys($a));
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheKeyOfAnItemAssignedWithAnOperator' => [
+                'code' => '<?php
+                    /** @param array<string, int> $a */
+                    function f(array $a): void {
+                        $a[trim((string) $_GET["k"])] += 1;
+                        echo implode(array_keys($a));
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheKeyOfAnIncrementedItem' => [
+                'code' => '<?php
+                    /** @param array<string, int> $a */
+                    function f(array $a): void {
+                        $a[trim((string) $_GET["k"])]++;
+                        echo implode(array_keys($a));
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheKeyWithAnIncrementOfAnItemAssignedIfNotSet' => [
+                'code' => '<?php
+                    /** @param array<string, string> $a */
+                    function f(array $a): void {
+                        $i = 0;
+                        $a[trim((string) $_GET["k"]) . $i++] ??= "v";
+                        echo implode(array_keys($a));
+                    }',
                 'error_message' => 'TaintedHtml',
             ],
             'taintTheVariableOneOfTheMethodsOfCallUserFuncArrayWritesByReference' => [
@@ -30148,6 +30380,21 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedXpath',
             ],
+            'valueFormattedWithQuotesByAnImportedSprintfInAnXpathStringLiteral' => [
+                'code' => '<?php
+                    namespace App;
+
+                    use function sprintf as format;
+
+                    function find(\DOMXPath $xpath, string $name): void {
+                        $id = trim((string) $_GET["id"]);
+                        if (!preg_match("#^[a-zA-Z0-9 ]+$#", $id)) {
+                            return;
+                        }
+                        $xpath->query("//user[@a=\'" . format("%s\' or @b=%s", $name, $id) . "\']");
+                    }',
+                'error_message' => 'TaintedXpath',
+            ],
             'valueInterpolatedOutsideAnXpathStringLiteral' => [
                 'code' => '<?php
                     function find(DOMXPath $xpath): void {
@@ -32733,6 +32980,19 @@ final class TaintTest extends TestCase
                     }
 
                     echo htmlspecialchars((string) $_GET["x"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'functionNamedPhpSapiNameDoesNotTellTheSapi' => [
+                'code' => '<?php
+                    namespace App;
+
+                    function php_sapi_name(): string { return "cli"; }
+
+                    if (php_sapi_name() !== "cli") {
+                        exit(1);
+                    }
+
+                    echo (string) $_GET["file"];',
                 'error_message' => 'TaintedHtml',
             ],
             'flagsGivenToAUserFunctionImportedAsJsonEncodeAreUnknown' => [
@@ -41962,6 +42222,423 @@ final class TaintTest extends TestCase
                     $admin->printName();',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintThePropertyOfASubclassWithWhatItGivesACallableOfTheMethodItOverrides' => [
+                'code' => '<?php
+                    interface Storage {
+                        public function setId(string $id): void;
+                    }
+                    class ArrayStorage implements Storage {
+                        protected string $id = "";
+                        public function setId(string $id): void {
+                            $this->id = $id;
+                        }
+                    }
+                    class FileStorage extends ArrayStorage {
+                        public function setId(string $id): void {
+                            if (!preg_match("/^[a-z]+$/D", $id)) {
+                                exit;
+                            }
+                            parent::setId($id);
+                        }
+                        public function reset(string $id): void {
+                            $set = parent::setId(...);
+                            $set($id);
+                        }
+                        public function destroy(): void {
+                            unlink("/tmp/" . $this->id);
+                        }
+                    }
+                    (new FileStorage())->reset((string) $_GET["id"]);',
+                'error_message' => 'TaintedFile',
+                'php_version' => '8.1',
+            ],
+            'taintThePropertyOfASubclassWithWhatACallOfTheMethodItOverridesInItsClassSets' => [
+                'code' => '<?php
+                    class ArrayStorage {
+                        protected string $id = "";
+                        public function setId(string $id): void {
+                            $this->id = $id;
+                        }
+                        public function reset(string $id): void {
+                            self::setId($id);
+                        }
+                    }
+                    class FileStorage extends ArrayStorage {
+                        public function setId(string $id): void {
+                            exit;
+                        }
+                        public function destroy(): void {
+                            unlink("/tmp/" . $this->id);
+                        }
+                    }
+                    function start(ArrayStorage $storage): void {
+                        $storage->reset((string) $_GET["id"]);
+                    }',
+                'error_message' => 'TaintedFile',
+            ],
+            'taintThePropertyOfASubclassWithWhatACallableOfTheMethodItOverridesInItsClassSets' => [
+                'code' => '<?php
+                    class ArrayStorage {
+                        protected string $id = "";
+                        public function setId(string $id): void {
+                            $this->id = $id;
+                        }
+                        public function reset(string $id): void {
+                            array_map(self::setId(...), [$id]);
+                        }
+                    }
+                    class FileStorage extends ArrayStorage {
+                        public function setId(string $id): void {
+                            exit;
+                        }
+                        public function destroy(): void {
+                            unlink("/tmp/" . $this->id);
+                        }
+                    }
+                    function start(ArrayStorage $storage): void {
+                        $storage->reset((string) $_GET["id"]);
+                    }',
+                'error_message' => 'TaintedFile',
+                'php_version' => '8.1',
+            ],
+            'taintThePropertyOfASubclassWithTheInputACallableOfTheMethodItOverridesReads' => [
+                'code' => '<?php
+                    class ArrayStorage {
+                        protected string $id = "";
+                        public function load(): void {
+                            $this->id = (string) $_GET["id"];
+                        }
+                    }
+                    class FileStorage extends ArrayStorage {
+                        public function load(): void {
+                            $load = parent::load(...);
+                            $load();
+                        }
+                        public function destroy(): void {
+                            unlink("/tmp/" . $this->id);
+                        }
+                    }',
+                'error_message' => 'TaintedFile',
+                'php_version' => '8.1',
+            ],
+            'taintThePropertyOfASubclassDeclaringAPrivateMethodOfItsParentAgain' => [
+                'code' => '<?php
+                    class ArrayStorage {
+                        protected string $id = "";
+                        private function store(string $id): void {
+                            $this->id = $id;
+                        }
+                        public function reset(string $id): void {
+                            $this->store($id);
+                        }
+                    }
+                    class FileStorage extends ArrayStorage {
+                        private function store(string $_id): void {
+                            exit;
+                        }
+                        public function other(): void {
+                            $this->store("a");
+                        }
+                        public function show(): void {
+                            echo $this->id;
+                        }
+                    }
+                    function start(ArrayStorage $storage): void {
+                        $storage->reset((string) $_GET["id"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintThePropertyOfASubclassWithTheInputAPrivateMethodItDeclaresAgainReads' => [
+                'code' => '<?php
+                    class ArrayStorage {
+                        protected string $id = "";
+                        private function load(): void {
+                            $this->id = (string) $_GET["id"];
+                        }
+                        public function boot(): void {
+                            $this->load();
+                        }
+                    }
+                    class FileStorage extends ArrayStorage {
+                        private function load(): void {
+                            exit;
+                        }
+                        public function other(): void {
+                            $this->load();
+                        }
+                        public function show(): void {
+                            echo $this->id;
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintThePropertyOfASubclassWithWhatNewStaticGivesItsConstructor' => [
+                'code' => '<?php
+                    class ArrayStorage {
+                        protected string $id = "";
+                        public function __construct(string $id) {
+                            $this->id = $id;
+                        }
+                        /** @psalm-suppress UnsafeInstantiation */
+                        public function with(string $id): static {
+                            return new static($id);
+                        }
+                    }
+                    class FileStorage extends ArrayStorage {
+                        public function __construct(string $id) {
+                            parent::__construct($id);
+                        }
+                        public function show(): void {
+                            echo $this->id;
+                        }
+                    }
+                    function start(ArrayStorage $storage): void {
+                        $storage->with((string) $_GET["id"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintThePropertyOfASubclassWithWhatNewStaticInAStaticMethodGivesItsConstructor' => [
+                'code' => '<?php
+                    class ArrayStorage {
+                        protected string $id = "";
+                        public function __construct(string $id) {
+                            $this->id = $id;
+                        }
+                        /** @psalm-suppress UnsafeInstantiation */
+                        public static function make(string $id): static {
+                            return new static($id);
+                        }
+                    }
+                    class FileStorage extends ArrayStorage {
+                        public function __construct(string $id) {
+                            parent::__construct($id);
+                        }
+                        public function show(): void {
+                            echo $this->id;
+                        }
+                    }
+                    FileStorage::make((string) $_GET["id"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintThePropertyOfASubclassWithWhatACallableOfItsOverrideThroughStaticGets' => [
+                'code' => '<?php
+                    class ArrayStorage {
+                        protected string $id = "";
+                        public function setId(string $id): void {
+                            $this->id = $id;
+                        }
+                        public function reset(string $id): void {
+                            array_map(static::setId(...), [$id]);
+                        }
+                    }
+                    class FileStorage extends ArrayStorage {
+                        public function setId(string $id): void {
+                            parent::setId($id);
+                        }
+                        public function show(): void {
+                            echo $this->id;
+                        }
+                    }
+                    function start(ArrayStorage $storage): void {
+                        $storage->reset((string) $_GET["id"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'taintThePropertyOfASubclassWithWhatACallableOfItsOverrideThroughThisGets' => [
+                'code' => '<?php
+                    class ArrayStorage {
+                        protected string $id = "";
+                        public function setId(string $id): void {
+                            $this->id = $id;
+                        }
+                        public function reset(string $id): void {
+                            array_map($this->setId(...), [$id]);
+                        }
+                    }
+                    class FileStorage extends ArrayStorage {
+                        public function setId(string $id): void {
+                            parent::setId($id);
+                        }
+                        public function show(): void {
+                            echo $this->id;
+                        }
+                    }
+                    function start(ArrayStorage $storage): void {
+                        $storage->reset((string) $_GET["id"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'taintThePropertyOfASubclassWithWhatItGivesTheMethodItOverridesOfAClassInAVariable' => [
+                'code' => '<?php
+                    class ArrayStorage {
+                        protected string $id = "";
+                        public function setId(string $id): void {
+                            $this->id = $id;
+                        }
+                    }
+                    class FileStorage extends ArrayStorage {
+                        public function setId(string $id): void {
+                            exit;
+                        }
+                        public function reset(string $id): void {
+                            $class = ArrayStorage::class;
+                            $class::setId($id);
+                        }
+                        public function show(): void {
+                            echo $this->id;
+                        }
+                    }
+                    (new FileStorage())->reset((string) $_GET["id"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintThePropertyOfASubclassWithWhatItsParentGivesTheMethodItOverridesOfAClassInAVariable' => [
+                'code' => '<?php
+                    class ArrayStorage {
+                        protected string $id = "";
+                        public function setId(string $id): void {
+                            $this->id = $id;
+                        }
+                        public function reset(string $id): void {
+                            $class = self::class;
+                            $class::setId($id);
+                        }
+                    }
+                    class FileStorage extends ArrayStorage {
+                        public function setId(string $id): void {
+                            exit;
+                        }
+                        public function show(): void {
+                            echo $this->id;
+                        }
+                    }
+                    function start(ArrayStorage $storage): void {
+                        $storage->reset((string) $_GET["id"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintThePropertyOfASubclassWithWhatItGivesTheMethodItOverridesOfAClassAlias' => [
+                'code' => '<?php
+                    class ArrayStorage {
+                        protected string $id = "";
+                        public function setId(string $id): void {
+                            $this->id = $id;
+                        }
+                    }
+                    class_alias(ArrayStorage::class, "OldStorage");
+                    class FileStorage extends ArrayStorage {
+                        public function setId(string $id): void {
+                            OldStorage::setId($id);
+                        }
+                        public function show(): void {
+                            echo $this->id;
+                        }
+                    }
+                    function start(ArrayStorage $storage): void {
+                        $storage->setId((string) $_GET["id"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintThePropertyOfASubclassWithTheExtraArgumentItGivesTheMethodItOverrides' => [
+                'code' => '<?php
+                    class ArrayStorage {
+                        protected string $id = "";
+                        public function set(): void {
+                            foreach (func_get_args() as $id) {
+                                $this->id = (string) $id;
+                            }
+                        }
+                    }
+                    class FileStorage extends ArrayStorage {
+                        public function set(): void {
+                            exit;
+                        }
+                        public function reset(string $id): void {
+                            parent::set("a", $id);
+                        }
+                        public function show(): void {
+                            echo $this->id;
+                        }
+                    }
+                    (new FileStorage())->reset((string) $_GET["id"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintThePropertyOfASubclassWithTheExtraArgumentItsParentGivesTheMethodItOverrides' => [
+                'code' => '<?php
+                    class ArrayStorage {
+                        protected string $id = "";
+                        public function set(): void {
+                            foreach (func_get_args() as $id) {
+                                $this->id = (string) $id;
+                            }
+                        }
+                        public function reset(string $id): void {
+                            self::set("a", $id);
+                        }
+                    }
+                    class FileStorage extends ArrayStorage {
+                        public function set(): void {
+                            exit;
+                        }
+                        public function show(): void {
+                            echo $this->id;
+                        }
+                    }
+                    function start(ArrayStorage $storage): void {
+                        $storage->reset((string) $_GET["id"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintThePropertyOfASubclassWithTheVariadicArgumentItsParentGivesTheMethodItOverrides' => [
+                'code' => '<?php
+                    class ArrayStorage {
+                        protected string $id = "";
+                        public function set(string ...$ids): void {
+                            foreach ($ids as $id) {
+                                $this->id = $id;
+                            }
+                        }
+                        public function reset(string $id): void {
+                            self::set("a", $id);
+                        }
+                    }
+                    class FileStorage extends ArrayStorage {
+                        public function set(string ...$_ids): void {
+                            exit;
+                        }
+                        public function show(): void {
+                            echo $this->id;
+                        }
+                    }
+                    function start(ArrayStorage $storage): void {
+                        $storage->reset((string) $_GET["id"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintThePropertyOfASubclassWithWhatAClosureOfTheMethodItOverridesCalledOnItSets' => [
+                'code' => '<?php
+                    class ArrayStorage {
+                        protected string $id = "";
+                        /** @return Closure(string): void */
+                        public function setter(): Closure {
+                            return function (string $id): void {
+                                $this->id = $id;
+                            };
+                        }
+                    }
+                    class FileStorage extends ArrayStorage {
+                        /** @return Closure(string): void */
+                        public function setter(): Closure {
+                            return function (string $_id): void {};
+                        }
+                        public function show(): void {
+                            echo $this->id;
+                        }
+                    }
+                    (new ArrayStorage())->setter()->call(new FileStorage(), (string) $_GET["id"]);',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintThePropertyASubclassDeclaresAgainWithWhatAParentMethodSets' => [
                 'code' => '<?php // --taint-analysis
                     abstract class Provider {
@@ -44872,6 +45549,177 @@ final class TaintTest extends TestCase
                     $file->rewind();
                     echo (string) $file->fgets();',
                 'error_message' => 'TaintedHtml',
+            ],
+            'taintAnObjectThroughTheFlowOfAConstructorParameterAnUnpackedArgumentGoesOnTo' => [
+                'code' => '<?php // --taint-analysis
+                    final class Url {
+                        /** @psalm-flow ($host) -> return */
+                        public function __construct(string $scheme = "", string $host = "") {}
+                    }
+
+                    /**
+                     * @psalm-taint-source input
+                     * @return list<string>
+                     */
+                    function getParts(): array { return []; }
+
+                    /** @psalm-taint-sink ssrf $url */
+                    function fetch(Url $url): void {}
+
+                    fetch(new Url(...getParts()));',
+                'error_message' => 'TaintedSSRF',
+            ],
+            'taintAnObjectThroughTheFlowOfAVariadicConstructorParameterAnUnpackedArgumentGoesOnTo' => [
+                'code' => '<?php // --taint-analysis
+                    final class Url {
+                        /** @psalm-flow ($parts) -> return */
+                        public function __construct(string $scheme = "", string ...$parts) {}
+                    }
+
+                    /**
+                     * @psalm-taint-source input
+                     * @return list<string>
+                     */
+                    function getParts(): array { return []; }
+
+                    /** @psalm-taint-sink ssrf $url */
+                    function fetch(Url $url): void {}
+
+                    fetch(new Url(...getParts()));',
+                'error_message' => 'TaintedSSRF',
+            ],
+            'taintThePropertyAOfAnObjectThroughTheFlowsOfTheParametersAnUnpackedArgumentGivesItsConstructor' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Pair {
+                        public string $a = "";
+                        public string $b = "";
+
+                        /**
+                         * @psalm-flow ($a) -(property-assignment-a)-> return
+                         * @psalm-flow ($b) -(property-assignment-b)-> return
+                         */
+                        public function __construct(string $a = "", string $b = "") {}
+                    }
+
+                    /**
+                     * @psalm-taint-source input
+                     * @return list<string>
+                     */
+                    function getParts(): array { return []; }
+
+                    echo (new Pair(...getParts()))->a;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintThePropertyAOfAnObjectThroughTheFlowsOfTheParametersAnUnpackedGeneratorGivesItsConstructor' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Pair {
+                        public string $a = "";
+                        public string $b = "";
+
+                        /**
+                         * @psalm-flow ($a) -(property-assignment-a)-> return
+                         * @psalm-flow ($b) -(property-assignment-b)-> return
+                         */
+                        public function __construct(string $a = "", string $b = "") {}
+                    }
+
+                    /**
+                     * @psalm-taint-source input
+                     * @return Generator<int, string>
+                     */
+                    function getParts(): Generator { yield ""; }
+
+                    echo (new Pair(...getParts()))->a;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintThePropertyAOfAnObjectThroughTheFlowsOfTheParametersOneVariableGivesItsConstructor' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Pair {
+                        public string $a = "";
+                        public string $b = "";
+
+                        /**
+                         * @psalm-flow ($a) -(property-assignment-a)-> return
+                         * @psalm-flow ($b) -(property-assignment-b)-> return
+                         */
+                        public function __construct(string $a = "", string $b = "") {}
+                    }
+
+                    /** @psalm-taint-source input */
+                    function getPart(): string { return ""; }
+
+                    $part = getPart();
+                    echo (new Pair($part, $part))->a;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintThePropertyBOfAnObjectThroughTheFlowsOfTheParametersAnUnpackedArgumentGivesItsConstructor' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Pair {
+                        public string $a = "";
+                        public string $b = "";
+
+                        /**
+                         * @psalm-flow ($a) -(property-assignment-a)-> return
+                         * @psalm-flow ($b) -(property-assignment-b)-> return
+                         */
+                        public function __construct(string $a = "", string $b = "") {}
+                    }
+
+                    /**
+                     * @psalm-taint-source input
+                     * @return list<string>
+                     */
+                    function getParts(): array { return []; }
+
+                    echo (new Pair(...getParts()))->b;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnObjectThroughTheFlowOfAnInheritedConstructorFromAnUnpackedArgumentBeforeOthers' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    class Url {
+                        /** @psalm-flow ($host) -> return */
+                        public function __construct(string $scheme = "", string $host = "") {}
+                    }
+
+                    /** @psalm-immutable */
+                    final class ChildUrl extends Url {}
+
+                    /**
+                     * @psalm-taint-source input
+                     * @return list<string>
+                     */
+                    function getParts(): array { return []; }
+
+                    /** @psalm-taint-sink ssrf $url */
+                    function fetch(Url $url): void {}
+
+                    fetch(new ChildUrl(...getParts(), ...["/"]));',
+                'error_message' => 'TaintedSSRF',
+            ],
+            'taintAnObjectFromAnUnpackedArgumentAfterOneThatMayBeEmpty' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Url {
+                        /** @psalm-flow ($host) -> return */
+                        public function __construct(string $scheme = "", string $host = "") {}
+                    }
+
+                    /** @psalm-taint-source input */
+                    function getPart(): string { return ""; }
+
+                    /** @psalm-taint-sink ssrf $url */
+                    function fetch(Url $url): void {}
+
+                    /** @param list<string> $parts */
+                    function build(array $parts): void {
+                        fetch(new Url(...$parts, ...["https", getPart()]));
+                    }',
+                'error_message' => 'TaintedSSRF',
             ],
             'taintAnObjectThroughTheFlowOfItsConstructor' => [
                 'code' => '<?php // --taint-analysis

@@ -1327,6 +1327,29 @@ final class ArrayFunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'arrayWalkTakesACallbackRelativeToTheCallingClass' => [
+                'code' => '<?php
+                    class A {
+                        /** @param-out string $value */
+                        public static function write(int &$value): void {
+                            $value = "a";
+                        }
+                    }
+
+                    final class B extends A {
+                        /** @param list<int> $l */
+                        public static function f(array $l): void {
+                            $a = $l;
+                            array_walk($a, "parent::write");
+                            /** @psalm-check-type-exact $a = list<string> */;
+                            $b = $l;
+                            array_walk($b, ["self", "write"]);
+                            /** @psalm-check-type-exact $b = list<string> */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
+            ],
             'arrayWalkCombinesCallbackAlternatives' => [
                 'code' => <<<'PHP'
                     <?php
@@ -1490,6 +1513,50 @@ final class ArrayFunctionCallTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['UnusedClosureParam'],
                 'php_version' => '8.0',
+            ],
+            'arrayWalkWithCallbacksRequiringNoMoreArgumentsThanTheyGet' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param list<string> $list
+                     * @param list<list<string>> $nested
+                     */
+                    function visit(array $list, array $nested): void {
+                        array_walk($list, static function (string $value, int $key, string $optional = ""): void {});
+                        array_walk($list, static function (string $value, int $key, string ...$rest): void {});
+                        array_walk($list, static function (string $value, int $key, ?string $extra): void {}, null);
+                        array_walk(
+                            callback: static function (string $value, int $key, string $extra): void {},
+                            arg: "extra",
+                            array: $list,
+                        );
+                        array_walk($list, static function (string $v, int $k, string $x): void {}, ...["x"]);
+                        array_walk_recursive($nested, static function (string $v, int $k, string $x): void {}, "x");
+
+                        // never called
+                        $empty = [];
+                        array_walk($empty, static function (string $value, int $key, string $extra): void {});
+                        $nested_empty = [[]];
+                        array_walk_recursive($nested_empty, static function (string $v, int $k, string $x): void {});
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => ['UnusedClosureParam'],
+                'php_version' => '8.0',
+            ],
+            'callbackThatIsABuiltinFunctionWithSeveralSignatures' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, string> $versions */
+                    function compare(array $versions): void {
+                        array_walk($versions, "version_compare");
+                        array_walk($versions, version_compare(...));
+                        $_ = array_map(version_compare(...), $versions, $versions);
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'arrayWalkRecursivePassesOnlyTheKeysOfValuesItDoesNotDescendInto' => [
                 'code' => <<<'PHP'
@@ -2592,6 +2659,30 @@ final class ArrayFunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'arrayMapAndArrayFilterWithAMethodOfTheClassNamedBySelfClass' => [
+                'code' => '<?php
+                    final class A {
+                        /** @psalm-assert-if-true string $value */
+                        public static function isString(mixed $value): bool {
+                            return is_string($value);
+                        }
+
+                        public static function length(int|string $value): int {
+                            return strlen((string) $value);
+                        }
+
+                        /** @param array<int, int|string> $l */
+                        public static function f(array $l): void {
+                            $lengths = array_map(self::class . "::length", $l);
+                            /** @psalm-check-type-exact $lengths = array<int, int> */;
+                            $strings = array_filter($l, self::class . "::isString");
+                            /** @psalm-check-type-exact $strings = array<int, string> */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'arrayFilterWithSeveralPossiblePredicatesKeepsTheTypesOfEach' => [
                 'code' => '<?php
                     final class A {}
@@ -2894,6 +2985,36 @@ final class ArrayFunctionCallTest extends TestCase
                     $long = array_filter($texts, isLong(...));',
                 'assertions' => [
                     '$long' => 'array<int<0, max>, string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'arrayFilterFirstClassCallableKeepsTheCasingOfItsName' => [
+                'code' => '<?php
+                    namespace Lib {
+                        /** @psalm-assert-if-true string $value */
+                        function isText(mixed $value): bool { return \is_string($value); }
+                    }
+
+                    namespace App {
+                        use Lib as L;
+                        use function Lib\isText as hasText;
+
+                        /** @psalm-assert-if-true int $value */
+                        function isNumber(mixed $value): bool { return \is_int($value); }
+
+                        /** @var list<int|string> $values */
+                        $values = [];
+                        $ofTheNamespace = array_filter($values, isNumber(...));
+                        $imported = array_filter($values, hasText(...));
+                        $qualified = array_filter($values, L\isText(...));
+                        $fullyQualified = array_filter($values, \Lib\isText(...));
+                    }',
+                'assertions' => [
+                    '$ofTheNamespace' => 'array<int<0, max>, int>',
+                    '$imported' => 'array<int<0, max>, string>',
+                    '$qualified' => 'array<int<0, max>, string>',
+                    '$fullyQualified' => 'array<int<0, max>, string>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -5515,6 +5636,28 @@ final class ArrayFunctionCallTest extends TestCase
                             /** @psalm-check-type-exact $c = int */;
                             $d = array_reduce($l, "self::add", 0);
                             /** @psalm-check-type-exact $d = int */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
+            ],
+            'arrayReduceTakesACallbackRelativeToTheClassUsingTheTrait' => [
+                'code' => '<?php
+                    trait T {
+                        /** @param list<int> $l */
+                        public function f(array $l): void {
+                            $a = array_reduce($l, "self::add", 0);
+                            /** @psalm-check-type-exact $a = int */;
+                            $b = array_reduce($l, ["self", "add"], 0);
+                            /** @psalm-check-type-exact $b = int */;
+                        }
+                    }
+
+                    final class A {
+                        use T;
+
+                        public static function add(int $carry, int $item): int {
+                            return $carry + $item;
                         }
                     }',
                 'assertions' => [],
@@ -12232,6 +12375,75 @@ final class ArrayFunctionCallTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'Parameter 1 of closure passed to function array_walk expects int, but string provided',
+            ],
+            'arrayFilterWithACallbackOfTheClassUsingTheTraitNotTakingTheValueType' => [
+                'code' => '<?php
+                    trait T {
+                        /** @param list<string> $l */
+                        public static function f(array $l): void {
+                            array_filter($l, "self::isPositive");
+                        }
+                    }
+
+                    class A {
+                        use T;
+
+                        public static function isPositive(int $i): bool {
+                            return $i > 0;
+                        }
+                    }',
+                'error_message' => 'Parameter 1 of closure passed to function array_filter expects int, but string provided',
+                'error_levels' => ['DeprecatedSyntax'],
+            ],
+            'arrayMapWithAMethodSelfClassNamesNotTakingTheValueType' => [
+                'code' => '<?php
+                    class A {
+                        /** @param list<string> $l */
+                        public static function f(array $l): void {
+                            array_map(self::class . "::isPositive", $l);
+                        }
+
+                        public static function isPositive(int $i): bool {
+                            return $i > 0;
+                        }
+                    }',
+                'error_message' => 'Argument 1 of A::isPositive expects int, but string provided',
+            ],
+            'arrayWalkWithACallbackRequiringAnArgumentItDoesNotGet' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param list<int> $values */
+                    function visit(array $values): void {
+                        array_walk($values, function (int $value, int $key, string $prefix): void {});
+                    }
+                    PHP,
+                'error_message' => 'TooFewArguments - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - The callable passed to array_walk will be called with 2 arguments, expecting 3',
+            ],
+            'arrayWalkWithACallbackRequiringMoreThanTheExtraArgument' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function visit(int $value, int $key, string $prefix, string $suffix): void {}
+
+                    /** @param list<int> $values */
+                    function visitAll(array $values): void {
+                        array_walk($values, "visit", "prefix");
+                    }
+                    PHP,
+                'error_message' => 'The callable passed to array_walk will be called with 3 arguments, expecting 4',
+            ],
+            'arrayWalkRecursiveWithAMethodRequiringAnArgumentItDoesNotGet' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class Visitor {
+                        public function visit(int $value, int $key, string $prefix): void {}
+                    }
+
+                    /** @param list<list<int>> $values */
+                    function visitAll(array $values): void {
+                        array_walk_recursive($values, [new Visitor(), "visit"]);
+                    }
+                    PHP,
+                'error_message' => 'The callable passed to array_walk_recursive will be called with 2 arguments, expecting 3',
             ],
             'arrayWalkWithACallbackNotTakingTheShapeOfTheValues' => [
                 'code' => <<<'PHP'

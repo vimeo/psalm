@@ -10,7 +10,6 @@ use PhpParser\Node\Expr\Array_;
 use PhpParser\Node\Expr\FuncCall;
 use PhpParser\Node\Name;
 use PhpParser\Node\Scalar\String_;
-use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\PatternCharacters;
 use Psalm\Type\TaintKind;
@@ -129,11 +128,10 @@ final class Base64Characters
             return null;
         }
 
-        $function_id = strtolower($expr->name->getLast());
-
-        if (!FunctionCallAnalyzer::callsGlobalFunction($statements_analyzer, $expr->name, $function_id)) {
-            return null;
-        }
+        $function_id = $statements_analyzer->codebase->functions->getCalledFunctionId(
+            $expr->name,
+            $statements_analyzer,
+        );
 
         return $function_id === 'base64_encode'
             ? [self::ALPHABET, true]

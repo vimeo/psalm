@@ -99,6 +99,7 @@ final class PipeAnalyzer
      * because it is a compile error, which the partial application reports.
      *
      * @return array{FuncCall|MethodCall|StaticCall, list<Arg|ArgPlaceholder|VariadicPlaceholder>}|null
+     * @psalm-capabilities read-props
      */
     private static function getDirectCall(Expr $right): ?array
     {
@@ -150,6 +151,7 @@ final class PipeAnalyzer
      * dedupe, data-flow specialization), and the pipe, like every pipe of a chain, starts with its left-hand side.
      *
      * @return array<string, mixed>
+     * @psalm-capabilities read-props
      */
     private static function getCallAttributes(Pipe $stmt, FuncCall|MethodCall|StaticCall|null $callee): array
     {

@@ -80,18 +80,18 @@ use function array_column;
 use function array_diff;
 use function array_diff_key;
 use function array_fill_keys;
+use function array_filter;
 use function array_map;
 use function array_merge;
 use function array_values;
 use function count;
-use function explode;
 use function implode;
 use function in_array;
 use function is_string;
 use function ltrim;
+use function min;
 use function preg_match;
 use function preg_quote;
-use function preg_replace;
 use function str_contains;
 use function str_ends_with;
 use function str_replace;
@@ -121,15 +121,19 @@ final class FunctionLikeDocblockScanner
 
     /**
      * @param array<string, non-empty-array<string, Union>> $template_types the templates in scope
+     * @param array<string, TypeAlias> $type_aliases
      */
     private static function scanThrows(
         Codebase $codebase,
         FileScanner $file_scanner,
         FileStorage $file_storage,
         Aliases $aliases,
+        array $type_aliases,
+        ?ClassLikeStorage $scope_storage,
         FunctionLikeStorage $storage,
         FunctionDocblockComment $docblock_info,
         array $template_types,
+        string $cased_function_id,
     ): void {
         if ($docblock_info->throws === []) {
             $storage->throw_templates = [];
@@ -162,24 +166,38 @@ final class FunctionLikeDocblockScanner
                 $line,
             );
 
-            // Template parameters are not tracked for thrown exceptions,
-            // so `@throws Foo<Bar>` is treated like `@throws Foo`
-            $throw_classes = CommentAnalyzer::sanitizeDocblockType($throw);
-            $throw_classes = preg_replace('/<(?:[^<>]++|(?R))*+>/', '', $throw_classes) ?? $throw_classes;
-            // the parentheses of `(A&B)|C` only group: `&` binds tighter than `|`
-            $throw_classes = str_replace(['(', ')'], '', $throw_classes);
+            try {
+                $throw_names = self::getThrownNames(
+                    self::getTypeTokens(
+                        // `@throws Foo()` means the class
+                        str_replace('()', '', CommentAnalyzer::sanitizeDocblockType($throw)),
+                        $aliases,
+                        $template_types,
+                        $type_aliases,
+                        $scope_storage,
+                    ),
+                );
+            } catch (TypeParseTreeException $e) {
+                $storage->docblock_issues[] = new InvalidDocblock(
+                    $e->getMessage() . ' in docblock for ' . $cased_function_id,
+                    $throw_location,
+                );
 
-            foreach (explode('|', $throw_classes) as $throw_union_part) {
-                $throw_union_part = trim($throw_union_part);
+                continue;
+            }
 
+            // the null of `?A` and `A|null` can't be thrown
+            foreach (array_filter($throw_names, static fn(array $names): bool => !in_array('null', $names, true))
+                ?: $throw_names as $intersected_names
+            ) {
                 // a template stands for the classes of its bound, each thrown on its own
-                if (isset($template_types[$throw_union_part])) {
-                    foreach ($template_types[$throw_union_part] as $defining_entity => $bound) {
+                if (count($intersected_names) === 1 && isset($template_types[$intersected_names[0]])) {
+                    foreach ($template_types[$intersected_names[0]] as $defining_entity => $bound) {
                         foreach (self::getClassesOfThrownTemplateBound($bound) as $exception_fqcln) {
                             $storage->throws[$exception_fqcln] = true;
                             $storage->throw_locations[$exception_fqcln] = $throw_location;
                             $storage->throws_alone[$exception_fqcln] = true;
-                            $templates_by_bound[$exception_fqcln][] = [$throw_union_part, $defining_entity];
+                            $templates_by_bound[$exception_fqcln][] = [$intersected_names[0], $defining_entity];
                         }
                     }
 
@@ -189,13 +207,7 @@ final class FunctionLikeDocblockScanner
                 // an exception of an intersection type (`A&B`) is thrown as each of its types
                 $throw_group = [];
 
-                foreach (explode('&', $throw_union_part) as $throw_class) {
-                    $throw_class = trim($throw_class);
-
-                    if ($throw_class === '') {
-                        continue;
-                    }
-
+                foreach ($intersected_names as $throw_class) {
                     if (isset($template_types[$throw_class])) {
                         $exception_fqclns = [];
 
@@ -209,7 +221,7 @@ final class FunctionLikeDocblockScanner
                         $throw_class = strtolower($throw_class);
                         $exception_fqclns = [$relative_classes[$throw_class] ?? $throw_class];
                     } else {
-                        $exception_fqclns = [Type::getFQCLNFromString($throw_class, $aliases)];
+                        $exception_fqclns = [$throw_class];
                     }
 
                     foreach ($exception_fqclns as $exception_fqcln) {
@@ -237,6 +249,80 @@ final class FunctionLikeDocblockScanner
 
         // a class also declared otherwise is thrown whatever the templates are bound to
         $storage->throw_templates = array_diff_key($templates_by_bound, $declared_classes);
+    }
+
+    /**
+     * The names of the classes and templates of a thrown type, one list per intersection type of its union, without
+     * their type arguments, which are not tracked for thrown exceptions
+     *
+     * @param list<array{0: string, 1: int, 2?: string, 3?: string}> $tokens
+     * @return list<non-empty-list<string>>
+     * @psalm-external-mutation-free
+     */
+    private static function getThrownNames(array $tokens, int &$offset = 0, bool $in_parentheses = false): array
+    {
+        $union = [];
+        // the intersection types of the part of the union being read
+        $groups = [[]];
+        $name = '';
+        $generic_depth = 0;
+
+        for ($count = count($tokens); $offset <= $count; ++$offset) {
+            $token = $tokens[$offset][0] ?? ')';
+
+            if ($token === '<') {
+                ++$generic_depth;
+            } elseif ($token === '>') {
+                --$generic_depth;
+            } elseif ($generic_depth > 0 && $offset < $count) {
+                continue;
+            } elseif ($token === '(') {
+                ++$offset;
+                $groups = self::intersectThrownNames($groups, self::getThrownNames($tokens, $offset, true));
+                // an unclosed parenthesis ends with the type
+                $offset = min($offset, $count - 1);
+            } elseif ($token === '|' || $token === '&' || $token === ')') {
+                if ($name !== '') {
+                    $groups = self::intersectThrownNames($groups, [[$name]]);
+                    $name = '';
+                }
+
+                if ($token !== '&') {
+                    $union = [...$union, ...array_values(array_filter($groups))];
+                    $groups = [[]];
+                }
+
+                if ($token === ')' && $in_parentheses) {
+                    break;
+                }
+            } elseif ($token !== '?') {
+                $written_name = strtolower($tokens[$offset][2] ?? $token);
+                $name .= in_array($written_name, ['self', 'static', 'parent'], true) ? $written_name : $token;
+            }
+        }
+
+        return $union;
+    }
+
+    /**
+     * `(A|B)&C` is `(A&C)|(B&C)`
+     *
+     * @param non-empty-list<list<string>> $groups
+     * @param list<non-empty-list<string>> $other_groups
+     * @return non-empty-list<list<string>>
+     * @psalm-pure
+     */
+    private static function intersectThrownNames(array $groups, array $other_groups): array
+    {
+        $intersections = [];
+
+        foreach ($groups as $group) {
+            foreach ($other_groups as $other_group) {
+                $intersections[] = [...$group, ...$other_group];
+            }
+        }
+
+        return $intersections ?: $groups;
     }
 
     /**
@@ -355,9 +441,12 @@ final class FunctionLikeDocblockScanner
                 $file_scanner,
                 $file_storage,
                 $aliases,
+                $type_aliases,
+                $classlike_storage,
                 $storage,
                 $docblock_info,
                 $existing_function_template_types + ($classlike_storage->template_types ?? []),
+                $cased_function_id,
             );
 
             return;
@@ -412,9 +501,12 @@ final class FunctionLikeDocblockScanner
             $file_scanner,
             $file_storage,
             $aliases,
+            $type_aliases,
+            $classlike_storage,
             $storage,
             $docblock_info,
             ($storage->template_types ?? []) + $existing_function_template_types + $class_template_types,
+            $cased_function_id,
         );
 
         self::handleAssertions(
@@ -541,6 +633,8 @@ final class FunctionLikeDocblockScanner
                 $cased_function_id,
                 $file_storage,
             );
+
+            self::addAssertionsOfConditionalReturnType($storage, $docblock_info);
         }
 
         if ($docblock_info->description) {
@@ -1307,20 +1401,6 @@ final class FunctionLikeDocblockScanner
                 $storage->template_types ?: [],
             );
 
-            if ($storage->template_types !== null) {
-                foreach ($storage->template_types as $t => $type_map) {
-                    foreach ($type_map as $obj => $type) {
-                        if ($type->isMixed() && $docblock_param['type'] === 'class-string<' . $t . '>') {
-                            $storage->template_types[$t][$obj] = Type::getObject();
-
-                            if (isset($template_types[$t])) {
-                                $template_types[$t][$obj] = $storage->template_types[$t][$obj];
-                            }
-                        }
-                    }
-                }
-            }
-
             // a tag replaces the type of the previous one
             $storage_param->int_keyed_docblock_type = null;
 
@@ -1354,7 +1434,7 @@ final class FunctionLikeDocblockScanner
                 || ($storage->template_types && $new_param_type->getTemplateTypes() !== [])
             ) {
                 if ($storage_param->is_nullable
-                    && !$new_param_type->isNullable()
+                    && !UnionTypeComparator::allowsNull($new_param_type)
                     && !$new_param_type->hasTemplate()
                 ) {
                     $new_param_type = $new_param_type->getBuilder()->addType(new TNull())->freeze();
@@ -1404,7 +1484,7 @@ final class FunctionLikeDocblockScanner
 
             $new_param_type = TypeHintResolver::markNativeParts($storage_param->type, $new_param_type);
 
-            if ($storage_param->is_nullable && !$new_param_type->isNullable()) {
+            if ($storage_param->is_nullable && !UnionTypeComparator::allowsNull($new_param_type)) {
                 $new_param_type = $new_param_type->getBuilder()->addType(new TNull())->freeze();
             }
 
@@ -1981,6 +2061,63 @@ final class FunctionLikeDocblockScanner
     }
 
     /**
+     * A return type `($value is int ? true : false)` asserts what `@psalm-assert-if-true int $value` does, and
+     * `($value is int ? void : never)` what `@psalm-assert int $value` does, unless the docblock asserts on $value
+     */
+    private static function addAssertionsOfConditionalReturnType(
+        FunctionLikeStorage $storage,
+        FunctionDocblockComment $docblock_info,
+    ): void {
+        $conditional = $storage->return_type?->isSingleAtomic() ? $storage->return_type->getSingleAtomic() : null;
+
+        if (!$conditional instanceof TConditional
+            || $conditional->subject_type !== null
+            || !str_starts_with($conditional->param_name, 'TGeneratedFromParam')
+        ) {
+            return;
+        }
+
+        $offset = (int) substr($conditional->param_name, strlen('TGeneratedFromParam'));
+        $param = $storage->params[$offset] ?? null;
+
+        // what the function does to a reference, or how arguments are collected, is not what the condition is on
+        if ($param === null || $param->by_ref || $param->is_variadic) {
+            return;
+        }
+
+        // those inferred from the body of an assert*() function are replaced by the ones the docblock writes
+        $docblock_assertions = $docblock_info->assertions !== [] ? $storage->assertions : [];
+
+        foreach ([$docblock_assertions, $storage->if_true_assertions, $storage->if_false_assertions] as $rules) {
+            foreach ($rules as $rule) {
+                if ($rule->var_id === $offset || str_starts_with((string) $rule->var_id, $offset . ':')) {
+                    return;
+                }
+            }
+        }
+
+        $is_types = [];
+        $is_not_types = [];
+
+        foreach ($conditional->conditional_type->getAtomicTypes() as $atomic) {
+            $is_types[] = new IsType($atomic);
+            $is_not_types[] = new Possibilities($offset, [new IsNotType($atomic)]);
+        }
+
+        if ($conditional->if_type->isTrue() && $conditional->else_type->isFalse()) {
+            $storage->if_true_assertions[] = new Possibilities($offset, $is_types);
+            $storage->if_false_assertions = [...$storage->if_false_assertions, ...$is_not_types];
+        } elseif ($conditional->if_type->isFalse() && $conditional->else_type->isTrue()) {
+            $storage->if_true_assertions = [...$storage->if_true_assertions, ...$is_not_types];
+            $storage->if_false_assertions[] = new Possibilities($offset, $is_types);
+        } elseif ($conditional->if_type->isVoid() && $conditional->else_type->isNever()) {
+            $storage->assertions[] = new Possibilities($offset, $is_types);
+        } elseif ($conditional->if_type->isNever() && $conditional->else_type->isVoid()) {
+            $storage->assertions = [...$storage->assertions, ...$is_not_types];
+        }
+    }
+
+    /**
      * @param array<int, array{type: string, param_name: string}> $docblock_assertions
      * @param array<string, non-empty-array<string, Union>> $template_types
      * @param array<string, TypeAlias> $type_aliases
@@ -2346,6 +2483,12 @@ final class FunctionLikeDocblockScanner
             $defining_id,
         );
 
+        $storage->template_types = self::boundTemplatesByClassStrings(
+            $storage->template_types,
+            $docblock_info->params,
+            $defining_id,
+        );
+
         // a bound read another template before that template's own bound was final
         for ($pass = count($dependent_bounds); $pass > 0; $pass--) {
             $settled = true;
@@ -2395,6 +2538,31 @@ final class FunctionLikeDocblockScanner
         $storage->docblock_issues = [...$storage->docblock_issues, ...$default_issues];
 
         return array_merge($template_types, $storage->template_types);
+    }
+
+    /**
+     * A template a parameter is the class-string of can only be an object. A `class-string<T>|null` or a
+     * `list<class-string<T>>` doesn't say so, as null and an empty list leave the template to the other parameters
+     *
+     * @param array<string, non-empty-array<string, Union>> $template_types
+     * @param list<VariableTag> $docblock_params
+     * @return array<string, non-empty-array<string, Union>>
+     * @psalm-pure
+     */
+    private static function boundTemplatesByClassStrings(
+        array $template_types,
+        array $docblock_params,
+        string $defining_id,
+    ): array {
+        foreach ($docblock_params as $docblock_param) {
+            if (preg_match('/^(?:class|interface|enum)-string<\s*([^\s<>]+)\s*>$/', $docblock_param['type'], $matches)
+                && ($template_types[$matches[1]][$defining_id] ?? null)?->isMixed()
+            ) {
+                $template_types[$matches[1]][$defining_id] = Type::getObject();
+            }
+        }
+
+        return $template_types;
     }
 
     /**

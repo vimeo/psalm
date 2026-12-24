@@ -1329,7 +1329,11 @@ final class DatabaseTaints
         }
 
         if ($expr instanceof FuncCall && $expr->name instanceof Name && !$expr->isFirstClassCallable()
-            && TaintStore::getCalledFunctionId($statements_analyzer, $expr->name) === 'sprintf'
+            && $statements_analyzer->codebase->functions->getCalledFunctionAmong(
+                $expr->name,
+                $statements_analyzer,
+                ['sprintf'],
+            ) !== null
         ) {
             $text = self::getSprintfText($statements_analyzer, $expr->getArgs(), $holes);
             if ($text !== null) {

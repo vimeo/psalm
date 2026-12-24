@@ -43,7 +43,6 @@ use Psalm\Node\Scalar\VirtualInt;
 use Psalm\Node\Stmt\VirtualIf;
 use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualArrayItem;
-use Psalm\Node\VirtualName;
 use Psalm\Type;
 use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TDependentGetDebugType;
@@ -222,6 +221,7 @@ final class SwitchCaseAnalyzer
                 $statements_analyzer,
                 $switch_scope,
                 $case->cond,
+                $context,
                 $original_context,
                 $case_context,
             );
@@ -969,6 +969,8 @@ final class SwitchCaseAnalyzer
 
     /**
      * Whether the case the statement was made for has statements, besides those of the cases falling through to it
+     *
+     * @psalm-capabilities read-props
      */
     private static function hasOwnStatements(VirtualIf $fall_through_if): bool
     {
@@ -979,6 +981,7 @@ final class SwitchCaseAnalyzer
      * The conditional statements of the earlier cases falling through, which come first
      *
      * @param array<PhpParser\Node\Stmt> $stmts
+     * @psalm-pure
      */
     private static function getInnerFallThroughIf(array $stmts): ?VirtualIf
     {
@@ -1099,7 +1102,7 @@ final class SwitchCaseAnalyzer
             }
 
             $type_statements[] = new VirtualFuncCall(
-                new VirtualName([$function_name]),
+                new VirtualFullyQualified([$function_name]),
                 [
                     new VirtualArg(
                         new VirtualVariable(substr($type->typeof, 1), $attributes),
@@ -1782,6 +1785,9 @@ final class SwitchCaseAnalyzer
         );
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private static function isDefaultPlaceholder(PhpParser\Node\Expr $expr): bool
     {
         return $expr instanceof VirtualFuncCall
@@ -1837,6 +1843,7 @@ final class SwitchCaseAnalyzer
         StatementsAnalyzer $statements_analyzer,
         SwitchScope $switch_scope,
         PhpParser\Node\Expr $condition,
+        Context $context,
         Context $original_context,
         Context $case_context,
     ): void {
@@ -1845,6 +1852,9 @@ final class SwitchCaseAnalyzer
         foreach ($case_context->parent_remove_vars as $var_id => $stamp) {
             if (($original_context->parent_remove_vars[$var_id] ?? null) !== $stamp) {
                 $changed_var_ids[$var_id] = true;
+                // the next cases and what follows the switch come after the condition too
+                $original_context->forgetTypesMadeStale($var_id, $stamp);
+                $context->forgetTypesMadeStale($var_id, $stamp);
             }
         }
 

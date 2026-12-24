@@ -979,9 +979,9 @@ final class InstancePropertyAssignmentAnalyzer
             return true;
         }
 
-        $origins = VariableOrigins::get($source->getFunctionLikeNode());
-        $first_is_created = $origins[$first_id] ?? null;
-        $second_is_created = $origins[$second_id] ?? null;
+        $function = $source->getFunctionLikeNode();
+        $first_is_created = VariableOrigins::isCreated($function, $first_id, $statements_analyzer->node_data);
+        $second_is_created = VariableOrigins::isCreated($function, $second_id, $statements_analyzer->node_data);
 
         // an object the function-like creates is neither one it is given nor the one another `new` creates
         return $first_is_created === null
@@ -1267,6 +1267,8 @@ final class InstancePropertyAssignmentAnalyzer
     /**
      * Whether the constructor has already initialised the property of `$this` that it writes, on every path to the
      * write: writing a readonly one again throws
+     *
+     * @psalm-capabilities read-props
      */
     private static function isInitializedInConstructor(
         StatementsAnalyzer $statements_analyzer,
@@ -2020,6 +2022,7 @@ final class InstancePropertyAssignmentAnalyzer
             return null;
         }
 
+        $lhs_type_part = $codebase->classlikes->withRequiredParentClass($lhs_type_part);
         $intersection_types = $lhs_type_part->getIntersectionTypes() ?: [];
 
         $fq_class_name = $lhs_type_part->value;

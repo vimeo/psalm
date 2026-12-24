@@ -2100,6 +2100,8 @@ final class FunctionCallReturnTypeFetcher
 
     /**
      * The class a `@psalm-flow proxy` annotation names, null if it is unknown
+     *
+     * @psalm-capabilities read-props
      */
     private static function getProxiedClass(
         StatementsAnalyzer $statements_analyzer,
@@ -2116,15 +2118,15 @@ final class FunctionCallReturnTypeFetcher
     /**
      * The indices of the arguments among $args given to the parameter at offset $i of $params: the one at its
      * position or named after it, and if it is variadic those after it and those named after no other parameter. An
-     * unpacked argument may hold the arguments of every parameter from its position on, and of a variadic one before
-     * it.
+     * unpacked argument may hold the arguments of every parameter from its position on that no argument is named after,
+     * and of a variadic one before it.
      *
      * @param array<int, FunctionLikeParameter> $params
      * @param array<int, PhpParser\Node\Arg> $args
      * @return list<int>
      * @psalm-mutation-free
      */
-    private static function callableArgIndices(array $params, array $args, int $i): array
+    public static function callableArgIndices(array $params, array $args, int $i): array
     {
         $param = $params[$i] ?? null;
         $indices = [];
@@ -2136,6 +2138,10 @@ final class FunctionCallReturnTypeFetcher
                 $given = $arg->name === null && $arg_index === $i;
             } else {
                 $given = ArgumentsAnalyzer::getParamOffsetOfArg($params, $arg, $arg_index) === $i;
+
+                if ($given && $arg->name !== null && !$param->is_variadic) {
+                    return [$arg_index];
+                }
             }
 
             if ($given) {

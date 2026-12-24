@@ -41,6 +41,7 @@ use Psalm\Internal\Analyzer\Statements\ReturnAnalyzer;
 use Psalm\Internal\Analyzer\Statements\StaticAnalyzer;
 use Psalm\Internal\Analyzer\Statements\UnsetAnalyzer;
 use Psalm\Internal\Analyzer\Statements\UnusedAssignmentRemover;
+use Psalm\Internal\Analyzer\Statements\UnusedExpressionAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
 use Psalm\Internal\Codebase\TaintFlowGraph;
@@ -670,7 +671,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
             );
 
             foreach ($changed_var_ids as $var_id => $_) {
-                $context->removeVarFromConflictingClauses($var_id);
+                $context->removeVarFromConflictingClauses($var_id, is_written: false);
 
                 $type = $context->vars_in_scope[$var_id] ?? null;
                 $type_at_jump = $jump_context->vars_in_scope[$var_id] ?? null;
@@ -703,6 +704,9 @@ final class StatementsAnalyzer extends SourceAnalyzer
         }
     }
 
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
     public function addStoppingExpr(PhpParser\Node\Expr $expr): void
     {
         $last_expr = end($this->stopping_exprs);
@@ -925,7 +929,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
     ): ?PhpParser\Node\Expr {
         foreach ($node->getSubNodeNames() as $name) {
             $is_sub_target = self::isTarget($node, $name, $is_target);
-            // what is assigned is analysed before where it goes
+            // what is assigned is analysed before where it goes, except for the keys there (they are analysed first)
             $sub_position = ($node instanceof PhpParser\Node\Expr\Assign
                     || $node instanceof PhpParser\Node\Expr\AssignRef)
                 && $name === 'var'
@@ -972,6 +976,9 @@ final class StatementsAnalyzer extends SourceAnalyzer
         return null;
     }
 
+    /**
+     * @psalm-pure
+     */
     private static function contains(PhpParser\Node $node, PhpParser\Node $sub_node): bool
     {
         return $node->getStartFilePos() <= $sub_node->getStartFilePos()
@@ -1038,6 +1045,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
     /**
      * The first statement of the blocks of a statement that is after a position
+     *
+     * @psalm-capabilities read-props
      */
     private static function getFirstStatementAfter(PhpParser\Node\Stmt $stmt, int $position): ?PhpParser\Node\Stmt
     {
@@ -1090,6 +1099,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
     /**
      * @return list<PhpParser\Comment>
+     * @psalm-capabilities read-props
      */
     private static function getComments(PhpParser\Node\Stmt $stmt): array
     {
@@ -1524,6 +1534,9 @@ final class StatementsAnalyzer extends SourceAnalyzer
             fwrite(STDERR, $this->getFilePath() . ':' . $stmt->getLine() . "\n");
         }
 
+        // the clauses an earlier statement's expression reconciled are established after it like the others
+        $context->reconciled_expression_clauses = [];
+
         $ignored_variable_property = $context->ignore_variable_property;
         $ignored_variable_method = $context->ignore_variable_method;
         $new_issues = [];
@@ -1699,6 +1712,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
             FunctionAnalyzer::analyzeStatement($this, $stmt, $context);
         } elseif ($stmt instanceof PhpParser\Node\Stmt\Expression) {
             $result = ExpressionAnalyzer::analyze($this, $stmt->expr, $context, false, $stmt);
+
+            if ($result !== false) {
+                UnusedExpressionAnalyzer::analyze($this, $stmt, $context);
+            }
 
             if ($result !== false && $stmt->expr instanceof PhpParser\Node\Expr\New_) {
                 $new_type = $this->node_data->getType($stmt->expr);

@@ -556,6 +556,7 @@ final class ExpressionScanner
      * others write no global and no property of their arguments.
      *
      * @return list<lowercase-string>
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function getCalleeIds(
         Codebase $codebase,
@@ -745,6 +746,8 @@ final class ExpressionScanner
 
     /**
      * The class a name in a `new` or a static call stands for, `self`, `static` and `parent` resolved in the method
+     *
+     * @psalm-capabilities read-props
      */
     private static function getClassName(
         Codebase $codebase,
@@ -770,6 +773,7 @@ final class ExpressionScanner
      * the call is analysed) or on a new object names
      *
      * @return list<lowercase-string>
+     * @psalm-capabilities read-props
      */
     private static function getReceiverCalleeIds(
         Codebase $codebase,
@@ -807,6 +811,8 @@ final class ExpressionScanner
 
     /**
      * The id of a static property in MethodStorage::$static_property_mutations
+     *
+     * @psalm-capabilities read-props
      */
     public static function getWrittenStaticPropertyId(PhpParser\Node\Expr\StaticPropertyFetch $node): ?string
     {
@@ -896,6 +902,7 @@ final class ExpressionScanner
      * fetch may: one declared in the namespace, or else the global one
      *
      * @return list<lowercase-string>
+     * @psalm-capabilities read-props
      */
     public static function getFunctionIds(
         PhpParser\Node\Name $name,

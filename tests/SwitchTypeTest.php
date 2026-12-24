@@ -1287,6 +1287,26 @@ final class SwitchTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'switchOnGettypeWithAFunctionOfTheNamespaceNamedGettype' => [
+                'code' => '<?php
+                    namespace App;
+
+                    function gettype(string $value): string { return $value; }
+
+                    function text(int|string $value): string {
+                        $type = \gettype($value);
+
+                        switch ($type) {
+                            case "string":
+                                return $value;
+                            default:
+                                return "";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'gettypeOfTheSameVariableOnBothBranchesNarrowsIt' => [
                 'code' => '<?php
                     function takesString(string $s): void {}
