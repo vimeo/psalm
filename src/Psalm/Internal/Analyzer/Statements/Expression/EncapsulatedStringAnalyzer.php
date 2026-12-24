@@ -56,7 +56,7 @@ final class EncapsulatedStringAnalyzer
     ): bool {
         $parent_nodes = [];
 
-        $has_never_part = false;
+        $never_part_type = null;
 
         // those of the parts so far (see StringRefinement), null before the first one
         $refinements = null;
@@ -118,7 +118,14 @@ final class EncapsulatedStringAnalyzer
                         ? ConcatAnalyzer::getRefinements($codebase, $part_type)
                             | ConcatAnalyzer::getRefinements($codebase, $casted_part_type)
                         : ConcatAnalyzer::concatRefinements($codebase, $refinements, $part_type, $casted_part_type);
-                    $has_never_part = $has_never_part || $casted_part_type->isNever();
+
+                    // a part PHP guarantees to have no value outweighs one only a docblock says has none
+                    if ($casted_part_type->isNever()
+                        && ($never_part_type === null || !$casted_part_type->kind_from_docblock)
+                    ) {
+                        $never_part_type = $casted_part_type;
+                    }
+
 
                     if ($graph = $statements_analyzer->getDataFlowGraphWithSuppressed()) {
                         $parent_node = self::addPartFlow(
@@ -173,8 +180,8 @@ final class EncapsulatedStringAnalyzer
             $statements_analyzer->node_data->setStringContext($stmt, $string_context ?? StringContext::getUnknown());
         }
 
-        if ($has_never_part) {
-            $stmt_type = Type::getNever();
+        if ($never_part_type !== null) {
+            $stmt_type = CastAnalyzer::getNeverFrom($never_part_type);
         } elseif (count($stmt->parts) === 1 && $single_part_type !== null) {
             // e.g. "$int" is the same string as (string) $int
             $stmt_type = $single_part_type->setParentNodes($parent_nodes);

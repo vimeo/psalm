@@ -1387,13 +1387,13 @@ final class CastTest extends TestCase
         self::assertSame(
             [
                 'DocblockTypeContradiction 4:25',
-                'NoValue 5:30',
+                'NoValueGivenDocblockType 5:30',
                 'DocblockTypeContradiction 10:25',
-                'NoValue 11:30',
+                'NoValueGivenDocblockType 11:30',
                 'DocblockTypeContradiction 16:25',
-                'NoValue 17:30',
+                'NoValueGivenDocblockType 17:30',
                 'DocblockTypeContradiction 22:25',
-                'NoValue 23:37',
+                'NoValueGivenDocblockType 23:37',
             ],
             $issues,
         );
@@ -1522,8 +1522,8 @@ final class CastTest extends TestCase
                         throw new \\Error("Invalid argument $i");
                     }
                 }',
-            'error_message' => 'NoValue - src' . DIRECTORY_SEPARATOR
-                . 'somefile.php:5:42 - All possible types for this argument were invalidated',
+            'error_message' => 'NoValueGivenDocblockType - src' . DIRECTORY_SEPARATOR
+                . 'somefile.php:5:42 - The docblock types leave no possible value for this argument',
             'error_levels' => ['DocblockTypeContradiction'],
         ];
         yield 'objectOrFalseCastToIntIsPossiblyInvalid' => [

@@ -696,7 +696,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
             $statements_analyzer->node_data->setType($real_stmt, $stmt_type);
 
-            if ($stmt_type->isNever()) {
+            // PHP still runs what follows a call that only a docblock says has no value (`intval($never)`)
+            if ($stmt_type->isNever() && !$stmt_type->kind_from_docblock) {
                 $context->has_returned = true;
                 ThrowAnalyzer::addThrowToTries($statements_analyzer->codebase, $context, null);
                 ClosureAnalyzer::addCapturedByRefTypesAtExit($statements_analyzer, $context);

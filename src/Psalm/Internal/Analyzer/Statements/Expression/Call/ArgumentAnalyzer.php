@@ -48,6 +48,7 @@ use Psalm\Issue\InvalidLiteralArgument;
 use Psalm\Issue\MixedArgument;
 use Psalm\Issue\NamedArgumentNotAllowed;
 use Psalm\Issue\NoValue;
+use Psalm\Issue\NoValueGivenDocblockType;
 use Psalm\Issue\ParentNotFound;
 use Psalm\Issue\PositionalArgumentNotAllowed;
 use Psalm\Issue\PossiblyInvalidArgument;
@@ -1484,10 +1485,15 @@ final class ArgumentAnalyzer
 
         if ($input_type->isNever()) {
             if (!IssueBuffer::accepts(
-                new NoValue(
-                    'All possible types for this argument were invalidated - This may be dead code',
-                    $arg_location,
-                ),
+                $input_type->kind_from_docblock
+                    ? new NoValueGivenDocblockType(
+                        'The docblock types leave no possible value for this argument',
+                        $arg_location,
+                    )
+                    : new NoValue(
+                        'All possible types for this argument were invalidated - This may be dead code',
+                        $arg_location,
+                    ),
                 $statements_analyzer->getSuppressedIssues(),
             )) {
                 // if the error is suppressed, do not treat it as exited anymore

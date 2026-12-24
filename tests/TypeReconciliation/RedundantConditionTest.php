@@ -268,6 +268,150 @@ final class RedundantConditionTest extends TestCase
         ));
     }
 
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function valueRuledOutByADocblockProvider(): iterable
+    {
+        yield 'other type' => ['string', 'if (!is_string($v)) { takes($v); }'];
+        yield 'class-string' => ['class-string<Foo>', 'if (!is_a($v, Foo::class, true)) { takes($v); }'];
+        yield 'object' => ['Foo', 'if (!$v instanceof Foo) { takes($v); }'];
+        yield 'template' => ['T', 'if (!$v instanceof Foo) { takes($v); }'];
+        yield 'null' => ['string', 'if ($v === null) { takes($v); }'];
+        yield 'not set' => ['string', 'if (!isset($v)) { takes($v); }'];
+        yield 'offset' => ['array{a: string}', 'if (!is_string($v["a"])) { takes($v["a"]); }'];
+        yield 'bound' => ['positive-int', 'if ($v < 1) { takes($v); }'];
+        yield 'list of values' => ['"a"|"b"', 'if (!in_array($v, ["a", "b"], true)) { takes($v); }'];
+        yield 'last literal' => ['"a"|"b"', 'if ($v === "a") {} elseif ($v === "b") {} else { takes($v); }'];
+        yield 'truthy first' => ['string', 'if ($v && !is_string($v)) { takes($v); }'];
+        yield 'several checks' => ['string', 'if (!is_string($v) && !is_int($v) && $v !== null) { takes($v); }'];
+        yield 'one of two checks' => ['Foo', 'if (is_int($v) || is_string($v)) { takes($v); }'];
+        yield 'assignment' => ['string', 'if (!is_string($v)) { $w = $v; }'];
+        yield 'return' => ['string', 'if (!is_string($v)) { return $v; }'];
+        yield 'interpolation' => ['string', 'if (!is_string($v)) { throw new Exception("Bad value $v"); }'];
+        yield 'cast to string' => ['string', 'if (!is_string($v)) { takes((string) $v); }'];
+        yield 'cast to int' => ['string', 'if (!is_string($v)) { takes((int) $v); }'];
+        yield 'cast to bool' => ['string', 'if (!is_string($v)) { takes((bool) $v); }'];
+        yield 'cast to array' => ['string', 'if (!is_string($v)) { takes((array) $v); }'];
+        yield 'cast to object' => ['string', 'if (!is_string($v)) { takes((object) $v); }'];
+        yield 'intval()' => ['string', 'if (!is_string($v)) { takes(intval($v)); }'];
+        yield 'boolval()' => ['string', 'if (!is_string($v)) { takes(boolval($v)); }'];
+        yield 'item' => ['string', 'if (!is_string($v)) { takes($v[0]); }'];
+        yield 'property' => ['string', 'if (!is_string($v)) { takes($v->foo); }'];
+        yield 'method call' => ['string', 'if (!is_string($v)) { takes($v->foo()); }'];
+    }
+
+    #[DataProvider('valueRuledOutByADocblockProvider')]
+    public function testNoValueOnlyADocblockRulesOut(string $type, string $statement): void
+    {
+        self::assertSame(['NoValueGivenDocblockType'], $this->getNoValueIssues(
+            '/**
+             * @template T of Foo
+             * @param ' . $type . ' $v
+             */
+            function f($v): mixed { ' . $statement . ' return 1; }',
+        ));
+    }
+
+    public function testNoValueOfAnArrayOnlyADocblockSaysIsAList(): void
+    {
+        self::assertSame(['NoValueGivenDocblockType'], $this->getNoValueIssues(
+            '/** @param list<int> $v */
+            function f(array $v): void { if (!array_is_list($v)) { takes($v); } }',
+        ));
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function valueRuledOutByPhpProvider(): iterable
+    {
+        yield 'native type' => ['function f(Foo $v): void { if (!$v instanceof Foo) { takes($v); } }'];
+        yield 'interpolated native type' => [
+            'function f(string $v): void { if (!is_string($v)) { echo "Bad value $v"; } }',
+        ];
+        yield 'native type interpolated with a docblock one' => [
+            '/** @param string $w */
+            function f(string $v, $w): void { if (!is_string($v) && !is_string($w)) { echo "$w $v $w"; } }',
+        ];
+        yield 'condition checked again' => [
+            '/** @param string $v */
+            function f($v): void { if ($v) { if (!$v) { takes($v); } } }',
+        ];
+        yield 'function that never returns' => [
+            '/** @return never */
+            function fail() { exit(); }
+            $v = fail();',
+        ];
+    }
+
+    #[DataProvider('valueRuledOutByPhpProvider')]
+    public function testNoValuePhpRulesOut(string $code): void
+    {
+        self::assertSame(['NoValue'], $this->getNoValueIssues($code));
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function useOfAValueRuledOutByADocblockProvider(): iterable
+    {
+        yield 'argument' => ['takes($v);'];
+        yield 'assignment' => ['$w = $v;'];
+        yield 'call without a value' => ['takes(intval($v));'];
+    }
+
+    /**
+     * PHP doesn't check the docblock: the code that follows can run
+     */
+    #[DataProvider('useOfAValueRuledOutByADocblockProvider')]
+    public function testCodeAfterAValueOnlyADocblockRulesOutIsAnalysed(string $statement): void
+    {
+        $this->project_analyzer->getConfig()->level = 3;
+
+        self::assertContains('InvalidScalarArgument', $this->getIssues(
+            'function takes(string|int $v): void { echo $v; }
+            /** @param string $v */
+            function f($v): void { if (!is_string($v)) { ' . $statement . ' strlen(5); } }',
+        ));
+    }
+
+    public function testSuppressingNoValueSuppressesTheDocblockOne(): void
+    {
+        self::assertSame([], $this->getNoValueIssues(
+            '/**
+             * @param string $v
+             * @psalm-suppress NoValue
+             */
+            function f($v): void { if (!is_string($v)) { takes($v); } }',
+        ));
+    }
+
+    public function testTypeCheckOfAValueADocblockAlreadyRuledOut(): void
+    {
+        self::assertSame(
+            ['DocblockTypeContradiction', 'RedundantConditionGivenDocblockType'],
+            $this->getTypeCheckIssues(
+                '/** @param string $v */
+                function f($v): void { if (!is_string($v) && !is_int($v) && $v !== null) {} }',
+            ),
+        );
+    }
+
+    public function testValueRuledOutByADocblockLeavesTheOtherValuesNative(): void
+    {
+        self::assertSame(['DocblockTypeContradiction', 'RedundantCondition'], $this->getTypeCheckIssues(
+            '/** @param string $v */
+            function f($v): void {
+                if (!is_string($v)) {} else { $v = 5; }
+                if (is_int($v)) {}
+            }',
+        ));
+    }
+
     public function testCastCallAndImpossibleCheckAfterANarrowingOfADocblockType(): void
     {
         self::assertSame(
@@ -472,6 +616,21 @@ final class RedundantConditionTest extends TestCase
                 || str_starts_with($type, 'TypeDoesNotContain')
                 || str_starts_with($type, 'Docblock')
                 || str_starts_with($type, 'PossiblyUndefined'),
+        ));
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function getNoValueIssues(string $code): array
+    {
+        return array_values(array_filter(
+            $this->getIssues(
+                'final class Foo {}
+                function takes(object|string|int|float|bool|array|null $v): void { echo get_debug_type($v); }
+                ' . $code,
+            ),
+            static fn(string $type): bool => str_starts_with($type, 'NoValue'),
         ));
     }
 
