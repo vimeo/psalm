@@ -612,7 +612,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $context,
         );
 
-        $template_result->lower_bounds = [...$template_result->lower_bounds, ...$already_inferred_lower_bounds];
+        $template_result->addMissingLowerBounds($already_inferred_lower_bounds);
 
         if ($function_call_info->callable_return_type !== null) {
             $statements_analyzer->node_data->setType(
