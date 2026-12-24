@@ -371,6 +371,10 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             $result->has_mixed_method_call = true;
         }
 
+        if ($lhs_type_part instanceof TNamedObject) {
+            $lhs_type_part = $codebase->classlikes->withRequiredParentClass($lhs_type_part);
+        }
+
         // an iterable says nothing of the methods of an intersection, the other parts decide
         if ($lhs_type_part instanceof TIterable) {
             $other_parts = array_filter(
