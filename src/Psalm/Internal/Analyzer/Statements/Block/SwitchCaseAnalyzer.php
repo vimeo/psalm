@@ -188,8 +188,8 @@ final class SwitchCaseAnalyzer
             if (!self::analyzeCaseCondition(
                 $statements_analyzer,
                 $switch_scope,
+                $stmt->cond,
                 $case->cond,
-                $context,
                 $case_context,
                 $entry_formula,
             )) {
@@ -979,8 +979,8 @@ final class SwitchCaseAnalyzer
     private static function analyzeCaseCondition(
         StatementsAnalyzer $statements_analyzer,
         SwitchScope $switch_scope,
+        PhpParser\Node\Expr $switch_cond,
         PhpParser\Node\Expr $cond,
-        Context $context,
         Context $case_context,
         array $entry_formula,
     ): bool {
@@ -1013,11 +1013,20 @@ final class SwitchCaseAnalyzer
         self::recordCaseConditionAssignments(
             $statements_analyzer,
             $switch_scope,
-            $context,
             $case_context,
             $cond,
             $assigned_var_ids_before_cond,
         );
+
+        // any other switch compares the value of the condition, which may be true where the case doesn't match
+        if (AssertionFinder::isBoolLiteral($switch_cond, true)) {
+            $switch_scope->cond_types_where_false = IfConditionalAnalyzer::getTypesWhereFalse(
+                $statements_analyzer,
+                $cond,
+                $case_context,
+                $vars_before_cond,
+            );
+        }
 
         return true;
     }
@@ -1852,6 +1861,8 @@ final class SwitchCaseAnalyzer
             );
         }
 
+        self::narrowVarsWhereNotMatched($statements_analyzer, $switch_scope);
+
         if ($switch_scope->cond_vars_in_scope) {
             // one by one, which writes the references to them too
             foreach ($switch_scope->cond_vars_in_scope as $cond_var_id => $cond_type) {
@@ -1889,19 +1900,38 @@ final class SwitchCaseAnalyzer
     }
 
     /**
+     * Narrows what the condition of the last case analysed may assign, for what runs once it is false
+     */
+    public static function narrowVarsWhereNotMatched(
+        StatementsAnalyzer $statements_analyzer,
+        SwitchScope $switch_scope,
+    ): void {
+        $narrowed_types = IfConditionalAnalyzer::getNarrowedTypesWhereFalse(
+            $statements_analyzer,
+            $switch_scope->cond_types_where_false,
+            $switch_scope->cond_vars_in_scope,
+        );
+
+        foreach ($narrowed_types as $var_id => $type) {
+            $switch_scope->cond_vars_in_scope[$var_id] = $type;
+        }
+
+        $switch_scope->cond_types_where_false = [];
+    }
+
+    /**
      * @param array<string, int> $assigned_var_ids_before_cond
      */
     private static function recordCaseConditionAssignments(
         StatementsAnalyzer $statements_analyzer,
         SwitchScope $switch_scope,
-        Context $context,
         Context $case_context,
         PhpParser\Node\Expr $case_cond,
         array $assigned_var_ids_before_cond,
     ): void {
         $cond_assigned_var_ids = FormulaGenerator::getAssignedVarIds(
             $case_cond,
-            $context->self,
+            $case_context->self,
             $statements_analyzer->node_data,
         );
 
