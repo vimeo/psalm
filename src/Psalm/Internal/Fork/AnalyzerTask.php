@@ -42,8 +42,8 @@ final class AnalyzerTask implements Task
 
     /**
      * @return array{int, array<string, list<IssueData>>} the number of issues of the file, and, when the run has a
-     *         deadline, the issues found in it since its last task: a worker killed at the deadline sends no final
-     *         result
+     *         deadline, the issues of every file found since the last task: a worker killed at the deadline sends no
+     *         final result
      */
     #[Override]
     public function run(Channel $channel, Cancellation $cancellation): array
@@ -60,14 +60,17 @@ final class AnalyzerTask implements Task
             return [$issue_count, []];
         }
 
-        $file_issues = IssueBuffer::getIssuesDataForFile($this->file);
-        $sent = self::$sent_issue_counts[$this->file] ?? 0;
-        self::$sent_issue_counts[$this->file] = count($file_issues);
+        // the analysis of a file also finds issues of others, as those of a trait it uses
+        $new_issues = [];
+        foreach (IssueBuffer::getIssuesData() as $file_path => $file_issues) {
+            $sent = self::$sent_issue_counts[$file_path] ?? 0;
 
-        if ($sent === count($file_issues)) {
-            return [$issue_count, []];
+            if ($sent < count($file_issues)) {
+                self::$sent_issue_counts[$file_path] = count($file_issues);
+                $new_issues[$file_path] = array_slice($file_issues, $sent);
+            }
         }
 
-        return [$issue_count, [$this->file => array_slice($file_issues, $sent)]];
+        return [$issue_count, $new_issues];
     }
 }
