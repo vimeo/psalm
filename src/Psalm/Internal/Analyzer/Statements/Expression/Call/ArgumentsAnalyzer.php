@@ -1481,12 +1481,15 @@ final class ArgumentsAnalyzer
         // the templates each closure waits for: those only a later argument binds
         $waits_for = [];
         $bound_before = $known;
+        $bound_by_ref_before = [];
         foreach ($args as $offset => $_) {
             if (isset($needed_templates[$offset])) {
                 $bound_later = [];
                 foreach ($bound_templates as $later_offset => $later_templates) {
                     if ($later_offset > $offset) {
-                        $bound_later += $later_templates;
+                        $bound_later += isset($by_ref_offsets[$later_offset])
+                            ? array_diff_key($later_templates, $bound_by_ref_before)
+                            : $later_templates;
                     }
                 }
 
@@ -1497,8 +1500,12 @@ final class ArgumentsAnalyzer
                 }
             }
 
-            // a closure after an argument passed by reference still waits for those the function may write to it
-            $bound_before += isset($by_ref_offsets[$offset]) ? [] : $bound_templates[$offset];
+            // a closure after an argument passed by reference still waits for the values the function may write to it
+            if (isset($by_ref_offsets[$offset])) {
+                $bound_by_ref_before += $bound_templates[$offset];
+            } else {
+                $bound_before += $bound_templates[$offset];
+            }
         }
 
         if (!$waits_for) {
