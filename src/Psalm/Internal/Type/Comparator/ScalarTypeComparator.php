@@ -93,12 +93,6 @@ final class ScalarTypeComparator
             return self::isIntContainedByInt($input_type_part, $container_type_part, $atomic_comparison_result);
         }
 
-        if ($container_type_part instanceof TNonspecificLiteralString
-            || $container_type_part instanceof TNonspecificLiteralInt
-        ) {
-            return false;
-        }
-
         // from https://wiki.php.net/rfc/scalar_type_hints_v5:
         //
         // > int types can resolve a parameter type of float
@@ -210,12 +204,19 @@ final class ScalarTypeComparator
         ?TypeComparisonResult $atomic_comparison_result,
     ): bool {
         if ($container_type_part instanceof TLiteralInt) {
-            if ($atomic_comparison_result && $input_type_part::class === TInt::class) {
-                $atomic_comparison_result->type_coerced = true;
-                $atomic_comparison_result->type_coerced_from_scalar = true;
+            if ($input_type_part instanceof TLiteralInt) {
+                return $input_type_part->value === $container_type_part->value;
             }
 
-            return $input_type_part instanceof TLiteralInt && $input_type_part->value === $container_type_part->value;
+            if ($atomic_comparison_result
+                && TIntRange::convertToIntRange($input_type_part)->contains($container_type_part->value)
+            ) {
+                $atomic_comparison_result->type_coerced = true;
+                // a more precise type than `int` is still reported as an array offset
+                $atomic_comparison_result->type_coerced_from_scalar = $input_type_part::class === TInt::class;
+            }
+
+            return false;
         }
 
         if ($container_type_part instanceof TNonspecificLiteralInt) {
@@ -235,16 +236,17 @@ final class ScalarTypeComparator
                 return $container_type_part->contains($input_type_part->value);
             }
 
-            if (IntegerRangeComparator::isContainedBy(
-                TIntRange::convertToIntRange($input_type_part),
-                $container_type_part,
-            )) {
+            $input_range = TIntRange::convertToIntRange($input_type_part);
+
+            if (IntegerRangeComparator::isContainedBy($input_range, $container_type_part)) {
                 return true;
             }
 
-            if ($atomic_comparison_result && !$input_type_part instanceof TIntRange) {
+            if ($atomic_comparison_result
+                && TIntRange::intersectIntRanges($input_range, $container_type_part) !== null
+            ) {
                 $atomic_comparison_result->type_coerced = true;
-                $atomic_comparison_result->type_coerced_from_scalar = true;
+                $atomic_comparison_result->type_coerced_from_scalar = !$input_type_part instanceof TIntRange;
             }
 
             return false;
@@ -275,7 +277,11 @@ final class ScalarTypeComparator
      */
     private static function isLiteral(Scalar $type): bool
     {
-        return $type instanceof TLiteralInt || $type instanceof TLiteralString || $type instanceof TLiteralFloat;
+        return $type instanceof TLiteralInt
+            || $type instanceof TLiteralString
+            || $type instanceof TLiteralFloat
+            || $type instanceof TNonspecificLiteralInt
+            || $type instanceof TNonspecificLiteralString;
     }
 
     /**
@@ -286,10 +292,17 @@ final class ScalarTypeComparator
         Scalar $container_type_part,
         ?TypeComparisonResult $atomic_comparison_result,
     ): void {
-        if ($atomic_comparison_result && !self::isLiteral($container_type_part)) {
-            $atomic_comparison_result->type_coerced
-                = $atomic_comparison_result->type_coerced_from_scalar
-                = $input_type_part instanceof TScalar;
+        if (!$atomic_comparison_result) {
+            return;
+        }
+
+        // a `bool` may be the `true` or `false` of the container
+        $atomic_comparison_result->type_coerced
+            = $atomic_comparison_result->type_coerced_from_scalar
+            = $input_type_part instanceof TScalar
+                || ($input_type_part::class === TBool::class && $container_type_part instanceof TBool);
+
+        if (!self::isLiteral($container_type_part)) {
             $atomic_comparison_result->scalar_type_match_found = !$container_type_part->from_docblock;
         }
     }

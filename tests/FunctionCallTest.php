@@ -10167,7 +10167,7 @@ final class FunctionCallTest extends TestCase
                     function f(float $f, int $mode): float {
                         return round($f, 0, $mode);
                     }',
-                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:45',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:45',
                 'error_levels' => [],
                 'php_version' => '8.4',
             ],
