@@ -339,6 +339,68 @@ final class InternalAnnotationTest extends TestCase
                         class Bar extends \A\Foo {}
                     }',
             ],
+            'internalInterfaceAndTraitInTheirNamespace' => [
+                'code' => '<?php
+                    namespace A {
+                        /** @internal */
+                        interface Foo {}
+
+                        /** @internal */
+                        trait T {}
+                    }
+
+                    namespace A\B {
+                        interface Child extends \A\Foo {}
+
+                        class Bar implements \A\Foo {
+                            use \A\T;
+                        }
+                    }',
+            ],
+            'internalInterfaceAndTraitReachedThroughTheirNamespace' => [
+                'code' => '<?php
+                    namespace A {
+                        /** @internal */
+                        interface InternalI {}
+
+                        /** @internal */
+                        trait InternalT {}
+
+                        interface PublicI extends InternalI {}
+
+                        trait PublicT {
+                            use InternalT;
+                        }
+                    }
+
+                    namespace B {
+                        interface Child extends \A\PublicI {}
+
+                        class Bar implements \A\PublicI {
+                            use \A\PublicT;
+                        }
+                    }',
+            ],
+            'internalInterfaceAndTraitUnderSuppress' => [
+                'code' => '<?php
+                    namespace A {
+                        /** @internal */
+                        interface Foo {}
+
+                        /** @internal */
+                        trait T {}
+                    }
+
+                    namespace B {
+                        /** @psalm-suppress InternalClass */
+                        interface Child extends \A\Foo {}
+
+                        /** @psalm-suppress InternalClass */
+                        class Bar implements \A\Foo {
+                            use \A\T;
+                        }
+                    }',
+            ],
             'internalPropertyGet' => [
                 'code' => '<?php
                     namespace A {
@@ -1513,6 +1575,82 @@ final class InternalAnnotationTest extends TestCase
                     }',
                 'error_message' => 'InternalClass',
             ],
+            'internalInterfaceWithImplements' => [
+                'code' => '<?php
+                    namespace A {
+                        /** @internal */
+                        interface Foo {}
+                    }
+
+                    namespace B {
+                        class Bar implements \A\Foo {}
+                    }',
+                'error_message' => 'InternalClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:46 - A\Foo is internal to A but called from B\Bar',
+            ],
+            'internalInterfaceWithEnum' => [
+                'code' => '<?php
+                    namespace A {
+                        /** @internal */
+                        interface Foo {}
+                    }
+
+                    namespace B {
+                        enum Bar implements \A\Foo {}
+                    }',
+                'error_message' => 'InternalClass',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'internalInterfaceWithAnonymousClass' => [
+                'code' => '<?php
+                    namespace A {
+                        /** @internal */
+                        interface Foo {}
+                    }
+
+                    namespace B {
+                        new class implements \A\Foo {};
+                    }',
+                'error_message' => 'InternalClass',
+            ],
+            'internalInterfaceWithExtends' => [
+                'code' => '<?php
+                    namespace A {
+                        /** @internal */
+                        interface Foo {}
+                    }
+
+                    namespace B {
+                        interface Bar extends \A\Foo {}
+                    }',
+                'error_message' => 'InternalClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:47 - A\Foo is internal to A but called from B\Bar',
+            ],
+            'psalmInternalInterfaceWithExtends' => [
+                'code' => '<?php
+                    namespace A\B {
+                        /** @psalm-internal A\B */
+                        interface Foo {}
+                    }
+
+                    namespace A\C {
+                        interface Bar extends \A\B\Foo {}
+                    }',
+                'error_message' => 'A\B\Foo is internal to A\B but called from A\C\Bar',
+            ],
+            'internalTraitWithUse' => [
+                'code' => '<?php
+                    namespace A {
+                        /** @internal */
+                        trait T {}
+                    }
+
+                    namespace B {
+                        class Bar {
+                            use \A\T;
+                        }
+                    }',
+                'error_message' => 'InternalClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:33 - A\T is internal to A but called from B\Bar',
+            ],
             'internalPropertyGet' => [
                 'code' => '<?php
                     namespace A {
@@ -2573,6 +2711,46 @@ final class InternalAnnotationTest extends TestCase
                 ['DeprecatedClass', 43, $deprecated],
                 ['InternalClass', 43, $internal . '\Bar::init'],
                 ['InternalMethod', 43, 'The method A\Foo::m is internal to A but called from B\Bar::init'],
+            ],
+            array_map(
+                static fn(IssueData $issue): array => [$issue->type, $issue->line_from, $issue->message],
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testInternalTraitUsedByATraitIsReportedOnceForThatTrait(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                namespace A {
+                    /** @internal */
+                    trait InternalT {}
+                }
+
+                namespace B {
+                    trait T {
+                        use \A\InternalT;
+                    }
+
+                    final class First {
+                        use T;
+                    }
+
+                    final class Second {
+                        use T;
+                    }
+                }',
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $this->assertSame(
+            [
+                ['InternalClass', 9, 'A\InternalT is internal to A but called from B\T'],
             ],
             array_map(
                 static fn(IssueData $issue): array => [$issue->type, $issue->line_from, $issue->message],
