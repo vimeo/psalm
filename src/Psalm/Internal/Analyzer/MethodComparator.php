@@ -2890,10 +2890,17 @@ final class MethodComparator
             );
         }
 
-        $templated_type = TemplateInferredTypeReplacer::replace(
-            $templated_type,
-            new TemplateResult([], $template_types),
+        // `key-of<T>`, `value-of<T>` and `properties-of<T>` are known once T is
+        $templated_type = TypeExpander::expandUnion(
             $codebase,
+            TemplateInferredTypeReplacer::replace(
+                $templated_type,
+                new TemplateResult([], $template_types),
+                $codebase,
+            ),
+            null,
+            null,
+            null,
         );
     }
 

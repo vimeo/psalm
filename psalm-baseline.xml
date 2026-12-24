@@ -739,7 +739,6 @@
       <code><![CDATA[!$context->calling_method_id]]></code>
       <code><![CDATA[$context->calling_function_id]]></code>
       <code><![CDATA[$context->self]]></code>
-      <code><![CDATA[$found_generic_params]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/UnsetAnalyzer.php">

@@ -2804,10 +2804,17 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             );
 
             if ($found_generic_params !== null && $found_generic_params !== []) {
-                $param_type = TemplateInferredTypeReplacer::replace(
-                    $param_type,
-                    new TemplateResult([], $found_generic_params),
+                // `key-of<T>`, `value-of<T>` and `properties-of<T>` are known once T is
+                $param_type = TypeExpander::expandUnion(
                     $codebase,
+                    TemplateInferredTypeReplacer::replace(
+                        $param_type,
+                        new TemplateResult([], $found_generic_params),
+                        $codebase,
+                    ),
+                    null,
+                    null,
+                    null,
                 );
             }
         }

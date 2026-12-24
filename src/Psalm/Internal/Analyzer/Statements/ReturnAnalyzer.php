@@ -539,13 +539,22 @@ final class ReturnAnalyzer
             true,
         );
 
-        return $found_generic_params
-            ? TemplateInferredTypeReplacer::replace(
+        if ($found_generic_params === null || $found_generic_params === []) {
+            return $local_return_type;
+        }
+
+        // `key-of<T>`, `value-of<T>` and `properties-of<T>` are known once T is
+        return TypeExpander::expandUnion(
+            $codebase,
+            TemplateInferredTypeReplacer::replace(
                 $local_return_type,
                 new TemplateResult([], $found_generic_params),
                 $codebase,
-            )
-            : $local_return_type;
+            ),
+            null,
+            null,
+            null,
+        );
     }
 
     /**
