@@ -319,6 +319,35 @@ final class TypeVariableTest extends TestCase
             ],
         ];
 
+        yield 'callbackAnalysedAgainForWhatItReturns' => [
+            'code' => '<?php
+                /**
+                 * @template U
+                 * @param U $u
+                 * @param callable(U): U $f
+                 * @return U
+                 */
+                function iterate(mixed $u, callable $f): mixed {
+                    return $f($u);
+                }
+
+                function f(): void {
+                    iterate(0, function (int $x): int {
+                        if ($x === 0) {
+                            return 1;
+                        }
+
+                        undefined_function();
+
+                        return $x + 1;
+                    });
+                }',
+            'expected_issues' => [
+                'UndefinedFunction 18:25: Function undefined_function does not exist, consider enabling the'
+                    . ' allFunctionsGlobal config option if scanning legacy codebases',
+            ],
+        ];
+
         yield 'untypedCallbackOfAConstrainedTemplateBoundByAnArgument' => [
             'code' => '<?php
                 final class Response {}

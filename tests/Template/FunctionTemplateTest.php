@@ -1718,7 +1718,7 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
-            'carryStartingAtAnEmptyArrayTakesAnyArray' => [
+            'carryStartingAtAnEmptyArrayHoldsWhatTheClosureAdds' => [
                 'code' => '<?php
                     /**
                      * @template T
@@ -1738,7 +1738,7 @@ final class FunctionTemplateTest extends TestCase
                         return $x;
                     });',
                 'assertions' => [
-                    '$array===' => 'array<array-key, 1|mixed>',
+                    '$array===' => 'list<int>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -1822,7 +1822,7 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
-            'carryStartingAtNullIsAnyValueForAnUntypedClosure' => [
+            'carryStartingAtNullHoldsWhatAnUntypedClosureReturns' => [
                 'code' => '<?php
                     /**
                      * @template T
@@ -1908,6 +1908,133 @@ final class FunctionTemplateTest extends TestCase
                         $box->transform(fn(string $x): string => turn($x));
                     }',
                 'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'carryAClosureGivesBackKeepsItsLiterals' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $init
+                     * @param callable(T): T $f
+                     * @return T
+                     */
+                    function iterate(mixed $init, callable $f): mixed {
+                        return $f($init);
+                    }
+
+                    /**
+                     * @param "asc"|"desc" $x
+                     * @return "asc"|"desc"
+                     */
+                    function turn(string $x): string {
+                        return $x === "asc" ? "desc" : "asc";
+                    }
+
+                    /** @param "asc"|"desc" $direction */
+                    function untyped(string $direction): string {
+                        return iterate($direction, fn($x) => turn($x));
+                    }
+
+                    /** @param "asc"|"desc" $direction */
+                    function typed(string $direction): string {
+                        return iterate($direction, fn(string $x): string => turn($x));
+                    }
+
+                    $turned = iterate("asc", fn(string $x): string => turn($x));',
+                'assertions' => [
+                    '$turned===' => "'asc'|'desc'",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'carryIsWhatTheClosureReturnsRatherThanWhatItDeclares' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {
+                        public function bark(): self {
+                            return $this;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $init
+                     * @param callable(T): T $f
+                     * @return T
+                     */
+                    function iterate(mixed $init, callable $f): mixed {
+                        return $f($init);
+                    }
+
+                    /**
+                     * @param positive-int $x
+                     * @return positive-int
+                     */
+                    function increment(int $x): int {
+                        return $x + 1;
+                    }
+
+                    /** @param positive-int $int */
+                    function incrementOnce(int $int): int {
+                        return iterate($int, fn(int $x): int => increment($x));
+                    }
+
+                    $dog = iterate(new Dog(), fn($x): Animal => $x->bark());',
+                'assertions' => [
+                    '$dog===' => 'Dog',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'elementsAClosureMapsKeepTheirLiterals' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param list<T> $items
+                     * @param callable(T): T $f
+                     * @return list<T>
+                     */
+                    function map(array $items, callable $f): array {
+                        return array_map($f, $items);
+                    }
+
+                    /**
+                     * @param "asc"|"desc" $x
+                     * @return "asc"|"desc"
+                     */
+                    function turn(string $x): string {
+                        return $x === "asc" ? "desc" : "asc";
+                    }
+
+                    $turned = map(["asc", "desc"], fn($x) => turn($x));
+                    $rows = map([["id" => 1, "parent" => null]], fn($row) => $row);',
+                'assertions' => [
+                    '$turned===' => "list<'asc'|'desc'>",
+                    '$rows===' => 'list<array{id: 1, parent: null}>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'carryStartingAtAnArrayMayGetMoreItems' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $init
+                     * @param callable(T): T $f
+                     * @return T
+                     */
+                    function iterate(mixed $init, callable $f): mixed {
+                        return $f($init);
+                    }
+
+                    $grown = iterate(["a" => 0], fn(array $x): array => $x + ["b" => 1]);
+                    $longer = iterate([1], fn(array $x): array => [...$x, 2]);
+                    iterate(["a" => null], fn(array $x): array => ["a" => $x]);',
+                'assertions' => [
+                    '$grown===' => 'array{a: 0, b?: 1}',
+                    '$longer===' => 'non-empty-list<int>',
+                ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
@@ -14585,7 +14712,7 @@ final class FunctionTemplateTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
-            'carryOfAnUntypedClosureReturningAnotherType' => [
+            'carryOfAnUntypedClosureThatCannotTakeWhatItReturns' => [
                 'code' => '<?php
                     /**
                      * @template T
@@ -14597,8 +14724,8 @@ final class FunctionTemplateTest extends TestCase
                         return $f($init);
                     }
 
-                    iterate(0, fn($x) => "a" . (string) $x);',
-                'error_message' => 'PossiblyInvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:21' . ' - Type 0|lowercase-string&non-falsy-string should be a subtype of int',
+                    iterate(0, fn($x) => "a" . (string) ($x + 1));',
+                'error_message' => 'PossiblyInvalidOperand - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:58',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
