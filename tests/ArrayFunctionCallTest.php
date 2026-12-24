@@ -1022,6 +1022,204 @@ final class ArrayFunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $mapped = non-empty-list<mixed> */;
                     }',
             ],
+            'arrayMapWithACallableHeldByAVariableMapsLikeTheCallableWrittenInTheCall' => [
+                'code' => '<?php
+                    namespace App;
+
+                    const TO_INT = "intval";
+
+                    function shout(string $s): string { return $s . "!"; }
+
+                    class Box {
+                        public static function make(int $i): Box { return new Box($i); }
+
+                        final public function __construct(private int $i) {}
+
+                        public function add(int $j): int { return $this->i + $j; }
+
+                        /** @param non-empty-list<int> $list */
+                        public function addAll(array $list): void {
+                            $callback = [$this, "secret"];
+                            $secrets = array_map($callback, $list);
+                            /** @psalm-check-type-exact $secrets = non-empty-list<float> */;
+                        }
+
+                        private function secret(int $j): float { return (float) ($this->i + $j); }
+                    }
+
+                    /**
+                     * @template T of Box
+                     * @param T $template
+                     * @param non-empty-list<int> $list
+                     * @param "add"|"make" $method
+                     */
+                    function f(array $list, Box $box, Box $template, ?Box $nullable, string $method, bool $b): void {
+                        $callback = "intval";
+                        $ints = array_map($callback, ["1"]);
+                        /** @psalm-check-type-exact $ints = list{1} */;
+
+                        $callback = "\\App\\shout";
+                        $strings = array_map($callback, ["a"]);
+                        /** @psalm-check-type-exact $strings = list{string} */;
+
+                        $ints = array_map(TO_INT, ["1"]);
+                        /** @psalm-check-type-exact $ints = list{1} */;
+
+                        $callback = [$box, "add"];
+                        $ints = array_map($callback, $list);
+                        /** @psalm-check-type-exact $ints = non-empty-list<int> */;
+
+                        $callback = [Box::class, "make"];
+                        $boxes = array_map($callback, $list);
+                        /** @psalm-check-type-exact $boxes = non-empty-list<Box> */;
+
+                        $callback = "App\\Box::make";
+                        $boxes = array_map($callback, $list);
+                        /** @psalm-check-type-exact $boxes = non-empty-list<Box> */;
+
+                        $callback = [$template, "add"];
+                        $ints = array_map($callback, $list);
+                        /** @psalm-check-type-exact $ints = non-empty-list<int> */;
+
+                        $callback = [$nullable, "add"];
+                        $ints = array_map($callback, $list);
+                        /** @psalm-check-type-exact $ints = non-empty-list<int> */;
+
+                        $callback = [$box, $method];
+                        $both = array_map($callback, $list);
+                        /** @psalm-check-type-exact $both = non-empty-list<Box|int> */;
+
+                        $both = array_map([$box, $method], $list);
+                        /** @psalm-check-type-exact $both = non-empty-list<Box|int> */;
+
+                        $callback = $b ? [$box, "add"] : "strval";
+                        $both = array_map($callback, $list);
+                        /** @psalm-check-type-exact $both = non-empty-list<decimal-int-string|int> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'arrayMapWithACallableHeldByAVariableThatMayBeAnotherOneIsMixed' => [
+                'code' => '<?php
+                    final class A {
+                        public function m(int $i): int { return $i; }
+                    }
+
+                    final class B {
+                        public static function n(int $i): int { return $i; }
+                    }
+
+                    /**
+                     * @param callable-string $name
+                     * @param non-empty-list<int> $list
+                     */
+                    function f(string $name, array $list, bool $b): void {
+                        $callback = $b ? "intval" : $name;
+                        $mapped = array_map($callback, $list);
+                        /** @psalm-check-type-exact $mapped = non-empty-list<mixed> */;
+
+                        $callback = $b ? [new A(), "m"] : $name;
+                        $mapped = array_map($callback, $list);
+                        /** @psalm-check-type-exact $mapped = non-empty-list<mixed> */;
+
+                        $callback = $b ? [new A(), "m"] : [B::class, "n"];
+                        $mapped = array_map($callback, $list);
+                        /** @psalm-check-type-exact $mapped = non-empty-list<mixed> */;
+                    }',
+            ],
+            'callablesHeldByAVariableAreGuardedByFunctionExists' => [
+                'code' => '<?php
+                    function call(callable $callback): void { $callback(); }
+
+                    /** @param list<int> $list */
+                    function f(array $list): array {
+                        if (function_exists("maybe_defined")) {
+                            $callback = "maybe_defined";
+                            call($callback);
+                            usort($list, $callback);
+
+                            return array_map($callback, $list);
+                        }
+
+                        return [];
+                    }',
+            ],
+            'callablesHeldByAVariableAreGuardedByIsCallableAndMethodExists' => [
+                'code' => '<?php
+                    class Handler {}
+
+                    function call(callable $callback): void { $callback(); }
+
+                    /** @param list<int> $list */
+                    function f(Handler $handler, array $list): array {
+                        $callback = [$handler, "handle"];
+
+                        if (!is_callable($callback)) {
+                            return [];
+                        }
+
+                        call($callback);
+                        usort($list, $callback);
+
+                        return array_map($callback, $list);
+                    }
+
+                    /** @param "on"|"off" $method */
+                    function g(Handler $handler, string $method): void {
+                        if (is_callable([$handler, $method])) {
+                            call([$handler, $method]);
+                        }
+
+                        if (method_exists($handler, $method)) {
+                            call([$handler, $method]);
+                        }
+                    }',
+            ],
+            'classOnlyAStringHeldByAVariableNamesMayExist' => [
+                'code' => '<?php
+                    function call(callable $callback): void { $callback(); }
+
+                    /** @param list<int> $list */
+                    function f(array $list): array {
+                        $callback = "Vendor\\Helper::run";
+                        call($callback);
+                        usort($list, $callback);
+
+                        return array_map($callback, array_filter($list, $callback));
+                    }',
+            ],
+            'arrayMapWithAMethodOfAnIntersectedTemplateHeldByAVariable' => [
+                'code' => '<?php
+                    interface Foo {}
+                    interface Bar {
+                        public function bar(int $i): int;
+                    }
+
+                    /**
+                     * @template T of Foo
+                     * @param T&Bar $x
+                     */
+                    function f($x): array {
+                        $callback = [$x, "bar"];
+                        $mapped = array_map($callback, [1]);
+                        /** @psalm-check-type-exact $mapped = list{int} */;
+
+                        return $mapped;
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param T&Bar $x
+                     */
+                    function g($x): array {
+                        $callback = [$x, "bar"];
+                        $mapped = array_map($callback, [1]);
+                        /** @psalm-check-type-exact $mapped = list{int} */;
+
+                        return $mapped;
+                    }',
+            ],
             'arrayFilterWithTheArrayPassedByPositionNameOrUnpackingIsNotTooFewArguments' => [
                 'code' => '<?php
                     /** @param list<mixed> $args */
@@ -2710,7 +2908,7 @@ final class ArrayFunctionCallTest extends TestCase
                     /** @param array<string, A|B|C> $items */
                     function filter(bool $b, array $items, CheckA|CheckB $checker): void {
                         $two = array_filter($items, $b ? "isA" : "isB");
-                        /** @psalm-check-type-exact $two = array<string, A|B|C> */;
+                        /** @psalm-check-type-exact $two = array<string, A|B> */;
 
                         $predicate = $b ? "isA" : "isB";
                         $variable = array_filter($items, $predicate);
@@ -2737,6 +2935,36 @@ final class ArrayFunctionCallTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'arrayFilterWithAMethodHeldByAVariableNarrowsTheValues' => [
+                'code' => '<?php
+                    final class Check {
+                        /** @psalm-assert-if-true int $v */
+                        public static function isInt(mixed $v): bool { return is_int($v); }
+
+                        /** @psalm-assert-if-true string $v */
+                        public function isString(mixed $v): bool { return is_string($v); }
+
+                        public function isAny(mixed $_v): bool { return rand(0, 1) === 1; }
+                    }
+
+                    /** @param array<string, int|string> $items */
+                    function f(array $items, Check $check, bool $b): void {
+                        $callback = [Check::class, "isInt"];
+                        $ints = array_filter($items, $callback);
+                        /** @psalm-check-type-exact $ints = array<string, int> */;
+
+                        $callback = [$check, "isString"];
+                        $strings = array_filter($items, $callback);
+                        /** @psalm-check-type-exact $strings = array<string, string> */;
+
+                        $callback = $b ? [$check, "isString"] : [$check, "isAny"];
+                        $all = array_filter($items, $callback);
+                        /** @psalm-check-type-exact $all = array<string, int|string> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'arrayFilterWithAPossiblePredicateOfATemplateKeepsTheType' => [
                 'code' => '<?php
