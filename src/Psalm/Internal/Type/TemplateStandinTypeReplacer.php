@@ -73,6 +73,7 @@ use function in_array;
 use function max;
 use function reset;
 use function spl_object_id;
+use function str_contains;
 use function str_starts_with;
 use function strcspn;
 use function strpos;
@@ -2719,7 +2720,7 @@ final class TemplateStandinTypeReplacer
                 // read back by the template name, and also under `T&Foo`, where the upper bound is compared
                 $lower_bound_keys = [$atomic_type->param_name];
 
-                if (strpos($key, '&') !== false) {
+                if (str_contains($key, '&')) {
                     $lower_bound_keys[] = $key;
                 }
 
@@ -3532,6 +3533,16 @@ final class TemplateStandinTypeReplacer
 
             $first_template = $mapped_type_atomic_types[0];
 
+            // a template an argument gave is the caller's own when the receiver already bound the one it is named like
+            if (self::isFromArgumentsOnly($template_types[$param_name][$defining_class])
+                && isset($template_types[$first_template->param_name][$first_template->defining_class])
+                && self::isFromReceiverOnly(
+                    $template_types[$first_template->param_name][$first_template->defining_class],
+                )
+            ) {
+                return $mapped_type;
+            }
+
             return self::getRootTemplateType(
                 $template_types,
                 $first_template->param_name,
@@ -3542,6 +3553,24 @@ final class TemplateStandinTypeReplacer
         }
 
         return null;
+    }
+
+    /**
+     * @param non-empty-list<TemplateBound> $lower_bounds
+     * @psalm-capabilities read-props
+     */
+    private static function isFromArgumentsOnly(array $lower_bounds): bool
+    {
+        return array_all($lower_bounds, static fn(TemplateBound $bound): bool => $bound->arg_offset !== null);
+    }
+
+    /**
+     * @param non-empty-list<TemplateBound> $lower_bounds
+     * @psalm-capabilities read-props
+     */
+    private static function isFromReceiverOnly(array $lower_bounds): bool
+    {
+        return array_all($lower_bounds, static fn(TemplateBound $bound): bool => $bound->arg_offset === null);
     }
 
     /**

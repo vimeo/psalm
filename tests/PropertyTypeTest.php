@@ -18978,6 +18978,18 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'InvalidPropertyAssignmentValue',
             ],
+            'boolAssignedToAPropertyOfTrue' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var true */
+                        public bool $p = true;
+                    }
+
+                    function f(A $a, bool $b): void {
+                        $a->p = $b;
+                    }',
+                'error_message' => 'PropertyTypeCoercion',
+            ],
             'possiblyFalseAssignedToAPropertyOfTrueOrInt' => [
                 'code' => '<?php
                     final class A {

@@ -12,7 +12,7 @@ use Psalm\SourceControl\Git\GitInfo;
  * @psalm-immutable
  * @internal
  */
-final class BuildInfo
+final readonly class BuildInfo
 {
     /**
      * @param ?Repository $repository the repository the build runs in
@@ -20,15 +20,15 @@ final class BuildInfo
      * @param ?GitInfo $git the git info of the build, when the CI service tells more than the checkout does
      */
     public function __construct(
-        public readonly string $ciName,
-        public readonly ?string $branch = null,
-        public readonly ?Repository $repository = null,
-        public readonly ?PullRequest $pullRequest = null,
-        public readonly ?string $buildNumber = null,
-        public readonly ?string $jobId = null,
-        public readonly ?string $buildUrl = null,
-        public readonly array $raw = [],
-        public readonly ?GitInfo $git = null,
+        public string $ciName,
+        public ?string $branch = null,
+        public ?Repository $repository = null,
+        public ?PullRequest $pullRequest = null,
+        public ?string $buildNumber = null,
+        public ?string $jobId = null,
+        public ?string $buildUrl = null,
+        public array $raw = [],
+        public ?GitInfo $git = null,
     ) {
     }
 

@@ -48,14 +48,14 @@ use function usort;
  *
  * @internal
  */
-final class SymbolIndex
+final readonly class SymbolIndex
 {
     private const MAX_RESULTS = 100;
 
-    private readonly Config $config;
+    private Config $config;
 
     /** @psalm-capabilities read-props */
-    public function __construct(private readonly Codebase $codebase)
+    public function __construct(private Codebase $codebase)
     {
         $this->config = $codebase->config;
     }
