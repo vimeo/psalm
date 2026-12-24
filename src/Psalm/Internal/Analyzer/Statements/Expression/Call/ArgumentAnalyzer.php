@@ -2283,7 +2283,7 @@ final class ArgumentAnalyzer
                                         $method_name,
                                         $context->self,
                                     )
-                                    && !isset($context->phantom_functions[strtolower((string) $function_id_part)])
+                                    && !isset($context->phantom_functions['::' . $function_id_part->method_name])
                                 ) {
                                     $non_existent_method_ids[] = $function_id_part;
                                 }

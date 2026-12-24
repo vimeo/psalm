@@ -278,6 +278,8 @@ final class IfConditionalAnalyzer
             );
         }
 
+        $if_context->phantom_functions += GuardedClasses::functionsWhenResult($statements_analyzer, $cond, true);
+
         $types_where_false = self::applySkippableAssignments(
             $statements_analyzer,
             $cond,

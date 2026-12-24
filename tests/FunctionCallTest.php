@@ -3842,6 +3842,77 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => ['MixedArgument'],
                 'php_version' => '7.4',
             ],
+            'functionExistsGuardsTheCodeAfterTheIfWhenTheOtherBranchesLeave' => [
+                'code' => '<?php
+                    function returning(): void {
+                        if (function_exists("guarded_a")) {
+                            echo "exists";
+                        } else {
+                            return;
+                        }
+
+                        guarded_a();
+                    }
+
+                    function throwing(bool $b): void {
+                        if (is_callable("guarded_a")) {
+                            echo "exists";
+                        } elseif ($b) {
+                            return;
+                        } else {
+                            throw new Exception();
+                        }
+
+                        guarded_a();
+                    }
+
+                    function continuing(): void {
+                        foreach ([1, 2] as $_) {
+                            if (function_exists("guarded_a")) {
+                                echo "exists";
+                            } else {
+                                continue;
+                            }
+
+                            guarded_a();
+                        }
+                    }
+
+                    function in_a_ternary(): void {
+                        echo is_callable("guarded_a") ? "exists" : throw new Exception();
+                        guarded_a();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'functionExistsOfOneOfTwoFunctions' => [
+                'code' => '<?php
+                    function run(): void {
+                        if (function_exists("guarded_a") || function_exists("guarded_b")) {
+                            if (function_exists("guarded_a")) {
+                                guarded_a();
+                            } else {
+                                guarded_b();
+                            }
+                        }
+                    }
+
+                    function early_return(): void {
+                        if (!is_callable("guarded_a") && !is_callable("guarded_b")) {
+                            return;
+                        }
+
+                        if (is_callable("guarded_a")) {
+                            guarded_a();
+                        } else {
+                            guarded_b();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'getenv' => [
                 'code' => '<?php
                     $a = getenv();

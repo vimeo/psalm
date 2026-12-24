@@ -13,6 +13,7 @@ use Psalm\Internal\Analyzer\AttributesAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\AtomicMethodCallAnalysisResult;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\AtomicMethodCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
@@ -55,7 +56,6 @@ use Psalm\Type\Union;
 
 use function array_all;
 use function array_any;
-use function array_find;
 use function array_keys;
 use function array_map;
 use function array_merge;
@@ -252,8 +252,8 @@ final class MethodCallAnalyzer extends CallAnalyzer
             self::reportInvalidReceiver($statements_analyzer, $stmt, $result, $lhs_var_id);
         }
 
-        if ($context->check_methods) {
-            self::reportMissingMethod($statements_analyzer, $stmt, $result, $context);
+        if ($context->check_methods && !GuardedClasses::isMethodChecked($context, $stmt->name)) {
+            self::reportMissingMethod($statements_analyzer, $stmt, $result);
         }
 
         $misses_method = $result->non_existent_class_method_ids || $result->non_existent_interface_method_ids;
@@ -670,14 +670,10 @@ final class MethodCallAnalyzer extends CallAnalyzer
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\MethodCall $stmt,
         AtomicMethodCallAnalysisResult $result,
-        Context $context,
     ): void {
-        $is_reported = static fn(string $method_id): bool
-            => !isset($context->phantom_functions[strtolower($method_id)]);
+        if ($result->non_existent_magic_method_ids) {
+            $method_id = $result->non_existent_magic_method_ids[0];
 
-        $method_id = array_find($result->non_existent_magic_method_ids, $is_reported);
-
-        if ($method_id !== null) {
             IssueBuffer::maybeAdd(
                 new UndefinedMagicMethod(
                     'Magic method ' . $method_id . ' does not exist',
@@ -688,9 +684,9 @@ final class MethodCallAnalyzer extends CallAnalyzer
             );
         }
 
-        $class_method_id = array_find($result->non_existent_class_method_ids, $is_reported);
-        $method_id = $class_method_id
-            ?? array_find($result->non_existent_interface_method_ids, $is_reported);
+        $method_id = $result->non_existent_class_method_ids[0]
+            ?? $result->non_existent_interface_method_ids[0]
+            ?? null;
 
         if ($method_id === null) {
             return;
@@ -703,7 +699,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
             match (true) {
                 $result->existent_method_ids || $result->has_mixed_method_call
                     => new PossiblyUndefinedMethod($message, $code_location, $method_id),
-                $class_method_id !== null
+                $result->non_existent_class_method_ids !== []
                     => new UndefinedMethod($message, $code_location, $method_id),
                 default => new UndefinedInterfaceMethod($message, $code_location, $method_id),
             },

@@ -40,6 +40,7 @@ use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_diff_key;
 use function array_fill_keys;
 use function array_intersect;
@@ -313,6 +314,12 @@ final class IfElseAnalyzer
             $context->negated_phantom_files += $else_context->negated_phantom_files;
             $context->phantom_functions += $else_context->phantom_functions;
             $context->addConstantsOf($else_context);
+        } elseif ($stmt->else && self::everyOtherBranchLeaves($statements_analyzer, $stmt, $stmt->else)) {
+            $context->phantom_functions += GuardedClasses::functionsWhenResult(
+                $statements_analyzer,
+                $stmt->cond,
+                true,
+            );
         }
 
         if ($context->loop_scope) {
@@ -1499,5 +1506,22 @@ final class IfElseAnalyzer
         }
 
         return null;
+    }
+
+    /**
+     * Whether the else and the elseifs leave: what follows then only runs once the condition of the if is true
+     */
+    private static function everyOtherBranchLeaves(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Stmt\If_ $stmt,
+        PhpParser\Node\Stmt\Else_ $else,
+    ): bool {
+        return array_all(
+            [$else, ...$stmt->elseifs],
+            static fn(PhpParser\Node\Stmt\Else_|PhpParser\Node\Stmt\ElseIf_ $branch): bool
+                => ScopeAnalyzer::leavesScope(
+                    ScopeAnalyzer::getControlActions($branch->stmts, $statements_analyzer->node_data, []),
+                ),
+        );
     }
 }
