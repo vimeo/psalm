@@ -8,6 +8,7 @@ use Override;
 use PhpParser\Node\Expr\MethodCall;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\CallableTemplates;
@@ -119,7 +120,7 @@ final class ClosureReturnTypeProvider implements MethodReturnTypeProviderInterfa
 
             $closure = $method_name_lowercase === 'bindto'
                 ? ($stmt instanceof MethodCall ? $stmt->var : null)
-                : ($call_args[0]->value ?? null);
+                : (ArgumentsAnalyzer::getCallMapArgs('closure::bind', $call_args)[0] ?? null)?->value;
 
             $closure_type = $closure !== null ? $type_provider->getType($closure) : null;
 

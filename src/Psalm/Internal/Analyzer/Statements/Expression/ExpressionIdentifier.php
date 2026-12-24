@@ -17,11 +17,13 @@ use Psalm\Config;
 use Psalm\Context;
 use Psalm\FileSource;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Perf;
 use Psalm\Internal\PrettyPrinter;
+use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TLiteralString;
@@ -29,6 +31,7 @@ use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
 
 use function addcslashes;
+use function array_any;
 use function bin2hex;
 use function count;
 use function implode;
@@ -427,8 +430,9 @@ final class ExpressionIdentifier
             }
         }
 
-        if ($stmt instanceof PhpParser\Node\Expr\FuncCall && $stmt->getAttribute('memoizable', false)) {
-            return self::getFunctionCallId($stmt);
+        if ($stmt instanceof PhpParser\Node\Expr\FuncCall && $stmt->hasAttribute('function_call_id')) {
+            /** @var non-empty-string */
+            return $stmt->getAttribute('function_call_id');
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\MethodCall
@@ -627,6 +631,8 @@ final class ExpressionIdentifier
     /**
      * What stands for the value of an expression without an id, or for a call known by its name: a key starting with
      * `*` is no variable
+     *
+     * @psalm-pure
      */
     public static function getPositionId(PhpParser\Node $node): string
     {
@@ -751,14 +757,35 @@ final class ExpressionIdentifier
      * The id of a call of a function with only scalar literals and variables as arguments, `strpos($s, 'a')`, or
      * null for any other call. The result of a pure function is the same for the same arguments, so it can be
      * remembered under this id until one of the variables is assigned ({@see self::dependsOnVar()}).
+     *
+     * @param array<int, FunctionLikeParameter> $function_params
+     * @psalm-capabilities read-props
      */
-    public static function getFunctionCallId(PhpParser\Node\Expr\FuncCall $stmt): ?string
+    public static function getFunctionCallId(PhpParser\Node\Expr\FuncCall $stmt, array $function_params): ?string
     {
         if (!$stmt->name instanceof PhpParser\Node\Name || $stmt->isFirstClassCallable()) {
             return null;
         }
 
-        $arguments = self::getCallArgumentsId($stmt->getArgs(), false);
+        $args = $stmt->getArgs();
+        $by_param = array_any($args, static fn(PhpParser\Node\Arg $arg): bool => $arg->name !== null);
+
+        if ($by_param) {
+            $args = ArgumentsAnalyzer::getArgsByParam($args, $function_params);
+
+            // some are given to no parameter, or to a variadic one, which keeps the name
+            if (count($args) !== count($stmt->getArgs())
+                || array_any(
+                    $args,
+                    static fn(PhpParser\Node\Arg $arg, int $offset): bool => $arg->name !== null
+                        && $function_params[$offset]->is_variadic,
+                )
+            ) {
+                return null;
+            }
+        }
+
+        $arguments = self::getCallArgumentsId($args, false, $by_param);
 
         if ($arguments === null) {
             return null;
@@ -773,16 +800,18 @@ final class ExpressionIdentifier
      * The arguments of a remembered call as its id writes them, `('a', $k)`, or null when one isn't a scalar literal
      * or a variable. The id of a method call is split into the receiver and the call
      * ({@see Reconciler::breakUpPathIntoParts()}), so in one a string can't hold a character that separates parts.
+     * Named arguments are allowed only by_param, ordered by the parameter they are given to.
      *
-     * @param list<PhpParser\Node\Arg> $args
+     * @param array<int, PhpParser\Node\Arg> $args
      * @psalm-capabilities read-props
      */
-    public static function getCallArgumentsId(array $args, bool $of_method): ?string
+    public static function getCallArgumentsId(array $args, bool $of_method, bool $by_param = false): ?string
     {
         $arguments = [];
 
-        foreach ($args as $arg) {
-            if ($arg->unpack || $arg->name !== null) {
+        foreach ($args as $offset => $arg) {
+            // the default value of a parameter before it isn't known here
+            if ($arg->unpack || ($arg->name !== null && !$by_param) || $offset !== count($arguments)) {
                 return null;
             }
 

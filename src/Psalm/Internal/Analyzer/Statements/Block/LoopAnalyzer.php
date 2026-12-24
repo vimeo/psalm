@@ -475,7 +475,7 @@ final class LoopAnalyzer
                             );
 
                             // if there's a change, invalidate related clauses
-                            $pre_loop_context->removeVarFromConflictingClauses($var_id);
+                            $pre_loop_context->removeVarFromConflictingClauses($var_id, is_written: false);
 
                             $loop_parent_context->possibly_assigned_var_ids[$var_id] = true;
                         }
@@ -487,7 +487,7 @@ final class LoopAnalyzer
                             $next_type = Type::combineUnionTypes($next_type, $loop_context->vars_in_scope[$var_id]);
 
                             // if there's a change, invalidate related clauses
-                            $pre_loop_context->removeVarFromConflictingClauses($var_id);
+                            $pre_loop_context->removeVarFromConflictingClauses($var_id, is_written: false);
                         }
 
                         // a pass that would start as the last one did goes the same way, so the variable keeps
@@ -1047,7 +1047,7 @@ final class LoopAnalyzer
                     $loop_context->vars_in_scope[$var_id],
                 );
 
-                $loop_parent_context->removeVarFromConflictingClauses($var_id);
+                $loop_parent_context->removeVarFromConflictingClauses($var_id, is_written: false);
             } else {
                 $loop_parent_context->vars_in_scope[$var_id]
                     = $loop_parent_context->vars_in_scope[$var_id]->addParentNodes(
@@ -1093,7 +1093,7 @@ final class LoopAnalyzer
                     if (($continue_context->parent_remove_vars[$var_id] ?? 0)
                         > ($loop_parent_context->parent_remove_vars[$var_id] ?? 0)
                     ) {
-                        $loop_parent_context->removeVarFromConflictingClauses($var_id);
+                        $loop_parent_context->removeVarFromConflictingClauses($var_id, is_written: false);
                     }
 
                     continue;
@@ -1105,7 +1105,7 @@ final class LoopAnalyzer
                         $continue_context->vars_in_scope[$var_id],
                     );
 
-                    $loop_parent_context->removeVarFromConflictingClauses($var_id);
+                    $loop_parent_context->removeVarFromConflictingClauses($var_id, is_written: false);
                 } else {
                     $loop_parent_context->vars_in_scope[$var_id] =
                         $loop_parent_context->vars_in_scope[$var_id]->setParentNodes([
@@ -2005,7 +2005,7 @@ final class LoopAnalyzer
                     : $vars_in_scope_reconciled[$var_id];
             }
 
-            $context->removeVarFromConflictingClauses($var_id);
+            $context->removeVarFromConflictingClauses($var_id, is_written: false);
         }
     }
 
@@ -3487,6 +3487,7 @@ final class LoopAnalyzer
      *
      * @param array<CodeIssue> $issues
      * @return array<int, list<CodeIssue>>
+     * @psalm-capabilities read-props
      */
     private static function getIssuesAtStop(StatementsAnalyzer $statements_analyzer, array $issues): array
     {
@@ -3515,6 +3516,7 @@ final class LoopAnalyzer
      * @param list<CodeIssue> $issues_at_stop the issues of the first pass that stopped there
      * @param array<CodeIssue> $issues
      * @return list<CodeIssue>
+     * @psalm-capabilities read-props
      */
     private static function mergeIssuesAtStop(
         array $issues_at_stop,
@@ -3552,6 +3554,9 @@ final class LoopAnalyzer
             || $issue instanceof MissingDependency;
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private static function isIssueIn(CodeIssue $issue, PhpParser\Node $node): bool
     {
         return $issue->code_location->raw_file_start >= $node->getStartFilePos()

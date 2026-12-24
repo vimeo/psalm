@@ -2153,27 +2153,27 @@ function cubrid_real_escape_string($string) {}
 
 /**
  * @psalm-taint-escape sql_in_quotes
- * @psalm-flow ($string1, $string2) -> return
+ * @psalm-flow ($connection, $string) -> return
  */
-function pg_escape_bytea($string1, $string2 = null) {}
+function pg_escape_bytea($connection, $string = null) {}
 
 /**
  * @psalm-taint-escape sql
- * @psalm-flow ($string1, $string2) -> return
+ * @psalm-flow ($connection, $string) -> return
  */
-function pg_escape_identifier($string1, $string2 = null) {}
+function pg_escape_identifier($connection, $string = null) {}
 
 /**
  * @psalm-taint-escape sql
- * @psalm-flow ($string1, $string2) -> return
+ * @psalm-flow ($connection, $string) -> return
  */
-function pg_escape_literal($string1, $string2 = null) {}
+function pg_escape_literal($connection, $string = null) {}
 
 /**
  * @psalm-taint-escape sql_in_quotes
- * @psalm-flow ($string1, $string2) -> return
+ * @psalm-flow ($connection, $string) -> return
  */
-function pg_escape_string($string1, $string2 = null) {}
+function pg_escape_string($connection, $string = null) {}
 
 if (defined('GLOB_BRACE')) {
     /**

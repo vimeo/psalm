@@ -2939,6 +2939,9 @@ final class TaintTest extends TestCase
             'unlink(keep(conf() . substr(encode($x), 0, 8)));' => [],
             'unlink(rtrim(strtr(base64_encode($x), ["+" => "-", "/" => "_"]), "="));' => [],
             'unlink(str_replace(["+", "/", "="], ["-", "_", ""], base64_encode($x)));' => [],
+            'unlink(rtrim(strtr(string: base64_encode($x), from: "+/", to: "-_"), "="));' => [],
+            'unlink(rtrim(characters: "=", string: strtr(to: "-_", string: base64_encode($x), from: "+/")));' => [],
+            'unlink(rtrim(strtr(string: base64_encode($x), from: "+/", to: "./"), "="));' => $file,
             'unlink(strtr(rtrim(base64_encode($x), "="), "+/", "-_"));' => [],
             'header("Location: https://a.com/" . encode($x));' => [],
             $url . 'encode($x));' => [],
@@ -2994,6 +2997,7 @@ final class TaintTest extends TestCase
         }
 
         $this->addFile($file_path, $code);
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
         $this->project_analyzer->trackTaintedInputs();
 
         $this->analyzeFile($file_path, new Context(), false);
@@ -3306,6 +3310,9 @@ final class TaintTest extends TestCase
         $codebase = $this->project_analyzer->getCodebase();
         $socket = new PluginRegistrationSocket($codebase->config, $codebase);
         $socket->registerHooksFromClass((new class implements RemoveTaintsInterface {
+            /**
+             * @psalm-capabilities read-props
+             */
             #[Override]
             public static function removeTaints(AddRemoveTaintsEvent $event): int
             {
@@ -11500,6 +11507,72 @@ final class TaintTest extends TestCase
                     );',
                 'php_version' => '8.0',
             ],
+            'procOpenEscapesUnpackedArgumentsOfAReturnedCommand' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @param list<string> $args
+                     * @return non-empty-list<string>
+                     */
+                    function command(string $script, array $args): array {
+                        return [\\PHP_BINARY, $script, ...$args];
+                    }
+                    proc_open(command("script.php", array_slice($_SERVER["argv"] ?? [], 1)), [], $pipes);',
+            ],
+            'procOpenEscapesAnOptionAfterTheScriptOfAReturnedCommand' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @param list<string> $options
+                     * @return non-empty-list<string>
+                     */
+                    function command(array $options, string $config): array {
+                        return [\\PHP_BINARY, "script.php", ...$options, "-r", $config];
+                    }
+                    proc_open(command([], (string) ($_GET["x"] ?? "")), [], $pipes);',
+            ],
+            'procOpenEscapesTheItemAppendedAfterAnUnpackInAReturnedCommand' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @param list<string> $options
+                     * @return non-empty-list<string>
+                     */
+                    function command(array $options, string $file): array {
+                        return [\\PHP_BINARY, "script.php", ...$options, $file];
+                    }
+                    proc_open(command([], (string) ($_GET["x"] ?? "")), [], $pipes);',
+            ],
+            'procOpenEscapesUnpackedArgumentsOfACommandInAVariable' => [
+                'code' => '<?php // --taint-analysis
+                    $command = [\\PHP_BINARY, "script.php", ...array_slice($_SERVER["argv"] ?? [], 1)];
+                    $command[] = "-v";
+                    proc_open($command, [], $pipes);',
+            ],
+            'procOpenEscapesUnpackedArgumentsOfACommandGivenToAMethodRunningIt' => [
+                'code' => '<?php // --taint-analysis
+                    class Runner {
+                        public static int $count = 0;
+                        /** @param non-empty-list<string> $command */
+                        public function run(array $command): void {
+                            self::$count++;
+                            proc_open($command, [], $pipes);
+                        }
+                    }
+                    (new Runner())->run([\\PHP_BINARY, "script.php", ...array_slice($_SERVER["argv"] ?? [], 1)]);',
+            ],
+            'procOpenEscapesUnpackedArgumentsOfACommandInAProperty' => [
+                'code' => '<?php // --taint-analysis
+                    class Runner {
+                        /** @var non-empty-list<string> */
+                        private array $command;
+                        /** @param list<string> $args */
+                        public function __construct(array $args) {
+                            $this->command = [\\PHP_BINARY, "script.php", ...$args];
+                        }
+                        public function run(): void {
+                            proc_open($this->command, [], $pipes);
+                        }
+                    }
+                    (new Runner(array_slice($_SERVER["argv"] ?? [], 1)))->run();',
+            ],
             'procOpenEscapesTheArgumentsOfAScriptOfAnInterpreterWithAnOptionOfIt' => [
                 'code' => '<?php // --taint-analysis
                     proc_open(["python3", "/app/script.py", "-c", (string) $_GET["input"]], [], $pipes);',
@@ -19486,6 +19559,27 @@ final class TaintTest extends TestCase
                     $exported = var_export($_GET["x"], true);
                     $printed = print_r($_GET["x"], true);
                     $named = print_r(value: $_GET["x"], return: true);',
+            ],
+            'dontTaintNamedArgumentsOfABuiltinWithSeveralSignatures' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    $input = (string) $_GET["a"];
+                    redirectTo(str_replace(search: " ", replace: "%20", subject: "https://example.com/?x=" . $input));
+
+                    /** @psalm-cli-only */
+                    function import(): void {
+                        print_r(value: (string) $_GET["file"]);
+                    }',
+            ],
+            'dontTaintAUrlWhoseStartIsCheckedWithNamedArguments' => [
+                'code' => '<?php // --taint-analysis
+                    $url = (string) $_GET["url"];
+                    if (str_starts_with(needle: "https://", haystack: $url)) {
+                        echo "<a href=\"" . htmlspecialchars($url) . "\">";
+                    }',
+                'php_version' => '8.1',
             ],
             'dontTaintAClosureMadeFromAClosure' => [
                 'code' => '<?php
@@ -53916,6 +54010,14 @@ final class TaintTest extends TestCase
                     $query("SELECT * FROM users WHERE name = " . (string) $_GET["name"]);',
                 'error_message' => 'TaintedSql',
             ],
+            'pgEscapeStringWithNamedArguments' => [
+                'code' => '<?php
+                    function show(PgSql\Connection $connection): void {
+                        echo pg_escape_string(connection: $connection, string: (string) $_GET["name"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
             'taintSinkWithComments' => [
                 'code' => '<?php
 
@@ -55637,6 +55739,164 @@ final class TaintTest extends TestCase
                 'code' => '<?php // --taint-analysis
                     proc_open(["bash", "-c", ...array_slice($_SERVER["argv"] ?? [], 1)], [], $pipes);',
                 'error_message' => 'TaintedShell',
+            ],
+            'unpackedProgramOfAReturnedCommandIsTainted' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @param list<string> $args
+                     * @return non-empty-list<string>
+                     */
+                    function command(array $args): array {
+                        return [...$args, "-v"];
+                    }
+                    proc_open(command(array_slice($_SERVER["argv"] ?? [], 1)), [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'unpackedScriptOfAShellInACommandInAVariableIsTainted' => [
+                'code' => '<?php // --taint-analysis
+                    $command = ["bash", "-c", ...array_slice($_SERVER["argv"] ?? [], 1)];
+                    proc_open($command, [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'unpackedScriptOfAShellInAReturnedCommandIsTainted' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @param list<string> $args
+                     * @return non-empty-list<string>
+                     */
+                    function command(array $args): array {
+                        return ["bash", "-c", ...$args];
+                    }
+                    proc_open(command(array_slice($_SERVER["argv"] ?? [], 1)), [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'scriptOfAShellWithItsOptionAfterAnUnpackInAReturnedCommandIsTainted' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @param list<string> $options
+                     * @return non-empty-list<string>
+                     */
+                    function command(array $options, string $script): array {
+                        return ["sudo", ...$options, "bash", "-c", $script];
+                    }
+                    proc_open(command([], (string) ($_GET["x"] ?? "")), [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'unpackedOptionsOfAnInterpreterInAReturnedCommandAreTainted' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @param list<string> $args
+                     * @return non-empty-list<string>
+                     */
+                    function command(array $args): array {
+                        return [\\PHP_BINARY, ...$args];
+                    }
+                    proc_open(command(array_slice($_SERVER["argv"] ?? [], 1)), [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'unpackedPackageOfBunInAReturnedCommandIsTainted' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @param list<string> $args
+                     * @return non-empty-list<string>
+                     */
+                    function command(array $args): array {
+                        return ["bun", "x", ...$args];
+                    }
+                    proc_open(command(array_slice($_SERVER["argv"] ?? [], 1)), [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'unpackedArgumentsAfterAnOptionBuiltInAReturnedCommandAreTainted' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @param list<string> $args
+                     * @return non-empty-list<string>
+                     */
+                    function command(string $limit, array $args): array {
+                        return [\\PHP_BINARY, "-dmemory_limit={$limit}", ...$args];
+                    }
+                    proc_open(command((string) ini_get("memory_limit"), array_slice($_SERVER["argv"] ?? [], 1)), [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'unpackedScriptOfAnUnknownShellInAReturnedCommandIsTainted' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @param list<string> $args
+                     * @return non-empty-list<string>
+                     */
+                    function command(string $shell, array $args): array {
+                        return [$shell, "-c", ...$args];
+                    }
+                    proc_open(command("zsh", array_slice($_SERVER["argv"] ?? [], 1)), [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'scriptOfAShellAfterAnUnpackInAReturnedCommandIsTainted' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @param list<string> $options
+                     * @return non-empty-list<string>
+                     */
+                    function command(array $options, string $script): array {
+                        return ["bash", "-c", ...$options, $script];
+                    }
+                    proc_open(command([], (string) ($_GET["x"] ?? "")), [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'unpackedProgramOfACommandInAFinallyIsTainted' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param list<string> $args */
+                    function run(array $args): void {
+                        $prefix = [];
+                        try {
+                            if (rand(0, 1)) {
+                                return;
+                            }
+                            $prefix = ["php", "script.php"];
+                        } finally {
+                            proc_open([...$prefix, ...$args], [], $pipes);
+                        }
+                    }
+                    run(array_slice($_SERVER["argv"] ?? [], 1));',
+                'error_message' => 'TaintedShell',
+            ],
+            'unpackedProgramOfAReturnedCommandWithoutItsFirstItemsIsTainted' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @param list<string> $args
+                     * @return non-empty-list<string>
+                     */
+                    function command(array $args): array {
+                        return [\\PHP_BINARY, "script.php", ...$args];
+                    }
+                    proc_open(array_slice(command(array_slice($_SERVER["argv"] ?? [], 1)), 2), [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'unpackedProgramOfAReturnedCommandShiftedIsTainted' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @param list<string> $args
+                     * @return non-empty-list<string>
+                     */
+                    function command(array $args): array {
+                        return [\\PHP_BINARY, "script.php", ...$args];
+                    }
+                    $command = command(array_slice($_SERVER["argv"] ?? [], 1));
+                    array_shift($command);
+                    array_shift($command);
+                    proc_open($command, [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'itemUnpackedUnderAStringKeyInACommandIsTainted' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param array<string, string> $options */
+                    function run(array $options): void {
+                        $command = [\\PHP_BINARY, "script.php", ...$options];
+                        proc_open($command, [], $pipes);
+                        echo $command["name"] ?? "";
+                    }
+                    run(["name" => (string) ($_GET["name"] ?? "")]);',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
             ],
         ];
     }

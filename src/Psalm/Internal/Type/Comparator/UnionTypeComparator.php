@@ -335,8 +335,8 @@ final class UnionTypeComparator
 
         // the caller reports a null or false of the input union itself, but not one only a part of it stands for
         // (`value-of<T>`, `T[K]`), so that one is compared
-        $skip_null = $ignore_null && !$has_type_variable_part && $input_type->isNullable();
-        $skip_false = $ignore_false && !$has_type_variable_part && $input_type->isFalsable();
+        $skip_null = $ignore_null && !$has_type_variable_part && self::allowsNull($input_type);
+        $skip_false = $ignore_false && !$has_type_variable_part && self::allowsFalse($input_type);
 
         foreach ($input_atomic_types as $input_type_part) {
             if ($input_type_part instanceof TNull && $skip_null) {
@@ -1428,6 +1428,51 @@ final class UnionTypeComparator
         }
 
         return true;
+    }
+
+    /**
+     * Whether null is a value of the type: of a conditional type when one of its branches allows it, as the type is
+     * compared as both of them until the condition is resolved
+     *
+     * @psalm-pure
+     */
+    public static function allowsNull(Union $type): bool
+    {
+        if ($type->isNullable()) {
+            return true;
+        }
+
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TConditional
+                && (self::allowsNull($atomic->if_type) || self::allowsNull($atomic->else_type))
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether false is a value of the type, as allowsNull() for null
+     *
+     * @psalm-pure
+     */
+    public static function allowsFalse(Union $type): bool
+    {
+        if ($type->isFalsable()) {
+            return true;
+        }
+
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TConditional
+                && (self::allowsFalse($atomic->if_type) || self::allowsFalse($atomic->else_type))
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
