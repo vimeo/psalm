@@ -49,6 +49,7 @@ use Psalm\Internal\Codebase\UrlHosts;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
+use Psalm\Internal\Perf;
 use Psalm\Internal\ReferenceConstraint;
 use Psalm\Internal\Scanner\VarDocblockComment;
 use Psalm\Internal\Type\AtomicParts;
@@ -136,15 +137,16 @@ use function array_pop;
 use function array_push;
 use function array_shift;
 use function array_values;
+use function count;
 use function end;
 use function implode;
 use function is_int;
 use function is_string;
+use function preg_match;
 use function reset;
 use function spl_object_id;
 use function str_contains;
 use function str_starts_with;
-use function strncasecmp;
 use function strpos;
 use function strtolower;
 use function substr;
@@ -649,10 +651,8 @@ final class AssignmentAnalyzer
 
         $was_in_assignment = $context->inside_assignment;
 
-        // the keys of an array item are evaluated before the value, so a variable a key assigns is set in the value
-        $keys = $assign_value !== null && $assign_var instanceof PhpParser\Node\Expr\ArrayDimFetch
-            ? self::getKeysEvaluatedFirst($assign_var)
-            : [];
+        // PHP evaluates these before the value, which sees the variables they write
+        $keys = $assign_value !== null ? self::getKeysEvaluatedFirst($statements_analyzer, $assign_var) : [];
 
         if (!$keys) {
             $loop_var_id = $context->loop_scope !== null
@@ -743,17 +743,52 @@ final class AssignmentAnalyzer
     }
 
     /**
-     * The keys (and what the root array is fetched from) of an array item that PHP evaluates before the value, in
-     * source order, when one of them assigns something. A variable key is only read when the item is written.
+     * What PHP evaluates of the target of an assignment before the value, in source order: the keys, the dynamic names
+     * and the call the target is reached from. The variables, items and properties holding the target are only read
+     * when it is written, and a variable key too. Constant keys are left out: they write nothing.
      *
      * @return list<PhpParser\Node\Expr>
+     * @psalm-capabilities read-props
      */
-    private static function getKeysEvaluatedFirst(PhpParser\Node\Expr\ArrayDimFetch $assign_var): array
-    {
-        $keys = IncDecExpressionAnalyzer::getOperands($assign_var);
-        $assignment = (new PhpParser\NodeFinder())->findFirst($keys, ExpressionIdentifier::isVarWrite(...));
+    private static function getKeysEvaluatedFirst(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node $target,
+    ): array {
+        // `$a[$i++]->b += 1` has evaluated `$a[$i++]`, keys included
+        if ($target instanceof PhpParser\Node\Expr && $statements_analyzer->node_data->isEvaluated($target)) {
+            return [];
+        }
 
-        return $assignment === null ? [] : $keys;
+        if ($target instanceof PhpParser\Node\Expr\Variable) {
+            $keys = [];
+            $key = $target->name;
+        } elseif ($target instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+            $keys = self::getKeysEvaluatedFirst($statements_analyzer, $target->var);
+            $key = $target->dim;
+        } elseif ($target instanceof PhpParser\Node\Expr\PropertyFetch) {
+            $keys = self::getKeysEvaluatedFirst($statements_analyzer, $target->var);
+            $key = $target->name;
+        } elseif ($target instanceof PhpParser\Node\Expr\StaticPropertyFetch) {
+            $keys = self::getKeysEvaluatedFirst($statements_analyzer, $target->class);
+            $key = $target->name;
+        } else {
+            // the items of a destructuring are evaluated after the value
+            return $target instanceof PhpParser\Node\Expr && !$target instanceof PhpParser\Node\Expr\List_
+                ? [$target]
+                : [];
+        }
+
+        if ($key instanceof PhpParser\Node\Expr
+            && !($key instanceof PhpParser\Node\Expr\Variable && is_string($key->name))
+            && !$key instanceof PhpParser\Node\Scalar\String_
+            && !$key instanceof PhpParser\Node\Scalar\Int_
+            && !$key instanceof PhpParser\Node\Expr\ConstFetch
+            && !$key instanceof PhpParser\Node\Expr\ClassConstFetch
+        ) {
+            $keys[] = $key;
+        }
+
+        return $keys;
     }
 
     /**
@@ -797,6 +832,7 @@ final class AssignmentAnalyzer
 
         $base_assign_value = $assign_value;
         $value_goes_to_general_use = false;
+        $base_value_keys = [];
 
         // A foreach has already evaluated its iterable and supplied the type of the item.
         while ($base_assign_value instanceof PhpParser\Node\Expr\Assign
@@ -804,6 +840,10 @@ final class AssignmentAnalyzer
         ) {
             $value_goes_to_general_use = $value_goes_to_general_use
                 || self::isGeneralUseTarget($base_assign_value->var);
+            $base_value_keys = [
+                ...$base_value_keys,
+                ...self::getKeysEvaluatedFirst($statements_analyzer, $base_assign_value->var),
+            ];
             $base_assign_value = $base_assign_value->expr;
         }
 
@@ -811,6 +851,17 @@ final class AssignmentAnalyzer
 
         if ($base_assign_value !== null && $base_assign_value !== $assign_value) {
             $was_inside_general_use = $context->inside_general_use;
+            $context->inside_general_use = true;
+
+            foreach ($base_value_keys as $key) {
+                if (ExpressionAnalyzer::analyze($statements_analyzer, $key, $context) === false) {
+                    $context->inside_general_use = $was_inside_general_use;
+
+                    return null;
+                }
+            }
+
+            $context->inside_general_use = $was_inside_general_use;
 
             // the value reaches every target of the chain, and one we don't know the data flow of is a dead-end usage
             if ($value_goes_to_general_use || self::isGeneralUseTarget($assign_var)) {
@@ -824,8 +875,8 @@ final class AssignmentAnalyzer
             $assign_value_type = $statements_analyzer->node_data->getType($base_assign_value)
                 ?->setProperties(self::NOT_FROM_A_PROPERTY) ?? $assign_value_type;
 
-            // PHP evaluates it once: the assignments it is nested in don't analyse it again
-            $evaluated_base_value = [$base_assign_value];
+            // PHP evaluates them once: the assignments they are nested in don't analyse them again
+            $evaluated_base_value = [...$base_value_keys, $base_assign_value];
             $statements_analyzer->node_data->markEvaluated($evaluated_base_value);
         }
 
@@ -957,7 +1008,7 @@ final class AssignmentAnalyzer
             $temp_assign_value_type = $assign_value_type
                 ?? ($assign_value ? $statements_analyzer->node_data->getType($assign_value) : null);
 
-            if ($codebase->find_unused_variables
+            if ($codebase->reportsUselessCode()
                 && $temp_assign_value_type
                 && $extended_var_id
                 && ($not_ignored_docblock_var_ids === null || isset($not_ignored_docblock_var_ids[$extended_var_id]))
@@ -1531,6 +1582,56 @@ final class AssignmentAnalyzer
     }
 
     /**
+     * Gives the variables the types the `@var` tags above a `return` or a `yield` declare
+     *
+     * @return ?Union the type of the `@var` that names no variable: that of the returned or yielded value
+     */
+    public static function applyVarComments(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Stmt\Return_|PhpParser\Node\Expr\Yield_ $stmt,
+        Context $context,
+        bool $can_be_unnecessary,
+    ): ?Union {
+        $doc_comment = $stmt->getDocComment();
+
+        if ($doc_comment === null) {
+            return null;
+        }
+
+        $value_type = null;
+
+        foreach (CommentAnalyzer::getVarComments($doc_comment, $statements_analyzer, $stmt) as $var_comment) {
+            if (!$var_comment->type) {
+                continue;
+            }
+
+            [$comment_type, $type_location] = self::getVarDocblockType(
+                $statements_analyzer,
+                $var_comment,
+                $var_comment->type,
+                $context,
+            );
+
+            if ($var_comment->var_id === null) {
+                $value_type = $comment_type;
+                continue;
+            }
+
+            self::setVarTypeFromDocblock(
+                $statements_analyzer,
+                $var_comment,
+                $var_comment->var_id,
+                $comment_type,
+                $type_location,
+                $context,
+                $can_be_unnecessary,
+            );
+        }
+
+        return $value_type;
+    }
+
+    /**
      * Gives a variable that is not assigned by the statement the type its @var declares
      */
     public static function setVarTypeFromDocblock(
@@ -1547,7 +1648,7 @@ final class AssignmentAnalyzer
         $existing_var_type = $context->vars_in_scope[$var_id] ?? null;
 
         if ($can_be_unnecessary
-            && $codebase->find_unused_variables
+            && $codebase->reportsUselessCode()
             && $type_location
             && !$var_comment->from_phpstan
             && $existing_var_type !== null
@@ -1976,6 +2077,7 @@ final class AssignmentAnalyzer
         ?PhpParser\Node\Expr $assign_value,
         Union $assign_value_type,
         Context $context,
+        bool $is_rebound = false,
     ): bool {
         // what a previous pass of a loop left is no longer the type of the value of the assignment
         $assign_var->setAttribute(InstancePropertyAssignmentAnalyzer::STORED_VALUE_TYPE, null);
@@ -1995,7 +2097,8 @@ final class AssignmentAnalyzer
             $assign_value,
             $assign_value_type,
             $context,
-        ) !== false;
+            $is_rebound,
+        );
     }
 
     /**
@@ -2021,6 +2124,7 @@ final class AssignmentAnalyzer
             null,
             Type::getMixed(),
             $context,
+            true,
         );
     }
 
@@ -2035,17 +2139,47 @@ final class AssignmentAnalyzer
         Union $new_type,
     ): void {
         DestructorAnalyzer::chargeOverwrite($statements_analyzer, $context, $var, $var_id, $new_type);
+        self::releaseVariable($statements_analyzer, $context, $var_id, $new_type);
+        // it may now be a reference to any of them
+        $context->forgetReleasedReferencesOf($var_id);
+    }
+
+    /**
+     * The variable $var_id becomes another one, which holds $new_type: what it was bound to keeps its value, and what
+     * is known of its items and properties is gone. See releaseBinding() when what it becomes a reference to is unknown
+     *
+     * @param ?Union $new_type null when it may still be the same variable, whose items and properties are kept
+     */
+    public static function releaseVariable(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        string $var_id,
+        ?Union $new_type,
+    ): void {
         FunctionLikeAnalyzer::unbindByRefParam($statements_analyzer->codebase, $context, $var_id);
 
         $old_type = $context->vars_in_scope[$var_id] ?? null;
         $context->removePossibleReference($var_id);
-        // it may now be a reference to any of them
-        $context->forgetReleasedReferencesOf($var_id);
         unset($context->references_possibly_from_confusing_scope[$var_id]);
 
-        if ($old_type !== null) {
+        if ($old_type !== null && $new_type !== null) {
             $context->removeDescendents($var_id, $old_type, $new_type, $statements_analyzer);
         }
+    }
+
+    /**
+     * What $var_id, of type $type if it is set, holds once bound by reference or by `global`, which creates it as null
+     * when it is not set. A superglobal is read as set.
+     *
+     * @psalm-pure
+     */
+    public static function createAsNull(Union $type, string $var_id): Union
+    {
+        $type = $type->setPossiblyUndefined(false, false);
+
+        return $type->isNullable() || $type->hasMixed() || VariableFetchAnalyzer::isReadAsSetSuperGlobal($var_id)
+            ? $type
+            : $type->getBuilder()->addType(new TNull())->freeze();
     }
 
     public static function analyzeAssignmentRef(
@@ -2084,7 +2218,7 @@ final class AssignmentAnalyzer
 
         $was_inside_by_ref_offset = $context->inside_by_ref_offset;
         $context->inside_by_ref_offset = $stmt->expr instanceof ArrayDimFetch;
-        ExpressionAnalyzer::analyze($statements_analyzer, $stmt->expr, $context, false, null, null, null, true);
+        ExpressionAnalyzer::analyze($statements_analyzer, $stmt->expr, $context, false, null, null, true);
         $context->inside_by_ref_offset = $was_inside_by_ref_offset;
         $context->inside_general_use = $was_inside_general_use;
 
@@ -2212,13 +2346,7 @@ final class AssignmentAnalyzer
         // binding a reference to a variable or an offset that is not set creates it as null (a superglobal read
         // is taken as defined)
         if ($rhs_possibly_undefined) {
-            $rhs_type = $rhs_type->setPossiblyUndefined(false, false);
-
-            $context->vars_in_scope[$rhs_var_id] = $rhs_type->isNullable()
-                || $rhs_type->hasMixed()
-                || VariableFetchAnalyzer::isReadAsSetSuperGlobal($rhs_var_id)
-                ? $rhs_type
-                : $rhs_type->getBuilder()->addType(new TNull())->freeze();
+            $context->vars_in_scope[$rhs_var_id] = self::createAsNull($rhs_type, $rhs_var_id);
         } elseif ($stmt->expr instanceof ArrayDimFetch
             && !$rhs_was_set
             && !$rhs_type->isNullable()
@@ -2244,6 +2372,16 @@ final class AssignmentAnalyzer
                 $lhs_var_id,
                 $statements_analyzer->codebase->analysis_php_version_id,
             );
+        }
+
+        // at file scope, the variable is a global of its own
+        if (!$context->is_global
+            && $stmt->var instanceof PhpParser\Node\Expr\Variable
+            && preg_match('/^\$GLOBALS\[\'([a-zA-Z0-9_\x80-\xff]+)\'\]$/D', $rhs_var_id, $matches) === 1
+            && ($taint_flow_graph = $statements_analyzer->getTaintFlowGraphWithSuppressed())
+        ) {
+            $context->by_ref_param_out_nodes[$lhs_var_id]
+                = GlobalAnalyzer::getGlobalNode($taint_flow_graph, $matches[1]);
         }
 
         $context->detachReferencesTo($lhs_var_id);
@@ -2843,6 +2981,15 @@ final class AssignmentAnalyzer
         $statements_analyzer->node_data->markWrittenByReference($stmt);
         self::markCapturedByRefWrite($statements_analyzer, $context, $stmt);
 
+        $source = $statements_analyzer->getSource();
+
+        if ($stmt instanceof PhpParser\Node\Expr\Variable
+            && is_string($stmt->name)
+            && $source instanceof FunctionLikeAnalyzer
+        ) {
+            $source->markPassedByReference($stmt->name);
+        }
+
         if ($stmt instanceof PhpParser\Node\Expr\PropertyFetch
             && ($prop_name = InstancePropertyFetchAnalyzer::getPropertyName($statements_analyzer, $stmt)) !== null
         ) {
@@ -2895,6 +3042,7 @@ final class AssignmentAnalyzer
                 null,
                 $by_ref_out_type,
                 $context,
+                is_indirect: true,
             );
         }
 
@@ -2912,19 +3060,7 @@ final class AssignmentAnalyzer
         $codebase = $statements_analyzer->codebase;
 
         if ($stmt instanceof PhpParser\Node\Expr\StaticPropertyFetch) {
-            $property_id = ExpressionIdentifier::getVarId(
-                $stmt,
-                $context->self ?? $statements_analyzer->getFQCLN(),
-                $statements_analyzer,
-            );
-
-            // `static::$p` is a variable of its own, but the property it names is declared for the class the code is in
-            if ($property_id !== null
-                && strncasecmp($property_id, 'static::$', 9) === 0
-                && ($self_class = $context->self ?? $statements_analyzer->getFQCLN()) !== null
-            ) {
-                $property_id = $self_class . substr($property_id, 6);
-            }
+            $property_id = StaticPropertyAssignmentAnalyzer::getPropertyId($statements_analyzer, $stmt, $context);
 
             if ($property_id !== null
                 && $codebase->propertyExists($property_id, false)
@@ -2939,22 +3075,13 @@ final class AssignmentAnalyzer
                     true,
                 );
 
-                // the property holds what the call leaves in it (see StaticPropertyAssignmentAnalyzer)
-                if (($graph = $statements_analyzer->getTaintFlowGraphWithSuppressed())
-                    && ($declaring_class = $codebase->properties->getDeclaringClassForProperty($property_id, false))
-                        !== null
-                ) {
-                    InstancePropertyAssignmentAnalyzer::taintUnspecializedProperty(
-                        $statements_analyzer,
-                        $graph,
-                        $stmt,
-                        $property_id,
-                        $codebase->classlike_storage_provider->get($declaring_class),
-                        $by_ref_out_type,
-                        $context,
-                        null,
-                    );
-                }
+                // the property holds what the call leaves in it
+                StaticPropertyAssignmentAnalyzer::taintPropertyWrittenByRef(
+                    $statements_analyzer,
+                    $stmt,
+                    $by_ref_out_type,
+                    $context,
+                );
 
                 $property_storage = $codebase->properties->findStorage($property_id);
 
@@ -2966,6 +3093,13 @@ final class AssignmentAnalyzer
                     );
                 }
             }
+
+            StaticPropertyAssignmentAnalyzer::addAssignedTypeToAliases(
+                $statements_analyzer,
+                $stmt,
+                $context,
+                $by_ref_out_type,
+            );
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\ArrayDimFetch) {
@@ -2989,10 +3123,6 @@ final class AssignmentAnalyzer
                     $by_ref_type,
                     declared_type: $declared_type,
                 );
-            }
-
-            if ($stmt instanceof PhpParser\Node\Expr\StaticPropertyFetch) {
-                StaticPropertyAssignmentAnalyzer::forgetAliasesOfStaticProperty($codebase, $context, $var_id);
             }
 
             if (!$context->hasVariable($var_id)) {
@@ -4338,6 +4468,8 @@ final class AssignmentAnalyzer
                 || $assigned_condition instanceof PhpParser\Node\Expr\StaticCall
                 || $assigned_condition instanceof PhpParser\Node\Expr\Isset_
                 || $assigned_condition instanceof PhpParser\Node\Expr\Empty_
+                || $assigned_condition instanceof PhpParser\Node\Expr\Ternary
+                || $assigned_condition instanceof PhpParser\Node\Expr\Match_
         ) {
             $cond_object_id = spl_object_id($assign_value);
 
@@ -4360,6 +4492,13 @@ final class AssignmentAnalyzer
                     $statements_analyzer,
                     $codebase,
                 );
+
+                // the clauses stay in the context, compared with one another at every condition
+                if (count($cond_clauses) > Algebra::MAX_FORMULA_CLAUSES) {
+                    Perf\Collector::cap('assignment.too_many_clauses');
+
+                    return;
+                }
 
                 $right_clauses = Context::filterClauses(
                     $var_id,
@@ -4395,7 +4534,9 @@ final class AssignmentAnalyzer
                         ),
                     );
 
-                    if ($negated_clauses !== []) {
+                    if (count($negated_clauses) > Algebra::MAX_FORMULA_CLAUSES) {
+                        Perf\Collector::cap('assignment.too_many_clauses');
+                    } elseif ($negated_clauses !== []) {
                         $truthy = new Truthy();
 
                         $assignment_clauses = [

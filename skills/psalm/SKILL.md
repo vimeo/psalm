@@ -34,9 +34,11 @@ of a bamarni-bin tool), use it wherever this skill says `vendor/bin/psalm`, with
    `psalm.xml` only downgrades (`psalm --init` picks a lenient one for a messy project). Fix those of the
    files you change like errors.
 2. **Fix** by the rules in [Fixing issues](#fixing-issues), rerunning Psalm on the files you changed.
-3. **Gate.** Run the whole project after your last edit. Done when it exits `0`, the files you changed
-   have no INFO issue left, and every change to `psalm.xml`, the baseline or a `@psalm-suppress` in the
-   diff, other than a lower `errorLevel` of an agreed climb, is one the user agreed to.
+3. **Gate.** Run the whole project after your last edit, with a second report (`<tmp>/psalm-after.json`)
+   to compare with the first. Done when Psalm didn't fail (exit code `1`), the project has no issue that the
+   first report didn't have, the files you changed have no issue left, INFO included, and every change to `psalm.xml`, the baseline or a `@psalm-suppress` in the
+   diff, other than a lower `errorLevel` of an agreed climb, is one the user agreed to. Old issues in other
+   files don't block a narrow task; a cleanup or a climb has its own gate.
 
    Then, if `errorLevel` isn't `1` or INFO issues are left elsewhere, say so in your summary, with the level
    and the count, and offer to bring the project to `errorLevel="1"`
@@ -45,7 +47,7 @@ of a bamarni-bin tool), use it wherever this skill says `vendor/bin/psalm`, with
 
 ## Running
 
-With the Psalm MCP tools (from the Psalm plugin of Claude Code or OpenCode, or `vendor/bin/psalm-mcp`), use them
+With the Psalm MCP tools (from the Psalm plugin of your agent, or `vendor/bin/psalm-mcp`), use them
 for the steps below: `psalm_check` on the files you changed for the runs on single files, and without paths for a
 full run; `psalm_inspect` for an inferred type; `psalm_references` for the uses of a symbol; `psalm_symbols`,
 `psalm_members` and `psalm_implementations` to find a symbol, what a type offers and what overrides it; `psalm_trace`
@@ -53,14 +55,17 @@ for the steps of a taint issue; `psalm_explain` for an issue's documentation. `p
 `psalm_move` return a diff: read it, then write it with `psalm_apply`. Setup for each agent: `docs/running_psalm/ai_agents.md`.
 
 ```bash
-vendor/bin/psalm --no-progress --output-format=compact src/Foo.php src/Bar.php
+vendor/bin/psalm --no-progress --show-info=true --output-format=compact src/Foo.php src/Bar.php
 ```
 
 - A run on single files is for iterating: only a full run reports unused code (`UnusedClass`,
   `PossiblyUnusedMethod`, …) and taint paths that cross files.
   `--no-taint-analysis` speeds up these runs; the final run goes without it.
-- Exit code `0`: no issues. `2`: issues found. `1`: Psalm itself failed (bad config, crash): read the
-  message, it says nothing about the code. Judge a run by its exit code, read straight after the command:
+- `--show-info=true` prints the INFO issues, which the command line hides by default (`psalm_check` and the JSON
+  report have them).
+- Exit code `0`: no errors, but INFO issues may be left. `2`: errors found, or a type
+  coverage below the minimum. `1`: Psalm itself failed (bad config, crash): read the message, it says nothing
+  about the code. Judge a run by its exit code, read straight after the command:
   `count` prints nothing on success, `compact` prints nothing too unless Psalm detects an AI agent (then it
   prints `0 issues`), both print nothing when PHP crashes, and a pipe such as `| tail` reports its own exit
   code instead.
@@ -69,8 +74,8 @@ vendor/bin/psalm --no-progress --output-format=compact src/Foo.php src/Bar.php
 - Run by an agent, `compact` (and `console`) end with a result line (`3 issues`), then, when there are
   fixable issues, `[*] 2 fixable with --alter --issues=<types> (add --dry-run to preview)`. A `[*]` after an
   issue type marks an issue `--alter` can fix.
-- Many issues: `--report=psalm.json` writes a JSON report next to the normal output, then
-  `php scripts/summary.php psalm.json` prints counts per type and file; `--type=…`, `--file=…`,
+- Many issues: `--report=<tmp>/psalm.json` writes a JSON report next to the normal output, then
+  `php scripts/summary.php <tmp>/psalm.json` prints counts per type and file; `--type=…`, `--file=…`,
   `--changed` narrow it down (see `--help`).
 - `vendor/bin/psalm --explain=IssueType` prints the issue's documentation: what it means and how to fix it.
   It also takes a shortcode (`--explain=83`) and needs no `psalm.xml`.
@@ -112,7 +117,7 @@ for the inferred type with `psalm_inspect` or `@psalm-check-type` before editing
   public classes; `final` otherwise.
 - **SECURITY**: fix the data flow — bound parameters for SQL, `htmlspecialchars()` for HTML,
   `escapeshellarg()` for shell. Psalm can't follow every check: after one it can't see (a path resolved
-  and kept inside an allowed directory, a project's own escaping function), declare it with
+  and kept inside a directory that isn't a literal string, a project's own escaping function), declare it with
   `@psalm-taint-escape` for exactly the taint kinds the check removes. Output of command-line code:
   `@psalm-cli-only`. More sinks and sanitisers: [references/taint.md](references/taint.md).
 - **Suppression is the user's call.** `@psalm-suppress`, `issueHandlers`, a higher `errorLevel`,

@@ -73,6 +73,7 @@ use function count;
 use function in_array;
 use function max;
 use function reset;
+use function spl_object_id;
 use function str_starts_with;
 use function strcspn;
 use function strpos;
@@ -200,15 +201,19 @@ final class TemplateStandinTypeReplacer
     }
 
     /**
-     * `Box<int>|string` binds `int|string` for `T|Box<T>`: the bounds recorded at the depth $depth of the union take
-     * the depth of the one `Box<T>` gives, which would hide them. They stay hidden when `Box` is invariant, as it pins
-     * the template, and when the bare template also takes what another atom does (`iterable<T>`, `Closure(): T`)
+     * `Box<int>|string` binds `int|string` for `T|Box<T>`: the bounds of an argument must share a depth, or the deeper
+     * ones hide the others. The ones recorded at the depth $depth of the union take the depth of the one `Box<T>` or
+     * `iterable<T>` gives, and so does the one of `Closure(): T`, whose return type is bound at depth 1. The depths stay
+     * apart when `Box` is invariant, as it pins the template, and when another atom takes part of the argument
      *
      * @param array<string, array<string, array<int, array{Atomic, list<Atomic>, ?Union}>>> $bound_sources
+     * @param array<string, array<string, list<array{Atomic, TemplateBound, int}>>> $repeated_bounds the bounds the atoms
+     *     found again, with their depth
      */
-    private static function keepBoundsBesideGenericObjects(
+    private static function keepBoundsBesideContainers(
         TemplateResult $template_result,
         array $bound_sources,
+        array $repeated_bounds,
         int $depth,
     ): void {
         foreach ($bound_sources as $template_name => $sources_by_class) {
@@ -216,14 +221,34 @@ final class TemplateStandinTypeReplacer
                 $object_depth = $depth;
                 $shallow_bounds = [];
 
-                foreach ($sources_by_offset as $offset => [$source_atomic]) {
+                foreach ($repeated_bounds[$template_name][$defining_class] ?? [] as [$source_atomic, $bound, $bound_depth]) {
+                    if ($source_atomic instanceof TGenericObject || $source_atomic instanceof TIterable) {
+                        if ($bound->equality_bound_classlike !== null) {
+                            continue 2;
+                        }
+
+                        $object_depth = max($object_depth, $bound_depth);
+                    }
+                }
+
+                foreach ($sources_by_offset as $offset => [$source_atomic, , $source_input]) {
                     $bound = $template_result->lower_bounds[$template_name][$defining_class][$offset] ?? null;
 
                     if ($bound === null) {
                         continue;
                     }
 
-                    if ($source_atomic instanceof TGenericObject && $bound->equality_bound_classlike === null) {
+                    if ($source_atomic instanceof TClosure || $source_atomic instanceof TCallable) {
+                        // a callable it does not take binds the bare template as a whole, not with its return type
+                        if (self::requiresMoreParamsThan($source_input, $source_atomic)) {
+                            continue 2;
+                        }
+
+                        // the return type is bound at depth 1 whatever the depth of the union
+                        $shallow_bounds[] = $bound;
+                    } elseif (($source_atomic instanceof TGenericObject || $source_atomic instanceof TIterable)
+                        && $bound->equality_bound_classlike === null
+                    ) {
                         $object_depth = max($object_depth, $bound->appearance_depth);
                     } elseif ($bound->appearance_depth === $depth
                         && ($source_atomic instanceof TTemplateParam
@@ -242,6 +267,81 @@ final class TemplateStandinTypeReplacer
                 }
             }
         }
+    }
+
+    /**
+     * Only one of the alternatives of a union gives an argument its type, the one that binds the template deepest: `1`
+     * rather than `list{1}` for `T|iterable<T>`. The items of `array{T, list<T>}` are all there, so the depths don't
+     * choose between them.
+     *
+     * @param array<string, array<string, array<int, array{Atomic, list<Atomic>, ?Union}>>> $bound_sources
+     * @param array<string, array<string, list<array{Atomic, TemplateBound, int}>>> $repeated_bounds the bounds the
+     *     alternatives found again, with their depth
+     */
+    private static function markBoundsWithDeeperAlternative(
+        TemplateResult $template_result,
+        array $bound_sources,
+        array $repeated_bounds,
+    ): void {
+        foreach ($bound_sources as $template_name => $sources_by_class) {
+            foreach ($sources_by_class as $defining_class => $sources_by_offset) {
+                $max_depth = 0;
+                $depth_by_alternative = [];
+                $bounds_by_alternative = [];
+
+                foreach ($repeated_bounds[$template_name][$defining_class] ?? [] as [$source_atomic, , $bound_depth]) {
+                    $alternative = spl_object_id($source_atomic);
+                    $depth_by_alternative[$alternative] = max($depth_by_alternative[$alternative] ?? 0, $bound_depth);
+                    $max_depth = max($max_depth, $bound_depth);
+                }
+
+                foreach ($sources_by_offset as $offset => [$source_atomic]) {
+                    $bound = $template_result->lower_bounds[$template_name][$defining_class][$offset] ?? null;
+
+                    if ($bound === null) {
+                        continue;
+                    }
+
+                    $alternative = spl_object_id($source_atomic);
+                    $bounds_by_alternative[$alternative][] = $bound;
+                    $depth_by_alternative[$alternative] = max(
+                        $depth_by_alternative[$alternative] ?? 0,
+                        $bound->appearance_depth,
+                    );
+                    $max_depth = max($max_depth, $bound->appearance_depth);
+                }
+
+                foreach ($bounds_by_alternative as $alternative => $bounds) {
+                    if ($depth_by_alternative[$alternative] === $max_depth) {
+                        continue;
+                    }
+
+                    foreach ($bounds as $bound) {
+                        $bound->has_deeper_alternative = true;
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private static function requiresMoreParamsThan(?Union $input_type, TClosure|TCallable $callable): bool
+    {
+        if ($input_type === null || $callable->params === null) {
+            return false;
+        }
+
+        $param_count = count($callable->params);
+
+        return array_any(
+            $input_type->getAtomicTypes(),
+            static fn(Atomic $atomic): bool => ($atomic instanceof TClosure || $atomic instanceof TCallable)
+                && isset($atomic->params[$param_count])
+                && !$atomic->params[$param_count]->is_optional
+                && !$atomic->params[$param_count]->is_variadic,
+        );
     }
 
     /**
@@ -520,6 +620,9 @@ final class TemplateStandinTypeReplacer
         /** @var array<string, array<string, array<int, array{Atomic, list<Atomic>, ?Union}>>> $bound_sources */
         $bound_sources = [];
 
+        /** @var array<string, array<string, list<array{Atomic, TemplateBound, int}>>> $repeated_bounds */
+        $repeated_bounds = [];
+
         foreach ($original_atomic_types as $key => $atomic_type) {
             // it binds nothing and stays as it is
             if (isset(LeafTypes::LEAF_CLASSES[$atomic_type::class])) {
@@ -553,12 +656,16 @@ final class TemplateStandinTypeReplacer
             }
 
             // nothing is left to infer the other atoms from, so keep them as they are
-            if ($has_input && !$atomic_input_type) {
+            // the receiver's binding of a bare template still applies when the other atoms took the whole argument
+            if ($has_input && !$atomic_input_type
+                && !($template_result->of_receiver && $atomic_type instanceof TTemplateParam)
+            ) {
                 $atomic_types[] = $atomic_type;
                 continue;
             }
 
             $atom_bound_counts = self::countLowerBoundsForUnion($atomic_input_type, $original_atomic_types, $template_result);
+            $repeated_count = count($template_result->repeated_lower_bounds);
 
             $handled_atomics = self::handleAtomicStandin(
                 $atomic_type,
@@ -591,11 +698,26 @@ final class TemplateStandinTypeReplacer
                 $atomic_input_type,
                 $bound_sources,
             );
+
+            if ($atom_bound_counts !== null
+                && count($template_result->repeated_lower_bounds) > $repeated_count
+            ) {
+                foreach (array_slice($template_result->repeated_lower_bounds, $repeated_count) as [$name, $class, $bound]) {
+                    $repeated_bounds[$name][$class][] = [
+                        $atomic_type,
+                        $bound,
+                        // as setDepthOfBoundsAddedSince() does for the new bounds
+                        $bound_counts !== null ? $depth : $bound->appearance_depth,
+                    ];
+                }
+            }
         }
 
         if ($matched_input_type !== null) {
-            self::keepBoundsBesideGenericObjects($template_result, $bound_sources, $depth);
+            self::keepBoundsBesideContainers($template_result, $bound_sources, $repeated_bounds, $depth);
         }
+
+        self::markBoundsWithDeeperAlternative($template_result, $bound_sources, $repeated_bounds);
 
         self::dropEqualityBoundsSubsumedByCovariantBounds($codebase, $template_result, $bound_sources);
 
@@ -651,7 +773,7 @@ final class TemplateStandinTypeReplacer
 
             // an object a generic atom of the union takes for the same template binds that atom, not the bare `T`
             // (`Box<int>` for `Box<T>|T` is not a `T`)
-            return $input_type === null ? null : self::removeObjectsOfGenericAtomicTypes(
+            return $input_type === null ? null : self::removeInputOfContainerAtomicTypes(
                 $codebase,
                 $input_type,
                 $atomic_type,
@@ -816,7 +938,7 @@ final class TemplateStandinTypeReplacer
     /**
      * @param array<string, Atomic> $union_atomic_types
      */
-    private static function removeObjectsOfGenericAtomicTypes(
+    private static function removeInputOfContainerAtomicTypes(
         Codebase $codebase,
         Union $input_type,
         TTemplateParam $template,
@@ -825,12 +947,16 @@ final class TemplateStandinTypeReplacer
         $generic_atomic_types = [];
 
         foreach ($union_atomic_types as $union_atomic_type) {
-            if (!$union_atomic_type instanceof TGenericObject) {
+            if (!$union_atomic_type instanceof TGenericObject
+                && !$union_atomic_type instanceof TIterable
+                && !$union_atomic_type instanceof TClosure
+                && !$union_atomic_type instanceof TCallable
+            ) {
                 continue;
             }
 
             $template_collector = new TemplateTypeCollector();
-            $template_collector->traverseArray($union_atomic_type->type_params);
+            $template_collector->traverseArray([$union_atomic_type]);
 
             $held_templates = $template_collector->getTemplateTypes();
 
@@ -849,32 +975,71 @@ final class TemplateStandinTypeReplacer
                 $bounds[$held_template->param_name][$held_template->defining_class] = $held_template->as;
             }
 
-            $generic_atomic_types[] = $union_atomic_type->setTypeParams(array_map(
-                static function (Union $type_param) use ($bounds, $codebase): Union {
-                    $bound_type_param = TemplateInferredTypeReplacer::replace(
-                        $type_param,
+            if ($union_atomic_type instanceof TClosure || $union_atomic_type instanceof TCallable) {
+                $generic_atomic_types = [
+                    ...$generic_atomic_types,
+                    ...array_values(TemplateInferredTypeReplacer::replace(
+                        new Union([$union_atomic_type]),
                         new TemplateResult([], $bounds),
                         $codebase,
-                    );
+                    )->getAtomicTypes()),
+                ];
+                continue;
+            }
 
-                    return $type_param->hasTemplate()
-                        ? $bound_type_param->setProperties(['had_template' => true])
-                        : $bound_type_param;
-                },
-                $union_atomic_type->type_params,
-            ));
+            $take_bounds = static function (Union $type_param) use ($bounds, $codebase): Union {
+                $bound_type_param = TemplateInferredTypeReplacer::replace(
+                    $type_param,
+                    new TemplateResult([], $bounds),
+                    $codebase,
+                );
+
+                return $type_param->hasTemplate()
+                    ? $bound_type_param->setProperties(['had_template' => true])
+                    : $bound_type_param;
+            };
+
+            $generic_atomic_types[] = $union_atomic_type instanceof TIterable
+                ? $union_atomic_type->setTypeParams([
+                    $take_bounds($union_atomic_type->type_params[0]),
+                    $take_bounds($union_atomic_type->type_params[1]),
+                ])
+                : $union_atomic_type->setTypeParams(array_map($take_bounds, $union_atomic_type->type_params));
         }
 
         if (!$generic_atomic_types) {
             return $input_type;
         }
 
-        // only an object the generic atom takes: `Box<int>` is a candidate for the bare `T` of `Box<array<T>>|T`
+        // a callable binds the templates of `Closure(): T` only with a known return type
+        $non_callable_atomic_types = array_values(array_filter(
+            $generic_atomic_types,
+            static fn(Atomic $type): bool => !$type instanceof TClosure && !$type instanceof TCallable,
+        ));
+
+        // only what the atom takes: `Box<int>` is a candidate for the bare `T` of `Box<array<T>>|T`
         return self::withoutAtomicTypes(
             $input_type,
-            static fn(Atomic $input_atomic_type): bool => $input_atomic_type instanceof TNamedObject
-                && self::isContainedByAny($codebase, $input_atomic_type, $generic_atomic_types),
+            // `[]` stays in the bare `T`, as beside `array<T>`: taking it from there would leave `T` with `never`
+            static fn(Atomic $input_atomic_type): bool => !($input_atomic_type instanceof TArray
+                && $input_atomic_type->isEmptyArray()
+            ) && self::isContainedByAny(
+                $codebase,
+                $input_atomic_type,
+                self::hasKnownReturnType($codebase, $input_atomic_type)
+                    ? $generic_atomic_types
+                    : $non_callable_atomic_types,
+            ),
         );
+    }
+
+    private static function hasKnownReturnType(Codebase $codebase, Atomic $atomic_type): bool
+    {
+        $callable = $atomic_type instanceof TCallableObject
+            ? $atomic_type->callable
+            : CallableTypeComparator::getCallableFromAtomic($codebase, $atomic_type);
+
+        return $callable?->return_type !== null;
     }
 
     /**
@@ -950,8 +1115,16 @@ final class TemplateStandinTypeReplacer
     ): bool {
         return array_any(
             $container_atomic_types,
-            static fn(Atomic $atomic_type): bool
-                => AtomicTypeComparator::isContainedBy($codebase, $input_atomic_type, $atomic_type),
+            static function (Atomic $atomic_type) use ($codebase, $input_atomic_type): bool {
+                $comparison_result = new TypeComparisonResult();
+
+                return AtomicTypeComparator::isContainedBy(
+                    $codebase,
+                    $input_atomic_type,
+                    $atomic_type,
+                    atomic_comparison_result: $comparison_result,
+                ) && !$comparison_result->to_string_cast;
+            },
         );
     }
 
@@ -2699,13 +2872,15 @@ final class TemplateStandinTypeReplacer
         }
 
         foreach ($existing_lower_bounds as $existing_lower_bound) {
-            if ($existing_lower_bound->appearance_depth === $lower_bound->appearance_depth
+            if (!$existing_lower_bound->has_deeper_alternative
+                && $existing_lower_bound->appearance_depth === $lower_bound->appearance_depth
                 && ($existing_lower_bound->arg_offset ?? $lower_bound->arg_offset) === $lower_bound->arg_offset
                 && $existing_lower_bound->type->getId() === $lower_bound->type->getId()
                 // types that differ by a long literal string have the same id
                 && $existing_lower_bound->type->equals($lower_bound->type, false, false, false)
                 && $existing_lower_bound->equality_bound_classlike === $lower_bound->equality_bound_classlike
             ) {
+                $template_result->repeated_lower_bounds[] = [$template_key, $defining_class, $existing_lower_bound];
                 return;
             }
         }
@@ -3519,9 +3694,9 @@ final class TemplateStandinTypeReplacer
     }
 
     /**
-     * The bounds the most specific type is made of: an argument is bound by its deepest bounds (`1` rather than
-     * `list{1}` for `T|list<T>`), unless they are never and `$keep_never` is false; the arguments together by all of
-     * theirs
+     * The bounds the most specific type is made of: those of every argument, without the ones a deeper alternative
+     * replaces (`1` rather than `list{1}` for `T|iterable<T>`), unless that one is never and `$keep_never` is false. Of
+     * the bounds that come from no argument, only the deepest are taken
      *
      * @param non-empty-list<TemplateBound> $lower_bounds
      * @return non-empty-list<TemplateBound>
@@ -3536,7 +3711,10 @@ final class TemplateStandinTypeReplacer
 
         usort(
             $lower_bounds,
-            static fn(TemplateBound $bound_a, TemplateBound $bound_b): int => $bound_b->appearance_depth <=> $bound_a->appearance_depth,
+            // at the same depth, the types that would replace a shallower alternative come before it
+            static fn(TemplateBound $bound_a, TemplateBound $bound_b): int
+                => $bound_b->appearance_depth <=> $bound_a->appearance_depth
+                    ?: $bound_a->has_deeper_alternative <=> $bound_b->has_deeper_alternative,
         );
 
         $current_depth = null;
@@ -3557,7 +3735,8 @@ final class TemplateStandinTypeReplacer
             $argument = $template_bound->arg_offset ?? -1;
 
             if (isset($argument_depths[$argument])
-                && $argument_depths[$argument] !== $depth
+                && ($template_bound->has_deeper_alternative
+                    || ($template_bound->arg_offset === null && $argument_depths[$argument] !== $depth))
                 && ($keep_never || isset($arguments_with_type[$argument]))
             ) {
                 continue;
@@ -3808,21 +3987,14 @@ final class TemplateStandinTypeReplacer
             self::replaceStatic($shape->fallback_params[1], $object),
         ];
 
-        // rebuilding the shape would lose what its keys don't say, like the shapes it is a union of
-        if ($properties === $shape->properties && $fallback_params === $shape->fallback_params) {
+        $replaced = $shape->withItems($properties, $fallback_params);
+
+        if ($replaced === $shape) {
             return $shape;
         }
 
-        $replaced = TKeyedArray::make(
-            $properties,
-            $shape->class_strings,
-            $fallback_params,
-            $shape->is_list,
-            $shape->from_docblock,
-        );
-        // make() only gives a TArray for a lone `never`, which has no `static` to replace
+        // withItems() only gives a TArray for a lone `never`, which has no `static` to replace
         assert($replaced instanceof TKeyedArray);
-        $replaced = $replaced->keepFlagsOf($shape);
         $replace_shape = static fn(TKeyedArray $member): TKeyedArray => self::replaceStaticInShape($member, $object);
 
         if ($shape->disjoint_shapes !== null) {

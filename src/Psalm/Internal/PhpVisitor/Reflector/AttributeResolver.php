@@ -72,11 +72,7 @@ final class AttributeResolver
         PhpParser\Node\Attribute $stmt,
         ?string $fq_classlike_name,
     ): AttributeStorage {
-        if ($stmt->name instanceof PhpParser\Node\Name\FullyQualified) {
-            $fq_type_string = (string)$stmt->name;
-        } else {
-            $fq_type_string = ClassLikeAnalyzer::getFQCLNFromNameObject($stmt->name, $aliases);
-        }
+        $fq_type_string = ClassLikeAnalyzer::getFQCLNFromNameObject($stmt->name, $aliases);
 
         $codebase->scanner->queueClassLikeForScanning($fq_type_string);
         $file_storage->referenced_classlikes[strtolower($fq_type_string)] = $fq_type_string;

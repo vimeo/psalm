@@ -6,6 +6,7 @@ namespace Psalm\Tests;
 
 use Closure;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\MismatchReasonPrinter;
 use Psalm\Internal\Perf\Collector;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
@@ -19,15 +20,18 @@ use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyLowercaseString;
 use Psalm\Type\Atomic\TNonEmptyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNonFalsyString;
 use Psalm\Type\Atomic\TNumericString;
+use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TPropertiesOf;
 use Psalm\Type\Atomic\TSingleLetter;
 use Psalm\Type\Atomic\TString;
@@ -59,6 +63,48 @@ final class TypeComparatorTest extends TestCase
                 $type_2,
             ),
         );
+    }
+
+    /**
+     * @param array<string, TNamedObject|TObjectWithProperties> $input_extra_types
+     * @param array<lowercase-string, string> $methods
+     */
+    #[DataProvider('checkedMethodsCases')]
+    public function testCheckedMethodsOfAnIntersection(
+        array $input_extra_types,
+        bool $is_contained,
+        array $methods = ['run' => 'object::run'],
+    ): void {
+        $this->addFile('somefile.php', '<?php interface A {} interface B { public function run(): void; } interface C {}');
+        $this->analyzeFile('somefile.php', new Context());
+
+        $this->assertSame($is_contained, UnionTypeComparator::isContainedBy(
+            $this->project_analyzer->getCodebase(),
+            new Union([new TNamedObject('A', false, false, $input_extra_types)]),
+            new Union([new TNamedObject('A', false, false, [
+                'object' => new TObjectWithProperties([], $methods),
+            ])]),
+        ));
+    }
+
+    /**
+     * @return iterable<string, array{0: array<string, TNamedObject|TObjectWithProperties>, 1: bool, 2?: array<lowercase-string, string>}>
+     * @psalm-pure
+     */
+    public static function checkedMethodsCases(): iterable
+    {
+        yield 'declared by the second type' => [['B' => new TNamedObject('B')], true];
+        yield 'not declared' => [['C' => new TNamedObject('C')], false];
+        yield 'checked too' => [[
+            'object' => new TObjectWithProperties([], ['run' => 'object::run', 'foo' => 'object::foo']),
+        ], true];
+        yield 'declared and checked' => [[
+            'B' => new TNamedObject('B'),
+            'object' => new TObjectWithProperties([], ['foo' => 'object::foo']),
+        ], true, ['run' => 'object::run', 'foo' => 'object::foo']];
+        yield 'another one checked' => [[
+            'object' => new TObjectWithProperties([], ['foo' => 'object::foo']),
+        ], false];
     }
 
     public function testDecompositionRestrictsMixedArrayKeys(): void
@@ -1112,6 +1158,29 @@ final class TypeComparatorTest extends TestCase
         yield 'singleLetter' => [new TSingleLetter()];
         yield 'nonEmptyLowercaseString' => [new TNonEmptyLowercaseString()];
         yield 'nonEmptyLiteralString' => [new TNonEmptyNonspecificLiteralString()];
+    }
+
+    public function testRangeIsContainedByRangesAndLiteralsThatTouch(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        // not combined, which would merge them
+        $container = new Union([
+            new TIntRange(8, 10),
+            new TLiteralInt(7),
+            new TIntRange(2, 6),
+            new TIntRange(0, 3),
+            new TIntRange(12, null),
+        ]);
+
+        foreach ([[0, 10], [1, 9], [3, 7], [12, null]] as [$min, $max]) {
+            $input = new Union([new TIntRange($min, $max)]);
+            $this->assertTrue(UnionTypeComparator::isContainedBy($codebase, $input, $container), $input->getId());
+        }
+
+        foreach ([[-1, 3], [0, 11], [10, 12], [11, null], [null, 5]] as [$min, $max]) {
+            $input = new Union([new TIntRange($min, $max)]);
+            $this->assertFalse(UnionTypeComparator::isContainedBy($codebase, $input, $container), $input->getId());
+        }
     }
 
     /**

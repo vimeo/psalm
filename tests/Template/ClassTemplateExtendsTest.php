@@ -2624,6 +2624,106 @@ final class ClassTemplateExtendsTest extends TestCase
                         /** @psalm-check-type-exact $from_generic = array{id: int}|array{name: string} */
                     }',
             ],
+            'arrayGivenToATemplateExtendingAUnionWithAnotherArrayKeepsBoth' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Base {
+                        /** @return T */
+                        abstract public function get();
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Base<T|array{error: string}>
+                     */
+                    abstract class Result extends Base {}
+
+                    /** @extends Result<array{id: int}> */
+                    abstract class UserResult extends Result {}
+
+                    abstract class AdminResult extends UserResult {}
+
+                    /**
+                     * @template U
+                     * @extends Result<U|array{page: int}>
+                     */
+                    abstract class PageResult extends Result {}
+
+                    /**
+                     * @template T
+                     * @extends Base<T|list<int>>
+                     */
+                    abstract class IntsOr extends Base {}
+
+                    /** @extends IntsOr<list<string>> */
+                    abstract class IntsOrStrings extends IntsOr {}
+
+                    /** @param PageResult<array{id: int}> $page */
+                    function test(UserResult $user, AdminResult $admin, PageResult $page, IntsOrStrings $list): void {
+                        $from_user = $user->get();
+                        /** @psalm-check-type-exact $from_user = array{error: string}|array{id: int} */
+                        $from_admin = $admin->get();
+                        /** @psalm-check-type-exact $from_admin = array{error: string}|array{id: int} */
+                        $from_page = $page->get();
+                        /** @psalm-check-type-exact $from_page = array{error: string}|array{id: int}|array{page: int} */
+                        $from_list = $list->get();
+                        /** @psalm-check-type-exact $from_list = list<int|string> */
+                    }',
+            ],
+            'arrayGivenToATemplateExtendingAUnionWithAnotherArrayIsAcceptedByTheParams' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Store {
+                        /** @param T $value */
+                        public function set($value): void;
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Store<T|array{error: string}>
+                     */
+                    interface ResultStore extends Store {}
+
+                    /** @extends ResultStore<array{id: int}> */
+                    interface UserStore extends ResultStore {}
+
+                    function test(UserStore $store): void {
+                        $store->set(["error" => "x"]);
+                        $store->set(["id" => 1]);
+                    }',
+            ],
+            'arrayOfATemplateDefaultExtendingAUnionWithAnotherArrayKeepsBoth' => [
+                'code' => '<?php
+                    /** @template T of array */
+                    abstract class Base {
+                        /** @var T|null */
+                        public $value = null;
+
+                        /** @param key-of<T> $key */
+                        abstract public function setKey($key): void;
+                    }
+
+                    /**
+                     * @template T of array{id: int} = array{id: int}
+                     * @extends Base<T|array{error: string}>
+                     */
+                    abstract class Result extends Base {}
+
+                    abstract class DefaultResult extends Result {
+                        public $value = ["error" => "x"];
+
+                        public function setKey($key): void {
+                            if ($key === "error") {
+                                echo "error";
+                            }
+                        }
+                    }
+
+                    function test(DefaultResult $result): void {
+                        $result->setKey("error");
+                        $result->setKey("id");
+                    }',
+            ],
             'assertionOfAnOverriddenMethodWithoutReturnTypeHasTheTypeArgumentsOfTheReceiver' => [
                 'code' => '<?php
                     /** @template T */
@@ -7797,6 +7897,141 @@ final class ClassTemplateExtendsTest extends TestCase
                         $b = new b;
                         $result = yield $b;
                         return $result;
+                    }',
+            ],
+            'yieldTemplatedThroughAGrandparent' => [
+                'code' => '<?php
+                    /**
+                     * @template-covariant TValue
+                     * @psalm-yield TValue
+                     */
+                    interface Promise {}
+
+                    /**
+                     * @template A
+                     * @template B
+                     * @implements Promise<B>
+                     */
+                    abstract class Base implements Promise {}
+
+                    /**
+                     * @template A
+                     * @template B
+                     * @extends Base<B, A>
+                     */
+                    abstract class Swapped extends Base {}
+
+                    /** @extends Base<string, float> */
+                    abstract class Resolved extends Base {}
+
+                    abstract class ResolvedChild extends Resolved {}
+
+                    /** @param Swapped<int, string> $swapped */
+                    function f(Swapped $swapped, Resolved $resolved, ResolvedChild $child): iterable {
+                        $a = yield $swapped;
+                        /** @psalm-check-type-exact $a = int */;
+                        $b = yield $resolved;
+                        /** @psalm-check-type-exact $b = float */;
+                        $c = yield $child;
+                        /** @psalm-check-type-exact $c = float */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingTypeArguments'],
+            ],
+            'yieldOfAnObjectWithoutTypeArgumentsIsTheBoundOfTheTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @psalm-yield list<T>
+                     */
+                    interface AnyPromise {}
+
+                    /**
+                     * @template T of int
+                     * @psalm-yield T
+                     */
+                    interface IntPromise {}
+
+                    /**
+                     * @template A of string
+                     * @template B of int
+                     * @extends IntPromise<B>
+                     */
+                    interface Child extends IntPromise {}
+
+                    $any = function (AnyPromise $promise) { return yield $promise; };
+                    $int = function (IntPromise $promise) { return yield $promise; };
+                    $child = function (Child $promise) { return yield $promise; };',
+                'assertions' => [
+                    '$any===' => 'Closure[pure](AnyPromise):Generator[pure]<int, AnyPromise, mixed, list<mixed>>',
+                    '$int===' => 'Closure[pure](IntPromise):Generator[pure]<int, IntPromise<int>, mixed, int>',
+                    '$child===' => 'Closure[pure](Child):Generator[pure]<int, Child<string, int>, mixed, int>',
+                ],
+                'ignored_issues' => ['MissingTypeArguments', 'MissingClosureReturnType'],
+            ],
+            'yieldOfAUnionKeepsThePartsWithoutAYieldType' => [
+                'code' => '<?php
+                    /**
+                     * @template-covariant TValue
+                     * @psalm-yield TValue
+                     */
+                    interface Promise {}
+
+                    /** @psalm-yield float */
+                    interface Delay {}
+
+                    /**
+                     * @param Promise<int>|null $nullable
+                     * @param Promise<int>|string $orString
+                     * @param Promise<int>|int $orInt
+                     * @param Promise<int>|Promise<string>|Delay $awaitables
+                     */
+                    function f($nullable, $orString, $orInt, $awaitables): iterable {
+                        $a = yield $nullable;
+                        /** @psalm-check-type-exact $a = int|null */;
+                        $b = yield $orString;
+                        /** @psalm-check-type-exact $b = int|string */;
+                        $c = yield $orInt;
+                        /** @psalm-check-type-exact $c = int */;
+                        $d = yield $awaitables;
+                        /** @psalm-check-type-exact $d = float|int|string */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingTypeArguments'],
+            ],
+            'yieldOfAUnionInAGeneratorWithASendType' => [
+                'code' => '<?php
+                    /**
+                     * @template-covariant TValue
+                     * @psalm-yield TValue
+                     */
+                    interface Promise {}
+
+                    /**
+                     * @param Promise<int>|null $promise
+                     * @return Generator<int, Promise<int>|null, int, void>
+                     */
+                    function sentInt($promise): Generator {
+                        $a = yield $promise;
+                        /** @psalm-check-type-exact $a = int */;
+                    }
+
+                    /**
+                     * @param Promise<int>|string $promise
+                     * @return Generator<int, Promise<int>|string, void, void>
+                     */
+                    function sentNothing($promise): Generator {
+                        $a = yield $promise;
+                        /** @psalm-check-type-exact $a = int|null */;
+                    }
+
+                    /**
+                     * @param Promise<int>|null $promise
+                     * @return Generator<int, Promise<int>|null, mixed, void>
+                     */
+                    function sentMixed($promise): Generator {
+                        $a = yield $promise;
+                        /** @psalm-check-type-exact $a = int|null */;
                     }',
             ],
             'yieldTernary' => [
