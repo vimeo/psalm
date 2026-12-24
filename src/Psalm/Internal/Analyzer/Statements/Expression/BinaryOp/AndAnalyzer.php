@@ -647,6 +647,8 @@ final class AndAnalyzer
         array $assigned_var_ids,
     ): void {
         foreach ($assigned_var_ids as $assigned_var_id => $_) {
+            $context->forgetTypesDependingOn($assigned_var_id);
+
             foreach ($context->vars_in_scope as $var_id => $_) {
                 if (!isset($vars_in_scope_after[$var_id])
                     && ExpressionIdentifier::dependsOnVar($var_id, $assigned_var_id)
