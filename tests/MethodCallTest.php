@@ -8509,6 +8509,16 @@ final class MethodCallTest extends TestCase
                     $pdo = new PDO("test");
                     $pdo->query("SELECT * FROM projects", PDO::FETCH_NAMED);',
             ],
+            'pdoQueryFetchModeArgs' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    function f(PDO $pdo): void {
+                        $pdo->query("a", PDO::FETCH_CLASS, Foo::class);
+                        $pdo->query("a", PDO::FETCH_CLASS | PDO::FETCH_PROPS_LATE, Foo::class, [1]);
+                        $pdo->query("a", PDO::FETCH_COLUMN, 1);
+                    }',
+            ],
             'unchainedInferredMutationFreeMethodCallMemoize' => [
                 'code' => '<?php
                     class SomeClass {
