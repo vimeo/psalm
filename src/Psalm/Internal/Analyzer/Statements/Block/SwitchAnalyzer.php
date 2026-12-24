@@ -519,22 +519,82 @@ final class SwitchAnalyzer
         SwitchScope $switch_scope,
         bool $no_case_goes_on,
     ): void {
+        $cond_vars_in_scope = self::narrowVarsAssignedByConditions($statements_analyzer, $context, $switch_scope);
+
         if ($no_case_goes_on) {
-            $context->vars_in_scope = [...$context->vars_in_scope, ...$switch_scope->cond_vars_in_scope];
+            // one by one, which writes the references to them too
+            foreach ($cond_vars_in_scope as $var_id => $type) {
+                $context->vars_in_scope[$var_id] = $type;
+            }
+
             $context->assigned_var_ids += $switch_scope->cond_assigned_var_ids;
         } else {
             self::addPossiblyRedefinedVars(
                 $statements_analyzer,
                 $case_writes,
                 $context,
-                $switch_scope->cond_vars_in_scope,
+                $cond_vars_in_scope,
             );
+
+            foreach (array_intersect_key($cond_vars_in_scope, $switch_scope->partial_new_vars) as $var_id => $type) {
+                $switch_scope->partial_new_vars[$var_id] = Type::combineUnionTypes(
+                    $switch_scope->partial_new_vars[$var_id],
+                    $type,
+                );
+            }
         }
 
         $context->vars_possibly_in_scope = [
             ...$context->vars_possibly_in_scope,
             ...$switch_scope->cond_vars_possibly_in_scope,
         ];
+    }
+
+    /**
+     * What the case conditions assigned, narrowed by the negations of the conditions: those about the value a variable
+     * had before one of them assigned it are already dropped
+     *
+     * @return array<string, Union>
+     */
+    private static function narrowVarsAssignedByConditions(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        SwitchScope $switch_scope,
+    ): array {
+        $cond_vars_in_scope = $switch_scope->cond_vars_in_scope;
+
+        if (!$cond_vars_in_scope) {
+            return [];
+        }
+
+        $truths = Algebra::getTruthsFromFormula(Algebra::simplifyCNF([
+            ...$switch_scope->negated_clauses,
+            ...array_values($switch_scope->switch_var_negations),
+        ]));
+
+        if (!$truths) {
+            return $cond_vars_in_scope;
+        }
+
+        $narrowed_var_ids = [];
+
+        [$narrowed_vars] = Reconciler::reconcileKeyedTypes(
+            $truths,
+            [],
+            [...$context->vars_in_scope, ...$cond_vars_in_scope],
+            [],
+            $narrowed_var_ids,
+            [],
+            $statements_analyzer,
+            [],
+            $context->inside_loop,
+        );
+
+        foreach ($cond_vars_in_scope as $var_id => $type) {
+            $cond_vars_in_scope[$var_id] = $narrowed_vars[$var_id] ?? $type;
+        }
+
+        return $cond_vars_in_scope;
     }
 
     /**
