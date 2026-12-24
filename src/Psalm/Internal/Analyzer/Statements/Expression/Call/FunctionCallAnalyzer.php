@@ -1423,6 +1423,18 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     }
 
     /**
+     * @return list<FunctionLikeParameter>|null
+     */
+    private static function getParamsFromCallMap(Codebase $codebase, ?MethodIdentifier $method_id): ?array
+    {
+        return $method_id !== null
+            && $codebase->classlike_storage_provider->has($method_id->fq_class_name)
+            && InternalCallMapHandler::inCallMap((string) $method_id)
+            ? $codebase->methods->getMethodParams($method_id)
+            : null;
+    }
+
+    /**
      * Whether the caller can't access the method, so PHP runs `__call()` or `__callStatic()` of its class instead
      */
     private static function isHiddenByMagicCall(
@@ -1644,20 +1656,25 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 )
                 : null;
 
-            if ($potential_method_id !== null && $callable !== null) {
-                self::addToTypeOfCall(
-                    $statements_analyzer,
-                    $real_stmt,
-                    self::getCallableMethodReturnType($codebase, $callable),
-                );
+            self::addToTypeOfCall(
+                $statements_analyzer,
+                $real_stmt,
+                $callable !== null ? self::getCallableMethodReturnType($codebase, $callable) : null,
+            );
 
+            // the callmap alone declares a method of a class whose extension isn't loaded
+            $params = $callable !== null
+                ? $callable->params
+                : self::getParamsFromCallMap($codebase, $potential_method_id);
+
+            if ($potential_method_id !== null && ($callable !== null || $params !== null)) {
                 if ($function_call_info->has_callable
-                    || $callable->params === null
+                    || $params === null
                     || self::isHiddenByMagicCall($statements_analyzer, $context, $potential_method_id)
                 ) {
-                    $function_call_info->other_callees_params[] = $callable->params;
+                    $function_call_info->other_callees_params[] = $params;
                 } else {
-                    $function_call_info->function_params = $callable->params;
+                    $function_call_info->function_params = $params;
                     $function_call_info->has_callable = true;
                     $function_call_info->checked_method = [
                         $potential_method_id,
@@ -1665,7 +1682,6 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     ];
                 }
             } else {
-                self::addToTypeOfCall($statements_analyzer, $real_stmt, null);
                 $function_call_info->has_unknown_callee = true;
             }
         }
