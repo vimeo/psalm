@@ -267,7 +267,6 @@ class FileProvider
         if ($filter !== null) {
             $iterator = new RecursiveCallbackFilterIterator(
                 $iterator,
-                /** @param mixed $_ */
                 static function (
                     SplFileInfo|string $current,
                     mixed $_,

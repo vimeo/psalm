@@ -276,8 +276,6 @@ abstract class Atomic implements TypeNode, Stringable
                 return TIterable::withoutTypeParams();
 
             case 'never':
-                return new TNever();
-
             case 'never-return':
             case 'never-returns':
             case 'no-return':
