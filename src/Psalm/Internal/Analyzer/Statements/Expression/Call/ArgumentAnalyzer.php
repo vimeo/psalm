@@ -935,7 +935,7 @@ final class ArgumentAnalyzer
      * Whether an unpacked argument gives the parameter a value to check: something is known of the values of an
      * iterator, and the parameters before a variadic one leave it some
      *
-     * @psalm-pure
+     * @psalm-capabilities read-props
      */
     private static function hasValueToCheck(
         Union $unpacked_type,
@@ -2817,6 +2817,11 @@ final class ArgumentAnalyzer
             if ($atomic_type instanceof TTemplateParam) {
                 $atomic_types = [...$atomic_types, ...$atomic_type->as->getAtomicTypes()];
             } elseif ($atomic_type instanceof TKeyedArray) {
+                // the parameters before a variadic one take all the elements
+                if ($element_type->isNever()) {
+                    continue;
+                }
+
                 $fetched_key = self::getFetchedUnpackedKey(
                     $statements_analyzer->codebase,
                     $atomic_type,
