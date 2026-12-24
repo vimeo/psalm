@@ -3536,11 +3536,13 @@ final class TaintFlowGraph extends DataFlowGraph
                         $next[] = [$to_id, $keys, $taints, $followed, $calls, null, ''];
                     }
                 }
-            } elseif (!isset($this->forward_edges[$id]) && $followed < self::MAX_FOLLOWED_CALLS) {
+            } elseif ($followed < self::MAX_FOLLOWED_CALLS) {
                 // what a specialized call is given goes to the parameter
                 [$param_id, $specialization_key] = self::splitSpecializedId($id);
 
-                if ($specialization_key !== null) {
+                if ($specialization_key !== null
+                    && (!isset($this->forward_edges[$id]) || DataFlowNode::isGivenToBody($param_id))
+                ) {
                     $next[] = [$param_id, $keys, $taints, $followed, $calls, $specialization_key, ''];
                 }
             }
