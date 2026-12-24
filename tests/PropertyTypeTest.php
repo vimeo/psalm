@@ -3723,7 +3723,7 @@ final class PropertyTypeTest extends TestCase
                         private int $prop;
 
                         public function __construct(int $prop) {
-                            call_user_func_array([$this, "init"], func_get_args());
+                            call_user_func_array([$this, "init"], [$prop]);
                         }
 
                         private function init(int $prop): void {
