@@ -2012,6 +2012,46 @@ final class SwitchTypeTest extends TestCase
                         }
                     }',
             ],
+            'caseThatFallsThroughToAnAssignmentKeepsWhatItsConditionNarrowed' => [
+                'code' => '<?php
+                    function foo(): int|string {
+                        return random_int(0, 1) ? 1 : "a";
+                    }
+
+                    function f(int|string $a): void {
+                        switch (true) {
+                            case is_string($a):
+                                echo strlen($a);
+                                // fallthrough
+                            case ($a = foo()) === 5:
+                                echo $a;
+                                return;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'caseThatFallsThroughToAnAssignmentKeepsWhatAnOperandOfItsConditionNarrowed' => [
+                'code' => '<?php
+                    function foo(): int|string {
+                        return random_int(0, 1) ? 1 : "a";
+                    }
+
+                    function f(int|string $a): void {
+                        switch (true) {
+                            case is_string($a) && random_int(0, 1):
+                                echo strlen($a);
+                                // fallthrough
+                            case ($a = foo()) === 5:
+                                echo $a;
+                                return;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'propertyAssignedInCaseConditionThenWrittenByACallInALaterOne' => [
                 'code' => '<?php
                     final class Foo {
@@ -5746,6 +5786,77 @@ final class SwitchTypeTest extends TestCase
                         $x->bar();
                     }',
                 'error_message' => 'PossiblyNullReference',
+            ],
+            'typeReadInACaseConditionIsForgottenInTheCasesAfterAWriteOfTheVariable' => [
+                'code' => '<?php
+                    function foo(): int|string {
+                        return random_int(0, 1) ? 1 : "a";
+                    }
+
+                    function takesString(string $s): void {
+                        echo $s;
+                    }
+
+                    function f(int|string $a): void {
+                        switch (true) {
+                            case ($type = gettype($a)) === "integer" && random_int(0, 1):
+                                return;
+                            case ($a = foo()) === 5:
+                                return;
+                            case $type === "string":
+                                takesString($a);
+                        }
+                    }',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'typeReadInACaseConditionIsForgottenAfterTheSwitchWhereAnotherConditionWritesTheVariable' => [
+                'code' => '<?php
+                    function foo(): int|string {
+                        return random_int(0, 1) ? 1 : "a";
+                    }
+
+                    function takesString(string $s): void {
+                        echo $s;
+                    }
+
+                    function f(int|string $a): void {
+                        switch (true) {
+                            case ($type = gettype($a)) === "integer" && random_int(0, 1):
+                                return;
+                            case ($a = foo()) === 5:
+                                return;
+                        }
+                        if ($type === "string") {
+                            takesString($a);
+                        }
+                    }',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'typeReadInACaseConditionThatFallsThroughIsForgottenOnceTheNextOneWritesTheVariable' => [
+                'code' => '<?php
+                    function foo(): int|string {
+                        return random_int(0, 1) ? 1 : "a";
+                    }
+
+                    function f(int|string $a): void {
+                        switch (true) {
+                            case ($type = gettype($a)) === "string" && random_int(0, 1):
+                                echo "x";
+                                // fallthrough
+                            case ($a = foo()) === 5:
+                                if ($type === "string") {
+                                    echo strlen($a);
+                                }
+                                return;
+                        }
+                    }',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'assignmentInCaseConditionAfterFallthroughUndefinedOnFallthrough' => [
                 'code' => '<?php
