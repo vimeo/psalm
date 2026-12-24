@@ -153,7 +153,11 @@ function formatIssue(array $issue, bool $snippet): string
 {
     $line = sprintf(
         '%s %s:%d:%d %s: %s',
-        strtoupper(($issue['is_security'] ?? false) === true ? 'security' : (string) ($issue['severity'] ?? '')),
+        strtoupper(
+            ($issue['is_security'] ?? false) === true && ($issue['severity'] ?? '') !== 'info'
+                ? 'security'
+                : (string) ($issue['severity'] ?? ''),
+        ),
         (string) ($issue['file_name'] ?? ''),
         (int) ($issue['line_from'] ?? 0),
         (int) ($issue['column_from'] ?? 0),
@@ -245,17 +249,21 @@ if ($filtered) {
 $byType = [];
 $byFile = [];
 $security = 0;
+$info = 0;
 foreach ($issues as $issue) {
     $type = (string) ($issue['type'] ?? '?');
     if (($issue['is_security'] ?? false) === true) {
         $security++;
         $type .= ' (security)';
     }
+    if (($issue['severity'] ?? '') === 'info') {
+        $info++;
+    }
     $byType[$type] = ($byType[$type] ?? 0) + 1;
     $file = (string) ($issue['file_name'] ?? '?');
     $byFile[$file] = ($byFile[$file] ?? 0) + 1;
 }
-printf("%d issues (%d security) in %d files\n\n", count($issues), $security, count($byFile));
+printf("%d issues (%d security, %d info) in %d files\n\n", count($issues), $security, $info, count($byFile));
 printCounts('By type:', $byType, $options['limit']);
 echo "\n";
 printCounts('By file:', $byFile, min(10, $options['limit']));

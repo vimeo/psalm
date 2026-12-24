@@ -54,9 +54,10 @@ At the end of a run Psalm prints (except [for an AI agent](ai_agents.md#what-cha
 
 ## Exit status
 
-Psalm exits with status `0` when it successfully completed and found no issues,
+Psalm exits with status `0` when it successfully completed and found no errors (it may have found
+[info issues](error_levels.md), which `--show-info=true` prints),
 `1` when there was a problem running Psalm and `2` when it completed
-successfully but found issues or the [type coverage](#minimum-type-coverage) is
+successfully but found errors or the [type coverage](#minimum-type-coverage) is
 below the minimum. Any exit status apart from those indicates some internal problem.
 
 ## Minimum type coverage
