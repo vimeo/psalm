@@ -6336,7 +6336,7 @@ final class AssertionFinder
     /**
      * Whether only the docblock of a type says that it never contains the other one
      *
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function isMismatchGivenByDocblock(Union $type, Union $other_type): bool
     {
