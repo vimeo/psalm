@@ -232,7 +232,7 @@ final class ArrayCreationInfo
      */
     public array $unpacked_nodes = [];
 
-    /** Whether the array is the command of a call (see ShellCommandTaints) */
+    /** Whether the array is the command of a call (see ShellCommandTaints), or that of a script */
     public bool $is_command = false;
 
     public bool $can_be_empty = true;
