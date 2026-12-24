@@ -13739,6 +13739,21 @@ final class TaintTest extends TestCase
 
                     f(...[(string) $_GET["x"], "safe"]);',
             ],
+            'variadicParameterTakesNoTaintOfAnUnpackedShapeTheOtherParametersUseUp' => [
+                'code' => '<?php // --taint-analysis
+                    function f(string $first, string ...$rest): void {
+                        foreach ($rest as $value) {
+                            echo $value;
+                        }
+                    }
+
+                    /** @param array{first: string} $args */
+                    function named(array $args): void {
+                        f(...$args);
+                    }
+
+                    named(["first" => (string) filter_input(INPUT_GET, "x")]);',
+            ],
             'guardAnOverrideParameterTakesNoTaintOfAnotherUnpackedElement' => [
                 'code' => '<?php // --taint-analysis
                     function safe(): string {
