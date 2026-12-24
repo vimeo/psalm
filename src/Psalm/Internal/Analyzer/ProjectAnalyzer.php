@@ -15,6 +15,7 @@ use Psalm\Exception\UnsupportedIssueToFixException;
 use Psalm\FileManipulation;
 use Psalm\Internal\Codebase\ClassLikes;
 use Psalm\Internal\Codebase\TaintFlowGraph;
+use Psalm\Internal\Deadline;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\LanguageServer\LanguageServer;
 use Psalm\Internal\MethodIdentifier;
@@ -538,6 +539,10 @@ final class ProjectAnalyzer
 
     private function finishScan(): void
     {
+        if (Deadline::hasStopped()) {
+            return;
+        }
+
         Perf\Collector::step('stubs');
         $this->config->visitStubFiles($this->codebase, $this->progress);
 
@@ -890,6 +895,22 @@ final class ProjectAnalyzer
                 throw new RefactorException(
                     'Cannot rename ' . $source . ' into the global namespace:'
                     . ' its file declares several namespaces',
+                );
+            }
+        }
+
+        // a class of a braced global namespace gets a "namespace X;" statement, which cannot mix with the braces
+        if ($destination_ns !== '' && $source_class_storage->namespace_name_location === null) {
+            $file_path = $source_class_storage->location?->file_path;
+            $file_namespaces = $file_path === null ? [] : array_filter(
+                $this->codebase->getStatementsForFile($file_path),
+                static fn(Stmt $stmt): bool => $stmt instanceof Namespace_,
+            );
+
+            if ($file_namespaces !== []) {
+                throw new RefactorException(
+                    'Cannot rename ' . $source . ' into ' . $destination . ': it is in the global namespace'
+                    . ' of a file with bracketed namespaces',
                 );
             }
         }

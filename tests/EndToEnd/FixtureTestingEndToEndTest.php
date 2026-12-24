@@ -362,6 +362,7 @@ final class FixtureTestingEndToEndTest extends TestCase
         yield 'a value' => [['--test=fixtures/A.php'], '--test takes no value'];
         yield 'a receipt alone' => [['--test-receipt=a.json'], '--test-receipt needs --test'];
         yield 'files' => [['--test', __FILE__], '--test cannot be combined'];
+        yield 'a time limit' => [['--test', '--timeout=5'], '--timeout cannot be used with --test'];
         yield 'a run that only clears the cache' => [['--test', '--clear-cache'], '--test cannot be combined'];
     }
 

@@ -58,8 +58,8 @@ Psalm exits with status `0` when it successfully completed and found no errors (
 [info issues](error_levels.md), which `--show-info=true` prints),
 `1` when there was a problem running Psalm and `2` when it completed
 successfully but found errors or the [type coverage](#minimum-type-coverage) is
-below the minimum. In GitHub Actions, a taint analysis that writes a SARIF report exits with status `0` even then, so that
-the next step can upload the report. Any exit status apart from those indicates some internal problem.
+below the minimum, and `124` when it stopped at its [time limit](#time-limit). In GitHub Actions, a taint analysis
+that writes a SARIF report exits with status `0` instead of `2`, so that the next step can upload the report. Any exit status apart from those indicates some internal problem.
 
 ## Minimum type coverage
 
@@ -75,6 +75,20 @@ Type coverage is the number in Psalm's summary line and on [Shepherd](#shepherd)
 Only full runs are checked: the option can't be combined with file paths, `--set-baseline` or `--update-baseline`, and the config attribute is skipped on such runs.
 
 With `--overlay` or `--overlays-from` the exit statuses differ: `0` no new error, `2` new errors, `255` no answer.
+
+## Time limit
+
+`--timeout=SECONDS` limits the whole run, restarts of PHP included. At the limit Psalm starts no other file, waits at most 5 seconds for the files its workers are analysing, reports the issues of the files it analysed and exits with status `124`, whatever it found:
+
+```bash
+./vendor/bin/psalm --timeout=300
+# ERROR src/A.php:12:5 InvalidReturnType: ...
+# Analysis stopped after 300s (timeout) during ANALYSIS: 1840/2000 files analyzed; in flight: src/B.php
+```
+
+With formats other than `console`, `phpstorm` and `github` the last line goes to stderr, unless [an AI agent](ai_agents.md) runs Psalm; a SARIF report has `executionSuccessful: false`. A stopped run reports no issue that needs the whole project (unused code, taint analysis, unused suppressions and baseline entries), prints no `--stats`, sends nothing to Shepherd and writes no cache of the results. `--init`, `--set-baseline`, `--update-baseline`, `--alter`, `--find-references-to`, `--generate-stubs`, `--generate-json-map` and `--dump-taint-graph` can't be combined with it. If the limit passes while files are being scanned, no file is analysed.
+
+Only a file a worker analyses is interrupted at the limit. A file that hangs is not interrupted with `--threads=1`, on Windows or without `pcntl` or `posix`, when there are no more files than threads (`psalm --timeout=60 src/Foo.php`), in a scan of 512 files or fewer, or in the autoloaders, the plugin boot and the taint resolution.
 
 ## Testing what Psalm reports
 
@@ -148,7 +162,7 @@ assertType('int', $one); // AssertTypeMismatch: Expected int, actual 1
 - Declarations the fixtures share go into `support/` next to `fixtures/`. Add it to `<projectFiles>` too.
 - Comments and `assertType()` calls count in every file of `<projectFiles>`. In `fixtures/` and `support/`, a file Psalm didn't analyze fails the run.
 - The baseline isn't used, the scan caches are. Add `--no-cache` if a hook that runs during the scan is outside the directory of the plugin class.
-- File paths and the options that write a baseline, or clear or consolidate the cache, are refused with exit status `1`.
+- File paths, `--timeout` and the options that write a baseline, or clear or consolidate the cache, are refused with exit status `1`.
 
 ### JSON receipt
 

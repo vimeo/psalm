@@ -20,6 +20,7 @@ use Psalm\Internal\CliUtils;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\ReferenceMapGenerator;
 use Psalm\Internal\Composer;
+use Psalm\Internal\Deadline;
 use Psalm\Internal\ErrorHandler;
 use Psalm\Internal\Fork\ThreadCount;
 use Psalm\Internal\IncludeCollector;
@@ -106,6 +107,7 @@ use const STDERR;
 require_once __DIR__ . '/../ErrorHandler.php';
 require_once __DIR__ . '/../CliUtils.php';
 require_once __DIR__ . '/../Composer.php';
+require_once __DIR__ . '/../Deadline.php';
 require_once __DIR__ . '/../IncludeCollector.php';
 require_once __DIR__ . '/../../IssueBuffer.php';
 require_once __DIR__ . '/../../Report.php';
@@ -171,6 +173,7 @@ final class Psalm
         'stats',
         'threads:',
         'scan-threads:',
+        'timeout:',
         'update-baseline',
         'use-baseline:',
         'use-ini-defaults',
@@ -246,6 +249,9 @@ final class Psalm
         self::startPerformanceCollector($options, $given_option_names);
 
         $min_type_coverage = self::parseMinTypeCoverageOption($options);
+
+        // before the autoloaders of the project, which may block too
+        self::startDeadline($options);
 
         CliUtils::setMemoryLimit($options);
 
@@ -755,6 +761,40 @@ final class Psalm
 
         fwrite(STDERR, '--min-type-coverage expects a percentage from 0 to 100 with at most two decimals' . PHP_EOL);
         exit(1);
+    }
+
+    private static function startDeadline(array $options): void
+    {
+        if (!isset($options['timeout'])) {
+            return;
+        }
+
+        if (!is_string($options['timeout']) || !preg_match('/^[1-9][0-9]{0,8}\z/', $options['timeout'])) {
+            fwrite(STDERR, '--timeout expects a number of seconds, once' . PHP_EOL);
+            exit(1);
+        }
+
+        // these read or write what a stopped run leaves incomplete (the short options aren't synced yet)
+        $complete_run_options = [
+            'init',
+            'i',
+            'set-baseline',
+            'update-baseline',
+            'find-references-to',
+            'generate-stubs',
+            'generate-json-map',
+            'dump-taint-graph',
+            'test',
+        ];
+
+        foreach ($complete_run_options as $name) {
+            if (isset($options[$name])) {
+                fwrite(STDERR, '--timeout cannot be used with ' . ($name === 'i' ? '-' : '--') . $name . PHP_EOL);
+                exit(1);
+            }
+        }
+
+        Deadline::start((int) $options['timeout']);
     }
 
     /**
@@ -1664,6 +1704,9 @@ final class Psalm
                 If greater than one, Psalm will run the scan on multiple threads, speeding things up (if specified, takes priority over the --threads flag).
                 `auto` (the default) uses the scanThreads setting of the config, or else one thread per CPU Psalm may
                 use. `-INT` and `INT%` are as for --threads.
+
+            --timeout=SECONDS
+                Stop after this many seconds: report the files analysed so far and exit with status 124.
 
             --diff, --no-diff
                 Accepted for compatibility and ignored: diff mode is disabled, every run checks all files.
