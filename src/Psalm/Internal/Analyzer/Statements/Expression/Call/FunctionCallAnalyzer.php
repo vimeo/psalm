@@ -925,7 +925,6 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         self::checkFunctionNoDiscard(
             $statements_analyzer,
-            $stmt,
             $function_name,
             $function_call_info,
             $context,
@@ -3691,7 +3690,6 @@ final class FunctionCallAnalyzer extends CallAnalyzer
      */
     private static function checkFunctionNoDiscard(
         StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Expr\FuncCall $stmt,
         PhpParser\Node $function_name,
         FunctionCallInfo $function_call_info,
         Context $context,
