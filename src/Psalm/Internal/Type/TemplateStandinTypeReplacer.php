@@ -73,6 +73,7 @@ use function in_array;
 use function max;
 use function reset;
 use function spl_object_id;
+use function str_contains;
 use function str_starts_with;
 use function strcspn;
 use function strpos;
@@ -2719,7 +2720,7 @@ final class TemplateStandinTypeReplacer
                 // read back by the template name, and also under `T&Foo`, where the upper bound is compared
                 $lower_bound_keys = [$atomic_type->param_name];
 
-                if (strpos($key, '&') !== false) {
+                if (str_contains($key, '&')) {
                     $lower_bound_keys[] = $key;
                 }
 

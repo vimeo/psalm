@@ -24,6 +24,7 @@ use function preg_match;
 use function preg_quote;
 use function preg_split;
 use function rtrim;
+use function str_contains;
 use function str_ends_with;
 use function str_replace;
 use function str_starts_with;
@@ -113,7 +114,7 @@ final readonly class UnshippedCode
 
             $directory_only = str_ends_with($pattern, '/');
             $pattern = rtrim($pattern, '/');
-            $basename = strpos($pattern, '/') === false;
+            $basename = !str_contains($pattern, '/');
             $pattern = ltrim($pattern, '/');
             if ($pattern === '') {
                 continue;

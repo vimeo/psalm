@@ -131,6 +131,7 @@ use function max;
 use function preg_match;
 use function preg_split;
 use function sort;
+use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
 use function strcspn;
@@ -2909,7 +2910,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     ): FunctionLikeStorage {
         if ($storage instanceof MethodStorage
             || $context->calling_method_id === null
-            || strpos($context->calling_method_id, '::') === false
+            || !str_contains($context->calling_method_id, '::')
         ) {
             return $storage;
         }

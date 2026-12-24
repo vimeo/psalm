@@ -56267,7 +56267,7 @@ final class TaintTest extends TestCase
         ?array $expectedSourceLines = null,
         bool $findUnusedVariables = false,
     ): void {
-        if (strpos($this->getTestName(), 'SKIPPED-') !== false) {
+        if (str_contains($this->getTestName(), 'SKIPPED-')) {
             $this->markTestSkipped();
         }
 
