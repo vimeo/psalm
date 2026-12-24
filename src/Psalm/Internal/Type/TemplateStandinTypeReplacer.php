@@ -344,7 +344,7 @@ final class TemplateStandinTypeReplacer
 
     /**
      * Checks whether every input atom that matches $source_handled is also contained by $covariant_handled, as it is or
-     * by coercion from mixed. An atom neither takes is reported for the argument, and says nothing about the bounds.
+     * by coercion from mixed. An atom neither takes is left to the argument check, and says nothing about the bounds.
      * Bare TTemplateParam is excluded: e.g. `Box<int>` is not subsumed by bare `T` in `Box<T>|T`.
      *
      * @param list<Atomic> $source_handled
@@ -1114,7 +1114,9 @@ final class TemplateStandinTypeReplacer
                     $input_atomic_type,
                     $atomic_type,
                     atomic_comparison_result: $comparison_result,
-                ) || ($coerce_mixed && $comparison_result->type_coerced_from_mixed))
+                ) || ($coerce_mixed
+                    && $comparison_result->type_coerced
+                    && $comparison_result->type_coerced_from_mixed))
                     && !$comparison_result->to_string_cast;
             },
         );
