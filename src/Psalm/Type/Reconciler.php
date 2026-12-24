@@ -3573,7 +3573,7 @@ class Reconciler
      *
      * @psalm-mutation-free
      */
-    private static function isCheckOfDocblockList(Union $type, Assertion $assertion): bool
+    private static function isCheckOfDocblockList(Union|MutableUnion $type, Assertion $assertion): bool
     {
         return ($asserted_list = $assertion->getAtomicType()) instanceof TKeyedArray
             && $asserted_list->is_list
