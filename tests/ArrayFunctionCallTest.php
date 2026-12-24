@@ -4444,26 +4444,84 @@ final class ArrayFunctionCallTest extends TestCase
                     $r = array_reverse($a, true);',
                 'assertions' => [
                     '$a===' => 'array{a: string}|list{int, int}',
-                    '$r===' => 'non-empty-array{0?: int, 1?: int, a?: string}',
+                    '$r===' => 'non-empty-array<\'a\'|0|1, int|string>',
                 ],
             ],
-            'arrayReverseOfAShapeReversesTheItemsTakenByPosition' => [
+            'arrayReverseOfAShapeDoesNotFixTheOrderOfItsItems' => [
                 'code' => '<?php
-                    $combined_keys = array_combine(array_reverse(["a" => "x", "b" => "y"]), [1, 2]);
-                    $combined_values = array_combine(["x", "y"], array_reverse(["a" => 1, "b" => 2]));
-                    $zipped = array_map(null, array_reverse(["a" => 1, "b" => "x"]), [true, 1.5]);
+                    function f(bool $desc): void {
+                        $x = ["a" => "x", "b" => "y"];
+                        $reversed = array_combine(array_reverse($x), [1, 2]);
+                        if ($reversed["x"] === 2) {}
 
-                    function takes(string $s, int $i): void {}
-                    /** @param array{1: int, 2: string} $a */
-                    function f(array $a): void {
-                        takes(...array_reverse($a, true));
+                        if ($desc) {
+                            $x = array_reverse($x);
+                        }
+                        $keys = array_combine($x, [1, 2]);
+                        if ($keys["x"] === 2) {}
+                        $values = array_combine([1, 2], $x);
+                        if ($values[1] === "y") {}
+                        $zipped = array_map(null, $x, [1, 2]);
+                        if ($zipped[0][0] === "y") {}
                     }
-                    takes(...array_reverse([1, "a"], true));',
+
+                    function g(bool $desc): void {
+                        $l = [5, "a", true];
+                        $sorted = array_reverse($l, true);
+                        ksort($sorted);
+                        if (array_is_list($sorted)) {}
+                        $either = $desc ? array_reverse($l, true) : $l;
+                        if (array_is_list($either)) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'arrayCombineAndZipOfAShapeWhoseOrderIsNotKnown' => [
+                'code' => '<?php
+                    function combine(bool $last_name_first): void {
+                        $name = $last_name_first ? ["last" => "Doe", "first" => "John"] : ["first" => "John", "last" => "Doe"];
+                        $positions = array_combine($name, [1, 2]);
+                        if ($positions["John"] === 1) {}
+                    }
+
+                    function zip(bool $last_name_first): void {
+                        $name = $last_name_first ? ["last" => "Doe", "first" => "John"] : ["first" => "John", "last" => "Doe"];
+                        $rows = array_map(null, $name, [1, 2]);
+                        if ($rows[0][0] === "John") {}
+                    }',
+            ],
+            'arrayCombineOfShapesOfOneKeyKeepsTheShape' => [
+                'code' => '<?php
+                    $combined = array_combine(["a" => "x"], ["b" => 1]);',
                 'assertions' => [
-                    '$combined_keys===' => 'array{x: 2, y: 1}',
-                    '$combined_values===' => 'array{x: 2, y: 1}',
-                    '$zipped===' => "list{list{'x', true}, list{1, float(1.5)}}",
+                    '$combined===' => 'array{x: 1}',
                 ],
+            ],
+            'arrayReverseKeepsTheShapesOfAUnionApart' => [
+                'code' => '<?php
+                    /** @param array{t: 1, x: int}|array{t: 2, y: string} $a */
+                    function f(array $a): void {
+                        $r = array_reverse($a);
+                        /** @psalm-check-type-exact $r = array{t: 1, x: int}|array{t: 2, y: string} */
+                        if ($r["t"] === 1) {
+                            echo $r["x"];
+                        }
+                    }',
+            ],
+            'arrayReversePreserveKeysOfAGenericListHasNoKnownKey' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $l
+                     * @param non-empty-list<string> $non_empty
+                     */
+                    function f(array $l, array $non_empty): void {
+                        $r1 = array_reverse($l, true);
+                        /** @psalm-check-type-exact $r1 = array<int<0, max>, string> */
+                        echo $r1[0];
+                        $r2 = array_reverse($non_empty, true);
+                        /** @psalm-check-type-exact $r2 = non-empty-array<int<0, max>, string> */
+                    }',
             ],
             'arrayReverseOfAShapeInALoop' => [
                 'code' => '<?php
@@ -13259,6 +13317,19 @@ final class ArrayFunctionCallTest extends TestCase
                 'code' => '<?php
                     array_combine(["a", "b"], [1, 2, 3]);',
                 'error_message' => 'InvalidArgument',
+            ],
+            'arrayReversePreserveKeysUnpackedInAnotherOrder' => [
+                'code' => '<?php
+                    function takes(int $i, string $s): void {}
+
+                    /** @param array{1: int, 2: string} $a */
+                    function f(array $a, bool $desc): void {
+                        if ($desc) {
+                            $a = array_reverse($a, true);
+                        }
+                        takes(...$a);
+                    }',
+                'error_message' => 'InvalidScalarArgument',
             ],
             'arrayCombineNotMatchingPHP8' => [
                 'code' => '<?php
