@@ -1710,7 +1710,7 @@ final class CastAnalyzer
         };
         $message = 'Redundant cast (' . $cast . ') applied to ' . $maybe_type->getId();
 
-        if ($maybe_type->from_docblock) {
+        if ($maybe_type->from_docblock || $maybe_type->kind_from_docblock) {
             $issue = new RedundantCastGivenDocblockType(
                 $message . ' given docblock-provided type',
                 new CodeLocation($statements_analyzer, $stmt),

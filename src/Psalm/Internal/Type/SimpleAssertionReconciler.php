@@ -2796,7 +2796,7 @@ final class SimpleAssertionReconciler extends Reconciler
         foreach (AtomicParts::splitIterables($existing_var_atomic_types, $codebase) as $type) {
             if ($type->isArrayAccessibleWithStringKey($codebase)) {
                 if ($type::class === TArray::class && !$type->isEmptyArray()) {
-                    $array_types[] = new TNonEmptyArray($type->type_params, from_docblock: $type->from_docblock);
+                    $array_types[] = new TNonEmptyArray($type->type_params);
                 } elseif ($type instanceof TKeyedArray && $type->is_list) {
                     $array_types[] = $type->setNonEmpty();
                 } else {
@@ -2819,7 +2819,9 @@ final class SimpleAssertionReconciler extends Reconciler
         }
 
         if ($array_types) {
-            return new Union($array_types);
+            return new Union($array_types, [
+                'kind_from_docblock' => $existing_var_type->from_docblock || $existing_var_type->kind_from_docblock,
+            ]);
         }
 
         if ($key && $code_location) {
@@ -2872,7 +2874,7 @@ final class SimpleAssertionReconciler extends Reconciler
         foreach (AtomicParts::splitKinds($split_types) as $type) {
             if ($type->isArrayAccessibleWithIntOrStringKey($codebase)) {
                 if ($type::class === TArray::class && !$type->isEmptyArray()) {
-                    $array_types[] = new TNonEmptyArray($type->type_params, from_docblock: $type->from_docblock);
+                    $array_types[] = new TNonEmptyArray($type->type_params);
                 } elseif ($type instanceof TLiteralString && $type->value === '') {
                     continue;
                 } elseif ($type instanceof TString
@@ -2880,10 +2882,7 @@ final class SimpleAssertionReconciler extends Reconciler
                     && ($refinements & StringRefinement::NON_EMPTY) === 0
                 ) {
                     // a string with a character at an offset has one
-                    $array_types[] = StringRefinement::getType(
-                        $refinements | StringRefinement::NON_EMPTY,
-                        $type->from_docblock,
-                    ) ?? $type;
+                    $array_types[] = StringRefinement::getType($refinements | StringRefinement::NON_EMPTY) ?? $type;
                 } else {
                     $array_types[] = $type;
                 }
@@ -2904,7 +2903,9 @@ final class SimpleAssertionReconciler extends Reconciler
         }
 
         if ($array_types) {
-            return TypeCombiner::combine($array_types);
+            return TypeCombiner::combine($array_types)->setProperties([
+                'kind_from_docblock' => $existing_var_type->from_docblock || $existing_var_type->kind_from_docblock,
+            ]);
         }
 
         if ($key && $code_location) {
@@ -3233,9 +3234,8 @@ final class SimpleAssertionReconciler extends Reconciler
         }
 
         if (isset($types['bool'])) {
-            $from_docblock = $types['bool']->from_docblock;
             unset($types['bool']);
-            $types []= new TTrue($from_docblock);
+            $types []= new TTrue;
         }
 
         if (isset($types['array'])) {
@@ -3245,10 +3245,7 @@ final class SimpleAssertionReconciler extends Reconciler
                 && !$array_atomic_type instanceof TNonEmptyArray
             ) {
                 unset($types['array']);
-                $types [] = new TNonEmptyArray(
-                    $array_atomic_type->type_params,
-                    from_docblock: $array_atomic_type->from_docblock,
-                );
+                $types [] = new TNonEmptyArray($array_atomic_type->type_params);
             } elseif ($array_atomic_type instanceof TKeyedArray && !$array_atomic_type->isNonEmpty()) {
                 unset($types['array']);
                 $types [] = self::getNonEmptyShape($array_atomic_type);
@@ -3269,7 +3266,7 @@ final class SimpleAssertionReconciler extends Reconciler
 
             if ($scalar_atomic_type::class === TScalar::class) {
                 unset($types['scalar']);
-                $types []= new TNonEmptyScalar($scalar_atomic_type->from_docblock);
+                $types []= new TNonEmptyScalar();
             }
         }
 
@@ -3284,11 +3281,8 @@ final class SimpleAssertionReconciler extends Reconciler
 
             if ($refinements !== null && ($refinements & StringRefinement::NON_FALSY) === 0) {
                 $non_falsy_type = $string_type->is_php_binary
-                    ? new TNonFalsyString($string_type->from_docblock, true)
-                    : StringRefinement::getType(
-                        $refinements | StringRefinement::NON_FALSY,
-                        $string_type->from_docblock,
-                    );
+                    ? new TNonFalsyString(is_php_binary: true)
+                    : StringRefinement::getType($refinements | StringRefinement::NON_FALSY);
 
                 if ($non_falsy_type !== null) {
                     unset($types[$string_key]);
@@ -3304,13 +3298,12 @@ final class SimpleAssertionReconciler extends Reconciler
                 if ($literal_type->contains(0)) {
                     unset($types[$int_key]);
                     if ($literal_type->min_bound === null || $literal_type->min_bound <= -1) {
-                        $types []= new TIntRange($literal_type->min_bound, -1, $literal_type->from_docblock);
+                        $types []= new TIntRange($literal_type->min_bound, -1);
                     }
                     if ($literal_type->max_bound === null || $literal_type->max_bound >= 1) {
                         $types []= new TIntRange(
                             1,
                             $literal_type->max_bound,
-                            $literal_type->from_docblock,
                             dependent_list_key: $literal_type->dependent_list_key,
                         );
                     }
@@ -3346,7 +3339,10 @@ final class SimpleAssertionReconciler extends Reconciler
         return $existing_var_type
             ->setTypes($types)
             ->setPossiblyUndefined(false, false)
-            ->setProperties(['initialized' => true]);
+            ->setProperties([
+                'initialized' => true,
+                'kind_from_docblock' => $existing_var_type->from_docblock || $existing_var_type->kind_from_docblock,
+            ]);
     }
 
     /**
