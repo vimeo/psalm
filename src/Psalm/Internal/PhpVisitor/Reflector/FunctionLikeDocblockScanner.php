@@ -1437,7 +1437,7 @@ final class FunctionLikeDocblockScanner
                 || ($storage->template_types && $new_param_type->getTemplateTypes() !== [])
             ) {
                 if ($storage_param->is_nullable
-                    && !$new_param_type->isNullable()
+                    && !UnionTypeComparator::allowsNull($new_param_type)
                     && !$new_param_type->hasTemplate()
                 ) {
                     $new_param_type = $new_param_type->getBuilder()->addType(new TNull())->freeze();
@@ -1487,7 +1487,7 @@ final class FunctionLikeDocblockScanner
 
             $new_param_type = TypeHintResolver::markNativeParts($storage_param->type, $new_param_type);
 
-            if ($storage_param->is_nullable && !$new_param_type->isNullable()) {
+            if ($storage_param->is_nullable && !UnionTypeComparator::allowsNull($new_param_type)) {
                 $new_param_type = $new_param_type->getBuilder()->addType(new TNull())->freeze();
             }
 

@@ -52,6 +52,7 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
 
+use function array_any;
 use function assert;
 use function count;
 use function in_array;
@@ -84,13 +85,13 @@ final class StaticCallAnalyzer extends CallAnalyzer
 
         $args = $stmt->getArgs();
 
-        foreach ($args as $arg) {
-            if ($arg->unpack || $arg->name !== null) {
-                return;
-            }
+        if (array_any($args, static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack)) {
+            return;
         }
 
-        if (isset($args[2])) {
+        $args = ArgumentsAnalyzer::getCallMapArgs('closure::bind', $args);
+
+        if (isset($args[0], $args[1], $args[2])) {
             ClosureAnalyzer::bindToCall(
                 $statements_analyzer,
                 $context,

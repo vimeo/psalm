@@ -1436,6 +1436,7 @@ final class HardcodedSecretSearch
      * The index in the array unpacked into the arguments of a call of the one given to the parameter $state leads to
      *
      * @param list<Node> $around
+     * @psalm-capabilities read-props
      */
     private function getUnpackedIndex(int $state, array $around): ?int
     {
