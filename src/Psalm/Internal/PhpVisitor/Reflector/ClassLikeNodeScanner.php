@@ -1511,7 +1511,7 @@ final class ClassLikeNodeScanner
             $storage->parent_classes + $storage->parent_interfaces,
         );
 
-        if ($counts) {
+        if ($counts !== []) {
             $storage->template_type_extends_count = [...$storage->template_type_extends_count ?? [], ...$counts];
         }
     }
@@ -1531,7 +1531,7 @@ final class ClassLikeNodeScanner
             $storage->class_implements,
         );
 
-        if ($counts) {
+        if ($counts !== []) {
             $storage->template_type_implements_count = [...$storage->template_type_implements_count ?? [], ...$counts];
         }
     }
@@ -1551,7 +1551,7 @@ final class ClassLikeNodeScanner
             $storage->used_traits,
         );
 
-        if ($counts) {
+        if ($counts !== []) {
             $storage->template_type_uses_count = [...$storage->template_type_uses_count ?? [], ...$counts];
         }
     }

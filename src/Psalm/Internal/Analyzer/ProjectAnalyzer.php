@@ -639,7 +639,7 @@ final class ProjectAnalyzer
             }
             $this->codebase->analyzer->setFilesChangedSincePreviousRun($changed_files);
 
-            if ($diff_files) {
+            if ($diff_files !== []) {
                 // read before a scan replaces them
                 $previous_classlikes = $this->file_reference_provider->getClassLikesOfFiles(
                     array_diff($diff_files, $deleted_files),
@@ -654,7 +654,7 @@ final class ProjectAnalyzer
                         $this->file_reference_provider->getClassLikesOfFiles($deleted_files),
                     );
 
-                if ($deleted_file_referencing_nodes) {
+                if ($deleted_file_referencing_nodes !== []) {
                     $this->codebase->analyzer->invalidateNodes($deleted_file_referencing_nodes);
 
                     $file_list += $this->file_reference_provider->getFilesOfNodes(
@@ -666,7 +666,7 @@ final class ProjectAnalyzer
                 // strip out deleted files
                 $file_list = array_diff($file_list, $deleted_files);
 
-                if ($file_list) {
+                if ($file_list !== []) {
                     $this->preloadForAnalysisWorkers(count($file_list));
 
                     $this->loadSetup();
@@ -677,7 +677,7 @@ final class ProjectAnalyzer
                     $redeclared_referencing_nodes = $this->file_reference_provider
                         ->getNodesReferencingRedeclaredClassLikes($this->codebase, $previous_classlikes);
 
-                    if ($redeclared_referencing_nodes) {
+                    if ($redeclared_referencing_nodes !== []) {
                         $this->codebase->analyzer->invalidateNodes($redeclared_referencing_nodes);
 
                         // the code referencing a class-like missing in the previous run is in no file that references
@@ -690,7 +690,7 @@ final class ProjectAnalyzer
                             $file_list,
                         );
 
-                        if ($more_files) {
+                        if ($more_files !== []) {
                             $this->checkDiffFilesWithConfig($this->config, $more_files);
 
                             $this->codebase->scanFiles($this->scanThreads, 'scan.project');

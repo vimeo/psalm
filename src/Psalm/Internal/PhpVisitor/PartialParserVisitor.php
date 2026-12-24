@@ -53,7 +53,7 @@ final class PartialParserVisitor extends PhpParser\NodeVisitorAbstract
         $attrs = $node->getAttributes();
 
         $cs = $node->getComments();
-        $stmt_start_pos = $cs ? $cs[0]->getStartFilePos() : $attrs['startFilePos'];
+        $stmt_start_pos = $cs !== [] ? $cs[0]->getStartFilePos() : $attrs['startFilePos'];
         $stmt_end_pos = $attrs['endFilePos'];
 
         if ($this->offset_map[0][0] > $stmt_end_pos) {
@@ -93,7 +93,7 @@ final class PartialParserVisitor extends PhpParser\NodeVisitorAbstract
             return $this->parseMethod($stmt_start_pos + $start_offset, $stmt_end_pos + $end_offset);
         }
 
-        if ($cs) {
+        if ($cs !== []) {
             $node->setAttribute('comments', OffsetShifterVisitor::shiftComments(
                 $cs,
                 $line_offset,

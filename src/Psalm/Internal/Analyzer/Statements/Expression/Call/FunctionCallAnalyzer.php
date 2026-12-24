@@ -782,7 +782,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 }
             }
 
-            if ($closure_types) {
+            if ($closure_types !== []) {
                 $stmt_type = TypeCombiner::combine($closure_types, $codebase);
             } else {
                 $stmt_type = Type::getClosure();
@@ -3132,7 +3132,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 }
             }
 
-            if ($invalid_function_call_types) {
+            if ($invalid_function_call_types !== []) {
                 $var_type_part = reset($invalid_function_call_types);
 
                 if ($has_valid_function_call_type) {
@@ -3404,7 +3404,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         $changed_var_ids = [];
 
-        if ($assert_type_assertions) {
+        if ($assert_type_assertions !== []) {
             // while in an and, we allow scope to boil over to support
             // statements of the form if ($x && $x->foo())
             [$op_vars_in_scope, $op_references_in_scope] = Reconciler::reconcileKeyedTypes(

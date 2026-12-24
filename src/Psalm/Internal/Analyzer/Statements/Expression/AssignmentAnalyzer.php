@@ -2619,7 +2619,7 @@ final class AssignmentAnalyzer
                 }
             }
 
-            return $item_types ? Type::combineUnionTypeArray($item_types, $codebase) : null;
+            return $item_types !== [] ? Type::combineUnionTypeArray($item_types, $codebase) : null;
         }
 
         if ($expr instanceof PropertyFetch) {

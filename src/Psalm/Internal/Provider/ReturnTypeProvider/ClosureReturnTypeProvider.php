@@ -99,7 +99,7 @@ final class ClosureReturnTypeProvider implements MethodReturnTypeProviderInterfa
                 }
             }
 
-            if ($closure_types) {
+            if ($closure_types !== []) {
                 return TypeCombiner::combine($closure_types, $codebase)->setParentNodes($parent_nodes);
             }
 
