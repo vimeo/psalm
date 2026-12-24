@@ -1774,7 +1774,6 @@ final class MethodComparator
         );
 
         $this->mapTemplatesOfTheCalledClass(
-            $guide_class_name,
             $guide_method_storage_param_type,
             $implementer_method_storage_param_type,
         );
@@ -2261,7 +2260,6 @@ final class MethodComparator
         }
 
         $this->mapTemplatesOfTheCalledClass(
-            $guide_class_name,
             $guide_method_storage_return_type,
             $implementer_method_storage_return_type,
         );
@@ -2446,11 +2444,8 @@ final class MethodComparator
     /**
      * A class that gets the method from a parent and the interface from elsewhere knows the templates of both
      */
-    private function mapTemplatesOfTheCalledClass(
-        string $guide_class_name,
-        Union &$guide_type,
-        Union &$implementer_type,
-    ): void {
+    private function mapTemplatesOfTheCalledClass(Union &$guide_type, Union &$implementer_type): void
+    {
         if ($this->implementer_classlike_storage->is_trait
             || $this->implementer_method_storage->defining_fqcln === null
             || strtolower($this->implementer_called_class_name)
@@ -2462,7 +2457,7 @@ final class MethodComparator
         // the declaring class implements the interface itself: it was checked in its own context
         if ($this->codebase->classExtendsOrImplements(
             $this->implementer_method_storage->defining_fqcln,
-            $guide_class_name,
+            $this->guide_classlike_storage->name,
         )) {
             return;
         }
@@ -2472,7 +2467,7 @@ final class MethodComparator
         self::transformTemplates(
             $this->codebase,
             $called_class_storage,
-            $guide_class_name,
+            $this->guide_classlike_storage->name,
             $guide_type,
             $this->implementer_called_class_name,
             $this->implementer_called_class_name,
