@@ -11,6 +11,7 @@ use Psalm\Exception\ScopeAnalysisException;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
+use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfConditionalAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElse\IfAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElseAnalyzer;
@@ -255,8 +256,8 @@ final class TernaryAnalyzer
         // a branch that never finishes (throw, exit) leaves the other one as the only way past the ternary
         $if_type = $stmt->if ? $statements_analyzer->node_data->getType($stmt->if) : null;
         $else_type = $statements_analyzer->node_data->getType($stmt->else);
-        $if_exits = $if_type !== null && $if_type->isNever();
-        $else_exits = $else_type !== null && $else_type->isNever();
+        $if_exits = ScopeAnalyzer::neverReturns($if_type);
+        $else_exits = ScopeAnalyzer::neverReturns($else_type);
 
         $if_branch = new TernaryBranch(
             $if_context,
