@@ -55758,6 +55758,30 @@ final class TaintTest extends TestCase
                     proc_open(command(array_slice($_SERVER["argv"] ?? [], 1)), [], $pipes);',
                 'error_message' => 'TaintedShell',
             ],
+            'unpackedPackageOfBunInAReturnedCommandIsTainted' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @param list<string> $args
+                     * @return non-empty-list<string>
+                     */
+                    function command(array $args): array {
+                        return ["bun", "x", ...$args];
+                    }
+                    proc_open(command(array_slice($_SERVER["argv"] ?? [], 1)), [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'unpackedArgumentsAfterAnOptionBuiltInAReturnedCommandAreTainted' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @param list<string> $args
+                     * @return non-empty-list<string>
+                     */
+                    function command(string $limit, array $args): array {
+                        return [\\PHP_BINARY, "-dmemory_limit={$limit}", ...$args];
+                    }
+                    proc_open(command((string) ini_get("memory_limit"), array_slice($_SERVER["argv"] ?? [], 1)), [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
             'unpackedScriptOfAnUnknownShellInAReturnedCommandIsTainted' => [
                 'code' => '<?php // --taint-analysis
                     /**
@@ -55793,8 +55817,7 @@ final class TaintTest extends TestCase
                             }
                             $prefix = ["php", "script.php"];
                         } finally {
-                            $command = [...$prefix, ...$args];
-                            proc_open($command, [], $pipes);
+                            proc_open([...$prefix, ...$args], [], $pipes);
                         }
                     }
                     run(array_slice($_SERVER["argv"] ?? [], 1));',
