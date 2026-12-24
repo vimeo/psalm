@@ -14721,6 +14721,110 @@ final class FunctionTemplateTest extends TestCase
                     }',
                 'error_message' => 'Incompatible types found for TKey (must have only one of int, array-key',
             ],
+            'genericObjectWithMixedValuesForBoundedTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey
+                     * @template TValue
+                     */
+                    interface Arrayable {}
+
+                    /**
+                     * @template TKey
+                     * @template TValue
+                     * @implements Arrayable<TKey, TValue>
+                     * @implements IteratorAggregate<TKey, TValue>
+                     */
+                    abstract class Base implements Arrayable, IteratorAggregate {
+                        /** @param Arrayable<TKey, TValue>|iterable<TKey, TValue> $items */
+                        final public function __construct($items) {}
+                    }
+
+                    /**
+                     * @template TKey
+                     * @template TModel of object
+                     * @extends Base<TKey, TModel>
+                     */
+                    abstract class Models extends Base {
+                        /** @param Models<int, TModel> $models */
+                        abstract public function load(Models $models): void;
+
+                        /** @param Base<int, mixed> $items */
+                        public function test(Base $items): void {
+                            $this->load(new static($items));
+                        }
+                    }',
+                'error_message' => 'MixedArgumentTypeCoercion',
+            ],
+            'genericObjectWithMixedInValuesItsClassGivesForBoundedTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey
+                     * @template TValue
+                     */
+                    interface Arrayable {}
+
+                    /** @template-covariant T */
+                    interface Box {}
+
+                    /**
+                     * @extends Arrayable<int, Box<mixed>>
+                     * @extends IteratorAggregate<int, Box<mixed>>
+                     */
+                    interface Boxes extends Arrayable, IteratorAggregate {}
+
+                    /**
+                     * @template TKey
+                     * @template TValue of Box<object>
+                     */
+                    final class Coll {
+                        /** @param Arrayable<TKey, TValue>|iterable<TKey, TValue> $items */
+                        public function __construct($items) {}
+                    }
+
+                    /** @param Coll<int, Box<Exception>> $coll */
+                    function take(Coll $coll): void {}
+
+                    function test(Boxes $boxes): void {
+                        take(new Coll($boxes));
+                    }',
+                'error_message' => 'Argument 1 of take expects Coll<int, Box<Exception>>, but parent type '
+                    . 'Coll<int, Box<mixed>> provided',
+            ],
+            'genericObjectWithMixedValuesOrValueForBoundedTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey
+                     * @template TValue
+                     */
+                    interface Arrayable {}
+
+                    /**
+                     * @template TKey
+                     * @template TValue
+                     * @extends Arrayable<TKey, TValue>
+                     * @extends IteratorAggregate<TKey, TValue>
+                     */
+                    interface Base extends Arrayable, IteratorAggregate {}
+
+                    /**
+                     * @template TKey
+                     * @template TValue of object
+                     */
+                    final class Coll {
+                        /** @param TValue|Arrayable<TKey, TValue>|iterable<TKey, TValue> $items */
+                        public function __construct($items) {}
+                    }
+
+                    /** @param Coll<int, Exception> $coll */
+                    function take(Coll $coll): void {}
+
+                    /** @param Base<int, mixed>|Exception $items */
+                    function test(object $items): void {
+                        take(new Coll($items));
+                    }',
+                'error_message' => 'MixedArgumentTypeCoercion',
+            ],
             'unionOfGenericObjectsForIterableOfTheTemplateOfTheClass' => [
                 'code' => '<?php
                     /**
