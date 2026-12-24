@@ -4353,6 +4353,52 @@ final class MethodCallTest extends TestCase
                 'ignored_issues' => ['MixedMethodCall', 'MixedArrayAccess'],
                 'php_version' => '8.0',
             ],
+            'ignoredNullOfALinkInANullsafeChainStaysIgnored' => [
+                'code' => '<?php
+                    final class User {
+                        public string $name = "a";
+
+                        /** @psalm-ignore-nullable-return */
+                        public function next(): ?User {
+                            return rand(0, 1) ? new User() : null;
+                        }
+
+                        public function real(): ?User {
+                            return rand(0, 1) ? new User() : null;
+                        }
+
+                        /**
+                         * @return ?array<string, string>
+                         * @psalm-ignore-nullable-return
+                         */
+                        public function items() {
+                            return rand(0, 1) ? ["a" => "b"] : null;
+                        }
+
+                        public function name(): string {
+                            return "a";
+                        }
+                    }
+
+                    function property(?User $user): ?string {
+                        return $user?->next()->name;
+                    }
+
+                    function call(?User $user): ?string {
+                        return $user?->next()->next()->name();
+                    }
+
+                    function item(?User $user): ?string {
+                        return $user?->items()["a"];
+                    }
+
+                    function builtin(?DOMDocument $document): ?string {
+                        return $document?->documentElement->nodeName;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'memoizedGetterForgottenInAnElseifOrAnElseIsNotNarrowedAfterIt' => [
                 'code' => '<?php
                     final class A {
@@ -8316,6 +8362,127 @@ final class MethodCallTest extends TestCase
                         }
                     }',
             ],
+            'ignoredNullsOfSeveralBranchesStayIgnored' => [
+                'code' => '<?php
+                    /** @psalm-ignore-nullable-return */
+                    function maybeName(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function branches(bool $c): int {
+                        if ($c) {
+                            $name = maybeName();
+                        } else {
+                            $name = maybeName();
+                        }
+                        return strlen($name);
+                    }
+
+                    function branchWithoutNull(bool $c): int {
+                        $name = "b";
+                        if ($c) {
+                            $name = maybeName();
+                        }
+                        return strlen($name);
+                    }
+
+                    function ternary(bool $c): int {
+                        return strlen($c ? maybeName() : "b") + strlen($c ? maybeName() : maybeName());
+                    }
+
+                    function loop(): int {
+                        $name = maybeName();
+                        while (rand(0, 1)) {
+                            echo strlen($name);
+                            $name = maybeName();
+                        }
+                        return strlen($name);
+                    }
+
+                    function checked(): int {
+                        $name = maybeName();
+                        if ($name === null) {
+                            echo "none";
+                        }
+                        return strlen($name);
+                    }',
+            ],
+            'ignoredFalsesOfSeveralBranchesStayIgnored' => [
+                'code' => '<?php
+                    /** @psalm-ignore-falsable-return */
+                    function maybeName(): string|false {
+                        return rand(0, 1) ? "a" : false;
+                    }
+
+                    function branches(bool $c): int {
+                        $name = maybeName();
+                        if ($c) {
+                            $name = maybeName();
+                        }
+                        return strlen($name);
+                    }
+
+                    function branchWithoutFalse(bool $c): int {
+                        $name = "b";
+                        if ($c) {
+                            $name = maybeName();
+                        }
+                        return strlen($name);
+                    }
+
+                    function checked(): int {
+                        $name = maybeName();
+                        if ($name === false) {
+                            echo "none";
+                        }
+                        return strlen($name);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'ignoredNullOfAYieldedPromiseStaysIgnored' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @psalm-yield T
+                     */
+                    interface Promise {}
+
+                    /**
+                     * @return ?Promise<string>
+                     * @psalm-ignore-nullable-return
+                     */
+                    function maybePromise() {
+                        return null;
+                    }
+
+                    function f(): Generator {
+                        $name = yield maybePromise();
+                        echo strlen($name);
+                    }',
+            ],
+            'ignoredNullReplacingANullStaysIgnored' => [
+                'code' => '<?php
+                    /** @psalm-ignore-nullable-return */
+                    function maybeName(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function replaced(?string $name): int {
+                        if ($name === null) {
+                            $name = maybeName();
+                        }
+                        return strlen($name);
+                    }
+
+                    function replacedInACondition(?string $name): int {
+                        if ($name === null || strlen($name) > 5) {
+                            $name = maybeName();
+                        }
+                        return strlen($name);
+                    }',
+            ],
             'abstractMethodExistsOnChild' => [
                 'code' => '<?php
                     abstract class Foo {}
@@ -10383,6 +10550,354 @@ final class MethodCallTest extends TestCase
                         }
                     }',
                 'error_message' => 'RedundantCondition',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'ignoredNullInABranchDoesNotHideTheNullBeforeIt' => [
+                'code' => '<?php
+                    /** @psalm-ignore-nullable-return */
+                    function maybeName(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function f(bool $c): int {
+                        $name = null;
+                        if ($c) {
+                            $name = maybeName();
+                        }
+                        return strlen($name);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'ignoredNullDoesNotHideTheNullOfABranchAfterIt' => [
+                'code' => '<?php
+                    /** @psalm-ignore-nullable-return */
+                    function maybeName(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function f(bool $c): int {
+                        $name = maybeName();
+                        if ($c) {
+                            $name = null;
+                        }
+                        return strlen($name);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'ignoredNullDoesNotHideTheNullableReturnOfABranchAfterIt' => [
+                'code' => '<?php
+                    /** @psalm-ignore-nullable-return */
+                    function maybeName(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function realName(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function f(bool $c): int {
+                        $name = maybeName();
+                        if ($c) {
+                            $name = realName();
+                        }
+                        return strlen($name);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'ignoredNullDoesNotHideTheNullOfTheOtherBranchOfATernary' => [
+                'code' => '<?php
+                    /** @psalm-ignore-nullable-return */
+                    function maybeName(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function f(bool $c): int {
+                        return strlen($c ? maybeName() : null);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'ignoredNullInALoopDoesNotHideTheNullBeforeIt' => [
+                'code' => '<?php
+                    /** @psalm-ignore-nullable-return */
+                    function maybeName(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function f(): int {
+                        $name = null;
+                        while (rand(0, 1)) {
+                            $name = maybeName();
+                        }
+                        return strlen($name);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'ignoredNullBeforeALoopDoesNotHideTheNullOfAnIteration' => [
+                'code' => '<?php
+                    /** @psalm-ignore-nullable-return */
+                    function maybeName(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function f(): void {
+                        $name = maybeName();
+                        while (rand(0, 1)) {
+                            echo strlen($name);
+                            $name = null;
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'ignoredNullBeforeALoopDoesNotHideTheNullableReturnOfAnIteration' => [
+                'code' => '<?php
+                    /** @psalm-ignore-nullable-return */
+                    function maybeName(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function realName(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function f(): void {
+                        $name = maybeName();
+                        while (rand(0, 1)) {
+                            echo strlen($name);
+                            $name = realName();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'ignoredFalseInABranchDoesNotHideTheFalseBeforeIt' => [
+                'code' => '<?php
+                    /** @psalm-ignore-falsable-return */
+                    function maybeName(): string|false {
+                        return rand(0, 1) ? "a" : false;
+                    }
+
+                    function f(bool $c): int {
+                        $name = false;
+                        if ($c) {
+                            $name = maybeName();
+                        }
+                        return strlen($name);
+                    }',
+                'error_message' => 'PossiblyFalseArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'ignoredFalseDoesNotHideTheFalseOfABranchAfterIt' => [
+                'code' => '<?php
+                    /** @psalm-ignore-falsable-return */
+                    function maybeName(): string|false {
+                        return rand(0, 1) ? "a" : false;
+                    }
+
+                    function f(bool $c): int {
+                        $name = maybeName();
+                        if ($c) {
+                            $name = false;
+                        }
+                        return strlen($name);
+                    }',
+                'error_message' => 'PossiblyFalseArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'ignoredNullDoesNotHideTheNullableReturnReplacingACheckedValue' => [
+                'code' => '<?php
+                    /** @psalm-ignore-nullable-return */
+                    function maybeName(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function realName(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function f(): int {
+                        $name = maybeName();
+                        if ($name === "a") {
+                            $name = realName();
+                        }
+                        return strlen($name);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'ignoredFalseDoesNotHideTheFalsableReturnReplacingACheckedValue' => [
+                'code' => '<?php
+                    /** @psalm-ignore-falsable-return */
+                    function maybeName(): string|false {
+                        return rand(0, 1) ? "a" : false;
+                    }
+
+                    function realName(): string|false {
+                        return rand(0, 1) ? "a" : false;
+                    }
+
+                    function f(): int {
+                        $name = maybeName();
+                        if ($name === "a") {
+                            $name = realName();
+                        }
+                        return strlen($name);
+                    }',
+                'error_message' => 'PossiblyFalseArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'ignoredFalseDoesNotHideTheFalsableReturnOfABranchAfterIt' => [
+                'code' => '<?php
+                    /** @psalm-ignore-falsable-return */
+                    function maybeName(): string|false {
+                        return rand(0, 1) ? "a" : false;
+                    }
+
+                    function realName(): string|false {
+                        return rand(0, 1) ? "a" : false;
+                    }
+
+                    function f(bool $c): int {
+                        $name = maybeName();
+                        if ($c) {
+                            $name = realName();
+                        }
+                        return strlen($name);
+                    }',
+                'error_message' => 'PossiblyFalseArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'ignoredNullBeforeALoopDoesNotHideTheNullableReturnReadAfterIt' => [
+                'code' => '<?php
+                    /** @psalm-ignore-nullable-return */
+                    function maybeName(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function realName(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function f(): int {
+                        $name = maybeName();
+                        while (rand(0, 1)) {
+                            $name = realName();
+                        }
+                        return strlen($name);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'ignoredFalseBeforeALoopDoesNotHideTheFalsableReturnReadAfterIt' => [
+                'code' => '<?php
+                    /** @psalm-ignore-falsable-return */
+                    function maybeName(): string|false {
+                        return rand(0, 1) ? "a" : false;
+                    }
+
+                    function realName(): string|false {
+                        return rand(0, 1) ? "a" : false;
+                    }
+
+                    function f(): int {
+                        $name = maybeName();
+                        while (rand(0, 1)) {
+                            $name = realName();
+                        }
+                        return strlen($name);
+                    }',
+                'error_message' => 'PossiblyFalseArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'ignoredNullOfACallDoesNotHideTheShortCircuitOfItsNullsafeChain' => [
+                'code' => '<?php
+                    final class User {
+                        public function self(): User {
+                            return $this;
+                        }
+
+                        /** @psalm-ignore-nullable-return */
+                        public function name(): ?string {
+                            return rand(0, 1) ? "a" : null;
+                        }
+                    }
+
+                    function f(?User $user): int {
+                        return strlen($user?->self()->name());
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'ignoredNullOfAStaticCallDoesNotHideTheShortCircuitOfItsNullsafeChain' => [
+                'code' => '<?php
+                    final class User {
+                        public function self(): User {
+                            return $this;
+                        }
+
+                        /** @psalm-ignore-nullable-return */
+                        public static function name(): ?string {
+                            return rand(0, 1) ? "a" : null;
+                        }
+                    }
+
+                    function f(?User $user): int {
+                        return strlen($user?->self()::name());
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'ignoredNullOfAReceiverDoesNotHideTheNullOfItsProperty' => [
+                'code' => '<?php
+                    final class User {
+                        public ?string $name = null;
+
+                        /** @psalm-ignore-nullable-return */
+                        public static function find(): ?User {
+                            return rand(0, 1) ? new User() : null;
+                        }
+                    }
+
+                    function f(): int {
+                        return strlen(User::find()->name);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'realNullOfALinkAfterAnIgnoredNullInANullsafeChainIsReported' => [
+                'code' => '<?php
+                    final class User {
+                        public string $name = "a";
+
+                        /** @psalm-ignore-nullable-return */
+                        public function next(): ?User {
+                            return rand(0, 1) ? new User() : null;
+                        }
+
+                        public function real(): ?User {
+                            return rand(0, 1) ? new User() : null;
+                        }
+
+                        /**
+                         * @return ?array<string, string>
+                         * @psalm-ignore-nullable-return
+                         */
+                        public function items() {
+                            return rand(0, 1) ? ["a" => "b"] : null;
+                        }
+
+                        public function name(): string {
+                            return "a";
+                        }
+                    }
+
+                    function f(?User $user): ?string {
+                        return $user?->next()->real()->name();
+                    }',
+                'error_message' => 'PossiblyNullReference',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
