@@ -365,6 +365,8 @@ These issues become info (non-blocking) at level 8.
 
 These issues are only reported when their corresponding feature is enabled (e.g., `--taint-analysis` for Tainted* issues, `--find-unused-code` for Unused* issues). When enabled, they are always treated as errors.
 
+ - [AssertTypeMismatch](issues/AssertTypeMismatch.md)
+ - [ErrorCommentMismatch](issues/ErrorCommentMismatch.md)
  - [LiteralKeyUnshapedArray](issues/LiteralKeyUnshapedArray.md)
  - [MissingAbstractPureAnnotation](issues/MissingAbstractPureAnnotation.md)
  - [MissingImmutableAnnotation](issues/MissingImmutableAnnotation.md)
@@ -411,6 +413,7 @@ These issues are only reported when their corresponding feature is enabled (e.g.
  - [TaintedUserSecret](issues/TaintedUserSecret.md)
  - [TaintedXpath](issues/TaintedXpath.md)
  - [UncaughtThrowInGlobalScope](issues/UncaughtThrowInGlobalScope.md)
+ - [UncheckedTest](issues/UncheckedTest.md)
  - [UnevaluatedCode](issues/UnevaluatedCode.md)
  - [UnnecessaryVarAnnotation](issues/UnnecessaryVarAnnotation.md)
  - [UnusedClass](issues/UnusedClass.md)
