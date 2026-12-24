@@ -54,6 +54,136 @@ final class ConstantTest extends TestCase
         $this->analyzeFile($file2, new Context());
     }
 
+    public function testConstantDefinedWithAConstantOfAFileScannedAfterIsKnownInAnotherFile(): void
+    {
+        // the constants of other files are known without including them
+        $this->project_analyzer->getCodebase()->all_constants_global = true;
+
+        $dir = (string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR;
+
+        $this->addFile(
+            $dir . 'file1.php',
+            '<?php define("DERIVED", BASE);',
+        );
+
+        $this->addFile(
+            $dir . 'file2.php',
+            '<?php const BASE = 1;',
+        );
+
+        $this->addFile(
+            $dir . 'file3.php',
+            '<?php
+                /** @psalm-check-type-exact $value = 1 */
+                $value = DERIVED;
+            ',
+        );
+
+        $this->analyzeFile($dir . 'file3.php', new Context());
+    }
+
+    public function testConstantDefinedWithAClassConstantOfAFileScannedAfterIsKnownInAnotherFile(): void
+    {
+        // the constants of other files are known without including them
+        $this->project_analyzer->getCodebase()->all_constants_global = true;
+
+        $dir = (string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR;
+
+        $this->addFile(
+            $dir . 'file1.php',
+            '<?php define("FROM_CLASS", Later::VALUE);',
+        );
+
+        $this->addFile(
+            $dir . 'file2.php',
+            '<?php
+                final class Later {
+                    const VALUE = "v";
+                }
+            ',
+        );
+
+        $this->addFile(
+            $dir . 'file3.php',
+            '<?php
+                /** @psalm-check-type-exact $value = \'v\' */
+                $value = FROM_CLASS;
+            ',
+        );
+
+        $this->analyzeFile($dir . 'file3.php', new Context());
+    }
+
+    public function testConstantDefinedInSeveralBranchesWithAConstantOfAFileScannedAfterIsTheUnion(): void
+    {
+        // the constants of other files are known without including them
+        $this->project_analyzer->getCodebase()->all_constants_global = true;
+
+        $dir = (string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR;
+
+        $this->addFile(
+            $dir . 'file1.php',
+            '<?php
+                if (rand(0, 1)) {
+                    define("BRANCHED_LATER", BASE);
+                } else {
+                    define("BRANCHED_LATER", "y");
+                }
+            ',
+        );
+
+        $this->addFile(
+            $dir . 'file2.php',
+            '<?php const BASE = 1;',
+        );
+
+        $this->addFile(
+            $dir . 'file3.php',
+            '<?php
+                /** @psalm-check-type-exact $value = 1|\'y\' */
+                $value = BRANCHED_LATER;
+            ',
+        );
+
+        $this->analyzeFile($dir . 'file3.php', new Context());
+    }
+
+    public function testDefaultConstantDefinedWithAConstantOfAFileScannedAfterIsNotItsValue(): void
+    {
+        // the constants of other files are known without including them
+        $this->project_analyzer->getCodebase()->all_constants_global = true;
+
+        $dir = (string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR;
+
+        $this->addFile(
+            $dir . 'file1.php',
+            '<?php
+                if (!defined("DEFAULTED")) {
+                    define("DEFAULTED", BASE);
+                }
+            ',
+        );
+
+        $this->addFile(
+            $dir . 'file2.php',
+            '<?php const BASE = 1;',
+        );
+
+        $this->addFile(
+            $dir . 'file3.php',
+            '<?php
+                // another value may have been defined before
+                /**
+                 * @psalm-suppress MixedAssignment
+                 * @psalm-check-type-exact $value = mixed
+                 */
+                $value = DEFAULTED;
+            ',
+        );
+
+        $this->analyzeFile($dir . 'file3.php', new Context());
+    }
+
     public function testClassConstantOfAConstantDefinedInItsFileIsKnownInAnotherFile(): void
     {
         $file1 = (string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'file1.php';

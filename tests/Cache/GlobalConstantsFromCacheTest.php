@@ -544,9 +544,10 @@ final class GlobalConstantsFromCacheTest extends TestCase
 
         yield 'constant of an enum case' => [
             [
-                'a.php' => '<?php const BASE = Suit::Hearts; enum Suit { case Hearts; }',
+                'a.php' => '<?php const BASE = Suit::Hearts;',
                 'b.php' => '<?php define("DERIVED", BASE);',
-                'c.php' => $returns_int,
+                'c.php' => '<?php final class C { public function f(): Suit { return DERIVED; } }',
+                'd.php' => '<?php enum Suit { case Hearts; }',
             ],
             '<?php const BASE = "a";',
             $invalid_return,
