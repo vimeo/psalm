@@ -8,6 +8,7 @@ use InvalidArgumentException;
 use Override;
 use PhpParser;
 use PhpParser\Node\Stmt\Namespace_;
+use Psalm\Internal\PhpVisitor\ClassReferencesMigrator;
 use Psalm\Type;
 use Psalm\Type\Union;
 
@@ -69,14 +70,8 @@ final class NamespaceAnalyzer extends SourceAnalyzer
                 $leftover_stmts[] = $stmt;
             } elseif ($stmt instanceof PhpParser\Node\Stmt\ClassLike) {
                 $this->source->addClassLikeAnalyzer($stmt, $this);
-            } elseif ($stmt instanceof PhpParser\Node\Stmt\Use_) {
-                $this->visitUse($stmt);
-
-                if ($stmt->getDocComment()) {
-                    $leftover_stmts[] = new PhpParser\Node\Stmt\Nop($stmt->getAttributes());
-                }
-            } elseif ($stmt instanceof PhpParser\Node\Stmt\GroupUse) {
-                $this->visitGroupUse($stmt);
+            } elseif ($stmt instanceof PhpParser\Node\Stmt\Use_ || $stmt instanceof PhpParser\Node\Stmt\GroupUse) {
+                $this->visitUse($stmt, $this->namespace->stmts);
 
                 if ($stmt->getDocComment()) {
                     $leftover_stmts[] = new PhpParser\Node\Stmt\Nop($stmt->getAttributes());
@@ -101,6 +96,10 @@ final class NamespaceAnalyzer extends SourceAnalyzer
 
                 $leftover_stmts[] = $stmt;
             }
+        }
+
+        if ($analyze_statements && $this->getCodebase()->class_transforms) {
+            ClassReferencesMigrator::migrate($this->getCodebase(), $this, $this->namespace->stmts);
         }
 
         if ($leftover_stmts && $analyze_statements) {

@@ -111,7 +111,7 @@ final class PartialApplicationAnalyzer
         $binding = null;
 
         if ($closure) {
-            $signature = self::getCallMapSignature($statements_analyzer, $stmt, $closure);
+            $signature = self::getCallMapSignature($statements_analyzer, $stmt->args, $closure);
             $closure = $signature ?? $closure;
 
             $method_id = self::getMethodId($statements_analyzer, $stmt, $context);
@@ -265,11 +265,14 @@ final class PartialApplicationAnalyzer
 
     /**
      * The closure of the one signature of a callmap function with several that takes as many arguments as the
-     * application writes (`version_compare(?, '8.6', '>=')` is the one with an operator), if there is one
+     * application, or the call of its first-class callable, writes (`version_compare(?, '8.6', '>=')` is the one with
+     * an operator), if there is one
+     *
+     * @param array<Arg|ArgPlaceholder|VariadicPlaceholder> $args
      */
-    private static function getCallMapSignature(
+    public static function getCallMapSignature(
         StatementsAnalyzer $statements_analyzer,
-        PartialApplication $stmt,
+        array $args,
         TClosure $closure,
     ): ?TClosure {
         if ($closure->callable_id === null || str_contains($closure->callable_id, '::')) {
@@ -284,7 +287,7 @@ final class PartialApplicationAnalyzer
 
         $arg_count = 0;
 
-        foreach ($stmt->args as $arg) {
+        foreach ($args as $arg) {
             // a named argument or `...` doesn't tell how many parameters there are
             if ($arg instanceof VariadicPlaceholder || $arg->name !== null || ($arg instanceof Arg && $arg->unpack)) {
                 return null;
@@ -348,11 +351,11 @@ final class PartialApplicationAnalyzer
                 ? $atomic->value
                 : null;
         } elseif ($call->class instanceof Name) {
-            $fq_class_name = match ($call->class->toLowerString()) {
-                'self', 'static' => $context->self,
-                'parent' => $statements_analyzer->getParentFQCLN(),
-                default => ClassLikeAnalyzer::getFQCLNFromNameObject($call->class, $statements_analyzer->getAliases()),
-            };
+            $fq_class_name = CallableStringResolver::getClassInScope(
+                $statements_analyzer->codebase,
+                ClassLikeAnalyzer::getFQCLNFromNameObject($call->class, $statements_analyzer->getAliases()),
+                $context->self,
+            );
         } else {
             return null;
         }
@@ -695,17 +698,13 @@ final class PartialApplicationAnalyzer
             }
         }
 
-        if ($root instanceof StaticPropertyFetch
-            && ($root_var_id = ExpressionIdentifier::getExtendedVarId(
-                $root,
-                $statements_analyzer->getFQCLN(),
+        if ($root instanceof StaticPropertyFetch) {
+            StaticPropertyAssignmentAnalyzer::addAssignedTypeToAliases(
                 $statements_analyzer,
-            )) !== null
-        ) {
-            StaticPropertyAssignmentAnalyzer::forgetAliasesOfStaticProperty(
-                $statements_analyzer->codebase,
+                $root,
                 $context,
-                $root_var_id,
+                $root === $location ? $type : Type::getMixed(),
+                is_written_later: true,
             );
         }
 
