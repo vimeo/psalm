@@ -1427,23 +1427,42 @@ final class Context
      * `$foo->bar` is gone after an unset, an assignment or a call that makes the context forget properties,
      * and so is the narrowed property of the shape.
      *
+     * @param bool $only_if_narrowed stop at the first shape that does not record the property as narrowed: it may be
+     *     narrowed in a way the shape does not record, which matters only when something was known of the property
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    public function forgetNarrowedShapeProperty(string $property_var_id): void
+    public function forgetNarrowedShapeProperty(string $property_var_id, bool $only_if_narrowed = false): void
     {
-        $divider = strrpos($property_var_id, '->');
+        $new_type = null;
 
-        if ($divider === false) {
-            return;
+        while (($divider = strrpos($property_var_id, '->')) !== false) {
+            $var_id = substr($property_var_id, 0, $divider);
+            $property_name = substr($property_var_id, $divider + 2);
+
+            if (!isset($this->vars_in_scope[$var_id])) {
+                return;
+            }
+
+            if ($this->widenNarrowedShapeProperty($var_id, $property_name, $new_type)) {
+                // the shapes that hold the object still hold it: they get its new type, not the one they declare
+                $new_type = $this->vars_in_scope[$var_id];
+            } elseif ($only_if_narrowed) {
+                return;
+            } else {
+                $new_type = null;
+            }
+
+            $property_var_id = $var_id;
         }
+    }
 
-        $var_id = substr($property_var_id, 0, $divider);
-        $property_name = substr($property_var_id, $divider + 2);
-
-        if (!isset($this->vars_in_scope[$var_id])) {
-            return;
-        }
-
+    /**
+     * @param ?Union $new_type null for the type the shape declares
+     * @return bool whether a shape of the variable had the property narrowed
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private function widenNarrowedShapeProperty(string $var_id, string $property_name, ?Union $new_type = null): bool
+    {
         $type = $this->vars_in_scope[$var_id];
         $atomic_types = [];
         $changed = false;
@@ -1453,9 +1472,13 @@ final class Context
                 && isset($atomic_type->narrowed_from[$property_name])
             ) {
                 $properties = $atomic_type->properties;
-                $properties[$property_name] = $atomic_type->narrowed_from[$property_name];
+                $properties[$property_name] = $new_type ?? $atomic_type->narrowed_from[$property_name];
                 $narrowed_from = $atomic_type->narrowed_from;
-                unset($narrowed_from[$property_name]);
+
+                if ($new_type === null) {
+                    unset($narrowed_from[$property_name]);
+                }
+
                 $atomic_type = $atomic_type->setProperties($properties)->setNarrowedFrom($narrowed_from);
                 $changed = true;
             }
@@ -1467,8 +1490,7 @@ final class Context
             $this->vars_in_scope[$var_id] = $type->setTypes($atomic_types);
         }
 
-        // the shapes of the objects the object is a property of have it narrowed as well
-        $this->forgetNarrowedShapeProperty($var_id);
+        return $changed;
     }
 
     /**
@@ -2889,6 +2911,19 @@ final class Context
             ) {
                 $vars_to_remove[] = $var_id;
             }
+
+            // a shape can still have a property narrowed when nothing else is known of that property
+            $shape = $methods_only ? null : $type->getAtomicTypes()['object'] ?? null;
+
+            if ($shape instanceof TObjectWithProperties) {
+                foreach ($shape->narrowed_from as $property_name => $_) {
+                    $property_id = $var_id . '->' . $property_name;
+
+                    if (!isset($this->vars_in_scope[$property_id]) && $may_change($property_id)) {
+                        $this->forgetNarrowedShapeProperty($property_id, true);
+                    }
+                }
+            }
         }
 
         if (!$vars_to_remove) {
@@ -3068,6 +3103,8 @@ final class Context
 
         if (isset($this->vars_in_scope[$property_id])) {
             $this->forgetWrittenVar($property_id);
+        } else {
+            $this->forgetNarrowedShapeProperty($property_id, true);
         }
     }
 
