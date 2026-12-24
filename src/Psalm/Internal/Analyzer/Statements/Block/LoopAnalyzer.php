@@ -3407,7 +3407,7 @@ final class LoopAnalyzer
     /**
      * Types that read the same may still differ: closures made from different functions or methods do, and so do
      * an empty array an unanalyzed include may have filled, what comes from a type variable, arrays of different
-     * known sizes and mixed values of which one is known to be a number
+     * known sizes, mixed values of which one is known to be a number and a null or false that is ignored or not
      *
      * @psalm-pure
      */
@@ -3424,6 +3424,8 @@ final class LoopAnalyzer
             || $type->reference_free !== $other_type->reference_free
             || $type->closure_state !== $other_type->closure_state
             || $type->allow_mutations !== $other_type->allow_mutations
+            || $type->ignore_nullable_issues !== $other_type->ignore_nullable_issues
+            || $type->ignore_falsable_issues !== $other_type->ignore_falsable_issues
             || array_diff_key($type->getAtomicTypes(), $other_type->getAtomicTypes()) !== []
             || array_diff_key($other_type->getAtomicTypes(), $type->getAtomicTypes()) !== []
             || $type->containsFromTypeVariable() !== $other_type->containsFromTypeVariable()

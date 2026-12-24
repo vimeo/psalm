@@ -433,7 +433,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
         ) {
             $receiver_state->afterLink($stmt_type)->markOn($stmt);
 
-            if ($stmt_type && !$stmt_type->isNullable()) {
+            if ($stmt_type && (!$stmt_type->isNullable() || $stmt_type->ignore_nullable_issues)) {
                 $stmt_type = Type::combineUnionTypes($stmt_type, Type::getNull());
             }
         }
