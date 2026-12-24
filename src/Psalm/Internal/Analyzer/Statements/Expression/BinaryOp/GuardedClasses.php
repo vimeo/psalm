@@ -5,13 +5,24 @@ declare(strict_types=1);
 namespace Psalm\Internal\Analyzer\Statements\Expression\BinaryOp;
 
 use PhpParser;
+use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TString;
+use Psalm\Type\Union;
 
 use function array_diff_key;
 use function array_filter;
 use function array_intersect_key;
+use function end;
+use function explode;
 use function in_array;
+use function ltrim;
+use function str_contains;
 use function strtolower;
 
 use const ARRAY_FILTER_USE_BOTH;
@@ -22,7 +33,7 @@ use const ARRAY_FILTER_USE_BOTH;
 final class GuardedClasses
 {
     private const FUNCTIONS = ['class_exists', 'interface_exists', 'enum_exists'];
-    private const FUNCTION_CHECKS = ['function_exists'];
+    private const FUNCTION_CHECKS = ['function_exists', 'method_exists', 'is_callable'];
 
     /**
      * Those of the classes that exist when the expression evaluates to the given result that Psalm doesn't know,
@@ -45,7 +56,8 @@ final class GuardedClasses
     }
 
     /**
-     * The functions that exist when the expression evaluates to the given result
+     * The functions and methods (see Context::$phantom_functions) that exist when the expression evaluates to the
+     * given result, or, for `a || b`, that the code is left to choose from
      *
      * @return array<lowercase-string, true>
      */
@@ -101,8 +113,8 @@ final class GuardedClasses
 
     /**
      * The classes that exist when the expression evaluates to the given result, because of the
-     * class_exists(), interface_exists() and enum_exists() checks it is made of (or the functions, because of its
-     * function_exists() checks)
+     * class_exists(), interface_exists() and enum_exists() checks it is made of (or the functions and
+     * methods, because of its function_exists(), method_exists() and is_callable() checks)
      *
      * @param list<lowercase-string> $checks
      * @return array<lowercase-string, true>
@@ -128,7 +140,16 @@ final class GuardedClasses
             $right = self::whenResult($statements_analyzer, $expr->right, $result, $checks);
 
             // `a && b` is true when both are, false when either is; `a || b` is the other way round
-            return $is_and === $result ? [...$left, ...$right] : array_intersect_key($left, $right);
+            if ($is_and === $result) {
+                return [...$left, ...$right];
+            }
+
+            // one of the functions exists: the code is left to check which
+            if ($checks === self::FUNCTION_CHECKS) {
+                return $left && $right ? [...$left, ...$right] : [];
+            }
+
+            return array_intersect_key($left, $right);
         }
 
         // `class_exists(A::class) === true`, `false !== class_exists(A::class)`: the functions return a bool
@@ -161,13 +182,22 @@ final class GuardedClasses
         if ($result
             && $expr instanceof PhpParser\Node\Expr\FuncCall
             && $expr->name instanceof PhpParser\Node\Name
-            && $statements_analyzer->codebase->functions->getCalledFunctionAmong(
+            && !$expr->isFirstClassCallable()
+            && ($check = $statements_analyzer->codebase->functions->getCalledFunctionAmong(
                 $expr->name,
                 $statements_analyzer,
                 $checks,
-            ) !== null
+            )) !== null
             && isset($expr->getArgs()[0])
         ) {
+            if ($checks === self::FUNCTION_CHECKS) {
+                return self::getCheckedFunctions(
+                    $statements_analyzer,
+                    $check,
+                    ArgumentsAnalyzer::getCallMapArgs($check, $expr->getArgs()),
+                );
+            }
+
             $class = AssertionFinder::getLiteralClassName($expr->getArgs()[0]->value);
 
             if ($class !== null) {
@@ -176,5 +206,86 @@ final class GuardedClasses
         }
 
         return [];
+    }
+
+    /**
+     * The functions and methods (see Context::$phantom_functions) that exist where a call of function_exists(),
+     * method_exists() or is_callable() is true
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @return array<lowercase-string, true>
+     * @psalm-capabilities read-props
+     */
+    public static function getCheckedFunctions(
+        StatementsAnalyzer $statements_analyzer,
+        string $check,
+        array $args,
+    ): array {
+        $first_expr = ($args[0] ?? null)?->value;
+        $first_type = $first_expr ? $statements_analyzer->node_data->getType($first_expr) : null;
+
+        if ($first_type === null) {
+            return [];
+        }
+
+        if ($check === 'method_exists') {
+            $name_expr = ($args[1] ?? null)?->value;
+            $name_type = $name_expr ? $statements_analyzer->node_data->getType($name_expr) : null;
+
+            // the type of a variable holds the method itself (see HasMethod)
+            return $name_type === null
+                || ($first_expr instanceof PhpParser\Node\Expr\Variable
+                    && $name_expr instanceof PhpParser\Node\Scalar\String_)
+                    ? []
+                    : self::getMethods($name_type, !$name_expr instanceof PhpParser\Node\Scalar\String_);
+        }
+
+        $functions = [];
+
+        foreach ($first_type->getAtomicTypes() as $type) {
+            if ($type instanceof TLiteralString) {
+                $functions += str_contains($type->value, '::')
+                    ? self::getMethods(new Union([$type]), false)
+                    : [strtolower(ltrim($type->value, '\\')) => true];
+            } elseif ($type instanceof TKeyedArray && isset($type->properties[1])) {
+                $functions += self::getMethods($type->properties[1], true);
+            } elseif (!$type instanceof TString && !$type instanceof TNamedObject) {
+                // may be `[$object, $method]`
+                $functions['::$'] = true;
+            }
+        }
+
+        return $functions;
+    }
+
+    /**
+     * Whether a method_exists() or is_callable() check that holds here is about a method of that name. The class isn't
+     * compared: the check may name a parent class, an interface, a class only known when the code runs...
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function isMethodChecked(Context $context, PhpParser\Node $name): bool
+    {
+        return isset($context->phantom_functions[
+            '::' . ($name instanceof PhpParser\Node\Identifier ? $name->toLowerString() : '$')
+        ]);
+    }
+
+    /**
+     * @param bool $is_dynamic whether the call of the method may not write its name
+     * @return array<lowercase-string, true>
+     * @psalm-pure
+     */
+    private static function getMethods(Union $name_type, bool $is_dynamic): array
+    {
+        $methods = $is_dynamic ? ['::$' => true] : [];
+
+        foreach ($name_type->getLiteralStrings() as $name) {
+            // `A::foo`, `parent::foo`
+            $name_parts = explode('::', $name->value);
+            $methods['::' . strtolower(end($name_parts))] = true;
+        }
+
+        return $methods;
     }
 }
