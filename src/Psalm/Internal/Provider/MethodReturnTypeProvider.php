@@ -12,7 +12,6 @@ use Psalm\Internal\Provider\ReturnTypeProvider\DateTimeFormatReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\DateTimeModifyReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\DomNodeAppendChild;
 use Psalm\Internal\Provider\ReturnTypeProvider\GeneratorGetReturnReturnTypeProvider;
-use Psalm\Internal\Provider\ReturnTypeProvider\ImagickPixelColorReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\PdoStatementReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\ReflectionReferenceReturnTypeProvider;
 use Psalm\Plugin\EventHandler\Event\MethodReturnTypeProviderEvent;
@@ -34,7 +33,6 @@ final class MethodReturnTypeProvider
     public function __construct()
     {
         $this->registerClass(DomNodeAppendChild::class);
-        $this->registerClass(ImagickPixelColorReturnTypeProvider::class);
         $this->registerClass(PdoStatementReturnTypeProvider::class);
         $this->registerClass(ClosureReturnTypeProvider::class);
         $this->registerClass(DateTimeFormatReturnTypeProvider::class);
