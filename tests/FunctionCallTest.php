@@ -10399,7 +10399,7 @@ final class FunctionCallTest extends TestCase
                     function f(float $f, int $mode): float {
                         return round($f, 0, $mode);
                     }',
-                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:45',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:45 - Argument 3 of round expects RoundingMode|int<1, 4>, but parent type int<0, max> provided',
                 'error_levels' => [],
                 'php_version' => '8.4',
             ],

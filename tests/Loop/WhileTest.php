@@ -4767,7 +4767,7 @@ final class WhileTest extends TestCase
                         return $a['k'];
                     }
                 PHP,
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:16 - The type \'int<0, 1>\' is more general',
                 'error_levels' => ['RiskyTruthyFalsyComparison'],
             ],
             'variableAssignedInTheRightOperandOfAnAndInTheWhileConditionIsPossiblyUndefined' => [
@@ -4829,7 +4829,7 @@ final class WhileTest extends TestCase
                         $max = 0;
                         ++$i;
                     }',
-                'error_message' => 'InvalidArgument',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:47 - Argument 1 of check expects int<10, max>, but parent type int<0, max> provided',
             ],
             'loopConditionWithPreIncrementNeverTrueForTheInitialLiteral' => [
                 'code' => '<?php
