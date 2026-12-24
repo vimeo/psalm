@@ -1815,7 +1815,7 @@ final class ConfigTest extends DeferredAnalyzerTestCase
                  * @param string $issue_name
                  * @return string
                  */
-                static fn($issue_name): string => '<' . $issue_name . ' errorLevel="suppress" />' . "\n",
+                static fn(string $issue_name): string => '<' . $issue_name . ' errorLevel="suppress" />' . "\n",
                 IssueHandler::getAllIssueTypes(),
             ),
         );

@@ -65,7 +65,7 @@ final class CustomArrayMapFunctionStorageProvider implements DynamicFunctionStor
         $custom_array_map_storage->return_type = self::createReturnType($all_expected_callables);
         $custom_array_map_storage->params = [
             ...array_map(
-                static function (TCallable $expected, int $offset) {
+                static function (TCallable $expected, int $offset): FunctionLikeParameter {
                     $t = new Union([$expected]);
                     $param = new FunctionLikeParameter('fn' . $offset, false, $t, $t);
                     $param->is_optional = false;
