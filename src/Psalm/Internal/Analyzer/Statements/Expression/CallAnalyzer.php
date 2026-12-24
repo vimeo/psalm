@@ -1285,6 +1285,7 @@ abstract class CallAnalyzer
      * @param ?Context $context resolves the variable of an `[$object, 'method']` argument that is not analysed yet,
      *                          as in a params provider
      * @return list<non-empty-string>
+     * @psalm-capabilities read-props
      */
     public static function getFunctionIdsFromCallableArg(
         FileSource $file_source,
@@ -2818,6 +2819,8 @@ abstract class CallAnalyzer
 
     /**
      * The rule of an assertion for the type its written type stands for
+     *
+     * @psalm-pure
      */
     private static function getRuleOfType(
         Assertion $rule,

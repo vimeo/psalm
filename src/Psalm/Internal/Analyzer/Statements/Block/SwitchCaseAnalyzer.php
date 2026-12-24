@@ -968,6 +968,8 @@ final class SwitchCaseAnalyzer
 
     /**
      * Whether the case the statement was made for has statements, besides those of the cases falling through to it
+     *
+     * @psalm-capabilities read-props
      */
     private static function hasOwnStatements(VirtualIf $fall_through_if): bool
     {
@@ -978,6 +980,7 @@ final class SwitchCaseAnalyzer
      * The conditional statements of the earlier cases falling through, which come first
      *
      * @param array<PhpParser\Node\Stmt> $stmts
+     * @psalm-pure
      */
     private static function getInnerFallThroughIf(array $stmts): ?VirtualIf
     {
@@ -1781,6 +1784,9 @@ final class SwitchCaseAnalyzer
         );
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private static function isDefaultPlaceholder(PhpParser\Node\Expr $expr): bool
     {
         return $expr instanceof VirtualFuncCall
