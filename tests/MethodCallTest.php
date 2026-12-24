@@ -6388,6 +6388,73 @@ final class MethodCallTest extends TestCase
                     $n->normalize([]);
                     takesCallable([$n, "normalize"]);',
             ],
+            'instanceCallOfClassNamedLikeABuiltinOneTakesItsOwnReturnType' => [
+                'code' => '<?php
+                    final class Normalizer {
+                        public function normalize(array $arr): int { return count($arr); }
+                    }
+
+                    $r = (new Normalizer())->normalize([]);',
+                'assertions' => [
+                    '$r===' => 'int',
+                ],
+            ],
+            'methodOfClassNamedLikeABuiltinOneInheritsTheDocblockOfItsInterface' => [
+                'code' => '<?php
+                    /** @param list<int> $l */
+                    function takesList(array $l): int {
+                        return count($l);
+                    }
+
+                    interface Comparing {
+                        /** @param list<int> $a */
+                        public function compare(array $a, string $b): int;
+                    }
+
+                    final class Collator implements Comparing {
+                        #[Override]
+                        public function compare(array $a, string $b): int {
+                            return takesList($a);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'variadicMethodOfClassNamedLikeABuiltinOneCollectsNamedArguments' => [
+                'code' => '<?php
+                    final class SplFixedArray {
+                        public function setSize(int ...$sizes): bool {
+                            return $sizes !== [];
+                        }
+                    }
+
+                    (new SplFixedArray())->setSize(a: 1, b: 2);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'assertionOfMethodOfClassNamedLikeABuiltinOneNarrowsAMixedArgument' => [
+                'code' => '<?php
+                    final class Collator {
+                        /** @psalm-assert non-empty-string $s */
+                        public function getSortKey(string $s): string {
+                            if ($s === "") {
+                                throw new Exception();
+                            }
+
+                            return $s;
+                        }
+                    }
+
+                    $m = json_decode("\"a\"");
+                    (new Collator())->getSortKey($m);',
+                'assertions' => [
+                    '$m===' => 'non-empty-string',
+                ],
+                'ignored_issues' => ['MixedArgument', 'MixedAssignment'],
+                'php_version' => '8.0',
+            ],
             'mongoManagerCursorYieldsDocuments' => [
                 'code' => '<?php
                     $manager = new MongoDB\Driver\Manager("mongodb://localhost");
@@ -12274,6 +12341,37 @@ final class MethodCallTest extends TestCase
                         return $heap->compare(1, 2);
                     }',
                 'error_message' => 'InaccessibleMethod',
+            ],
+            'deprecatedMethodOfClassNamedLikeABuiltinOneIsReported' => [
+                'code' => '<?php
+                    final class Normalizer {
+                        /** @deprecated */
+                        public function getRawDecomposition(string $s): string {
+                            return $s;
+                        }
+                    }
+
+                    (new Normalizer())->getRawDecomposition("a");',
+                'error_message' => 'DeprecatedMethod',
+            ],
+            'privateCallablePassedToMethodOfClassNamedLikeABuiltinOneIsNotAccessible' => [
+                'code' => '<?php
+                    final class Collator {
+                        public function sort(callable $c): bool {
+                            return (bool) $c();
+                        }
+                    }
+
+                    final class A {
+                        private function m(): bool {
+                            return true;
+                        }
+
+                        public function run(): bool {
+                            return (new Collator())->sort([$this, "m"]);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument',
             ],
             'tooFewArgumentsToInstance' => [
                 'code' => '<?php
