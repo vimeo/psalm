@@ -6909,6 +6909,48 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'inferTypeWhenACallableStringOrATemplateDefaultSaysNothingAboutTheParam' => [
+                'code' => '<?php
+                    /**
+                     * @template A
+                     * @template B
+                     * @param A $a
+                     * @param callable(A): B $ab
+                     * @return B
+                     */
+                    function pipe(mixed $a, callable $ab): mixed
+                    {
+                        return $ab($a);
+                    }
+                    /**
+                     * @template A
+                     * @param callable(A): void $callback
+                     * @return Closure(list<A>): list<A>
+                     */
+                    function iterate(callable $callback): Closure
+                    {
+                        return fn(array $list) => $list;
+                    }
+                    /**
+                     * @template A = string
+                     * @param callable(A): void $callback
+                     * @return Closure(list<A>): list<A>
+                     */
+                    function iterateWithDefault(callable $callback): Closure
+                    {
+                        return fn(array $list) => $list;
+                    }
+                    $string = pipe([1, 2], iterate("var_dump"));
+                    $default = pipe([1, 2], iterateWithDefault("var_dump"));
+                    $default_closure = pipe([1, 2], iterateWithDefault(function (): void {}));',
+                'assertions' => [
+                    '$string===' => 'list<1|2>',
+                    '$default===' => 'list<1|2>',
+                    '$default_closure===' => 'list<1|2>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'varReturnType' => [
                 'code' => '<?php
                     $add_one = function(int $a) : int {
