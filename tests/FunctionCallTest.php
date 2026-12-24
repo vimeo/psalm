@@ -3881,6 +3881,18 @@ final class FunctionCallTest extends TestCase
                     function in_a_ternary(): void {
                         echo is_callable("guarded_a") ? "exists" : throw new Exception();
                         guarded_a();
+                    }
+
+                    function in_an_elseif(bool $b): void {
+                        if ($b) {
+                            return;
+                        } elseif (function_exists("guarded_a")) {
+                            echo "exists";
+                        } else {
+                            return;
+                        }
+
+                        guarded_a();
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -3900,6 +3912,22 @@ final class FunctionCallTest extends TestCase
 
                     function early_return(): void {
                         if (!is_callable("guarded_a") && !is_callable("guarded_b")) {
+                            return;
+                        }
+
+                        if (is_callable("guarded_a")) {
+                            guarded_a();
+                        } else {
+                            guarded_b();
+                        }
+                    }
+
+                    function in_two_branches(): void {
+                        if (is_callable("guarded_a")) {
+                            echo "a";
+                        } elseif (is_callable("guarded_b")) {
+                            echo "b";
+                        } else {
                             return;
                         }
 
