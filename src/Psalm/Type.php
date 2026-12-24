@@ -820,7 +820,10 @@ abstract class Type
             $combined_type->from_docblock = true;
         }
 
-        if ($type_1->kind_from_docblock || $type_2->kind_from_docblock) {
+        // that a docblock leaves no value to one type says nothing of the values of the other one
+        if (($type_1->kind_from_docblock && (!$type_1->isNever() || $type_2->isNever()))
+            || ($type_2->kind_from_docblock && (!$type_2->isNever() || $type_1->isNever()))
+        ) {
             $combined_type->kind_from_docblock = true;
         }
 

@@ -134,7 +134,7 @@ final class SwitchTypeTest extends TestCase
                 "8 DocblockTypeContradiction: 'on' does not contain null",
                 '18 DocblockTypeContradiction: 5 does not contain 1|2',
                 '20 DocblockTypeContradiction: 6 does not contain 1|2',
-                '30 TypeDoesNotContainType: Type never for $a is never ~string(5)',
+                '30 DocblockTypeContradiction: Docblock-defined type never for $a is never ~string(5)',
             ],
             array_map(
                 static fn(IssueData $issue): string =>
