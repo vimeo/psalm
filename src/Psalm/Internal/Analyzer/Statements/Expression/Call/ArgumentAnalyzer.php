@@ -1844,18 +1844,19 @@ final class ArgumentAnalyzer
             return;
         }
 
+        self::verifyNamesGiven(
+            $statements_analyzer,
+            $param_type,
+            $arg_location,
+            $input_expr,
+            $variable_input_type,
+            $context,
+        );
+
         if ($input_expr instanceof PhpParser\Node\Scalar\String_
             || $input_expr instanceof PhpParser\Node\Expr\Array_
             || $input_expr instanceof PhpParser\Node\Expr\BinaryOp\Concat
         ) {
-            self::verifyExplicitParam(
-                $statements_analyzer,
-                $param_type,
-                $arg_location,
-                $input_expr,
-                $context,
-            );
-
             return;
         }
 
@@ -2062,13 +2063,15 @@ final class ArgumentAnalyzer
     }
 
     /**
-     * @param PhpParser\Node\Scalar\String_|PhpParser\Node\Expr\Array_|PhpParser\Node\Expr\BinaryOp\Concat $input_expr
+     * Checks that the classes an argument written in the call names exist, and the functions and methods a callable
+     * argument names, written there or held by a variable
      */
-    private static function verifyExplicitParam(
+    private static function verifyNamesGiven(
         StatementsAnalyzer $statements_analyzer,
         Union $param_type,
         CodeLocation $arg_location,
         PhpParser\Node\Expr $input_expr,
+        Union $input_type,
         Context $context,
     ): void {
         $codebase = $statements_analyzer->codebase;
@@ -2136,9 +2139,10 @@ final class ArgumentAnalyzer
                 }
 
                 if (!$can_be_callable_like_array) {
-                    $function_ids = CallAnalyzer::getFunctionIdsFromCallableArg(
+                    $function_ids = CallAnalyzer::getFunctionIdsFromCallable(
                         $statements_analyzer,
                         $input_expr,
+                        $input_type,
                     );
 
                     foreach ($function_ids as $function_id) {
