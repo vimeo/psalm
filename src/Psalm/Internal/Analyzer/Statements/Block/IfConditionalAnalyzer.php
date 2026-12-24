@@ -356,23 +356,14 @@ final class IfConditionalAnalyzer
         Context $post_if_context,
         array $pre_condition_vars_in_scope,
     ): array {
-        $assigns_by_var_id = [];
         $assignments = self::getAssignmentsInCondition($cond);
-
-        foreach ($assignments as $assign) {
-            $assigned_var_id = ExpressionIdentifier::getExtendedVarId(
-                $assign->var,
-                $outer_context->self,
-                $statements_analyzer,
-            );
-            $assigned_type = $statements_analyzer->node_data->getType($assign);
-
-            if ($assigned_var_id !== null && $assigned_type !== null) {
-                $assigns_by_var_id[$assigned_var_id][spl_object_id($assign)] = $assigned_type;
-            }
-        }
-
-        $types_where_false = [];
+        $assigns_by_var_id = self::getAssignedTypesByVarId($statements_analyzer, $assignments, $outer_context->self);
+        $types_where_false = self::getTypesWhereFalse(
+            $statements_analyzer,
+            $cond,
+            $outer_context,
+            $pre_condition_vars_in_scope,
+        );
 
         foreach ($assigns_by_var_id as $assigned_var_id => $assigned_types) {
             if (!isset($post_if_context->vars_in_scope[$assigned_var_id])) {
@@ -395,8 +386,8 @@ final class IfConditionalAnalyzer
                 $outer_context->vars_in_scope[$assigned_var_id] = $post_if_context->vars_in_scope[$assigned_var_id];
             }
 
-            // where the assignment may be skipped, each result of the condition is only reached on some paths
-            if ((!isset($true_states['earlier']) && !isset($false_states['earlier']))
+            // where the assignment may be skipped, the body is only reached on some paths
+            if (!isset($true_states['earlier'])
                 || self::isWrittenOtherwise(
                     $statements_analyzer,
                     $cond,
@@ -408,35 +399,14 @@ final class IfConditionalAnalyzer
                 continue;
             }
 
-            // another expression of the condition may write a property, or a variable through a reference
-            if (isset($false_states['earlier'])
-                && ExpressionIdentifier::isPlainVarId($assigned_var_id)
-                && !isset($outer_context->references_in_scope[$assigned_var_id])
-                && ($outer_context->referenced_counts[$assigned_var_id] ?? 0) === 0
-            ) {
-                $type_where_false = self::getTypeAfterStates(
-                    $statements_analyzer,
-                    $false_states,
-                    $pre_condition_vars_in_scope[$assigned_var_id] ?? null,
-                    $assigned_types,
-                    $outer_context->inside_loop,
-                );
-
-                if ($type_where_false !== null) {
-                    $types_where_false[$assigned_var_id] = $type_where_false;
-                }
-            }
-
             // it only narrows what the analysis of the condition already left for the body
-            $body_type = isset($true_states['earlier'])
-                ? self::getTypeAfterStates(
-                    $statements_analyzer,
-                    $true_states,
-                    $pre_condition_vars_in_scope[$assigned_var_id] ?? null,
-                    $assigned_types,
-                    $outer_context->inside_loop,
-                )
-                : null;
+            $body_type = self::getTypeAfterStates(
+                $statements_analyzer,
+                $true_states,
+                $pre_condition_vars_in_scope[$assigned_var_id] ?? null,
+                $assigned_types,
+                $outer_context->inside_loop,
+            );
 
             if ($body_type !== null
                 && isset($if_context->vars_in_scope[$assigned_var_id])
@@ -461,17 +431,99 @@ final class IfConditionalAnalyzer
         IfConditionalScope $if_conditional_scope,
         Context $context,
     ): void {
-        foreach ($if_conditional_scope->types_where_false as $var_id => $type) {
-            $type_after_condition = $context->vars_in_scope[$var_id] ?? null;
+        $narrowed_types = self::getNarrowedTypesWhereFalse(
+            $statements_analyzer,
+            $if_conditional_scope->types_where_false,
+            $context->vars_in_scope,
+        );
+
+        foreach ($narrowed_types as $var_id => $type) {
+            $context->vars_in_scope[$var_id] = $type;
+        }
+    }
+
+    /**
+     * Those of $types_where_false, see getTypesWhereFalse(), that narrow the type of their variable
+     *
+     * @param array<string, Union> $types_where_false
+     * @param array<string, Union> $vars_in_scope
+     * @return array<string, Union>
+     */
+    public static function getNarrowedTypesWhereFalse(
+        StatementsAnalyzer $statements_analyzer,
+        array $types_where_false,
+        array $vars_in_scope,
+    ): array {
+        $narrowed_types = [];
+
+        foreach ($types_where_false as $var_id => $type) {
+            $type_after_condition = $vars_in_scope[$var_id] ?? null;
 
             if ($type_after_condition !== null
                 && !$type->hasMixed()
                 && !$type->equals($type_after_condition, false, false)
                 && UnionTypeComparator::isContainedBy($statements_analyzer->codebase, $type, $type_after_condition)
             ) {
-                $context->vars_in_scope[$var_id] = $type;
+                $narrowed_types[$var_id] = $type;
             }
         }
+
+        return $narrowed_types;
+    }
+
+    /**
+     * The types, where the analysed condition is false, of the variables it may assign or leave as they were before
+     *
+     * @param array<string, Union> $pre_condition_vars_in_scope
+     * @return array<string, Union>
+     */
+    public static function getTypesWhereFalse(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $cond,
+        Context $context,
+        array $pre_condition_vars_in_scope,
+    ): array {
+        $types_where_false = [];
+        $assignments = self::getAssignmentsInCondition($cond);
+        $assigns_by_var_id = self::getAssignedTypesByVarId($statements_analyzer, $assignments, $context->self);
+
+        foreach ($assigns_by_var_id as $var_id => $assigned_types) {
+            // another expression of the condition may write a property, or a variable through a reference
+            if (!ExpressionIdentifier::isPlainVarId($var_id)
+                || isset($context->references_in_scope[$var_id])
+                || ($context->referenced_counts[$var_id] ?? 0) !== 0
+            ) {
+                continue;
+            }
+
+            [, $false_states] = self::getAssignmentStates(
+                $statements_analyzer,
+                $cond,
+                $var_id,
+                $context->self,
+                ['earlier' => [0, null]],
+            );
+
+            if (!isset($false_states['earlier'])
+                || self::isWrittenOtherwise($statements_analyzer, $cond, $var_id, $assignments, $context->self)
+            ) {
+                continue;
+            }
+
+            $type = self::getTypeAfterStates(
+                $statements_analyzer,
+                $false_states,
+                $pre_condition_vars_in_scope[$var_id] ?? null,
+                $assigned_types,
+                $context->inside_loop,
+            );
+
+            if ($type !== null) {
+                $types_where_false[$var_id] = $type;
+            }
+        }
+
+        return $types_where_false;
     }
 
     /**
@@ -1033,6 +1085,29 @@ final class IfConditionalAnalyzer
         }
 
         IssueBuffer::maybeAdd($issue, $statements_analyzer->getSuppressedIssues());
+    }
+
+    /**
+     * @param list<PhpParser\Node\Expr\Assign|PhpParser\Node\Expr\AssignOp\Coalesce> $assignments
+     * @return array<string, array<int, Union>> the type of each assignment, by variable and by the id of its node
+     */
+    private static function getAssignedTypesByVarId(
+        StatementsAnalyzer $statements_analyzer,
+        array $assignments,
+        ?string $self,
+    ): array {
+        $assigns_by_var_id = [];
+
+        foreach ($assignments as $assign) {
+            $var_id = ExpressionIdentifier::getExtendedVarId($assign->var, $self, $statements_analyzer);
+            $type = $statements_analyzer->node_data->getType($assign);
+
+            if ($var_id !== null && $type !== null) {
+                $assigns_by_var_id[$var_id][spl_object_id($assign)] = $type;
+            }
+        }
+
+        return $assigns_by_var_id;
     }
 
     /**
