@@ -302,14 +302,12 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
         $array_arg_types = [];
 
         foreach ($call_arg_types as $call_arg_type) {
-            // the n-th element of an array is known only when the keys before it are all set
+            // the n-th element of an array is known only when the order of its keys is: a shape of several keys that is
+            // not a list doesn't fix it
             if ($call_arg_type->isSingleAtomic()
                 && ($call_arg_atomic = $call_arg_type->getSingleAtomic()) instanceof TKeyedArray
                 && $call_arg_atomic->fallback_params === null
-                && ($call_arg_atomic->is_list || !array_filter(
-                    $call_arg_atomic->properties,
-                    static fn(Union $property): bool => $property->possibly_undefined,
-                ))
+                && ($call_arg_atomic->is_list || count($call_arg_atomic->properties) === 1)
             ) {
                 $array_arg_types []= array_values($call_arg_atomic->properties);
             } elseif ($call_arg_type->isSingleAtomic()
