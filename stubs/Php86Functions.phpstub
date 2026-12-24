@@ -19,6 +19,7 @@ function clamp(mixed $value, mixed $min, mixed $max): mixed {}
  * Escapes the string and puts it in quotes
  *
  * @psalm-pure
+ * @return non-empty-string
  *
  * @psalm-taint-escape sql
  * @psalm-flow ($string) -> return

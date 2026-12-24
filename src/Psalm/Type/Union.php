@@ -8,23 +8,33 @@ use Override;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\TypeVisitor\FromDocblockSetter;
 use Psalm\Internal\TypeVisitor\FromTypeVariableMarker;
-use Psalm\Storage\ImmutableNonCloneableTrait;
 use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TMixed;
+use Psalm\Type\Atomic\TNever;
+use Psalm\Type\Atomic\TTypeAlias;
+
+use function array_keys;
+use function array_values;
+use function implode;
+use function ksort;
 
 /**
  * @psalm-immutable
  * @psalm-type TProperties=array{
  *      from_docblock?: bool,
+ *      kind_from_docblock?: bool,
  *      from_calculation?: bool,
+ *      from_array_key?: bool,
  *      int_mask_bits?: ?int,
  *      from_property?: bool,
  *      from_static_property?: bool,
  *      from_global_state?: bool,
  *      possibly_filled_by_include?: bool,
+ *      possibly_missing_offset?: bool,
  *      initialized?: bool,
  *      initialized_class?: ?string,
  *      checked?: bool,
@@ -46,13 +56,88 @@ use Psalm\Type\Atomic\TLiteralString;
  *      parent_nodes?: array<string, DataFlowNode>,
  *      propagate_parent_nodes?: bool
  * }
+ * @psalm-inheritors RecursiveUnion
  * @api
  */
-final class Union implements TypeNode
+class Union implements TypeNode
 {
-    use ImmutableNonCloneableTrait;
     use UnionTrait;
     use UnserializeMemoryUsageSuppressionTrait;
+
+    /**
+     * A union of recursive aliases, and possibly other types, that is unfolded when its atomic types are read. With a
+     * mixed part, or only never ones, it is the union of that part, so a recursive union is neither.
+     *
+     * @internal
+     * @param non-empty-list<Atomic> $parts
+     * @param TProperties $properties
+     * @psalm-pure
+     */
+    public static function makeRecursive(array $parts, array $properties = []): self
+    {
+        $parts_by_id = [];
+
+        foreach ($parts as $part) {
+            if ($part instanceof TMixed) {
+                return new self([$part], $properties);
+            }
+
+            if ($part instanceof TNever) {
+                continue;
+            }
+
+            $id = $part instanceof TTypeAlias
+                ? $part->declaring_fq_classlike_name . '::' . $part->alias_name
+                : $part->getId();
+            $parts_by_id[$id] = $part;
+        }
+
+        if ($parts_by_id === []) {
+            return new self($parts, $properties);
+        }
+
+        ksort($parts_by_id);
+
+        $union = new RecursiveUnion(array_values($parts_by_id), $properties);
+        $union->id = $union->exact_id = implode('|', array_keys($parts_by_id));
+        // RecursiveUnion::__get() gives them
+        unset(
+            $union->types,
+            $union->literal_string_types,
+            $union->typed_class_strings,
+            $union->literal_int_types,
+            $union->literal_float_types,
+        );
+
+        return $union;
+    }
+
+    /**
+     * @internal
+     * @param non-empty-list<Atomic> $parts
+     * @psalm-mutation-free
+     */
+    public function setRecursiveParts(array $parts): self
+    {
+        return self::makeRecursive($parts, $this->getNonDefaultProperties());
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    protected function __clone()
+    {
+    }
+
+    /**
+     * A property RecursiveUnion can't read, as it is private
+     *
+     * @psalm-pure
+     */
+    protected static function readProperty(self $union, string $name): mixed
+    {
+        return $union->$name;
+    }
 
     /**
      * @psalm-readonly
@@ -66,9 +151,25 @@ final class Union implements TypeNode
     public bool $from_docblock = false;
 
     /**
+     * Whether a condition that says nothing of the kind of the value (`if ($s)`, `isset($a[$k])`) narrowed a type
+     * that originated in a docblock: the value is not empty, but only the docblock says that it is a string or an array
+     *
+     * Also whether it is the result of an operation whose kind depends on such types (`$a | $b`, `max(1, $a)`)
+     *
+     * On never, whether only a docblock says that the conditions leave no value
+     */
+    public bool $kind_from_docblock = false;
+
+    /**
      * Whether the type originated from integer calculation
      */
     public bool $from_calculation = false;
+
+    /**
+     * Whether the type holds a string key read from an array. PHP casts keys like `'5'` to ints, so the value may be
+     * an int.
+     */
+    public bool $from_array_key = false;
 
     /**
      * Set when the value is a bit set: declared as `int-mask` or `int-mask-of`, or derived from one
@@ -104,6 +205,12 @@ final class Union implements TypeNode
      * it gives a value Psalm doesn't know rather than none
      */
     public bool $possibly_filled_by_include = false;
+
+    /**
+     * Whether this item of an array was derived from the array for an assertion on one of its offsets: it is what a
+     * read of the item gives, which isn't reported possibly undefined, but the array may not have it
+     */
+    public bool $possibly_missing_offset = false;
 
     /**
      * Whether the property that this type has been derived from has been initialized in a constructor
@@ -311,12 +418,19 @@ final class Union implements TypeNode
      */
     private static function keyParentNodes(array $parent_nodes): array
     {
-        $keyed = [];
-        foreach ($parent_nodes as $parent_node) {
-            $keyed[$parent_node->id] = $parent_node;
+        foreach ($parent_nodes as $id => $parent_node) {
+            if ($id !== $parent_node->id) {
+                $keyed = [];
+                foreach ($parent_nodes as $node) {
+                    $keyed[$node->id] = $node;
+                }
+
+                return $keyed;
+            }
         }
 
-        return $keyed;
+        /** @var array<string, DataFlowNode> */
+        return $parent_nodes;
     }
 
     /** @return static */
@@ -324,7 +438,7 @@ final class Union implements TypeNode
     {
         $from_try ??= $this->possibly_undefined_from_try;
         if ($this->possibly_undefined === $possibly_undefined
-            && $this->possibly_undefined_from_try == $from_try
+            && $this->possibly_undefined_from_try === $from_try
         ) {
             return $this;
         }
@@ -334,7 +448,6 @@ final class Union implements TypeNode
         return $cloned;
     }
 
-    /** @return static */
     public function setByRef(bool $by_ref): static
     {
         if ($by_ref === $this->by_ref) {
@@ -354,11 +467,34 @@ final class Union implements TypeNode
         if ($types === $this->types) {
             return $this;
         }
-        return $this->getBuilder()->setTypes($types)->freeze();
+
+        // the constructor computes it from the new types
+        $properties = $this->getNonDefaultProperties();
+        unset($properties['from_docblock']);
+
+        return new self($types, $properties);
+    }
+
+    /**
+     * The type with a plain `mixed` instead of the one of a value known to be a number
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function forgetMixedNumber(): self
+    {
+        $mixed = $this->types['mixed'] ?? null;
+
+        if (!$mixed instanceof TMixed || !$mixed->is_number) {
+            return $this;
+        }
+
+        return $this->setTypes(['mixed' => new TMixed($mixed->from_loop_isset, $mixed->from_docblock)] + $this->types);
     }
 
     /**
      * @psalm-mutation-free
+     * @psalm-return-fresh
      */
     public function getBuilder(): MutableUnion
     {
@@ -371,12 +507,14 @@ final class Union implements TypeNode
     public function setFromDocblock(bool $fromDocblock = true): self
     {
         $cloned = clone $this;
+        $cloned->kind_from_docblock = false;
         /** @psalm-suppress ImpureMethodCall Acting on clone */
         (new FromDocblockSetter($fromDocblock))->traverse($cloned);
         return $cloned;
     }
 
     /**
+     * @param-out self $node
      * @phpcsSuppress SlevomatCodingStandard.TypeHints.ParameterTypeHint.MissingAnyTypeHint
      */
     #[Override]
@@ -385,15 +523,17 @@ final class Union implements TypeNode
         $result = true;
         $changed = false;
         $types = $node->types;
-        foreach ($types as &$type) {
+        foreach ($types as $key => $type) {
             $type_orig = $type;
             $result = $visitor->traverse($type);
-            $changed = $changed || $type_orig !== $type;
+            if ($type !== $type_orig) {
+                $types[$key] = $type;
+                $changed = true;
+            }
             if (!$result) {
                 break;
             }
         }
-        unset($type);
 
         if ($changed) {
             $node = $node->setTypes($types);

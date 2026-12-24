@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Report;
 
+use Override;
 use Psalm\Config;
 use Psalm\Internal\Analyzer\DataFlowNodeData;
 use Psalm\Internal\Analyzer\IssueData;
@@ -11,6 +12,8 @@ use Psalm\Internal\FileLink;
 use Psalm\Report;
 
 use function basename;
+use function implode;
+use function iterator_to_array;
 use function strlen;
 use function substr;
 
@@ -24,20 +27,43 @@ use function substr;
  */
 trait ConsoleIssueFormatter
 {
+    #[Override]
+    public function create(): string
+    {
+        return implode('', iterator_to_array($this->createParts(), false));
+    }
+
+    /**
+     * One issue at a time: the report of a large project takes tens of MB as one string
+     *
+     * @return iterable<string>
+     */
+    #[Override]
+    public function createParts(): iterable
+    {
+        foreach ($this->issues_data as $issue_data) {
+            yield $this->formatIssue($issue_data) . "\n" . "\n";
+        }
+    }
+
     /**
      * @param string $level_label printed between the severity label and the colon
      * @psalm-external-mutation-free
      */
     private function formatIssue(IssueData $issue_data, string $level_label = ''): string
     {
-        $is_error = $issue_data->severity === Config::REPORT_ERROR;
-
         $issue_reference = $issue_data->link && !$this->agent_output ? ' (see ' . $issue_data->link . ')' : '';
 
+        $message = self::getMessageWithCwe($issue_data);
+
+        // the link goes with the headline, before the lines that explain a type mismatch
         $issue_string = $this->formatIssueHeader(
             $issue_data,
             $level_label,
-            $this->escapeControlCharacters(self::getMessageWithCwe($issue_data)) . $issue_reference,
+            $issue_data->headline === null
+                ? $this->escapeControlCharacters($message) . $issue_reference
+                : $this->escapeControlCharacters($issue_data->headline) . $issue_reference
+                    . $this->escapeControlCharacters(substr($message, strlen($issue_data->headline))),
         );
 
         if ($issue_data->taint_trace !== null && $issue_data->taint_trace !== []) {
@@ -50,6 +76,7 @@ trait ConsoleIssueFormatter
             } else {
                 $selection_start = $issue_data->from - $issue_data->snippet_from;
                 $selection_length = $issue_data->to - $issue_data->from;
+                $is_error = $issue_data->severity === Config::REPORT_ERROR;
 
                 $issue_string .= $this->escapeControlCharacters(substr($snippet, 0, $selection_start))
                     . ($is_error ? "\e[97;41m" : "\e[30;47m")

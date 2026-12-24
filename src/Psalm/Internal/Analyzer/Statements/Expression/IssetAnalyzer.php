@@ -38,7 +38,13 @@ final class IssetAnalyzer
         string $var_id,
         Context $context,
     ): Type\Union {
+        // isset() only tests whether the property is there: one the class doesn't declare is not reported
+        $was_inside_isset = $context->inside_isset;
+        $context->inside_isset = true;
+
         InstancePropertyFetchAnalyzer::analyze($statements_analyzer, $isset_var, $context);
+
+        $context->inside_isset = $was_inside_isset;
 
         return $context->vars_in_scope[$var_id] ?? Type::getMixed();
     }
@@ -72,7 +78,7 @@ final class IssetAnalyzer
                 IssueBuffer::maybeAdd(
                     new InvalidArgument(
                         'Isset only works with variables and array elements',
-                        new CodeLocation($statements_analyzer->getSource(), $isset_var),
+                        new CodeLocation($statements_analyzer, $isset_var),
                         'empty',
                     ),
                     $statements_analyzer->getSuppressedIssues(),
@@ -128,7 +134,7 @@ final class IssetAnalyzer
             $single_isset,
             $context->self,
             $statements_analyzer,
-            $statements_analyzer->getCodebase(),
+            $statements_analyzer->codebase,
         );
 
         $active_assertions = [];
@@ -154,7 +160,7 @@ final class IssetAnalyzer
             $statements_analyzer,
             $statements_analyzer->getTemplateTypeMap() ?? [],
             $context->inside_loop,
-            new CodeLocation($statements_analyzer->getSource(), $stmt),
+            new CodeLocation($statements_analyzer, $stmt),
             $context->inside_negation,
         );
 
@@ -172,7 +178,7 @@ final class IssetAnalyzer
     /**
      * @param array<string, Type\Union> $narrowed_types
      * @param array<string, Type\Union|null> $types_before_narrowing
-     * @psalm-capabilities read-props
+     * @psalm-capabilities read-props|write-refs
      */
     private static function forgetChangedNarrowings(
         Context $context,
@@ -194,13 +200,19 @@ final class IssetAnalyzer
         PhpParser\Node\Expr $stmt,
         Context $context,
     ): void {
+        NullsafeAnalyzer::markIssetChain($stmt);
+
+        // NullsafeAnalyzer runs isset() on an array item while in isset mode, which must stay on after it
+        $was_inside_isset = $context->inside_isset;
+        $was_isset_root_id = $context->isset_root_id;
+
         $context->inside_isset = true;
         $context->isset_root_id = spl_object_id($stmt);
 
         ExpressionAnalyzer::analyze($statements_analyzer, $stmt, $context);
 
-        $context->inside_isset = false;
-        $context->isset_root_id = 0;
+        $context->inside_isset = $was_inside_isset;
+        $context->isset_root_id = $was_isset_root_id;
     }
 
     /**

@@ -4,11 +4,19 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Type;
 
+use Psalm\Codebase;
+use Psalm\Internal\Codebase\Methods;
 use Psalm\Type;
+use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
 
 use function array_replace_recursive;
+use function count;
+use function str_starts_with;
 
 /**
  * This class captures the result of running Psalm's argument analysis with
@@ -35,9 +43,24 @@ final class TemplateResult
     public array $lower_bounds = [];
 
     /**
+     * The lower bounds found again, which are not recorded twice, after the name and defining class of their template
+     *
+     * @var list<array{string, string, TemplateBound}>
+     */
+    public array $repeated_lower_bounds = [];
+
+    /**
      * @var array<string, array<string, TemplateBound>>
      */
     public array $upper_bounds = [];
+
+    /**
+     * The templates whose lower bounds CallAnalyzer::checkTemplateResult() found incompatible (template name =>
+     * defining class => true)
+     *
+     * @var array<string, array<string, true>>
+     */
+    public array $conflicting_templates = [];
 
     /**
      * If set to true then we shouldn't update the template bounds
@@ -48,6 +71,14 @@ final class TemplateResult
     public ?Union $conditional_return_context = null;
 
     /**
+     * The templates of the called function that are the type of a single parameter, by the template generated for that
+     * parameter: `T` for the `@param T $value` of `($value is null ? never : T)`, if nothing else gives `T` a type
+     *
+     * @var array<string, array<string, string>>
+     */
+    public array $templates_of_one_param = [];
+
+    /**
      * The bindings are in the caller's terms (the type arguments of the receiver of a call, or bounds inferred from
      * the arguments): they replace the templates of the declared parameter types, even in code of the receiver's
      * class, and their own templates are not replaced again. The argument types stay rigid.
@@ -55,16 +86,15 @@ final class TemplateResult
     public bool $of_receiver = false;
 
     /**
-     * The templates whose `as` type in $template_types has the receiver's bindings already: the class templates it
-     * names are the caller's
+     * In the caller's terms: a bound with these class templates replaced names the caller's ones
      *
-     * @var array<string, array<string, true>>
+     * @var array<string, array<string, Union>>
      */
-    public array $receiver_bound_template_types = [];
+    public array $receiver_bindings = [];
 
     /**
-     * The class a `new` expression constructs: its templates stand for the new object's type arguments, even in
-     * code of that class, where they are otherwise the types of the object the code runs for
+     * The class a `new` expression constructs, or a static call names: its templates stand for the type arguments
+     * of that call, even in code of that class, where they are otherwise the types of the object the code runs for
      */
     public ?string $constructed_class = null;
 
@@ -93,10 +123,31 @@ final class TemplateResult
     public array $star_input_bounds = [];
 
     /**
+     * The templates bound by a class-string that doesn't name one class (`class-string<Node>` of a class that isn't
+     * final, `class-string<T>`, `A::class|B::class`, a `string`): the class is some unknown one within the bound
+     * (template name => defining class => true). The class of a variable (`get_class($node)`) is known for that
+     * variable: its id is kept instead of `true`.
+     *
+     * @var array<string, array<string, true|string>>
+     */
+    public array $unknown_class_bindings = [];
+
+    /**
      * Whether the types are replaced as inputs: a template bound to a `*` is `never` there, as no value is known to
      * be of the unknown type. It is flipped inside the parameters of a callable.
      */
     public bool $star_input = false;
+
+    /**
+     * Whether only the templates bound to a `*` are replaced, the others being bound after it (see getStarInputs())
+     */
+    public bool $star_marks_only = false;
+
+    /**
+     * Whether the types are replaced for a receiver (a bound mixin) rather than for what is read from one: a covariant
+     * argument filled by a template bound to a `*` stays a `*`, as the methods of the receiver take arguments too
+     */
+    public bool $star_receiver = false;
 
     /**
      * `static` of the call when it is known before the arguments are analyzed (a template receiver or a forwarding call
@@ -105,6 +156,13 @@ final class TemplateResult
     public string|TNamedObject|null $static_class_type = null;
 
     public bool $static_class_is_final = false;
+
+    /**
+     * `static` of a call in a trait on the class using it (see CallAnalyzer::isStaticOfTraitUser()), which is not a
+     * $static_class_type: the arguments are still checked with its type arguments, and the conditional return types
+     * are decided with it, as the closures written in the trait take it for `static`
+     */
+    public ?TNamedObject $trait_user_static_type = null;
 
     /**
      * The class the called method appears in (the class using it, for a method of a trait): `self` in its template
@@ -127,6 +185,31 @@ final class TemplateResult
     }
 
     /**
+     * Binds the templates of the ancestors of a class to what it extends them with, through the classes in between:
+     * the replacement of a template that is intersected with (`Countable&T`) isn't replaced in turn
+     *
+     * @param array<string, array<string, Union>> $extended_params see ClassLikeStorage::$template_extended_params
+     * @psalm-external-mutation-free
+     */
+    public static function fromExtendedParams(array $extended_params): self
+    {
+        $lower_bounds = [];
+
+        foreach ($extended_params as $template_class => $type_map) {
+            foreach ($type_map as $template_name => $extended_type) {
+                $lower_bounds[$template_name][$template_class] = $extended_type->hasTemplate()
+                    ? TypeCombiner::combine(Methods::getExtendedTemplatedTypes(
+                        new TTemplateParam($template_name, Type::getMixed(), $template_class),
+                        $extended_params,
+                    ))
+                    : $extended_type;
+            }
+        }
+
+        return new self([], $lower_bounds);
+    }
+
+    /**
      * Whether the bindings are those of another object than the one code of $class runs for: the receiver of a
      * call or the object a `new` of $class constructs
      *
@@ -135,6 +218,38 @@ final class TemplateResult
     public function isForAnotherObject(string $class): bool
     {
         return $this->of_receiver || $this->constructed_class === $class;
+    }
+
+    /**
+     * @param array<string, array<string, Union>> $method_template_types
+     * @return array<string, array<string, Union>>
+     */
+    public function bindReceiverTemplatesInBounds(array $method_template_types, Codebase $codebase): array
+    {
+        foreach ($method_template_types as $template_name => $type_map) {
+            foreach ($type_map as $defining_id => $bound) {
+                $method_template_types[$template_name][$defining_id] = $this->bindReceiverTemplates($bound, $codebase);
+            }
+        }
+
+        return $method_template_types;
+    }
+
+    public function bindReceiverTemplates(Union $bound, Codebase $codebase): Union
+    {
+        if ($this->receiver_bindings === []) {
+            return $bound;
+        }
+
+        return TemplateInferredTypeReplacer::replace($bound, new self([], $this->receiver_bindings), $codebase);
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    public function boundHasReceiverBindings(TTemplateParam $template): bool
+    {
+        return $this->receiver_bindings !== [] && str_starts_with($template->defining_class, 'fn-');
     }
 
     /**
@@ -149,6 +264,24 @@ final class TemplateResult
     {
         $this->star_bindings = array_replace_recursive($this->star_bindings, $star_templates);
         $this->star_input_bounds = array_replace_recursive($this->star_input_bounds, $input_bounds);
+    }
+
+    /**
+     * Marks the template of a class-string parameter as bound to an unknown class
+     *
+     * @param list<Atomic> $class_strings the types of the argument
+     * @psalm-capabilities read-props|write-this-props
+     */
+    public function markUnknownClassBinding(TTemplateParamClass $template, array $class_strings): void
+    {
+        $class = count($class_strings) === 1 && $class_strings[0] instanceof TDependentGetClass
+            ? $class_strings[0]->typeof
+            : true;
+
+        $bound_class = $this->unknown_class_bindings[$template->param_name][$template->defining_class] ?? $class;
+
+        $this->unknown_class_bindings[$template->param_name][$template->defining_class]
+            = $bound_class === $class ? $class : true;
     }
 
     /**
@@ -208,6 +341,23 @@ final class TemplateResult
     }
 
     /**
+     * Whether the receiver bound a template to a type argument that is not known
+     *
+     * @param bool $with_contravariant whether a `contravariant` argument counts
+     * @psalm-mutation-free
+     */
+    public function isBoundToUnknownType(TTemplateParam $template, bool $with_contravariant): bool
+    {
+        $binding = $this->star_bindings[$template->param_name][$template->defining_class] ?? null;
+
+        // a template standing for a type that wraps one has input bounds too
+        return $binding !== null
+            && ($with_contravariant
+                || $binding !== true
+                || !isset($this->star_input_bounds[$template->param_name][$template->defining_class]));
+    }
+
+    /**
      * What a template bound to a `*` is where the types are replaced as inputs
      *
      * @psalm-mutation-free
@@ -227,6 +377,7 @@ final class TemplateResult
         $instance = new self([], []);
         $instance->markStarBindings($this->star_bindings, $this->star_input_bounds);
         $instance->star_input = true;
+        $instance->star_marks_only = true;
 
         return $instance;
     }
@@ -260,6 +411,20 @@ final class TemplateResult
     }
 
     /**
+     * Adds the bounds of the templates that have none yet: templates of the same name, of a class and a method, are
+     * different ones
+     *
+     * @param array<string, array<string, non-empty-list<TemplateBound>>> $lower_bounds
+     * @psalm-capabilities read-props|write-this-props
+     */
+    public function addMissingLowerBounds(array $lower_bounds): void
+    {
+        foreach ($lower_bounds as $template_name => $bounds_by_class) {
+            $this->lower_bounds[$template_name] = ($this->lower_bounds[$template_name] ?? []) + $bounds_by_class;
+        }
+    }
+
+    /**
      * @psalm-capabilities read-props
      */
     public function merge(TemplateResult $result): TemplateResult
@@ -281,6 +446,7 @@ final class TemplateResult
 
         $instance->static_class_type = $result->static_class_type;
         $instance->static_class_is_final = $result->static_class_is_final;
+        $instance->trait_user_static_type = $result->trait_user_static_type;
         $instance->self_class = $result->self_class;
 
         return $instance;

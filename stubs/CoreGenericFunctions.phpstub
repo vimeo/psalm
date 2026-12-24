@@ -6,7 +6,7 @@
  * @param mixed $filter_value
  * @param bool  $strict
  *
- * @return (TArray is non-empty-array ? non-empty-list<key-of<TArray>> : list<key-of<TArray>>)
+ * @return (TArray is non-empty-array ? (func_num_args() is 1 ? non-empty-list<key-of<TArray>> : list<key-of<TArray>>) : list<key-of<TArray>>)
  * @psalm-pure
  * @psalm-flow ($array) -(arraykey-fetch)-> return
  */
@@ -383,7 +383,7 @@ function uksort(array &$array, callable $callback): bool
  *
  * @param array<K,T> $array
  *
- * @return array<K,T>
+ * @return ($array is non-empty-array ? non-empty-array<K,T> : array<K,T>)
  * @psalm-flow ($array) -(arrayvalue-fetch+arrayvalue-assignment|arraykey-fetch+arraykey-assignment)-> return
  */
 function array_change_key_case(array $array, int $case = CASE_LOWER)
@@ -414,7 +414,7 @@ function array_key_exists($key, array $array) : bool
  *
  * @param array<TKey, TValue> ...$arrays
  *
- * @return array<TKey, TValue>
+ * @return (TKey is int ? list<TValue> : (TValue is list ? array<TKey, list<value-of<TValue>>> : array<TKey, TValue|non-empty-array<array-key, mixed>>))
  * @psalm-flow ($arrays) -> return
  */
 function array_merge_recursive(array ...$arrays)
@@ -447,7 +447,7 @@ function array_merge(array ...$arrays)
  * @param array<TKey> $keys
  * @param TValue $value
  *
- * @return array<TKey, TValue>
+ * @return ($keys is non-empty-array ? non-empty-array<TKey, TValue> : array<TKey, TValue>)
  * @psalm-flow ($keys) -(arrayvalue-fetch+arraykey-assignment)-> return
  * @psalm-flow ($value) -(arrayvalue-assignment)-> return
  */
@@ -515,6 +515,7 @@ function sodium_memzero(string &$string): void
  * @psalm-taint-sink has_quotes $value
  * @psalm-taint-sink user_secret $value
  * @psalm-taint-sink system_secret $value
+ * @psalm-taint-sink pii $value
  */
 function var_export($value, bool $return = false) {}
 
@@ -533,6 +534,8 @@ function var_export($value, bool $return = false) {}
  * @psalm-taint-sink has_quotes $values
  * @psalm-taint-sink user_secret $values
  * @psalm-taint-sink system_secret $values
+ * @psalm-taint-sink pii $value
+ * @psalm-taint-sink pii $values
  */
 function var_dump($value, ...$values) {}
 
@@ -549,6 +552,8 @@ function var_dump($value, ...$values) {}
  * @psalm-taint-sink has_quotes $values
  * @psalm-taint-sink user_secret $values
  * @psalm-taint-sink system_secret $values
+ * @psalm-taint-sink pii $value
+ * @psalm-taint-sink pii $values
  */
 function debug_zval_dump($value, ...$values): void {}
 
@@ -563,11 +568,11 @@ function debug_zval_dump($value, ...$values): void {}
  * @psalm-taint-sink has_quotes $value
  * @psalm-taint-sink user_secret $value
  * @psalm-taint-sink system_secret $value
+ * @psalm-taint-sink pii $value
  */
 function print_r($value, bool $return = false) {}
 
 /**
- * @psalm-taint-sink file $filename
  * @param mixed $filename
  * @return ($return is true ? string : bool)
  */
@@ -622,7 +627,6 @@ function stream_get_contents($stream, ?int $length = null, int $offset = -1) {}
 function stream_get_line($stream, int $length, string $ending = "") {}
 
 /**
- * @psalm-taint-sink file $filename
  * @param mixed $filename
  * @return ($return is true ? string : bool)
  */
@@ -642,18 +646,37 @@ function php_strip_whitespace(string $filename) : string {}
 function highlight_string($string, bool $return = false) {}
 
 /**
- * @psalm-pure
+ * @psalm-taint-specialize
  *
- * @return ($as_float is true ? float : string)
+ * @return ($as_float is true ? float : non-falsy-string)
  */
 function microtime(bool $as_float = false) {}
 
 /**
- * @psalm-pure
+ * @psalm-taint-specialize
  *
- * @return ($as_float is true ? float : array<string, int>)
+ * @return ($as_float is true ? float : array{sec: int, usec: int, minuteswest: int, dsttime: int})
  */
 function gettimeofday(bool $as_float = false) {}
+
+/**
+ * @return (
+ *     $associative is true
+ *     ? array{
+ *         tm_sec: int,
+ *         tm_min: int,
+ *         tm_hour: int,
+ *         tm_mday: int,
+ *         tm_mon: int,
+ *         tm_year: int,
+ *         tm_wday: int,
+ *         tm_yday: int,
+ *         tm_isdst: int
+ *     }
+ *     : list{int, int, int, int, int, int, int, int, int}
+ * )
+ */
+function localtime(int $timestamp = 0, bool $associative = false) {}
 
 /**
  * @psalm-pure
@@ -666,6 +689,13 @@ function abs($num) {}
 /**
  * @psalm-pure
  *
+ * @return ($num2 is 0 ? never : int)
+ */
+function intdiv(int $num1, int $num2): int {}
+
+/**
+ * @psalm-pure
+ *
  * @template T as string|int|float
  * @template TStep as int|float
  * @param T $start
@@ -673,13 +703,21 @@ function abs($num) {}
  * @param TStep $step
  * @return (
  *     T is int
- *     ? (TStep is int ? non-empty-list<int> : non-empty-list<float>)
+ *     ? (
+ *         TStep is int
+ *         ? non-empty-list<int>
+ *         : (PHP_VERSION_ID is int<80300, max> ? non-empty-list<int|float> : non-empty-list<float>)
+ *     )
  *     : (
  *         T is float
  *         ? non-empty-list<float>
  *         : (
  *              T is string
- *              ? non-empty-list<string>
+ *              ? (
+ *                   T is numeric-string
+ *                   ? non-empty-list<int|float|string>
+ *                   : (TStep is int ? non-empty-list<string> : non-empty-list<int|float|string>)
+ *              )
  *              : (
  *                   T is int|float
  *                   ? non-empty-list<int|float>
@@ -718,7 +756,7 @@ function sscanf(string $string, string $format, &...$vars) {}
 function pathinfo(string $path, int $flags = 15) {}
 
 /**
- * @psalm-pure
+ * @psalm-taint-specialize
  *
  * @return (func_num_args() is 0 ? array<string, string> : string|false)
  */
@@ -764,20 +802,18 @@ function substr_replace($string, $replace, $offset, $length = null) {}
 
 /**
  * @psalm-pure
- * @param string $haystack
- * @param string $needle
- * @param int $offset
- * @psalm-assert-if-true =non-empty-string $haystack
+ * @template T as string
+ * @param T $needle
+ * @psalm-assert-if-true =(T is '' ? string : (T is non-falsy-string ? non-falsy-string : non-empty-string)) $haystack
  * @psalm-return positive-int|0|false
  */
 function strpos(string $haystack, string $needle, int $offset = 0) {}
 
 /**
  * @psalm-pure
- * @param string $haystack
- * @param string $needle
- * @param int $offset
- * @psalm-assert-if-true =non-empty-string $haystack
+ * @template T as string
+ * @param T $needle
+ * @psalm-assert-if-true =(T is '' ? string : (T is non-falsy-string ? non-falsy-string : non-empty-string)) $haystack
  * @psalm-return positive-int|0|false
  */
 function stripos(string $haystack, string $needle, int $offset = 0) {}
@@ -955,10 +991,7 @@ function preg_split(string $pattern, string $subject, int $limit = -1, int $flag
  * @return (
  *     $array is array<int|bool|null>
  *     ? int
- *     : ($array is array<float>
- *         ? float
- *         : float|int
- *     )
+ *     : float|int
  * )
  */
 function array_sum(array $array) {}
@@ -975,10 +1008,7 @@ function array_sum(array $array) {}
  *         ? 0|1
  *         : ($array is array<int|bool|null>
  *             ? int
- *             : ($array is array<float>
- *                 ? float
- *                 : float|int
- *             )
+ *             : float|int
  *         )
  *     )
  * )
@@ -1067,11 +1097,6 @@ function html_entity_decode(string $string, ?int $flags = null, ?string $encodin
  * Tainting is handled in a plugin
  *
  * @psalm-flow ($string) -> return
- * @psalm-return (
- *     $string is non-empty-string
- *     ? non-empty-string
- *     : string
- * )
  */
 function htmlspecialchars(string $string, int $flags = ENT_COMPAT | ENT_HTML401, ?string $encoding = 'UTF-8', bool $double_encode = true) : string {}
 
@@ -1188,12 +1213,13 @@ function strlen(string $string) : int {}
  * @param string|array<string|int|float> $search
  * @param string|array<string|int|float> $replace
  * @param string|array<TKey, string|int|float> $subject
- * @param int<0, max> $count
+ * @param mixed $count
+ * @param-out int<0, max> $count
  * @return ($subject is array ? array<TKey, string> : string)
  *
  * @psalm-flow ($replace, $subject) -> return
  */
-function str_replace($search, $replace, $subject, &$count = null) {}
+function str_replace(array|string $search, array|string $replace, array|string $subject, &$count = null) {}
 
 /**
  * @psalm-capabilities write-refs
@@ -1203,12 +1229,13 @@ function str_replace($search, $replace, $subject, &$count = null) {}
  * @param string|array<string|int|float> $search
  * @param string|array<string|int|float> $replace
  * @param string|array<TKey, string|int|float> $subject
- * @param int<0, max> $count
+ * @param mixed $count
+ * @param-out int<0, max> $count
  * @return ($subject is array ? array<TKey, string> : string)
  *
  * @psalm-flow ($replace, $subject) -> return
  */
-function str_ireplace($search, $replace, $subject, &$count = null) {}
+function str_ireplace(array|string $search, array|string $replace, array|string $subject, &$count = null) {}
 
 /**
  * @psalm-pure
@@ -1241,11 +1268,16 @@ function str_repeat(string $string, int $times): string {}
  * @psalm-pure
  *
  * @psalm-flow ($string) -> return
+ * @psalm-return (
+ *     $string is non-falsy-string
+ *     ? non-falsy-string
+ *     : ($string is non-empty-string ? non-empty-string : string)
+ * )
  */
 function str_rot13(string $string): string {}
 
 /**
- * @psalm-pure
+ * @psalm-taint-specialize
  *
  * @psalm-flow ($string) -> return
  */
@@ -1264,7 +1296,7 @@ function str_split(string $string, int $length = 1) {}
  * @psalm-pure
  * @template T as string
  * @param T $needle
- * @psalm-assert-if-true =(T is '' ? string : non-empty-string) $haystack
+ * @psalm-assert-if-true =(T is '' ? string : (T is non-falsy-string ? non-falsy-string : non-empty-string)) $haystack
  * @return ($needle is '' ? true : ($haystack is '' ? false : bool))
  */
 function str_starts_with(string $haystack, string $needle): bool {}
@@ -1273,7 +1305,7 @@ function str_starts_with(string $haystack, string $needle): bool {}
  * @psalm-pure
  * @template T as string
  * @param T $needle
- * @psalm-assert-if-true =(T is '' ? string : non-empty-string) $haystack
+ * @psalm-assert-if-true =(T is '' ? string : (T is non-falsy-string ? non-falsy-string : non-empty-string)) $haystack
  * @return ($needle is '' ? true : ($haystack is '' ? false : bool))
  */
 function str_ends_with(string $haystack, string $needle): bool {}
@@ -1282,7 +1314,7 @@ function str_ends_with(string $haystack, string $needle): bool {}
  * @psalm-pure
  * @template T as string
  * @param T $needle
- * @psalm-assert-if-true =(T is '' ? string : non-empty-string) $haystack
+ * @psalm-assert-if-true =(T is '' ? string : (T is non-falsy-string ? non-falsy-string : non-empty-string)) $haystack
  * @return ($needle is '' ? true : ($haystack is '' ? false : bool))
  */
 function str_contains(string $haystack, string $needle): bool {}
@@ -1336,6 +1368,11 @@ function strrchr(string $haystack, string $needle, bool $before_needle = false) 
  * @psalm-pure
  *
  * @psalm-flow ($string) -> return
+ * @psalm-return (
+ *     $string is non-falsy-string
+ *     ? non-falsy-string
+ *     : ($string is non-empty-string ? non-empty-string : string)
+ * )
  */
 function strrev(string $string): string {}
 
@@ -1362,12 +1399,13 @@ function str_word_count(string $string, int $format = 0, string|null $characters
  * @param non-empty-string|non-empty-string[] $pattern
  * @param string|array<string|int|float> $replacement
  * @param string|array<string|int|float> $subject
- * @param int<0, max> $count
+ * @param mixed $count
+ * @param-out int<0, max> $count
  * @return ($subject is array ? array<string> : string|null)
  *
  * @psalm-flow ($replacement, $subject) -> return
  */
-function preg_filter($pattern, $replacement, $subject, int $limit = -1, &$count = null) {}
+function preg_filter(array|string $pattern, array|string $replacement, array|string $subject, int $limit = -1, &$count = null) {}
 
 /**
  * @psalm-capabilities write-refs
@@ -1377,14 +1415,15 @@ function preg_filter($pattern, $replacement, $subject, int $limit = -1, &$count 
  * @param non-empty-string|non-empty-string[] $pattern
  * @param string|array<string|int|float> $replacement
  * @param string|array<TKey, string|int|float> $subject
- * @param int<0, max> $count
+ * @param mixed $count
+ * @param-out int<0, max> $count
  * @return ($subject is array ? array<TKey, string>|null : string|null)
  *
  * @psalm-ignore-nullable-return
  *
  * @psalm-flow ($replacement, $subject) -> return
  */
-function preg_replace($pattern, $replacement, $subject, int $limit = -1, &$count = null) {}
+function preg_replace(array|string $pattern, array|string $replacement, array|string $subject, int $limit = -1, &$count = null) {}
 
 /**
  * @template TKey of array-key
@@ -1393,7 +1432,8 @@ function preg_replace($pattern, $replacement, $subject, int $limit = -1, &$count
  * @param non-empty-string|non-empty-string[] $pattern
  * @param callable[P](string[]):string $callback
  * @param string|array<TKey, string|int|float> $subject
- * @param int<0, max> $count
+ * @param mixed $count
+ * @param-out int<0, max> $count
  * @return ($subject is array ? array<TKey, string>|null : string|null)
  *
  * @psalm-ignore-nullable-return
@@ -1405,7 +1445,7 @@ function preg_replace($pattern, $replacement, $subject, int $limit = -1, &$count
  * @psalm-flow ($subject, $callback()) -> return
  * @psalm-flow ($subject) -> $callback()
  */
-function preg_replace_callback($pattern, $callback, $subject, int $limit = -1, &$count = null, int $flags = 0) {}
+function preg_replace_callback(array|string $pattern, $callback, array|string $subject, int $limit = -1, &$count = null, int $flags = 0) {}
 
 /**
  * @template TKey of array-key
@@ -1413,7 +1453,8 @@ function preg_replace_callback($pattern, $callback, $subject, int $limit = -1, &
  *
  * @param array<string, callable[P](array<array-key, mixed>):string> $pattern
  * @param string|array<TKey, string|int|float> $subject
- * @param int<0, max> $count
+ * @param mixed $count
+ * @param-out int<0, max> $count
  * @return ($subject is array ? array<TKey, string>|null : string|null)
  *
  * @psalm-ignore-nullable-return
@@ -1425,7 +1466,7 @@ function preg_replace_callback($pattern, $callback, $subject, int $limit = -1, &
  * @psalm-flow ($subject, $pattern()) -> return
  * @psalm-flow ($subject) -> $pattern()
  */
-function preg_replace_callback_array(array $pattern, $subject, int $limit = -1, &$count = null, int $flags = 0) {}
+function preg_replace_callback_array(array $pattern, array|string $subject, int $limit = -1, &$count = null, int $flags = 0) {}
 
 /**
  * Iterating over $iterator does what its purity says.
@@ -1618,7 +1659,7 @@ function vprintf(string $format, array $values) {}
 /**
  * A local path, which isn't the URL of a server
  *
- * @psalm-pure
+ * @psalm-taint-specialize
  *
  * @return string|false
  * @psalm-ignore-falsable-return
@@ -1649,7 +1690,7 @@ function bcdiv(string $num1, string $num2, ?int $scale = null): ?string {}
 function strval ($value): string {}
 
 /**
- * @return ($string is non-empty-string ? non-empty-list<string> : non-empty-list<string>|array{null})
+ * @return ($string is ''|"\n"|"\r"|"\r\n" ? array{null} : non-empty-list<string>)
  * @psalm-pure
  *
  * @psalm-flow ($string) -> return
@@ -1684,6 +1725,11 @@ function addcslashes(string $string, string $characters) : string
  * @psalm-pure
  *
  * @psalm-flow ($string) -> return
+ * @psalm-return (
+ *     $string is non-falsy-string
+ *     ? non-falsy-string
+ *     : ($string is non-empty-string ? non-empty-string : string)
+ * )
  */
 function addslashes(string $string): string
 {
@@ -1693,6 +1739,11 @@ function addslashes(string $string): string
  * @psalm-pure
  *
  * @psalm-flow ($string) -> return
+ * @psalm-return (
+ *     $string is non-falsy-string
+ *     ? non-falsy-string
+ *     : ($string is non-empty-string ? non-empty-string : string)
+ * )
  */
 function ucfirst(string $string): string
 {
@@ -1702,6 +1753,11 @@ function ucfirst(string $string): string
  * @psalm-pure
  *
  * @psalm-flow ($string, $separators) -> return
+ * @psalm-return (
+ *     $string is non-falsy-string
+ *     ? non-falsy-string
+ *     : ($string is non-empty-string ? non-empty-string : string)
+ * )
  */
 function ucwords (string $string, string $separators = " \t\r\n\f\v"): string
 {
@@ -1711,6 +1767,11 @@ function ucwords (string $string, string $separators = " \t\r\n\f\v"): string
  * @psalm-pure
  *
  * @psalm-flow ($string) -> return
+ * @psalm-return (
+ *     $string is non-falsy-string
+ *     ? non-falsy-string
+ *     : ($string is non-empty-string ? non-empty-string : string)
+ * )
  */
 function lcfirst(string $string): string
 {
@@ -1720,6 +1781,11 @@ function lcfirst(string $string): string
  * @psalm-pure
  *
  * @psalm-flow ($string) -> return
+ * @psalm-return (
+ *     $string is non-falsy-string
+ *     ? non-falsy-string
+ *     : ($string is non-empty-string ? non-empty-string : string)
+ * )
  */
 function nl2br(string $string, bool $use_xhtml = false): string
 {
@@ -1773,8 +1839,9 @@ function chunk_split(string $string, int $length = 76, string $separator= ''): s
  * @psalm-pure
  *
  * @psalm-flow ($string) -> return
+ * @psalm-ignore-falsable-return
  */
-function convert_uudecode(string $string): string
+function convert_uudecode(string $string): string|false
 {
 }
 
@@ -1841,7 +1908,7 @@ function pack(string $format, mixed ...$values) {}
 function sapi_windows_cp_conv($in_codepage, $out_codepage, string $subject) : ?string {}
 
 /**
- * @psalm-pure
+ * @psalm-taint-specialize
  *
  * @return non-empty-string
  *
@@ -1873,6 +1940,8 @@ function unpack(string $format, string $string, int $offset = 0) {}
 function base64_decode(string $string, bool $strict = false) {}
 
 /**
+ * Letters, digits, `+`, `/` and `=`: no `.` or `%` can make a `..` segment of a URL path either
+ *
  * @psalm-pure
  *
  * @psalm-flow ($string) -> return
@@ -1880,6 +1949,7 @@ function base64_decode(string $string, bool $strict = false) {}
  * @psalm-taint-escape has_quotes
  * @psalm-taint-escape html_attribute
  * @psalm-taint-escape url_scheme
+ * @psalm-taint-escape url_path
  * @template T as string
  * @param T $string
  * @return (T is non-empty-string ? non-empty-string : string)
@@ -1900,6 +1970,7 @@ function md5(string $string, bool $binary = false): string {}
  * @psalm-pure
  * @psalm-flow ($string) -> return
  * @psalm-taint-escape ($binary is true ? '~secret_key|input' : '~secret_key')
+ * @return non-falsy-string
  */
 function sha1(string $string, bool $binary = false): string {}
 
@@ -1932,7 +2003,7 @@ function bin2hex(string $string): string {}
 /**
  * @param resource|null $context
  *
- * @return ($associative is false|0 ? list<string> : array<string, string|list<string>>)|false
+ * @return ($associative is false|0 ? non-empty-list<string> : array{0: string, ...<int|string, string|list<string>>})|false
  *
  * @psalm-taint-sink ssrf $url
  * @psalm-taint-sink url_component $url
@@ -2035,6 +2106,20 @@ function mb_substitute_character(string|int|null $substitute_character = null): 
 function stream_select(null|array &$read, null|array &$write, null|array &$except, null|int $seconds, null|int $microseconds = null) : bool|int {}
 
 /**
+ * @template TRead of null|array<array-key, resource>
+ * @template TWrite of null|array<array-key, resource>
+ * @template TExcept of null|array<array-key, resource>
+ * @param TRead $read
+ * @param TWrite $write
+ * @param TExcept $except
+ * @return false|int<0, max>
+ * @param-out (TRead is null ? null : array<key-of<TRead>, value-of<TRead>>) $read
+ * @param-out (TWrite is null ? null : array<key-of<TWrite>, value-of<TWrite>>) $write
+ * @param-out (TExcept is null ? null : array<key-of<TExcept>, value-of<TExcept>>) $except
+ */
+function socket_select(null|array &$read, null|array &$write, null|array &$except, null|int $seconds, int $microseconds = 0) : bool|int {}
+
+/**
  * @psalm-pure
  *
  * @psalm-taint-escape sql_in_quotes
@@ -2067,36 +2152,28 @@ function db2_escape_string($string_literal) {}
 function cubrid_real_escape_string($string) {}
 
 /**
- * @psalm-capabilities io
- *
  * @psalm-taint-escape sql_in_quotes
- * @psalm-flow ($string1, $string2) -> return
+ * @psalm-flow ($connection, $string) -> return
  */
-function pg_escape_bytea($string1, $string2 = null) {}
+function pg_escape_bytea($connection, $string = null) {}
 
 /**
- * @psalm-capabilities io
- *
  * @psalm-taint-escape sql
- * @psalm-flow ($string1, $string2) -> return
+ * @psalm-flow ($connection, $string) -> return
  */
-function pg_escape_identifier($string1, $string2 = null) {}
+function pg_escape_identifier($connection, $string = null) {}
 
 /**
- * @psalm-capabilities io
- *
  * @psalm-taint-escape sql
- * @psalm-flow ($string1, $string2) -> return
+ * @psalm-flow ($connection, $string) -> return
  */
-function pg_escape_literal($string1, $string2 = null) {}
+function pg_escape_literal($connection, $string = null) {}
 
 /**
- * @psalm-capabilities io
- *
  * @psalm-taint-escape sql_in_quotes
- * @psalm-flow ($string1, $string2) -> return
+ * @psalm-flow ($connection, $string) -> return
  */
-function pg_escape_string($string1, $string2 = null) {}
+function pg_escape_string($connection, $string = null) {}
 
 if (defined('GLOB_BRACE')) {
     /**
@@ -2160,7 +2237,6 @@ if (defined('GLOB_BRACE')) {
  * @param-out int $result_code
  *
  * @psalm-taint-specialize
- * @psalm-taint-sink shell $command
  */
 function exec(string $command, &$output = null, int &$result_code = null): string|false {}
 
@@ -2264,3 +2340,25 @@ function class_implements($object_or_class, bool $autoload = true)
 function class_uses($object_or_class, bool $autoload = true)
 {
 }
+
+/** @var int<0, max> */
+const PHP_WINDOWS_VERSION_BUILD = 0;
+/** @var int<0, max> */
+const PHP_WINDOWS_VERSION_MAJOR = 0;
+/** @var int<0, max> */
+const PHP_WINDOWS_VERSION_MINOR = 0;
+/** @var int<0, max> */
+const PHP_WINDOWS_VERSION_PLATFORM = 0;
+/** @var int<0, max> */
+const PHP_WINDOWS_VERSION_PRODUCTTYPE = 0;
+/** @var int<0, max> */
+const PHP_WINDOWS_VERSION_SP_MAJOR = 0;
+/** @var int<0, max> */
+const PHP_WINDOWS_VERSION_SP_MINOR = 0;
+/** @var int<0, max> */
+const PHP_WINDOWS_VERSION_SUITEMASK = 0;
+const PHP_WINDOWS_NT_DOMAIN_CONTROLLER = 2;
+const PHP_WINDOWS_NT_SERVER = 3;
+const PHP_WINDOWS_NT_WORKSTATION = 1;
+const PHP_WINDOWS_EVENT_CTRL_C = 0;
+const PHP_WINDOWS_EVENT_CTRL_BREAK = 1;

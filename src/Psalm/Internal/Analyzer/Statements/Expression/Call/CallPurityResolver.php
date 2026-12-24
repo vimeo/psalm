@@ -60,6 +60,8 @@ final class CallPurityResolver
      *
      * With a bound, only if the bound is the closure's purity or type (what a purity template was
      * inferred from it).
+     *
+     * @psalm-capabilities read-props
      */
     public static function getArgumentPurity(
         StatementsAnalyzer $statements_analyzer,
@@ -150,7 +152,7 @@ final class CallPurityResolver
             $template_types = $storage->template_types ?? [];
 
             if ($storage instanceof MethodStorage && $storage->defining_fqcln !== null) {
-                $template_types += $statements_analyzer->getCodebase()->classlike_storage_provider
+                $template_types += $statements_analyzer->codebase->classlike_storage_provider
                     ->get($storage->defining_fqcln)->template_types ?? [];
             }
 
@@ -215,6 +217,7 @@ final class CallPurityResolver
 
     /**
      * @param list<string> $exempt
+     * @param FunctionLikeAnalyzer<*> $source
      */
     private static function recordUsedTemplates(Union $purity, array $exempt, FunctionLikeAnalyzer $source): void
     {
@@ -409,6 +412,7 @@ final class CallPurityResolver
 
     /**
      * @param array<array-key, Arg|VariadicPlaceholder> $args
+     * @psalm-capabilities read-props
      */
     private static function resolveMethodTemplateType(
         StatementsAnalyzer $statements_analyzer,

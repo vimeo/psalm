@@ -12,24 +12,19 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ConcatAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\CombinedFlowGraph;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\Codebase\StringContext;
+use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
-use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\Type\StringRefinement;
 use Psalm\Issue\DeprecatedSyntax;
+use Psalm\Issue\MixedOperand;
 use Psalm\IssueBuffer;
-use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Type;
-use Psalm\Type\Atomic\TIntRange;
-use Psalm\Type\Atomic\TLiteralInt;
-use Psalm\Type\Atomic\TLiteralString;
-use Psalm\Type\Atomic\TNonEmptyNonspecificLiteralString;
-use Psalm\Type\Atomic\TNonEmptyString;
-use Psalm\Type\Atomic\TNonFalsyString;
-use Psalm\Type\Atomic\TNonspecificLiteralString;
-use Psalm\Type\Atomic\TString;
+use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
 use function count;
@@ -45,163 +40,120 @@ final class EncapsulatedStringAnalyzer
         PhpParser\Node\Scalar\InterpolatedString $stmt,
         Context $context,
     ): bool {
+        if (!self::analyzeParts($statements_analyzer, $stmt, $context)) {
+            return false;
+        }
+
+        self::countNonMixed($statements_analyzer, $context, $stmt);
+
+        return true;
+    }
+
+    private static function analyzeParts(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Scalar\InterpolatedString $stmt,
+        Context $context,
+    ): bool {
         $parent_nodes = [];
 
-        $non_empty = false;
-        $has_never_part = false;
+        $never_part_type = null;
 
-        // only "" and "0" are falsy: a part that is neither can't leave the string one of them, and neither
-        // can two parts that are not empty
-        $non_falsy = false;
-        $non_empty_parts = 0;
-        $non_falsy_string_type = Type::getNonFalsyString();
-        $non_empty_string_type = Type::getNonEmptyString();
-
-        $all_literals = true;
-
-        $literal_string = "";
+        // those of the parts so far (see StringRefinement), null before the first one
+        $refinements = null;
+        $codebase = $statements_analyzer->codebase;
 
         // the literal strings the parts so far can start with (see ConcatAnalyzer::getLiteralPrefixes()), and whether
         // they are all literals, so what the next part starts with follows them
         $literal_prefixes = [''];
         $literal_prefixes_extendable = true;
 
+        // those before the first part that may be something else than its type says, null if there is none
+        $known_prefixes = null;
+
         // where the parts so far end, for the parts embedded after them (see StringContext)
         $tracks_contexts = $statements_analyzer->taint_flow_graph !== null;
         $string_context = null;
 
         $single_part_type = null;
-        $from_type_variable = false;
+        $last_offset = count($stmt->parts) - 1;
 
-        // those that don't depend on a part that may be something else than its type says
-        $known_prefixes = null;
+        foreach ($stmt->parts as $offset => $part) {
+            // the literal strings the part can be, null if it can be any other
+            $part_literals = null;
 
-        foreach ($stmt->parts as $part) {
-            if ($part instanceof Expr) {
+            if ($part instanceof InterpolatedStringPart) {
+                $part_literals = [$part->value];
+
+                if ($tracks_contexts) {
+                    $string_context = $string_context === null
+                        ? StringContext::getForLiterals($part_literals)
+                        : $string_context->afterLiterals($part_literals);
+                }
+
+                $part_refinements = ConcatAnalyzer::getLiteralRefinements($part->value);
+                $refinements = $refinements === null
+                    ? $part_refinements
+                    : StringRefinement::concat($refinements, $part_refinements);
+            } else {
                 self::checkDollarBraceInterpolation($statements_analyzer, $part);
 
                 if (ExpressionAnalyzer::analyze($statements_analyzer, $part, $context) === false) {
                     return false;
                 }
-            }
 
-            if ($part instanceof InterpolatedStringPart) {
-                if ($literal_string !== null) {
-                    $literal_string .= $part->value;
-                }
-                if ($literal_prefixes_extendable) {
-                    $literal_prefixes = ConcatAnalyzer::concatLiterals($literal_prefixes, [$part->value])
-                        ?? $literal_prefixes;
-                }
-                if ($tracks_contexts) {
-                    $string_context = $string_context === null
-                        ? StringContext::getForLiterals([$part->value])
-                        : $string_context->afterLiterals([$part->value]);
-                }
-                $non_empty = $non_empty || $part->value !== "";
-                $non_falsy = $non_falsy || ($part->value !== "" && $part->value !== "0");
-                $non_empty_parts += $part->value !== "" ? 1 : 0;
-                $non_falsy = $non_falsy || $non_empty_parts > 1;
-            } elseif ($part_type = $statements_analyzer->node_data->getType($part)) {
-                $casted_part_type = CastAnalyzer::castStringAttempt(
-                    $statements_analyzer,
-                    $context,
-                    $part_type,
-                    $part,
-                );
+                $part_type = $statements_analyzer->node_data->getType($part);
 
-                if (!$casted_part_type->allLiterals()) {
-                    $all_literals = false;
-                }
+                if ($part_type) {
+                    self::reportMixedPart($statements_analyzer, $context, $part, $part_type);
 
-                $codebase = $statements_analyzer->getCodebase();
-                $non_falsy = $non_falsy
-                    || self::isIntWithoutZero($part_type)
-                    || UnionTypeComparator::isContainedBy($codebase, $casted_part_type, $non_falsy_string_type);
-                $non_empty_parts += UnionTypeComparator::isContainedBy(
-                    $codebase,
-                    $casted_part_type,
-                    $non_empty_string_type,
-                ) ? 1 : 0;
-                $non_falsy = $non_falsy || $non_empty_parts > 1;
+                    $casted_part_type = CastAnalyzer::castStringAttempt(
+                        $statements_analyzer,
+                        $context,
+                        $part_type,
+                        $part,
+                    );
 
-                $non_empty = $non_empty || $non_falsy || self::isNonEmpty($casted_part_type);
-                $has_never_part = $has_never_part || $casted_part_type->isNever();
-                $from_type_variable = $from_type_variable || $casted_part_type->isFromTypeVariable();
+                    // the value itself tells more than the string it converts to when it is an int that is never 0
+                    $refinements = $refinements === null
+                        ? ConcatAnalyzer::getRefinements($codebase, $part_type)
+                            | ConcatAnalyzer::getRefinements($codebase, $casted_part_type)
+                        : ConcatAnalyzer::concatRefinements($codebase, $refinements, $part_type, $casted_part_type);
 
-                if ($literal_string !== null) {
-                    if ($casted_part_type->isSingleLiteral()) {
-                        $literal_string .= $casted_part_type->getSingleLiteral()->value;
-                    } else {
-                        $literal_string = null;
-                    }
-                }
-
-                if ($graph = $statements_analyzer->getDataFlowGraphWithSuppressed()) {
-                    $var_location = new CodeLocation($statements_analyzer, $part);
-
-                    $new_parent_node = DataFlowNode::getForAssignment('concat', $var_location);
-                    $graph->addNode($new_parent_node);
-
-                    $parent_nodes[$new_parent_node->id] = $new_parent_node;
-
-                    $codebase = $statements_analyzer->getCodebase();
-                    $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
-
-                    $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
-                    $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
-
-                    $taints = $added_taints & ~$removed_taints;
-                    if ($taints !== 0 && !$graph instanceof VariableUseGraph) {
-                        $taint_source = $new_parent_node->setTaints($taints);
-                        $graph->addSource($taint_source);
+                    // a part PHP guarantees to have no value outweighs one only a docblock says has none
+                    if ($casted_part_type->isNever()
+                        && ($never_part_type === null || !$casted_part_type->kind_from_docblock)
+                    ) {
+                        $never_part_type = $casted_part_type;
                     }
 
-                    if ($casted_part_type->parent_nodes) {
-                        // After the start of a URL fixing its server, the part can't choose it. What the part's own
-                        // start fixed holds only if nothing is before it (see TaintShadows).
-                        $position_removed_taints = ConcatAnalyzer::getTaintsRemovedAfterUrlOrigins(
-                            $known_prefixes ?? $literal_prefixes,
-                        );
-                        $restored_taints = TaintShadows::restoredBy(
+                    if ($graph = $statements_analyzer->getDataFlowGraphWithSuppressed()) {
+                        $parent_node = self::addPartFlow(
+                            $statements_analyzer,
+                            $graph,
+                            $context,
+                            $stmt,
+                            $part,
+                            $part_type,
+                            $casted_part_type,
                             $known_prefixes ?? $literal_prefixes,
                             $known_prefixes === null && $literal_prefixes_extendable,
+                            $string_context,
+                            $offset === $last_offset,
                         );
-
-                        if ($string_context !== null) {
-                            $removed_taints |= $string_context->getRemovedTaints();
-                            $position_removed_taints |= $string_context->getPositionRemovedTaints();
-                            ConcatAnalyzer::addPositionSinksForExpression($statements_analyzer, $string_context, $part);
-                        }
-
-                        foreach ($casted_part_type->parent_nodes as $parent_node) {
-                            $graph->addPath(
-                                $parent_node,
-                                $new_parent_node,
-                                'concat',
-                                $added_taints,
-                                $removed_taints,
-                                $position_removed_taints,
-                                $restored_taints,
-                            );
-                        }
+                        $parent_nodes[$parent_node->id] = $parent_node;
                     }
-                }
 
-                if ($from_type_variable) {
-                    $known_prefixes ??= $literal_prefixes;
-                }
+                    if ($casted_part_type->isFromTypeVariable()) {
+                        $known_prefixes ??= $literal_prefixes;
+                    }
 
-                if ($literal_prefixes_extendable) {
-                    $extended_prefixes = $casted_part_type->allStringLiterals()
-                        ? ConcatAnalyzer::concatLiterals(
-                            $literal_prefixes,
-                            ConcatAnalyzer::getLiteralValues($casted_part_type),
-                        )
-                        : null;
+                    if ($casted_part_type->allStringLiterals()) {
+                        $part_literals = ConcatAnalyzer::getLiteralValues($casted_part_type);
+                    }
 
-                    $literal_prefixes_extendable = $extended_prefixes !== null;
-                    $literal_prefixes = $extended_prefixes ?? $literal_prefixes;
+                    $single_part_type = $casted_part_type;
+                } else {
+                    $refinements = StringRefinement::concat($refinements ?? 0, 0);
                 }
 
                 if ($tracks_contexts) {
@@ -209,34 +161,30 @@ final class EncapsulatedStringAnalyzer
                         ? StringContext::getForExpression($statements_analyzer, $part)
                         : $string_context->afterExpression($statements_analyzer, $part);
                 }
+            }
 
-                $single_part_type = $casted_part_type;
-            } else {
-                $all_literals = false;
-                $literal_string = null;
-                $literal_prefixes_extendable = false;
+            if ($literal_prefixes_extendable) {
+                $extended_prefixes = $part_literals !== null
+                    ? ConcatAnalyzer::concatLiterals($literal_prefixes, $part_literals)
+                    : null;
+
+                $literal_prefixes_extendable = $extended_prefixes !== null;
+                $literal_prefixes = $extended_prefixes ?? $literal_prefixes;
             }
         }
 
-        if ($statements_analyzer->getDataFlowGraphWithSuppressed()) {
-            $statements_analyzer->node_data->setLiteralPrefixes($stmt, $known_prefixes ?? $literal_prefixes);
-        }
-
+        // only taints depend on what the string starts with and on the position of its parts
         if ($tracks_contexts) {
+            $statements_analyzer->node_data->setLiteralPrefixes($stmt, $known_prefixes ?? $literal_prefixes);
             $statements_analyzer->node_data->setStringContext($stmt, $string_context ?? StringContext::getUnknown());
         }
 
-        if ($has_never_part) {
-            $stmt_type = Type::getNever();
+        if ($never_part_type !== null) {
+            $stmt_type = CastAnalyzer::getNeverFrom($never_part_type);
         } elseif (count($stmt->parts) === 1 && $single_part_type !== null) {
             // e.g. "$int" is the same string as (string) $int
             $stmt_type = $single_part_type->setParentNodes($parent_nodes);
-        } elseif ($literal_string !== null) {
-            $stmt_type = new Union(
-                [Type::getAtomicStringFromLiteral($literal_string)],
-                ['parent_nodes' => $parent_nodes],
-            );
-        } elseif ($literal_prefixes_extendable && count($literal_prefixes) > 1) {
+        } elseif ($literal_prefixes_extendable && $literal_prefixes !== []) {
             // every part is a known literal string, so all of the string is
             $literal_types = [];
 
@@ -245,29 +193,11 @@ final class EncapsulatedStringAnalyzer
             }
 
             $stmt_type = new Union($literal_types, ['parent_nodes' => $parent_nodes]);
-        } elseif ($non_empty) {
-            if ($all_literals) {
-                $non_empty_type = new TNonEmptyNonspecificLiteralString();
-            } elseif ($non_falsy) {
-                $non_empty_type = new TNonFalsyString();
-            } else {
-                $non_empty_type = new TNonEmptyString();
-            }
-
-            $stmt_type = new Union([$non_empty_type], ['parent_nodes' => $parent_nodes]);
-        } elseif ($all_literals) {
-            $stmt_type = new Union(
-                [new TNonspecificLiteralString()],
-                ['parent_nodes' => $parent_nodes],
-            );
         } else {
-            $stmt_type = new Union(
-                [new TString()],
-                ['parent_nodes' => $parent_nodes],
-            );
+            $stmt_type = ConcatAnalyzer::getTypeFromRefinements($refinements ?? 0)->setParentNodes($parent_nodes);
         }
 
-        if ($from_type_variable) {
+        if ($known_prefixes !== null) {
             $stmt_type = $stmt_type->setFromTypeVariable(true);
         }
 
@@ -277,40 +207,149 @@ final class EncapsulatedStringAnalyzer
     }
 
     /**
-     * An int that is never 0 is never "0" as a string either
+     * Makes the value of a part, converted to $casted_part_type, flow into the string, and returns the node it flows to
      *
-     * @psalm-pure
+     * @param list<string> $prefixes the literal strings the parts before it can start with
+     * @param bool $complete whether $prefixes are all of the text before it
+     * @param StringContext|null $string_context where that text ends, null for the first part or without a taint graph
      */
-    private static function isIntWithoutZero(Union $part_type): bool
-    {
-        foreach ($part_type->getAtomicTypes() as $atomic) {
-            if (!($atomic instanceof TLiteralInt && $atomic->value !== 0)
-                && !($atomic instanceof TIntRange
-                    && (($atomic->min_bound !== null && $atomic->min_bound > 0)
-                        || ($atomic->max_bound !== null && $atomic->max_bound < 0)))
-            ) {
-                return false;
+    private static function addPartFlow(
+        StatementsAnalyzer $statements_analyzer,
+        TaintFlowGraph|CombinedFlowGraph|VariableUseGraph $graph,
+        Context $context,
+        PhpParser\Node\Scalar\InterpolatedString $stmt,
+        Expr $part,
+        Union $part_type,
+        Union $casted_part_type,
+        array $prefixes,
+        bool $complete,
+        ?StringContext $string_context,
+        bool $is_last,
+    ): DataFlowNode {
+        $location = new CodeLocation($statements_analyzer, $part);
+
+        $new_parent_node = DataFlowNode::getForAssignment('concat', $location);
+        $graph->addNode($new_parent_node);
+
+        [$added_taints, $removed_taints] = $statements_analyzer->getHandlerTaints($stmt, $context);
+
+        $taints = $added_taints & ~$removed_taints;
+        if ($taints !== 0 && !$graph instanceof VariableUseGraph) {
+            $graph->addSource($new_parent_node->setTaints($taints));
+        }
+
+        if (!$casted_part_type->parent_nodes) {
+            return $new_parent_node;
+        }
+
+        $position_removed_taints = 0;
+        $restored_taints = 0;
+
+        if ($statements_analyzer->taint_flow_graph) {
+            // After the start of a URL fixing its server, the part can't choose it. What the part's own
+            // start fixed holds only if nothing is before it (see TaintShadows).
+            $position_removed_taints = ConcatAnalyzer::getTaintsRemovedAfterUrlOrigins($prefixes);
+            $restored_taints = TaintShadows::restoredBy($prefixes, $complete);
+
+            // a value in a string literal (`"[@id='$id']"`) can only change an XPath query by ending it
+            if ($complete && !$is_last && ConcatAnalyzer::isQuotedValue($statements_analyzer, $prefixes, $part)) {
+                $removed_taints |= TaintKind::INPUT_XPATH;
             }
         }
 
-        return true;
+        if ($string_context !== null) {
+            $removed_taints |= $string_context->getRemovedTaints();
+            $position_removed_taints |= $string_context->getPositionRemovedTaints();
+
+            if ($string_context->getSinkTaints() !== 0) {
+                ConcatAnalyzer::addPositionSinks(
+                    $statements_analyzer,
+                    [$string_context],
+                    $casted_part_type->parent_nodes,
+                    $part_type->getTaintsToRemove($statements_analyzer->codebase->getInputTaints()),
+                    $location,
+                );
+            }
+        }
+
+        foreach ($casted_part_type->parent_nodes as $parent_node) {
+            $graph->addPath(
+                $parent_node,
+                $new_parent_node,
+                'concat',
+                $added_taints,
+                $removed_taints,
+                $position_removed_taints,
+                $restored_taints,
+            );
+        }
+
+        return $new_parent_node;
     }
 
     /**
-     * @psalm-pure
+     * Report a part that may not convert to a string, as a concatenation with it does
      */
-    private static function isNonEmpty(Union $casted_part_type): bool
-    {
-        foreach ($casted_part_type->getAtomicTypes() as $atomic) {
-            if (!$atomic instanceof TNonEmptyString
-                && !$atomic instanceof TNonEmptyNonspecificLiteralString
-                && !($atomic instanceof TLiteralString && $atomic->value !== '')
-            ) {
-                return false;
-            }
+    private static function reportMixedPart(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        Expr $part,
+        Union $part_type,
+    ): void {
+        if ($part_type->hasMixed()) {
+            ConcatAnalyzer::reportMixedOperand(
+                $statements_analyzer,
+                $context,
+                $part,
+                $part_type,
+                'Interpolated value cannot be mixed',
+            );
+
+            return;
         }
 
-        return true;
+        if (ConcatAnalyzer::hasNonStringTemplateParam($part_type)) {
+            IssueBuffer::maybeAdd(
+                new MixedOperand(
+                    'Interpolated value cannot be a non-string template param',
+                    new CodeLocation($statements_analyzer, $part),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
+    }
+
+    /**
+     * The interpolated values are counted once as not mixed, as a concatenation counts, unless one of them is mixed
+     */
+    private static function countNonMixed(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Scalar\InterpolatedString $stmt,
+    ): void {
+        $has_value = false;
+
+        foreach ($stmt->parts as $part) {
+            if (!$part instanceof Expr) {
+                continue;
+            }
+
+            $part_type = $statements_analyzer->node_data->getType($part);
+
+            if ($part_type === null) {
+                continue;
+            }
+
+            if ($part_type->hasMixed()) {
+                return;
+            }
+
+            $has_value = true;
+        }
+
+        if ($has_value) {
+            $statements_analyzer->countMixed($context, false);
+        }
     }
 
     /**
@@ -319,7 +358,7 @@ final class EncapsulatedStringAnalyzer
     private static function checkDollarBraceInterpolation(StatementsAnalyzer $statements_analyzer, Expr $part): void
     {
         $start = (int) $part->getAttribute('startFilePos');
-        $contents = $statements_analyzer->getCodebase()->getFileContents($statements_analyzer->getFilePath());
+        $contents = $statements_analyzer->codebase->getFileContents($statements_analyzer->getFilePath());
 
         // `"{${expr}}"` is still allowed
         if (substr($contents, $start, 2) === '${' && ($start === 0 || $contents[$start - 1] !== '{')) {

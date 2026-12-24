@@ -12,6 +12,7 @@ use Psalm\Internal\Analyzer\FunctionAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
+use Psalm\Internal\PhpVisitor\SimpleNameResolver;
 use Psalm\Issue\UndefinedConstant;
 use Psalm\IssueBuffer;
 use Psalm\Type;
@@ -36,19 +37,19 @@ final class MagicConstAnalyzer
         if ($stmt instanceof PhpParser\Node\Scalar\MagicConst\Line) {
             $statements_analyzer->node_data->setType($stmt, Type::getIntRange(1, null));
         } elseif ($stmt instanceof PhpParser\Node\Scalar\MagicConst\Class_) {
-            $codebase = $statements_analyzer->getCodebase();
-
             if (!$context->self) {
                 IssueBuffer::maybeAdd(
                     new UndefinedConstant(
                         'Cannot get __class__ outside a class',
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
 
                 $statements_analyzer->node_data->setType($stmt, Type::getClassString());
             } else {
+                $codebase = $statements_analyzer->codebase;
+
                 if ($codebase->alter_code) {
                     $codebase->classlikes->handleClassLikeReferenceInMigration(
                         $codebase,
@@ -67,7 +68,7 @@ final class MagicConstAnalyzer
                 IssueBuffer::maybeAdd(
                     new UndefinedConstant(
                         'Cannot get __namespace__ outside a namespace',
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -79,14 +80,13 @@ final class MagicConstAnalyzer
         ) {
             $source = $statements_analyzer->getSource();
             if ($source instanceof MethodAnalyzer) {
-                if ($stmt instanceof PhpParser\Node\Scalar\MagicConst\Function_) {
-                    $statements_analyzer->node_data->setType($stmt, Type::getString($source->getMethodName()));
-                } else {
-                    $statements_analyzer->node_data->setType(
-                        $stmt,
-                        Type::getString($source->getCorrectlyCasedMethodId()),
-                    );
-                }
+                $method_name = SimpleNameResolver::getWrittenMethodName($source->getFunctionLikeNode());
+                $statements_analyzer->node_data->setType(
+                    $stmt,
+                    Type::getString($stmt instanceof PhpParser\Node\Scalar\MagicConst\Function_
+                        ? $method_name
+                        : $source->getFQCLN() . '::' . $method_name),
+                );
             } elseif ($source instanceof FunctionAnalyzer) {
                 $statements_analyzer->node_data->setType($stmt, Type::getString($source->getCorrectlyCasedMethodId()));
             } elseif ($source instanceof ClosureAnalyzer && ($hook_id = $source->getPropertyHookId()) !== null) {

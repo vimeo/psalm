@@ -7,17 +7,21 @@ namespace Psalm\Internal\Type;
 use Psalm\Internal\Codebase\StringContext;
 use Psalm\Type\TaintKind;
 
-use function array_fill;
+use function array_map;
 use function chr;
 use function count;
+use function count_chars;
 use function ctype_alnum;
 use function ctype_digit;
+use function ctype_xdigit;
 use function hexdec;
+use function implode;
 use function in_array;
 use function ord;
 use function preg_match;
+use function range;
 use function str_contains;
-use function str_split;
+use function strcspn;
 use function strlen;
 use function strpbrk;
 use function strpos;
@@ -54,7 +58,8 @@ final class PatternCharacters
         TaintKind::INPUT_INCLUDE => "/\\.\0",
         TaintKind::INPUT_UNSERIALIZE => ':',
         TaintKind::INPUT_URL_COMPONENT => "/?&#%=;+\\ ",
-        TaintKind::INPUT_URL_PATH => '.',
+        // a URL path resolves `%2e` as a dot, so `%2e%2e` is a `..` segment too
+        TaintKind::INPUT_URL_PATH => '.%',
         TaintKind::INPUT_HEADER => "\r\n",
         TaintKind::INPUT_COOKIE => ";,= \r\n",
         TaintKind::INPUT_HTML_ATTRIBUTE => " \t\n\r\x0C>",
@@ -67,16 +72,26 @@ final class PatternCharacters
     private const TAINTS_OF_A_TRAILING_NEWLINE = TaintKind::INPUT_HEADER | TaintKind::INPUT_COOKIE;
 
     /**
+     * The characters every URL parser keeps in a path segment as they are, apart from the dot: no whitespace or control
+     * character a parser strips, no `;` some servers end a segment with (`..;x`), no `/`, `\`, `?`, `#` or `%`, and
+     * no byte of a multibyte character
+     */
+    public const URL_SEGMENT_CHARACTERS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_~-';
+
+    /**
      * The characters a value can hold and still be no SQL or shell syntax: a word, a number, a dotted name; for a
      * shell argument, a path too. A trailing newline ends a shell command.
      */
     private const SQL_SAFE_CHARACTERS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.';
     private const SHELL_SAFE_CHARACTERS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.,:/=+@%';
 
-    /** @var array<int, bool> the bytes the pattern matches so far */
-    private array $chars;
+    /** the bytes the pattern matches so far, some of them several times */
+    private string $chars = '';
 
     private int $offset = 0;
+
+    /** whether every string the pattern matches holds a character of URL_SEGMENT_CHARACTERS */
+    private bool $holds_segment_character = false;
 
     /**
      * @psalm-capabilities read-props
@@ -87,7 +102,6 @@ final class PatternCharacters
         private readonly bool $dot_all,
         private readonly bool $unicode,
     ) {
-        $this->chars = array_fill(0, 256, false);
     }
 
     /**
@@ -105,14 +119,10 @@ final class PatternCharacters
 
         [$chars, $trailing_newline] = $characters;
 
-        $removed_taints = 0;
+        $removed_taints = self::getTaintsNotIn($chars);
 
-        foreach (self::TAINT_CHARACTERS as $taint => $needed) {
-            if (!self::holdsAnyOf($chars, $needed)
-                && !($trailing_newline && ($taint & self::TAINTS_OF_A_TRAILING_NEWLINE) !== 0)
-            ) {
-                $removed_taints |= $taint;
-            }
+        if ($trailing_newline) {
+            $removed_taints &= ~self::TAINTS_OF_A_TRAILING_NEWLINE;
         }
 
         if (self::holdsOnly($chars, self::SQL_SAFE_CHARACTERS)) {
@@ -127,6 +137,48 @@ final class PatternCharacters
     }
 
     /**
+     * The taints that need a character a string holding only $characters doesn't have
+     *
+     * @psalm-pure
+     */
+    public static function getTaintsNotIn(string $characters): int
+    {
+        $removed_taints = 0;
+
+        foreach (self::TAINT_CHARACTERS as $taint => $needed) {
+            if (strcspn($needed, $characters) === strlen($needed)) {
+                $removed_taints |= $taint;
+            }
+        }
+
+        return $removed_taints;
+    }
+
+    /**
+     * The taints a string matching $pattern can't carry as long as it stays whole. One of dots and
+     * URL_SEGMENT_CHARACTERS only, holding one of these at least, is no `.` or `..` segment of a URL path, nor makes
+     * one with what is put before or after it: the segment it is in holds that character, which no URL parser removes
+     * (`url_path`). A part cut out of it (`substr()`, `rtrim()`) can be one, so these taints keep their shadows (see
+     * TaintShadows): a builtin cutting the string gives them back.
+     *
+     * @psalm-pure
+     */
+    public static function getTaintsRemovedWhileWhole(string $pattern): int
+    {
+        $characters = self::getCharacters($pattern);
+
+        if ($characters === null) {
+            return 0;
+        }
+
+        [$chars, , $holds_segment_character] = $characters;
+
+        return $holds_segment_character && self::holdsOnly($chars, self::URL_SEGMENT_CHARACTERS . '.')
+            ? TaintKind::INPUT_URL_PATH
+            : 0;
+    }
+
+    /**
      * The taints a string matching $pattern can't carry because of how the pattern makes it start: a pattern such as
      * `~^https?://~` or `~^/~` fixes the scheme of a URL. Only literals, `x?` and a first group of alternatives
      * (`^(?:https|mailto):`) are understood.
@@ -135,32 +187,16 @@ final class PatternCharacters
      */
     public static function getTaintsRemovedByStart(string $pattern): int
     {
-        if (strlen($pattern) < 3 || ctype_alnum($pattern[0]) || $pattern[0] === '\\' || $pattern[0] === ' ') {
+        $anchored = self::splitAnchoredAtStart($pattern);
+
+        if ($anchored === null) {
             return 0;
         }
 
-        $closing_delimiter = ['(' => ')', '[' => ']', '{' => '}', '<' => '>'][$pattern[0]] ?? $pattern[0];
-        $end = strrpos($pattern, $closing_delimiter);
+        [$body, , $offset] = $anchored;
 
-        if ($end === false || $end === 0) {
-            return 0;
-        }
-
-        $modifiers = substr($pattern, $end + 1);
-        $body = substr($pattern, 1, $end - 1);
-
-        // m anchors every line, x changes what whitespace means
-        if (strspn($modifiers, 'iusDUSA') !== strlen($modifiers)) {
-            return 0;
-        }
-
-        if (str_contains($modifiers, 'A')) {
-            $offset = 0;
-        } elseif (($body[0] ?? '') === '^') {
-            $offset = 1;
-        } elseif (substr($body, 0, 2) === '\\A') {
-            $offset = 2;
-        } else {
+        // `^a|b` is `(^a)|b`: only its first alternative is anchored
+        if (self::hasTopLevelAlternative($body)) {
             return 0;
         }
 
@@ -205,6 +241,44 @@ final class PatternCharacters
         }
 
         return TaintKind::INPUT_URL_SCHEME;
+    }
+
+    /**
+     * Whether $body has a `|` outside any group or class; `\Q...\E` isn't understood, so it counts as one
+     *
+     * @psalm-pure
+     */
+    private static function hasTopLevelAlternative(string $body): bool
+    {
+        $depth = 0;
+
+        for ($offset = 0, $length = strlen($body); $offset < $length; $offset++) {
+            $char = $body[$offset];
+
+            if ($char === '\\') {
+                if (($body[$offset + 1] ?? '') === 'Q') {
+                    return true;
+                }
+
+                $offset++;
+            } elseif ($char === '[') {
+                // a `]` right after `[` or `[^` is a literal
+                $offset += ($body[$offset + 1] ?? '') === '^' ? 2 : 1;
+                $offset += ($body[$offset] ?? '') === ']' ? 1 : 0;
+
+                while ($offset < $length && $body[$offset] !== ']') {
+                    $offset += $body[$offset] === '\\' ? 2 : 1;
+                }
+            } elseif ($char === '(') {
+                $depth++;
+            } elseif ($char === ')') {
+                $depth--;
+            } elseif ($char === '|' && $depth === 0) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -265,52 +339,22 @@ final class PatternCharacters
     }
 
     /**
-     * The bytes a string matching $pattern can hold, and whether it can end with a newline the pattern doesn't
-     * match (`$` matches before one), or null if the analysis can't tell
+     * The bytes a string matching $pattern can hold, whether it can end with a newline the pattern doesn't match (`$`
+     * matches before one), and whether it always holds a character of URL_SEGMENT_CHARACTERS, or null if the analysis
+     * can't tell
      *
-     * @return array{array<int, bool>, bool}|null
+     * @return array{string, bool, bool}|null
      * @psalm-pure
      */
-    public static function getCharacters(string $pattern): ?array
+    private static function getCharacters(string $pattern): ?array
     {
-        if (strlen($pattern) < 3) {
+        $anchored = self::splitAnchoredAtStart($pattern);
+
+        if ($anchored === null) {
             return null;
         }
 
-        $delimiter = $pattern[0];
-
-        if (ctype_alnum($delimiter) || $delimiter === '\\' || $delimiter === ' ') {
-            return null;
-        }
-
-        $closing_delimiter = ['(' => ')', '[' => ']', '{' => '}', '<' => '>'][$delimiter] ?? $delimiter;
-        $end = strrpos($pattern, $closing_delimiter);
-
-        if ($end === false || $end === 0) {
-            return null;
-        }
-
-        $modifiers = substr($pattern, $end + 1);
-
-        for ($i = 0, $length = strlen($modifiers); $i < $length; $i++) {
-            // m anchors every line, x changes what whitespace means
-            if (!in_array($modifiers[$i], ['i', 'u', 's', 'D', 'U', 'S', 'A'], true)) {
-                return null;
-            }
-        }
-
-        $body = substr($pattern, 1, $end - 1);
-
-        // anchored at the start
-        if (str_contains($modifiers, 'A')) {
-            $start = 0;
-        } elseif (($body[0] ?? '') === '^') {
-            $start = 1;
-        } elseif (substr($body, 0, 2) === '\\A') {
-            $start = 2;
-        } else {
-            return null;
-        }
+        [$body, $modifiers, $start] = $anchored;
 
         // anchored at the end, with or without a trailing newline
         if (substr($body, -2) === '\\z' && !self::isEscaped($body, strlen($body) - 2)) {
@@ -337,37 +381,67 @@ final class PatternCharacters
             return null;
         }
 
-        return [$matcher->chars, $trailing_newline];
+        return [$matcher->chars, $trailing_newline, $matcher->holds_segment_character];
     }
 
     /**
-     * @param array<int, bool> $chars
+     * The body of $pattern, its modifiers and the offset in the body of what comes after the start anchor; null if
+     * the pattern isn't anchored at the start, or has a modifier that isn't understood
+     *
+     * @return array{string, string, int}|null
      * @psalm-pure
      */
-    private static function holdsAnyOf(array $chars, string $needed): bool
+    private static function splitAnchoredAtStart(string $pattern): ?array
     {
-        for ($i = 0, $length = strlen($needed); $i < $length; $i++) {
-            if ($chars[ord($needed[$i])]) {
-                return true;
-            }
+        if (strlen($pattern) < 3 || ctype_alnum($pattern[0]) || $pattern[0] === '\\' || $pattern[0] === ' ') {
+            return null;
         }
 
-        return false;
+        $closing_delimiter = ['(' => ')', '[' => ']', '{' => '}', '<' => '>'][$pattern[0]] ?? $pattern[0];
+        $end = strrpos($pattern, $closing_delimiter);
+
+        if ($end === false || $end === 0) {
+            return null;
+        }
+
+        $modifiers = substr($pattern, $end + 1);
+
+        // m anchors every line, x changes what whitespace means
+        if (strspn($modifiers, 'iusDUSA') !== strlen($modifiers)) {
+            return null;
+        }
+
+        $body = substr($pattern, 1, $end - 1);
+
+        if (str_contains($modifiers, 'A')) {
+            return [$body, $modifiers, 0];
+        }
+
+        if (($body[0] ?? '') === '^') {
+            return [$body, $modifiers, 1];
+        }
+
+        return substr($body, 0, 2) === '\\A' ? [$body, $modifiers, 2] : null;
     }
 
     /**
-     * @param array<int, bool> $chars
      * @psalm-pure
      */
-    private static function holdsOnly(array $chars, string $allowed): bool
+    private static function holdsOnly(string $chars, string $allowed): bool
     {
-        foreach ($chars as $byte => $held) {
-            if ($held && strpos($allowed, chr($byte)) === false) {
-                return false;
-            }
-        }
+        return strspn($chars, $allowed) === strlen($chars);
+    }
 
-        return true;
+    /**
+     * The bytes from $from to $to, both included
+     *
+     * @param int<0, 255> $from
+     * @param int<0, 255> $to
+     * @psalm-pure
+     */
+    private static function getBytes(int $from, int $to): string
+    {
+        return implode('', array_map(chr(...), range($from, $to)));
     }
 
     /**
@@ -408,8 +482,33 @@ final class PatternCharacters
                 continue;
             }
 
-            if (!$this->parseAtom() || !$this->parseQuantifier()) {
+            // the characters of the atom alone
+            $chars = $this->chars;
+            $this->chars = '';
+
+            if (!$this->parseAtom()) {
                 return false;
+            }
+
+            $atom_chars = $this->chars;
+            $this->chars .= $chars;
+
+            $min_repeats = $this->parseQuantifier();
+
+            if ($min_repeats === null) {
+                return false;
+            }
+
+            // every match holds a character of a class, a literal or an escape outside a group that is there at
+            // least once; a group may match nothing it holds (`(?:a|)`), an anchor (`\b`) holds no character, and a
+            // quantifier after a multibyte character repeats all of its bytes, not the last one
+            if (!$in_group
+                && $char !== '('
+                && $min_repeats > 0
+                && $atom_chars !== ''
+                && self::holdsOnly($atom_chars, self::URL_SEGMENT_CHARACTERS)
+            ) {
+                $this->holds_segment_character = true;
             }
         }
 
@@ -417,6 +516,8 @@ final class PatternCharacters
     }
 
     /**
+     * Called with no character in $this->chars, leaves those of the atom in it
+     *
      * @psalm-external-mutation-free
      */
     private function parseAtom(): bool
@@ -461,11 +562,7 @@ final class PatternCharacters
         if ($char === '.') {
             $this->offset++;
 
-            for ($byte = 0; $byte < 256; $byte++) {
-                if ($byte !== 10 || $this->dot_all) {
-                    $this->chars[$byte] = true;
-                }
-            }
+            $this->chars = count_chars($this->dot_all ? '' : "\n", 4);
 
             return true;
         }
@@ -479,32 +576,38 @@ final class PatternCharacters
         }
 
         $this->offset++;
-        $this->addChar($char);
+        $this->addChars($char);
 
         return true;
     }
 
     /**
      * `*`, `+`, `?`, `{n}`, `{n,}` or `{n,m}`, maybe lazy or possessive: they repeat what the atom matches, so the
-     * characters stay the same
+     * characters stay the same. The fewest times the atom is there (1 without a quantifier), null if the analysis
+     * can't tell.
      *
      * @psalm-external-mutation-free
      */
-    private function parseQuantifier(): bool
+    private function parseQuantifier(): ?int
     {
         $char = $this->body[$this->offset] ?? '';
 
-        if ($char === '*' || $char === '+' || $char === '?') {
+        if ($char === '*' || $char === '?') {
             $this->offset++;
+            $min_repeats = 0;
+        } elseif ($char === '+') {
+            $this->offset++;
+            $min_repeats = 1;
         } elseif ($char === '{') {
-            // a brace that doesn't start a quantifier is a literal
-            if (preg_match('/\G\{(\d+(,\d*)?|,\d+)\}/', $this->body, $matches, 0, $this->offset) !== 1) {
-                return false;
+            // a brace that doesn't start a quantifier is a literal; `{,m}` is `{0,m}`
+            if (preg_match('/\G\{(?:(\d+)(?:,\d*)?|,\d+)\}/', $this->body, $matches, 0, $this->offset) !== 1) {
+                return null;
             }
 
-            $this->offset += strlen($matches[0] ?? '');
+            $this->offset += strlen($matches[0]);
+            $min_repeats = (int) ($matches[1] ?? 0);
         } else {
-            return true;
+            return 1;
         }
 
         $next = $this->body[$this->offset] ?? '';
@@ -513,7 +616,7 @@ final class PatternCharacters
             $this->offset++;
         }
 
-        return true;
+        return $min_repeats;
     }
 
     /**
@@ -529,9 +632,6 @@ final class PatternCharacters
             $this->offset++;
         }
 
-        // the characters of the class, collected in $this->chars
-        $chars = $this->chars;
-        $this->chars = array_fill(0, 256, false);
         $first = true;
 
         while (true) {
@@ -540,7 +640,6 @@ final class PatternCharacters
             }
 
             $char = $this->body[$this->offset];
-
 
             if ($char === ']' && !$first) {
                 $this->offset++;
@@ -595,28 +694,20 @@ final class PatternCharacters
                     return false;
                 }
 
-                for ($byte = ord($from); $byte <= ord($to); $byte++) {
-                    $this->addChar(chr($byte));
-                }
+                $this->addChars(self::getBytes(ord($from), ord($to)));
             } else {
-                $this->addChar($from);
+                $this->addChars($from);
             }
         }
 
-        if ($negated && $this->unicode) {
-            // a character that isn't one of those listed can be any multibyte one
-            for ($byte = 128; $byte < 256; $byte++) {
-                $this->chars[$byte] = false;
+        if ($negated) {
+            $this->chars = count_chars($this->chars, 4);
+
+            if ($this->unicode) {
+                // a character that isn't one of those listed can be any multibyte one
+                $this->chars .= self::getBytes(128, 255);
             }
         }
-
-        foreach ($this->chars as $byte => $held) {
-            if ($held !== $negated) {
-                $chars[$byte] = true;
-            }
-        }
-
-        $this->chars = $chars;
 
         return true;
     }
@@ -636,39 +727,22 @@ final class PatternCharacters
             's' => " \t\n\r\x0B\x0C",
             // vertical whitespace, also the multibyte NEL and line and paragraph separators
             'v' => "\n\r\x0B\x0C\x85",
+            // everything but a few characters
+            'D', 'W', 'S' => self::getBytes(0, 255),
+            // a position
+            'b', 'B' => '',
             default => null,
         };
 
         if ($set !== null) {
             $this->offset += 2;
 
-            foreach (str_split($set) as $char) {
-                $this->chars[ord($char)] = true;
-            }
+            $this->chars .= $set;
 
             if (($escape === 'w' || $escape === 'v') && $this->unicode) {
                 // the letters of other scripts, the multibyte separators
-                for ($byte = 128; $byte < 256; $byte++) {
-                    $this->chars[$byte] = true;
-                }
+                $this->chars .= self::getBytes(128, 255);
             }
-
-            return true;
-        }
-
-        if ($escape === 'D' || $escape === 'W' || $escape === 'S') {
-            // everything but a few characters
-            $this->offset += 2;
-
-            for ($byte = 0; $byte < 256; $byte++) {
-                $this->chars[$byte] = true;
-            }
-
-            return true;
-        }
-
-        if ($escape === 'b' || $escape === 'B') {
-            $this->offset += 2;
 
             return true;
         }
@@ -679,7 +753,7 @@ final class PatternCharacters
             return false;
         }
 
-        $this->addChar($literal);
+        $this->addChars($literal);
 
         return true;
     }
@@ -701,7 +775,8 @@ final class PatternCharacters
         if ($escape === 'x') {
             $hex = substr($this->body, $this->offset + 2, 2);
 
-            if (strlen($hex) !== 2 || !ctype_alnum($hex) || hexdec($hex) > 255) {
+            // `\x3` followed by anything else is a character too
+            if (strlen($hex) !== 2 || !ctype_xdigit($hex)) {
                 return null;
             }
 
@@ -735,13 +810,8 @@ final class PatternCharacters
     /**
      * @psalm-external-mutation-free
      */
-    private function addChar(string $char): void
+    private function addChars(string $chars): void
     {
-        $this->chars[ord($char)] = true;
-
-        if ($this->case_insensitive) {
-            $this->chars[ord(strtolower($char))] = true;
-            $this->chars[ord(strtoupper($char))] = true;
-        }
+        $this->chars .= $this->case_insensitive ? $chars . strtolower($chars) . strtoupper($chars) : $chars;
     }
 }

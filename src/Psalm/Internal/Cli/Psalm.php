@@ -14,15 +14,18 @@ use Psalm\Exception\ConfigCreationException;
 use Psalm\Exception\ConfigException;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\BaselineMatcher;
+use Psalm\Internal\CacheMode;
 use Psalm\Internal\CliUtils;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\ReferenceMapGenerator;
 use Psalm\Internal\Composer;
+use Psalm\Internal\Deadline;
 use Psalm\Internal\ErrorHandler;
+use Psalm\Internal\Fork\ThreadCount;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Mcp\ProcessGroup;
 use Psalm\Internal\Perf;
-use Psalm\Internal\Preloader;
 use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
 use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\Provider\FileReferenceCacheProvider;
@@ -30,6 +33,8 @@ use Psalm\Internal\Provider\FileStorageCacheProvider;
 use Psalm\Internal\Provider\ParserCacheProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\Stubs\Generator\StubsGenerator;
+use Psalm\Internal\Testing\TestRun;
+use Psalm\Internal\VersionUtils;
 use Psalm\IssueBuffer;
 use Psalm\Progress\DebugProgress;
 use Psalm\Progress\DefaultProgress;
@@ -39,6 +44,7 @@ use Psalm\Progress\VoidProgress;
 use Psalm\Report;
 use Psalm\Report\ReportOptions;
 use ReflectionClass;
+use RuntimeException;
 use Symfony\Component\Filesystem\Path;
 use Throwable;
 
@@ -53,7 +59,6 @@ use function array_sum;
 use function array_values;
 use function chdir;
 use function count;
-use function ctype_digit;
 use function defined;
 use function dirname;
 use function extension_loaded;
@@ -64,33 +69,32 @@ use function function_exists;
 use function fwrite;
 use function gc_collect_cycles;
 use function gc_disable;
+use function getcwd;
 use function getenv;
 use function implode;
 use function in_array;
 use function ini_get;
 use function is_array;
 use function is_dir;
-use function is_int;
 use function is_string;
 use function json_encode;
-use function max;
 use function microtime;
 use function mkdir;
 use function number_format;
 use function opcache_get_status;
 use function parse_url;
 use function preg_match;
-use function preg_replace;
+use function realpath;
 use function setlocale;
 use function sort;
 use function str_starts_with;
 use function strlen;
 use function strval;
-use function substr;
 use function trim;
 use function wordwrap;
 
 use const DIRECTORY_SEPARATOR;
+use const JSON_INVALID_UTF8_SUBSTITUTE;
 use const JSON_THROW_ON_ERROR;
 use const LC_CTYPE;
 use const PHP_EOL;
@@ -103,10 +107,12 @@ use const STDERR;
 require_once __DIR__ . '/../ErrorHandler.php';
 require_once __DIR__ . '/../CliUtils.php';
 require_once __DIR__ . '/../Composer.php';
+require_once __DIR__ . '/../Deadline.php';
 require_once __DIR__ . '/../IncludeCollector.php';
 require_once __DIR__ . '/../../IssueBuffer.php';
 require_once __DIR__ . '/../../Report.php';
 require_once __DIR__ . '/IdeDetector.php';
+require_once __DIR__ . '/OverlayExitGuard.php';
 require_once __DIR__ . '/../Perf/Collector.php';
 require_once __DIR__ . '/../Mcp/ProcessGroup.php';
 
@@ -155,6 +161,7 @@ final class Psalm
         'no-reflection-cache',
         'no-file-cache',
         'no-reference-cache',
+        'read-only-cache',
         'output-format:',
         'plugin:',
         'report:',
@@ -166,9 +173,12 @@ final class Psalm
         'stats',
         'threads:',
         'scan-threads:',
+        'timeout:',
         'update-baseline',
         'use-baseline:',
         'use-ini-defaults',
+        'test::',
+        'test-receipt:',
         'version',
         'php-version:',
         'generate-json-map:',
@@ -191,6 +201,10 @@ final class Psalm
         'dump-taint-graph:',
         'find-unused-psalm-suppress',
         'error-level:',
+        'record-references',
+        'overlay:',
+        'overlays-from:',
+        'overlay-timeout:',
     ];
 
     /**
@@ -206,6 +220,10 @@ final class Psalm
 
         ErrorHandler::install($argv);
 
+        $overlay_mode = OverlayExitGuard::installIfRequested($argv);
+        // overlay paths are relative to where psalm was started, before it changes to the project root
+        $overlay_cwd = (string) getcwd();
+
         $args = array_slice($argv, 1);
 
         // get options from command line
@@ -220,6 +238,10 @@ final class Psalm
             $options['debug'] = false;
         }
 
+        if ($overlay_mode) {
+            OverlayExitGuard::rejectOptions($options);
+        }
+
         self::forwardCliCall($options, $argv);
 
         CliUtils::rejectUnrecognisedOptions($args, self::SHORT_OPTIONS, self::LONG_OPTIONS);
@@ -227,6 +249,9 @@ final class Psalm
         self::startPerformanceCollector($options, $given_option_names);
 
         $min_type_coverage = self::parseMinTypeCoverageOption($options);
+
+        // before the autoloaders of the project, which may block too
+        self::startDeadline($options);
 
         CliUtils::setMemoryLimit($options);
 
@@ -239,19 +264,10 @@ final class Psalm
             'root' => 'r',
         ]);
 
-        if (isset($options['c']) && is_array($options['c'])) {
-            fwrite(STDERR, 'Too many config files provided' . PHP_EOL);
-            exit(1);
-        }
+        CliUtils::rejectSeveralConfigs($options);
 
         if (array_key_exists('h', $options)) {
             echo self::getHelpText();
-            /*
-            --shepherd[=endpoint]
-                Send analysis statistics to Shepherd server.
-                `endpoint` is the URL to the Shepherd server. It defaults to shepherd.dev
-            */
-
             exit;
         }
 
@@ -310,6 +326,8 @@ final class Psalm
             $config->cache_directory = null;
         }
 
+        $config->read_only_cache = isset($options['read-only-cache']);
+
         $config->min_type_coverage = $min_type_coverage ?? $config->min_type_coverage;
 
         $config->setIncludeCollector($include_collector);
@@ -323,7 +341,7 @@ final class Psalm
 
         $force_jit = $config->force_jit || isset($options['force-jit']);
         Perf\Collector::step('restart.check');
-        self::restart($options, $force_jit, $threads, $scanThreads, $progress);
+        self::restart($options, $force_jit, $threads, $scanThreads, $progress, $config);
 
         // after the restart: the process that restarts would print them too
         foreach ($config->config_warnings as $warning) {
@@ -341,6 +359,15 @@ final class Psalm
                 fwrite(STDERR, 'Only one baseline file can be created at a time' . PHP_EOL);
                 exit(1);
             }
+
+            if (!$config->allow_add_baseline_entries) {
+                fwrite(
+                    STDERR,
+                    'Cannot create the baseline: the config sets allowAddBaselineEntries="false". Fix the issues'
+                        . ' instead; --update-baseline removes the fixed ones from the baseline' . PHP_EOL,
+                );
+                exit(1);
+            }
         }
 
         // creating or updating the baseline is maintenance, so it doesn't check the type coverage
@@ -356,7 +383,16 @@ final class Psalm
             $config->min_type_coverage = null;
         }
 
-        $paths_to_check = CliUtils::getPathsToCheck($options['f'] ?? null);
+        $paths_to_check = CliUtils::getPathsToCheck($options['f'] ?? null, !$overlay_mode);
+
+        if ($overlay_mode && $paths_to_check !== null) {
+            OverlayExitGuard::fail(
+                'invalid_request',
+                'Paths cannot be given with overlays: the overlays name the files',
+            );
+        }
+
+        $receipt_path = self::initTest($options, $paths_to_check !== null, $overlay_cwd);
 
         if ($paths_to_check !== null && isset($options['min-type-coverage'])) {
             fwrite(STDERR, 'Cannot check the minimum type coverage when checking specific files' . PHP_EOL);
@@ -389,7 +425,7 @@ final class Psalm
             ? $options['find-references-to']
             : null;
 
-        self::configureShepherd($config, $options, $plugins);
+        self::configureShepherd($config, $options);
 
         if (isset($options['clear-cache'])) {
             self::clearCache($config);
@@ -409,8 +445,38 @@ final class Psalm
             self::clearGlobalCache($config);
         }
 
+        if ($overlay_mode) {
+            try {
+                $issue_baseline = ProjectBootstrap::readBaseline($options, $config);
+            } catch (ProjectBootstrapException $exception) {
+                OverlayExitGuard::fail('config', $exception->getMessage());
+            }
+        } else {
+            $issue_baseline = isset($options['i']) ? [] : self::readBaseline($options, $config, $paths_to_check);
+        }
+
         Perf\Collector::step('providers');
-        $providers = ProjectBootstrap::initProviders($options, $config, $current_dir);
+        $providers = ProjectBootstrap::initProviders(
+            $options,
+            $config,
+            $current_dir,
+            $overlay_mode || $config->read_only_cache ? CacheMode::ReadOnly : CacheMode::Persistent,
+        );
+
+        if (isset($options['record-references'])
+            && ($paths_to_check !== null || !$providers->file_reference_provider->cache?->writesToDisk())
+        ) {
+            fwrite(
+                STDERR,
+                '--record-references needs a full run that writes the cache: no paths, no --init, no --no-cache or'
+                    . ' --no-reference-cache, no noCache="true" in the config' . PHP_EOL,
+            );
+            exit(1);
+        }
+
+        if ($config->read_only_cache && $providers->file_storage_provider->cache?->isCold() === true) {
+            fwrite(STDERR, '--read-only-cache found no cache for this run: Psalm scans every file' . PHP_EOL);
+        }
 
         $stdout_report_options = self::initStdoutReportOptions($options, $show_info, $output_format, $in_ci);
 
@@ -420,17 +486,19 @@ final class Psalm
             $report_file_paths = [$report_file_paths];
         }
 
+        $file_report_options = ProjectAnalyzer::getFileReportOptions(
+            $report_file_paths,
+            isset($options['report-show-info'])
+                ? $options['report-show-info'] !== 'false' && $options['report-show-info'] !== '0'
+                : true,
+        );
+
         $project_analyzer = ProjectBootstrap::createProjectAnalyzer(
             $options,
             $config,
             $providers,
             $stdout_report_options,
-            ProjectAnalyzer::getFileReportOptions(
-                $report_file_paths,
-                isset($options['report-show-info'])
-                    ? $options['report-show-info'] !== 'false' && $options['report-show-info'] !== '0'
-                    : true,
-            ),
+            $file_report_options,
             $threads,
             $scanThreads,
             $progress,
@@ -438,10 +506,80 @@ final class Psalm
             $run_taint_analysis,
         );
 
+        $project_analyzer->record_references = isset($options['record-references']);
+
+        $project_analyzer->test_run = isset($options['test'])
+            ? new TestRun($project_analyzer->getCodebase(), $receipt_path)
+            : null;
+
         $start_time = microtime(true);
+
+        if ($overlay_mode) {
+            $rebootstrap = static function () use (
+                $path_to_config,
+                $current_dir,
+                $output_format,
+                $autoloaders,
+                $run_taint_analysis,
+                $options,
+                $include_collector,
+                $stdout_report_options,
+                $file_report_options,
+                $threads,
+                $scanThreads,
+                $progress,
+                $plugins,
+            ): ProjectAnalyzer {
+                $config = ProjectBootstrap::loadConfig(
+                    $path_to_config,
+                    $current_dir,
+                    $output_format,
+                    $autoloaders,
+                    $run_taint_analysis,
+                    $options,
+                );
+                $config->setIncludeCollector($include_collector);
+
+                // before the caches, which are keyed on the plugins
+                /** @var string $plugin_path */
+                foreach ($plugins as $plugin_path) {
+                    $config->addPluginPath($plugin_path);
+                }
+
+                return ProjectBootstrap::createProjectAnalyzer(
+                    $options,
+                    $config,
+                    ProjectBootstrap::initProviders($options, $config, $current_dir, CacheMode::ReadOnly),
+                    $stdout_report_options,
+                    $file_report_options,
+                    $threads,
+                    $scanThreads,
+                    $progress,
+                    null,
+                    $run_taint_analysis,
+                );
+            };
+
+            InternalCallMapHandler::getCallMap();
+
+            OverlayCommand::run(
+                $options,
+                $argv,
+                $overlay_cwd,
+                $project_analyzer,
+                $rebootstrap,
+                $include_collector,
+                $issue_baseline,
+            );
+        }
 
         if ($config->run_taint_analysis || $run_taint_analysis) {
             $is_diff = false;
+        }
+
+        $taint_flow_graph = $project_analyzer->getCodebase()->taint_flow_graph;
+        if ($taint_flow_graph !== null && isset($options['dump-taint-graph'])) {
+            $taint_flow_graph->keep_edges = true;
         }
 
         // Prime cache
@@ -449,7 +587,7 @@ final class Psalm
 
         if ($paths_to_check === null) {
             $project_analyzer->check($current_dir, $is_diff);
-        } elseif ($paths_to_check) {
+        } else {
             $project_analyzer->checkPaths($paths_to_check);
         }
 
@@ -465,8 +603,8 @@ final class Psalm
             self::storeTypeMap($providers, $config, $options['generate-json-map']);
         }
 
-        if (isset($options['generate-stubs'])) {
-            self::generateStubs($options, $providers, $project_analyzer);
+        if (isset($options['generate-stubs']) && is_string($options['generate-stubs'])) {
+            self::generateStubs($options['generate-stubs'], $providers, $project_analyzer);
         }
 
         Perf\Collector::stage('report');
@@ -478,7 +616,14 @@ final class Psalm
                 !$paths_to_check,
                 $start_time,
                 isset($options['stats']),
-                self::initBaseline($options, $config, $current_dir, $path_to_config, $paths_to_check),
+                self::getBaseline(
+                    $options,
+                    $config,
+                    $current_dir,
+                    $path_to_config,
+                    $paths_to_check,
+                    $issue_baseline,
+                ),
             );
         } else {
             self::autoGenerateConfig($project_analyzer, $current_dir, $init_source_dir, $vendor_dir);
@@ -521,42 +666,57 @@ final class Psalm
     }
 
     /** @return int<1, max> */
-    public static function getThreads(array $options, Config $config, bool $for_scan): int
-    {
+    public static function getThreads(
+        array $options,
+        Config $config,
+        bool $for_scan,
+        ?CpuCoreCounter $counter = null,
+    ): int {
         // validated before the platform checks, so that a wrong value is an error everywhere
         $scan_threads = self::parseThreadsOption($options, 'scan-threads');
         $analysis_threads = self::parseThreadsOption($options, 'threads');
 
-        if (defined('PHP_WINDOWS_VERSION_MAJOR')) {
-            // No support desired for Windows at the moment
-            return 1;
-        } elseif (!extension_loaded('pcntl') || !extension_loaded('posix') || !function_exists('pcntl_fork')) {
-            // the worker pool forks its workers and kills them with posix_kill()
-            return 1;
-        }
-
         $requested = $for_scan ? ($scan_threads ?? $analysis_threads) : $analysis_threads;
 
-        if (is_int($requested)) {
-            return $requested;
+        if ($requested === null || $requested === 'auto') {
+            // the default
+            $requested = isset($options['debug']) ? 1 : ($for_scan
+                ? $config->scan_threads ?? $config->relative_scan_threads
+                : $config->threads ?? $config->relative_threads) ?? 'auto';
         }
 
-        // not given, or `auto`: the default
-        if (isset($options['debug'])) {
+        if (defined('PHP_WINDOWS_VERSION_MAJOR')
+            || !extension_loaded('pcntl')
+            || !extension_loaded('posix')
+            || !function_exists('pcntl_fork')
+        ) {
+            // the worker pool forks its workers and kills them with posix_kill(); no support desired for Windows
+            if ($requested !== 'auto' && $requested !== 1) {
+                self::addThreadsNotice($config, 'Using 1 thread: forking isn\'t available');
+            }
+
             return 1;
         }
 
-        $config_threads = $for_scan ? $config->scan_threads : $config->threads;
+        $notices = [];
+        $threads = ThreadCount::resolve($requested, $notices, $counter);
 
-        if ($config_threads) {
-            return $config_threads;
+        foreach ($notices as $notice) {
+            self::addThreadsNotice($config, $notice);
         }
 
-        return max(1, (new CpuCoreCounter())->getCountWithFallback(1));
+        return $threads;
+    }
+
+    private static function addThreadsNotice(Config $config, string $notice): void
+    {
+        if (!in_array($notice, $config->config_warnings, true)) {
+            $config->config_warnings[] = $notice;
+        }
     }
 
     /**
-     * @return int<1, max>|'auto'|null null if the option isn't given
+     * @return int<1, max>|non-empty-string|null the number, or `auto`, `-N` or `N%`; null if the option isn't given
      */
     private static function parseThreadsOption(array $options, string $name): int|string|null
     {
@@ -564,20 +724,18 @@ final class Psalm
             return null;
         }
 
-        if ($options[$name] === 'auto') {
-            return 'auto';
+        $threads = is_string($options[$name]) ? ThreadCount::parse($options[$name]) : null;
+
+        if ($threads === null) {
+            fwrite(
+                STDERR,
+                '--' . $name . ' must be ' . ThreadCount::VALUES . ', got '
+                    . (is_string($options[$name]) ? '"' . $options[$name] . '"' : 'several values') . PHP_EOL,
+            );
+            exit(1);
         }
 
-        if (is_string($options[$name]) && ctype_digit($options[$name])) {
-            $threads = (int) $options[$name];
-
-            if ($threads >= 1) {
-                return $threads;
-            }
-        }
-
-        fwrite(STDERR, '--' . $name . ' expects a positive integer or "auto"' . PHP_EOL);
-        exit(1);
+        return $threads;
     }
 
     /**
@@ -605,14 +763,147 @@ final class Psalm
         exit(1);
     }
 
+    private static function startDeadline(array $options): void
+    {
+        if (!isset($options['timeout'])) {
+            return;
+        }
+
+        if (!is_string($options['timeout']) || !preg_match('/^[1-9][0-9]{0,8}\z/', $options['timeout'])) {
+            fwrite(STDERR, '--timeout expects a number of seconds, once' . PHP_EOL);
+            exit(1);
+        }
+
+        // these read or write what a stopped run leaves incomplete (the short options aren't synced yet)
+        $complete_run_options = [
+            'init',
+            'i',
+            'set-baseline',
+            'update-baseline',
+            'find-references-to',
+            'generate-stubs',
+            'generate-json-map',
+            'dump-taint-graph',
+            'test',
+        ];
+
+        foreach ($complete_run_options as $name) {
+            if (isset($options[$name])) {
+                fwrite(STDERR, '--timeout cannot be used with ' . ($name === 'i' ? '-' : '--') . $name . PHP_EOL);
+                exit(1);
+            }
+        }
+
+        Deadline::start((int) $options['timeout']);
+    }
+
+    /**
+     * @param array<string, false|list<false|string>|string> $options
+     * @param-out array<string, false|list<false|string>|string> $options
+     * @return ?string the absolute path of the receipt that `--test-receipt=PATH` asks for
+     */
+    private static function initTest(array &$options, bool $has_paths, string $cwd): ?string
+    {
+        $test = $options['test'] ?? null;
+        $receipt = $options['test-receipt'] ?? null;
+
+        if ($test === null && $receipt === null) {
+            return null;
+        }
+
+        $path = is_string($receipt) ? Path::makeAbsolute($receipt, $cwd) : null;
+        $error = match (true) {
+            $test === null => '--test-receipt needs --test',
+            $test !== false => '--test takes no value',
+            $path === null && $receipt !== null => '--test-receipt takes one path',
+            $path !== null && file_exists($path) => $path . ' already exists',
+            $has_paths || isset($options['set-baseline']) || isset($options['update-baseline'])
+                || isset($options['clear-cache']) || isset($options['clear-global-cache'])
+                || isset($options['consolidate-cache'])
+                => '--test cannot be combined with file paths, --set-baseline, --update-baseline, --clear-cache,'
+                    . ' --clear-global-cache or --consolidate-cache',
+            default => null,
+        };
+
+        if ($error !== null) {
+            fwrite(STDERR, $error . PHP_EOL);
+            exit(1);
+        }
+
+        // the baseline hides errors, and a server must not reuse the issues of this run, which hold its witnesses
+        $options['ignore-baseline'] = false;
+        $options['no-reference-cache'] = false;
+
+        return $path;
+    }
+
     /**
      * @psalm-capabilities read-globals|io
      */
     private static function initOutputFormat(array $options): string
     {
-        return isset($options['output-format']) && is_string($options['output-format'])
-            ? $options['output-format']
-            : self::findDefaultOutputFormat();
+        if (!isset($options['output-format']) || !is_string($options['output-format'])) {
+            return self::findDefaultOutputFormat();
+        }
+
+        $output_formats = self::getOutputFormats();
+
+        if (!in_array($options['output-format'], $output_formats, true)) {
+            fwrite(
+                STDERR,
+                'Unknown --output-format ' . $options['output-format'] . '. Available formats: '
+                    . implode(', ', $output_formats) . PHP_EOL,
+            );
+            exit(1);
+        }
+
+        return $options['output-format'];
+    }
+
+    /**
+     * @return list<string>
+     * @psalm-pure
+     */
+    private static function getOutputFormats(): array
+    {
+        $formats = [];
+        /** @var string $value */
+        foreach ((new ReflectionClass(Report::class))->getConstants() as $constant => $value) {
+            if (str_starts_with($constant, 'TYPE_')) {
+                $formats[] = $value;
+            }
+        }
+        sort($formats);
+
+        return $formats;
+    }
+
+    /**
+     * The absolute path of the directory that keeps Psalm's compiled code, inside the cache directory
+     */
+    public static function getFileCacheDirectory(Config $config): ?string
+    {
+        // only a mode that writes to the cache creates it
+        $mode = OverlayExitGuard::isInstalled() ? CacheMode::ReadOnly : CacheMode::Persistent;
+
+        try {
+            $cache_directory = $mode->getDirectory($config);
+        } catch (RuntimeException) {
+            return null;
+        }
+
+        if ($cache_directory === null) {
+            return null;
+        }
+
+        // getCacheDirectory() creates a relative directory from the base directory
+        $cache_directory = realpath(
+            $config->resolve_from_config_file
+                ? Path::makeAbsolute($cache_directory, $config->base_dir)
+                : $cache_directory,
+        );
+
+        return $cache_directory === false ? null : $cache_directory . DIRECTORY_SEPARATOR . 'opcache';
     }
 
     /**
@@ -656,72 +947,59 @@ final class Psalm
     }*/
 
     /**
-     * @param array<int, string> $args
+     * Writes psalm.xml when the level is given. Otherwise returns the source directory, if there is one: the
+     * level comes from the issues that Psalm finds.
+     *
+     * @param list<string> $operands the source directory and the level, both optional
      */
-    private static function generateConfig(string $current_dir, array &$args): void
+    private static function generateConfig(string $current_dir, array $operands, string $vendor_dir): ?string
     {
         if (file_exists($current_dir . DIRECTORY_SEPARATOR . 'psalm.xml')) {
             fwrite(STDERR, 'A config file already exists in the current directory' . PHP_EOL);
             exit(1);
         }
 
-        $args = array_values(array_filter(
-            $args,
-            static fn(string $arg): bool => $arg !== '--ansi'
-                && $arg !== '--no-ansi'
-                && $arg !== '-i'
-                && $arg !== '--init'
-                && $arg !== '--debug'
-                && $arg !== '--debug-by-line'
-                && $arg !== '--debug-emitted-issues'
-                && !str_starts_with($arg, '--disable-extension=')
-                && !str_starts_with($arg, '--root=')
-                && !str_starts_with($arg, '--r='),
-        ));
-
-        $init_level = null;
-        $init_source_dir = null;
-        if (count($args)) {
-            if (count($args) > 2) {
-                fwrite(STDERR, 'Too many arguments provided for psalm --init' . PHP_EOL);
-                exit(1);
-            }
-
-            if (isset($args[1])) {
-                if (!preg_match('/^[1-8]$/', $args[1])) {
-                    fwrite(STDERR, 'Config strictness must be a number between 1 and 8 inclusive' . PHP_EOL);
-                    exit(1);
-                }
-
-                $init_level = (int)$args[1];
-            }
-
-            $init_source_dir = $args[0];
+        if (count($operands) > 2) {
+            fwrite(STDERR, 'Too many arguments provided for psalm --init' . PHP_EOL);
+            exit(1);
         }
 
-        $vendor_dir = CliUtils::getVendorDir($current_dir);
+        $init_source_dir = $operands[0] ?? null;
 
-        if (null !== $init_level) {
-            try {
-                $template_contents = Creator::getContents(
-                    $current_dir,
-                    $init_source_dir,
-                    $init_level,
-                    $vendor_dir,
-                );
-            } catch (ConfigCreationException $e) {
-                fwrite(STDERR, $e->getMessage() . PHP_EOL);
+        if (isset($operands[1])) {
+            if (!preg_match('/^[1-8]$/', $operands[1])) {
+                fwrite(STDERR, 'Config strictness must be a number between 1 and 8 inclusive' . PHP_EOL);
                 exit(1);
             }
 
-            if (file_put_contents($current_dir . DIRECTORY_SEPARATOR . 'psalm.xml', $template_contents) === false) {
-                fwrite(STDERR, 'Could not write to psalm.xml' . PHP_EOL);
-                exit(1);
-            }
+            $init_level = (int) $operands[1];
+
+            self::writeConfig($current_dir, $init_source_dir, $init_level, $vendor_dir);
 
             echo 'Created psalm.xml with errorLevel ' . $init_level . ' (1 is the strictest, 8 the most lenient)'
                 . PHP_EOL . self::getInitLevelNote($init_level) . 'Run Psalm again to analyze the project' . PHP_EOL;
             exit(0);
+        }
+
+        return $init_source_dir;
+    }
+
+    private static function writeConfig(
+        string $current_dir,
+        ?string $source_dir,
+        int $level,
+        string $vendor_dir,
+    ): void {
+        try {
+            $contents = Creator::getContents($current_dir, $source_dir, $level, $vendor_dir);
+        } catch (ConfigCreationException $e) {
+            fwrite(STDERR, $e->getMessage() . PHP_EOL);
+            exit(1);
+        }
+
+        if (@file_put_contents($current_dir . DIRECTORY_SEPARATOR . 'psalm.xml', $contents) === false) {
+            fwrite(STDERR, 'Could not write to psalm.xml' . PHP_EOL);
+            exit(1);
         }
     }
 
@@ -739,12 +1017,12 @@ final class Psalm
 
         $contents = CiCreator::getContents($current_dir);
 
-        if (!is_dir($workflow_dir) && !mkdir($workflow_dir, 0777, true)) {
+        if (!is_dir($workflow_dir) && !@mkdir($workflow_dir, 0777, true)) {
             fwrite(STDERR, 'Could not create directory ' . $workflow_dir . PHP_EOL);
             exit(1);
         }
 
-        if (file_put_contents($workflow_file, $contents) === false) {
+        if (@file_put_contents($workflow_file, $contents) === false) {
             fwrite(STDERR, 'Could not write to ' . $workflow_file . PHP_EOL);
             exit(1);
         }
@@ -757,14 +1035,13 @@ final class Psalm
     {
         $debug = array_key_exists('debug', $options) || array_key_exists('debug-by-line', $options);
 
-        $show_info = self::initShowInfo($options);
-
         if ($debug) {
             $progress = new DebugProgress();
         } elseif (CliUtils::progressIsSuppressed($options)) {
             $progress = new VoidProgress();
         } else {
             $show_errors = !$config->error_baseline || isset($options['ignore-baseline']);
+            $show_info = self::initShowInfo($options);
             // A `\r`-based progress bar on a piped stderr just floods the log
             // with every intermediate update. Fall back to the CI-style output,
             // which emits one line per phase transition.
@@ -825,7 +1102,7 @@ final class Psalm
     }
 
     /**
-     * The issues a baseline can hold: not those the configuration makes unsuppressible
+     * The issues a baseline can hold: not those the configuration keeps out of it (see Config::isBaselinable())
      *
      * @return array<string, list<IssueData>>
      * @psalm-capabilities read-props|write-this-props|write-refs
@@ -837,7 +1114,7 @@ final class Psalm
         foreach (IssueBuffer::getIssuesData() as $file_path => $file_issues) {
             $issues[$file_path] = array_values(array_filter(
                 $file_issues,
-                static fn(IssueData $issue): bool => $config->isSuppressible($issue->type),
+                static fn(IssueData $issue): bool => $config->isBaselinable($issue->type),
             ));
         }
 
@@ -847,45 +1124,30 @@ final class Psalm
     /**
      * @return array<string,array<string,array{o:int, s: list<string>}>>
      */
-    private static function updateBaseline(array $options, Config $config): array
+    private static function updateBaseline(array $options, Config $config, string $baseline_file): array
     {
-        $baselineFile = $config->error_baseline;
-
-        if (empty($baselineFile)) {
-            fwrite(
-                STDERR,
-                'No baseline file is configured: create one with --set-baseline=psalm-baseline.xml' . PHP_EOL,
-            );
-            exit(1);
-        }
-
         try {
-            $issue_current_baseline = ErrorBaseline::read(
-                new FileProvider,
-                $baselineFile,
-            );
-            $total_issues_current_baseline = ErrorBaseline::countTotalIssues($issue_current_baseline);
-
+            $current_baseline = ErrorBaseline::read(new FileProvider, $baseline_file);
             $issue_baseline = ErrorBaseline::update(
                 new FileProvider,
-                $baselineFile,
+                $baseline_file,
                 self::getBaselineIssues($config),
                 $config->include_php_versions_in_error_baseline || isset($options['include-php-versions']),
             );
-            $total_issues_updated_baseline = ErrorBaseline::countTotalIssues($issue_baseline);
-
-            $total_fixed_issues = $total_issues_current_baseline - $total_issues_updated_baseline;
-
-            // a block of its own before the report
-            fwrite(STDERR, ($total_fixed_issues > 0
-                ? 'Baseline updated: ' . number_format($total_fixed_issues)
-                    . ($total_fixed_issues === 1 ? ' fixed issue' : ' fixed issues') . ' removed'
-                : 'Baseline unchanged: no fixed issues to remove') . PHP_EOL . PHP_EOL);
         } catch (ConfigException $exception) {
             fwrite(STDERR, 'Could not update the baseline: ' . $exception->getMessage()
-                . '. Create it with --set-baseline=' . $baselineFile . PHP_EOL);
+                . '. ' . ProjectBootstrap::getBaselineHint($baseline_file) . PHP_EOL);
             exit(1);
         }
+
+        $total_fixed_issues = ErrorBaseline::countTotalIssues($current_baseline)
+            - ErrorBaseline::countTotalIssues($issue_baseline);
+
+        // a block of its own before the report
+        fwrite(STDERR, ($total_fixed_issues > 0
+            ? 'Baseline updated: ' . number_format($total_fixed_issues)
+                . ($total_fixed_issues === 1 ? ' fixed issue' : ' fixed issues') . ' removed'
+            : 'Baseline unchanged: no fixed issues to remove') . PHP_EOL . PHP_EOL);
 
         return $issue_baseline;
     }
@@ -914,7 +1176,7 @@ final class Psalm
 
         $type_map_string = json_encode(
             ['files' => $name_file_map, 'references' => $reference_dictionary],
-            JSON_THROW_ON_ERROR,
+            JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR,
         );
 
         $providers->file_provider->setContents(
@@ -928,7 +1190,7 @@ final class Psalm
         string $current_dir,
         ?string $init_source_dir,
         string $vendor_dir,
-    ): void {
+    ): never {
         $issues_by_file = IssueBuffer::getIssuesData();
 
         if (!$issues_by_file) {
@@ -943,22 +1205,7 @@ final class Psalm
             );
         }
 
-        try {
-            $template_contents = Creator::getContents(
-                $current_dir,
-                $init_source_dir,
-                $init_level,
-                $vendor_dir,
-            );
-        } catch (ConfigCreationException $e) {
-            fwrite(STDERR, $e->getMessage() . PHP_EOL);
-            exit(1);
-        }
-
-        if (file_put_contents($current_dir . DIRECTORY_SEPARATOR . 'psalm.xml', $template_contents) === false) {
-            fwrite(STDERR, 'Could not write to psalm.xml' . PHP_EOL);
-            exit(1);
-        }
+        self::writeConfig($current_dir, $init_source_dir, $init_level, $vendor_dir);
 
         echo 'Created psalm.xml with errorLevel ' . $init_level
             . ($issues_by_file ? ' (picked from the issues found' : ' (no issues found')
@@ -1040,7 +1287,7 @@ final class Psalm
 
         if ($cache_directory !== null) {
             $lock = Composer::getLockFile($current_dir);
-            (new ParserCacheProvider($config, $lock))->consolidate();
+            (new ParserCacheProvider($config))->consolidate();
             (new FileStorageCacheProvider($config, $lock))->consolidate();
             (new ClassLikeStorageCacheProvider($config, $lock))->consolidate();
             (new FileReferenceCacheProvider($config, $lock))->consolidate();
@@ -1055,10 +1302,13 @@ final class Psalm
         int $threads,
         int $scanThreads,
         Progress $progress,
+        Config $config,
     ): void {
         // grpc is only disabled below when it would break forked workers
         $ini_handler = CliUtils::createRestarter('PSALM', false);
         $ini_handler->enableJit = $force_jit;
+
+        $ini_handler->file_cache_directory = self::getFileCacheDirectory($config);
 
         if (isset($options['disable-extension'])) {
             if (is_array($options['disable-extension'])) {
@@ -1089,9 +1339,10 @@ final class Psalm
         // If Xdebug is enabled, restart without it
         $ini_handler->check();
 
-        // a commit is recognizable by its first 7 characters, e.g. dev-master@8f422cf
-        $psalm_version = (string) preg_replace('/@([0-9a-f]{7})[0-9a-f]{33}$/', '@$1', PSALM_VERSION);
-        $progress->write(PHP_EOL."Running on PHP ".PHP_VERSION.', Psalm '.$psalm_version.'.'.PHP_EOL.PHP_EOL);
+        $progress->write(
+            PHP_EOL . 'Running on PHP ' . PHP_VERSION . ', Psalm ' . VersionUtils::getShortPsalmVersion() . '.'
+            . PHP_EOL . PHP_EOL,
+        );
 
         $has_opcache = function_exists('opcache_get_status');
         $hasJit = $has_opcache && true === (opcache_get_status()['jit']['on'] ?? false);
@@ -1130,9 +1381,6 @@ final class Psalm
                 exit(1);
             }
         }
-
-        Perf\Collector::step('preload');
-        Preloader::preload($progress, $hasJit);
     }
 
     private static function explainIssue(mixed $query): never
@@ -1193,7 +1441,7 @@ final class Psalm
     }
 
     /**
-     * @param array<int, string> $args
+     * @param list<string> $args
      * @param list<ClassLoader> $autoloaders
      * @return array{Config,?string}
      */
@@ -1219,10 +1467,12 @@ final class Psalm
 
         $init_source_dir = null;
         if (isset($options['i'])) {
-            self::generateConfig($current_dir, $args);
-            // if we ever got here, it means we need to run Psalm once and generate the config
-            // based on the errors we find
-            $init_source_dir = $args[0] ?? null;
+            // if this returns, we need to run Psalm once and generate the config based on the errors we find
+            $init_source_dir = self::generateConfig(
+                $current_dir,
+                CliUtils::getOperands($args, self::SHORT_OPTIONS, self::LONG_OPTIONS),
+                $vendor_dir,
+            );
 
             try {
                 Creator::createBareConfig($current_dir, $init_source_dir, $vendor_dir);
@@ -1235,14 +1485,19 @@ final class Psalm
             $config->setComposerClassLoader($autoloaders);
             CliUtils::initCachePhpVersion($options, $config);
         } else {
-            $config = ProjectBootstrap::loadConfig(
-                $path_to_config,
-                $current_dir,
-                $output_format,
-                $autoloaders,
-                $run_taint_analysis,
-                $options,
-            );
+            try {
+                $config = ProjectBootstrap::loadConfig(
+                    $path_to_config,
+                    $current_dir,
+                    $output_format,
+                    $autoloaders,
+                    $run_taint_analysis,
+                    $options,
+                );
+            } catch (ProjectBootstrapException $e) {
+                fwrite(STDERR, $e->getMessage() . PHP_EOL);
+                exit(1);
+            }
         }
 
         if ($skip_taint_analysis) {
@@ -1252,68 +1507,106 @@ final class Psalm
     }
 
     /**
+     * Checks the options of the baseline and reads it before the analysis, so that a mistake doesn't cost a whole run
+     *
      * @param ?list<string> $paths_to_check
      * @return array<string,array<string,array{o:int, s: list<string>}>>
      */
-    private static function initBaseline(
-        array $options,
-        Config $config,
-        string $current_dir,
-        ?string $path_to_config,
-        ?array $paths_to_check,
-    ): array {
-        $issue_baseline = [];
-
+    private static function readBaseline(array $options, Config $config, ?array $paths_to_check): array
+    {
         if (isset($options['use-baseline'])) {
             if (!is_string($options['use-baseline'])) {
                 fwrite(STDERR, '--use-baseline must be a string' . PHP_EOL);
                 exit(1);
             }
 
-            $baseline_file_path = $options['use-baseline'];
-            $config->error_baseline = $baseline_file_path;
-        } else {
-            $baseline_file_path = $config->error_baseline;
+            $config->error_baseline = $options['use-baseline'];
         }
 
+        $creates = isset($options['set-baseline']);
+        $updates = isset($options['update-baseline']);
+        $baseline_file = $config->error_baseline ?? '';
+
+        if ($paths_to_check !== null && ($creates || $updates)) {
+            fwrite(
+                STDERR,
+                'Cannot ' . ($creates ? 'generate a' : 'update the') . ' baseline when checking specific files'
+                    . PHP_EOL,
+            );
+            exit(1);
+        }
+
+        if ($updates && $baseline_file === '') {
+            fwrite(
+                STDERR,
+                'No baseline file is configured: create one with --set-baseline=psalm-baseline.xml' . PHP_EOL,
+            );
+            exit(1);
+        }
+
+        // --set-baseline doesn't read the baseline it writes, but --update-baseline can update another one
+        $updates_another = $updates
+            && is_string($options['set-baseline'] ?? null)
+            && $options['set-baseline'] !== $baseline_file;
+
+        if (($creates && !$updates_another)
+            || $baseline_file === ''
+            || (isset($options['ignore-baseline']) && !$updates)
+        ) {
+            return [];
+        }
+
+        return self::readBaselineFile($baseline_file, $updates ? 'update' : 'read');
+    }
+
+    /**
+     * The baseline of the report: the one read before the analysis, or the one that --set-baseline or
+     * --update-baseline writes
+     *
+     * @param ?list<string> $paths_to_check
+     * @param array<string,array<string,array{o:int, s: list<string>}>> $issue_baseline
+     * @return array<string,array<string,array{o:int, s: list<string>}>>
+     */
+    private static function getBaseline(
+        array $options,
+        Config $config,
+        string $current_dir,
+        ?string $path_to_config,
+        ?array $paths_to_check,
+        array $issue_baseline,
+    ): array {
+        $baseline_file = $config->error_baseline ?? '';
+
         if (isset($options['set-baseline'])) {
-            if ($paths_to_check !== null) {
-                fwrite(STDERR, 'Cannot generate a baseline when checking specific files' . PHP_EOL);
-                exit(1);
-            }
             $issue_baseline = self::generateBaseline($options, $config, $current_dir, $path_to_config);
         }
 
         if (isset($options['update-baseline'])) {
-            if ($paths_to_check !== null) {
-                fwrite(STDERR, 'Cannot update the baseline when checking specific files' . PHP_EOL);
-                exit(1);
-            }
-            $issue_baseline = self::updateBaseline($options, $config);
+            $issue_baseline = self::updateBaseline($options, $config, $baseline_file);
         }
 
-        if (!$issue_baseline && $baseline_file_path && !isset($options['ignore-baseline'])) {
-            try {
-                $issue_baseline = ProjectBootstrap::readBaselineFile($baseline_file_path);
-            } catch (ProjectBootstrapException $exception) {
-                fwrite(STDERR, $exception->getMessage() . PHP_EOL);
-                exit(1);
-            }
+        if (!$issue_baseline && $baseline_file !== '' && !isset($options['ignore-baseline'])) {
+            $issue_baseline = self::readBaselineFile($baseline_file);
         }
 
         if ($paths_to_check !== null) {
-            $filtered_issue_baseline = [];
-            foreach ($paths_to_check as $path_to_check) {
-                // +1 to remove the initial slash from $path_to_check
-                $path_to_check = substr($path_to_check, strlen($config->base_dir) + 1);
-                if (isset($issue_baseline[$path_to_check])) {
-                    $filtered_issue_baseline[$path_to_check] = $issue_baseline[$path_to_check];
-                }
-            }
-            $issue_baseline = $filtered_issue_baseline;
+            $issue_baseline = BaselineMatcher::getEntriesOfPaths($issue_baseline, $config->base_dir, $paths_to_check);
         }
 
         return $issue_baseline;
+    }
+
+    /**
+     * @return array<string,array<string,array{o:int, s: list<string>}>>
+     */
+    private static function readBaselineFile(string $baseline_file_path, string $purpose = 'read'): array
+    {
+        try {
+            return ProjectBootstrap::readBaselineFile($baseline_file_path, $purpose);
+        } catch (ProjectBootstrapException $exception) {
+            fwrite(STDERR, $exception->getMessage() . PHP_EOL);
+            exit(1);
+        }
     }
 
     private static function storeFlowGraph(array $options, ProjectAnalyzer $project_analyzer): void
@@ -1325,21 +1618,24 @@ final class Psalm
         if ($flow_graph !== null && $dump_taint_graph !== null) {
             file_put_contents($dump_taint_graph, "digraph Taints {\n\t".
                 implode("\n\t", array_map(
-                    static fn(array $edges) => '"'.implode('" -> "', $edges).'"',
+                    static fn(array $edges): string => '"'.implode('" -> "', $edges).'"',
                     $flow_graph->summarizeEdges(),
                 )) .
                 "\n}\n");
         }
     }
 
-    private static function configureShepherd(Config $config, array $options, array &$plugins): void
+    /**
+     * Turns on the Shepherd report and sets its endpoint from --shepherd or PSALM_SHEPHERD
+     */
+    public static function configureShepherd(Config $config, array $options): void
     {
         $is_shepherd_enabled = isset($options['shepherd']) || getenv('PSALM_SHEPHERD');
         if (! $is_shepherd_enabled) {
             return;
         }
 
-        $plugins[] = Path::canonicalize(__DIR__ . '/../../Plugin/Shepherd.php');
+        $config->report_to_shepherd = true;
 
         /** @psalm-suppress MixedAssignment */
         $custom_shepherd_endpoint = ($options['shepherd'] ?? CliUtils::chosenByOperator(getenv('PSALM_SHEPHERD')));
@@ -1349,28 +1645,22 @@ final class Psalm
             }
 
             $config->shepherd_endpoint = $custom_shepherd_endpoint;
-
-            return;
         }
     }
 
     private static function generateStubs(
-        array $options,
+        string $stubs_location,
         Providers $providers,
         ProjectAnalyzer $project_analyzer,
     ): void {
-        if (isset($options['generate-stubs']) && is_string($options['generate-stubs'])) {
-            $stubs_location = $options['generate-stubs'];
-
-            $providers->file_provider->setContents(
-                $stubs_location,
-                StubsGenerator::getAll(
-                    $project_analyzer->getCodebase(),
-                    $providers->classlike_storage_provider,
-                    $providers->file_storage_provider,
-                ),
-            );
-        }
+        $providers->file_provider->setContents(
+            $stubs_location,
+            StubsGenerator::getAll(
+                $project_analyzer->getCodebase(),
+                $providers->classlike_storage_provider,
+                $providers->file_storage_provider,
+            ),
+        );
     }
 
     /**
@@ -1378,15 +1668,7 @@ final class Psalm
      */
     private static function getHelpText(): string
     {
-        $formats = [];
-        /** @var string $value */
-        foreach ((new ReflectionClass(Report::class))->getConstants() as $constant => $value) {
-            if (str_starts_with($constant, 'TYPE_')) {
-                $formats[] = $value;
-            }
-        }
-        sort($formats);
-        $outputFormats = wordwrap(implode(', ', $formats), 75, "\n            ");
+        $outputFormats = wordwrap(implode(', ', self::getOutputFormats()), 75, "\n            ");
 
         $reports = array_keys(Report::getMapping());
         sort($reports);
@@ -1413,16 +1695,21 @@ final class Psalm
             --force-jit
                 Enable JIT acceleration. Exits immediately if JIT cannot be enabled.
 
-            --threads=INT|auto
+            --threads=INT|auto|-INT|INT%
                 If greater than one, Psalm will run the scan and analysis on multiple threads, speeding things up.
-                `auto` (the default) uses the threads setting of the config, or else one thread per CPU core.
+                `auto` (the default) uses the threads setting of the config, or else one thread per CPU Psalm may
+                use (within a CPU limit of the container). `-2` is two fewer than those CPUs, `50%` half of them.
 
-            --scan-threads=INT|auto
+            --scan-threads=INT|auto|-INT|INT%
                 If greater than one, Psalm will run the scan on multiple threads, speeding things up (if specified, takes priority over the --threads flag).
-                `auto` (the default) uses the scanThreads setting of the config, or else one thread per CPU core.
+                `auto` (the default) uses the scanThreads setting of the config, or else one thread per CPU Psalm may
+                use. `-INT` and `INT%` are as for --threads.
 
-            --no-diff
-                Turns off Psalm’s diff mode, checks all files regardless of whether they’ve changed.
+            --timeout=SECONDS
+                Stop after this many seconds: report the files analysed so far and exit with status 124.
+
+            --diff, --no-diff
+                Accepted for compatibility and ignored: diff mode is disabled, every run checks all files.
 
             --php-version=PHP_VERSION
                 Explicitly set PHP version to analyse code against.
@@ -1486,6 +1773,15 @@ final class Psalm
 
                 Add --include-php-versions to also include a list of PHP extension versions
 
+        Testing:
+            --test
+                Test a plugin or stubs: check the `// error: IssueType "text"` comments and the
+                Psalm\Testing\assertType() calls in fixtures/ next to the config.
+                Exits with 0 if they hold, 2 if not, 255 if not all was analyzed.
+
+            --test-receipt=PATH
+                With --test: write what Psalm found to the new file PATH, as JSON for test runners.
+
         Plugins:
             --plugin=PATH
                 Executes a plugin, an alternative to using the Psalm config
@@ -1547,6 +1843,9 @@ final class Psalm
             --no-cache
                 Runs Psalm without using cache
 
+            --read-only-cache
+                Reads the cache of an earlier run and writes nothing to the cache directory
+
             --no-reflection-cache
                 Runs Psalm without using cached representations of unchanged classes and files.
                 Useful if you want the afterClassLikeVisit plugin hook to run every time you visit a file.
@@ -1554,9 +1853,23 @@ final class Psalm
             --no-reference-cache
                 Runs Psalm without using cached representations of unchanged methods.
 
+            --record-references
+                Experimental. Also records which files depend on which, for overlay analysis (see --overlay).
+
             --no-file-cache
                 Runs Psalm without using caching every single file for later diffing.
                 This reduces the space Psalm uses on disk and file I/O.
+
+        Overlay analysis (see https://psalm.dev/docs/running_psalm/overlays/):
+            --overlay=ORIGINAL=REPLACEMENT
+                Report the issues REPLACEMENT would introduce in place of ORIGINAL (repeatable).
+                Exits 0 (no new error), 2 (new errors) or 255 (no answer). Needs --record-references first.
+
+            --overlays-from=FILE|-
+                The overlays as a JSON request, from a file or standard input
+
+            --overlay-timeout=SECONDS
+                Give up SECONDS after the start, bootstrap and scan included (exit 255)
 
         Miscellaneous:
             -h, --help

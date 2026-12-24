@@ -15,24 +15,29 @@ use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
 final class HasMethod extends Assertion
 {
     use UnserializeMemoryUsageSuppressionTrait;
-    public function __construct(public readonly string $method)
+    /**
+     * @param bool $callable whether the method also has to be callable from outside the class: `is_callable()`
+     */
+    public function __construct(public readonly string $method, public readonly bool $callable = false)
     {
     }
 
     #[Override]
     public function getNegation(): Assertion
     {
-        return new DoesNotHaveMethod($this->method);
+        return new DoesNotHaveMethod($this->method, $this->callable);
     }
 
     public function __toString(): string
     {
-        return 'method-exists-' . $this->method;
+        return ($this->callable ? 'method-callable-' : 'method-exists-') . $this->method;
     }
 
     #[Override]
     public function isNegationOf(Assertion $assertion): bool
     {
-        return $assertion instanceof DoesNotHaveMethod && $this->method === $assertion->method;
+        return $assertion instanceof DoesNotHaveMethod
+            && $this->method === $assertion->method
+            && $this->callable === $assertion->callable;
     }
 }

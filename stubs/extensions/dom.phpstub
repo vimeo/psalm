@@ -57,7 +57,7 @@ final class DOMException extends Exception
     public int $code;
 }
 
-/** @php-from 8.0 */
+/** @since 8.0 */
 interface DOMParentNode
 {
     /**
@@ -71,7 +71,7 @@ interface DOMParentNode
     public function prepend(...$nodes) : void;
 }
 
-/** @php-from 8.0 */
+/** @since 8.0 */
 interface DOMChildNode
 {
     public function remove() : void;
@@ -117,14 +117,14 @@ class DOMImplementation
     /**
      * @return DOMDocument|false
      * @psalm-ignore-falsable-return
-     * @php-from 8.0
+     * @since 8.0
      */
     public function createDocument(string $namespace = '', string $qualifiedName = '', ?DOMDocumentType $doctype = null) {}
 
     /**
      * @return DOMDocument|false
      * @psalm-ignore-falsable-return
-     * @php-from 8.0.3
+     * @since 8.0.3
      */
     public function createDocument(?string $namespace = null, string $qualifiedName = '', ?DOMDocumentType $doctype = null) {}
 }
@@ -281,13 +281,13 @@ class DOMDocumentFragment extends DOMNode implements DOMParentNode
 
     /**
      * @param DOMNode|string ...$nodes
-     * @php-from 8.0
+     * @since 8.0
      */
     public function append(...$nodes): void {}
 
     /**
      * @param DOMNode|string ...$nodes
-     * @php-from 8.0
+     * @since 8.0
      */
     public function prepend(...$nodes): void {}
 }
@@ -423,7 +423,7 @@ class DOMDocument extends DOMNode implements DOMParentNode
 
     /**
      * @throws DOMException
-     * @php-from 8.1
+     * @since 8.1
      * @psalm-flow ($data) -> return
      * @psalm-taint-specialize
      */
@@ -437,7 +437,7 @@ class DOMDocument extends DOMNode implements DOMParentNode
 
     /**
      * @throws DOMException
-     * @php-from 8.1
+     * @since 8.1
      */
     public function createDocumentFragment(): DOMDocumentFragment {}
 
@@ -481,7 +481,7 @@ class DOMDocument extends DOMNode implements DOMParentNode
 
     /**
      * @throws DOMException
-     * @php-from 8.1
+     * @since 8.1
      * @psalm-flow ($data) -> return
      * @psalm-taint-specialize
      */
@@ -504,7 +504,7 @@ class DOMDocument extends DOMNode implements DOMParentNode
 
     /**
      * @return DOMNodeList<DOMElement>
-     * @php-from 8.0.3
+     * @since 8.0.3
      * @psalm-capabilities read-props
      */
     public function getElementsByTagNameNS(?string $namespace, string $localName): DOMNodeList {}
@@ -520,11 +520,6 @@ class DOMDocument extends DOMNode implements DOMParentNode
     /**
      * @return bool
      * @psalm-ignore-falsable-return
-     *
-     * @psalm-taint-sink file $filename
-     * @psalm-taint-sink ssrf $filename
-     * @psalm-taint-sink url_component $filename
-     * @psalm-taint-sink url_path $filename
      **/
     public function load(string $filename, int $options = 0) {}
 
@@ -553,11 +548,6 @@ class DOMDocument extends DOMNode implements DOMParentNode
 
     /**
      * @return bool
-     *
-     * @psalm-taint-sink file $filename
-     * @psalm-taint-sink ssrf $filename
-     * @psalm-taint-sink url_component $filename
-     * @psalm-taint-sink url_path $filename
      */
     public function loadHTMLFile(string $filename, int $options = 0) {}
 
@@ -577,7 +567,7 @@ class DOMDocument extends DOMNode implements DOMParentNode
     public function saveHTMLFile(string $filename) {}
 
     /**
-     * @return string|false
+     * @return ($node is null ? ($options is 0 ? non-empty-string|false : string|false) : string|false)
      * @psalm-ignore-falsable-return
      * @psalm-capabilities read-props
      * @psalm-flow ($node) -> return
@@ -610,14 +600,14 @@ class DOMDocument extends DOMNode implements DOMParentNode
     public function adoptNode(DOMNode $node) {}
 
     /**
-     * @return DOMNode|string ...$nodes
-     * @php-from 8.0
+     * @param DOMNode|string ...$nodes
+     * @since 8.0
      */
     public function append(...$nodes) : void {}
 
     /**
-     * @return DOMNode|string ...$nodes
-     * @php-from 8.0
+     * @param DOMNode|string ...$nodes
+     * @since 8.0
      */
     public function prepend(...$nodes) : void {}
 }
@@ -643,7 +633,7 @@ class DOMNodeList implements Traversable
  * @template-covariant TNode as DOMNode
  * @template-implements Traversable<int, TNode>
  *
- * @php-from 7.2
+ * @since 7.2
  */
 class DOMNodeList implements Traversable, Countable
 {
@@ -665,7 +655,7 @@ class DOMNodeList implements Traversable, Countable
  * @template-covariant TNode as DOMNode
  * @template-implements IteratorAggregate<int, TNode>
  *
- * @php-from 8.0
+ * @since 8.0
  */
 class DOMNodeList implements IteratorAggregate, Countable
 {
@@ -725,7 +715,7 @@ class DOMNamedNodeMap implements Traversable, Countable
  * @template-covariant TNode as DOMNode
  * @template-implements IteratorAggregate<string, TNode>
  *
- * @php-from 8.0
+ * @since 8.0
  */
 class DOMNamedNodeMap implements IteratorAggregate, Countable
 {
@@ -788,22 +778,22 @@ class DOMCharacterData extends DOMNode implements DOMChildNode
 
     /**
      * @param DOMNode|string ...$nodes
-     * @php-from 8.0
+     * @since 8.0
      */
     public function replaceWith(...$nodes) : void {}
 
-    /** @php-from 8.0 */
+    /** @since 8.0 */
     public function remove() : void {}
 
     /**
      * @param DOMNode|string ...$nodes
-     * @php-from 8.0
+     * @since 8.0
      */
     public function before(...$nodes) : void {}
 
     /**
      * @param DOMNode|string ...$nodes
-     * @php-from 8.0
+     * @since 8.0
      */
     public function after(...$nodes) : void {}
 }
@@ -879,8 +869,8 @@ class DOMElement extends DOMNode implements DOMParentNode, DOMChildNode
     public function getAttributeNode(string $qualifiedName) {}
 
     /**
-     * @return DOMAttr|DOMNameSpaceNode|false
-     * @psalm-ignore-falsable-return
+     * @return DOMAttr|DOMNameSpaceNode|null
+     * @psalm-ignore-nullable-return
      * @psalm-capabilities read-props
      */
     public function getAttributeNodeNS(?string $namespace, string $localName) {}
@@ -893,13 +883,6 @@ class DOMElement extends DOMNode implements DOMParentNode, DOMChildNode
 
     /**
      * @return DOMNodeList<DOMElement>
-     * @psalm-capabilities read-props
-     */
-    public function getElementsByTagNameNS(string $namespace, string $localName): DOMNodeList {}
-
-    /**
-     * @return DOMNodeList<DOMElement>
-     * @php-from 8.0.3
      * @psalm-capabilities read-props
      */
     public function getElementsByTagNameNS(?string $namespace, string $localName): DOMNodeList {}
@@ -946,36 +929,36 @@ class DOMElement extends DOMNode implements DOMParentNode, DOMChildNode
 
     public function setIdAttributeNode(DOMAttr $attr, bool $isId): void {}
 
-    /** @php-from 8.0 */
+    /** @since 8.0 */
     public function remove() : void {}
 
     /**
      * @param DOMNode|string ...$nodes
-     * @php-from 8.0
+     * @since 8.0
      */
     public function before(...$nodes) : void {}
 
     /**
      * @param DOMNode|string ...$nodes
-     * @php-from 8.0
+     * @since 8.0
      */
     public function after(...$nodes) : void {}
 
     /**
      * @param DOMNode|string ...$nodes
-     * @php-from 8.0
+     * @since 8.0
      */
     public function replaceWith(...$nodes) : void {}
 
     /**
      * @param DOMNode|string ...$nodes
-     * @php-from 8.0
+     * @since 8.0
      */
     public function append(...$nodes) : void {}
 
     /**
      * @param DOMNode|string ...$nodes
-     * @php-from 8.0
+     * @since 8.0
      */
     public function prepend(...$nodes) : void {}
 }
@@ -1112,6 +1095,23 @@ class DOMXPath
 
 namespace Dom {
     \class_alias(\DOMException::class, 'Dom\DOMException');
+
+    const INDEX_SIZE_ERR = 1;
+    const STRING_SIZE_ERR = 2;
+    const HIERARCHY_REQUEST_ERR = 3;
+    const WRONG_DOCUMENT_ERR = 4;
+    const INVALID_CHARACTER_ERR = 5;
+    const NO_DATA_ALLOWED_ERR = 6;
+    const NO_MODIFICATION_ALLOWED_ERR = 7;
+    const NOT_FOUND_ERR = 8;
+    const NOT_SUPPORTED_ERR = 9;
+    const INUSE_ATTRIBUTE_ERR = 10;
+    const INVALID_STATE_ERR = 11;
+    const SYNTAX_ERR = 12;
+    const INVALID_MODIFICATION_ERR = 13;
+    const NAMESPACE_ERR = 14;
+    const VALIDATION_ERR = 16;
+    const HTML_NO_DEFAULT_NS = 2147483648;
 
     /** @since 8.4 */
     interface ParentNode

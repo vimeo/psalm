@@ -6,26 +6,42 @@ namespace Psalm\Tests;
 
 use DOMDocument;
 use Override;
+use Psalm\CodeLocation;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Provider\Providers;
+use Psalm\Issue\PluginIssue;
 use Psalm\IssueBuffer;
 use Psalm\Report;
+use Psalm\Report\ByIssueLevelAndTypeReport;
+use Psalm\Report\CheckstyleReport;
+use Psalm\Report\ConsoleReport;
 use Psalm\Report\JsonReport;
+use Psalm\Report\PhpStormReport;
 use Psalm\Report\ReportOptions;
+use Psalm\Report\SarifReport;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use UnexpectedValueException;
 
+use function array_column;
+use function array_map;
+use function array_merge;
+use function array_values;
 use function assert;
+use function count;
 use function file_get_contents;
+use function implode;
 use function ini_set;
+use function iterator_to_array;
 use function json_decode;
+use function mb_check_encoding;
 use function ob_end_clean;
 use function ob_start;
 use function preg_replace;
 use function str_repeat;
+use function strlen;
 use function unlink;
 
 use const JSON_THROW_ON_ERROR;
@@ -61,6 +77,15 @@ final class ReportOutputTest extends TestCase
         foreach (['.xml', '.txt', '.json', '.emacs'] as $extension) {
             self::assertNotEmpty(ProjectAnalyzer::getFileReportOptions(['/tmp/report' . $extension]));
         }
+    }
+
+    public function testCountReportFormat(): void
+    {
+        self::assertSame(
+            Report::TYPE_COUNT,
+            ProjectAnalyzer::getFileReportOptions(['/tmp/psalm-count.txt'])[0]->format,
+        );
+        self::assertSame(Report::TYPE_TEXT, ProjectAnalyzer::getFileReportOptions(['/tmp/psalm.txt'])[0]->format);
     }
 
     public function testReportFormatException(): void
@@ -371,6 +396,40 @@ final class ReportOutputTest extends TestCase
         );
     }
 
+    public function testSonarqubeReportLeavesOutTheRangeOfAnIssueWithoutALine(): void
+    {
+        $sonarqube_report_options = ProjectAnalyzer::getFileReportOptions([__DIR__ . '/test-sonarqube.json'])[0];
+        $sonarqube_report_options->format = 'sonarqube';
+
+        $this->assertSame(
+            [
+                'issues' => [
+                    [
+                        'engineId' => 'Psalm',
+                        'ruleId' => 'UnusedBaselineEntry',
+                        'primaryLocation' => [
+                            'message' => 'Baseline for issue "MissingReturnType" has 1 extra entry.',
+                            'filePath' => 'somefile.php',
+                        ],
+                        'type' => 'CODE_SMELL',
+                        'severity' => 'CRITICAL',
+                    ],
+                ],
+            ],
+            json_decode(
+                IssueBuffer::getOutput(
+                    IssueBuffer::getUnusedBaselineEntries([
+                        'somefile.php' => ['MissingReturnType' => ['o' => 1, 's' => []]],
+                    ]),
+                    $sonarqube_report_options,
+                ),
+                true,
+                512,
+                JSON_THROW_ON_ERROR,
+            ),
+        );
+    }
+
     public function testEmacsReport(): void
     {
         $this->analyzeFileForReport();
@@ -457,6 +516,38 @@ final class ReportOutputTest extends TestCase
             EOF,
             IssueBuffer::getOutput(IssueBuffer::getIssuesData(), $console_report_options),
         );
+    }
+
+    /**
+     * The console-style and JSON reports come one issue at a time, the others in one part: together they make
+     * create()
+     */
+    public function testReportPartsMakeUpWhatItCreates(): void
+    {
+        $this->analyzeFileForReport();
+
+        $issues_data = array_merge(...array_values(IssueBuffer::getIssuesData()));
+        $report_options = new ReportOptions();
+        $report_options->use_color = false;
+        $pretty_options = clone $report_options;
+        $pretty_options->pretty = true;
+
+        foreach ([
+            [new ConsoleReport($issues_data, [], $report_options), count($issues_data)],
+            [new PhpStormReport($issues_data, [], $report_options), count($issues_data)],
+            // the heading comes before the issues
+            [new ByIssueLevelAndTypeReport($issues_data, [], $report_options), count($issues_data) + 1],
+            // the opening bracket goes with the first issue, the closing one with the line break
+            [new JsonReport($issues_data, [], $report_options), count($issues_data) + 1],
+            [new JsonReport($issues_data, [], $pretty_options), count($issues_data) + 1],
+            [new SarifReport($issues_data, [], $pretty_options), 1],
+            [new CheckstyleReport($issues_data, [], $report_options), 1],
+        ] as [$report, $part_count]) {
+            $parts = iterator_to_array($report->createParts(), false);
+
+            $this->assertCount($part_count, $parts);
+            $this->assertSame($report->create(), implode('', $parts));
+        }
     }
 
     public function testConsoleReportNoSnippet(): void
@@ -717,6 +808,349 @@ final class ReportOutputTest extends TestCase
             EOF,
             $this->toUnixLineEndings(IssueBuffer::getOutput(IssueBuffer::getIssuesData(), $compact_report_options)),
         );
+    }
+
+    public function testReportsReadLineByLinePrintTheLinesOfAMessageOnTheIssueLine(): void
+    {
+        $issues_data = ['somefile.php' => [
+            self::getMismatchIssueData(
+                'Argument 1 of f expects array{a: int, b: int}, but array{a: \'x\'} provided'
+                    . "\n  key 'b' is missing\n  offset 'a' expects int, 'x' provided",
+            ),
+        ]];
+        $message = 'Argument 1 of f expects array{a: int, b: int}, but array{a: \'x\'} provided'
+            . '; key \'b\' is missing; offset \'a\' expects int, \'x\' provided';
+
+        $expected_outputs = [
+            Report::TYPE_COMPACT => 'ERROR somefile.php:3:5 InvalidArgument: ' . $message . "\n",
+            Report::TYPE_TEXT => 'somefile.php:3:5:error - InvalidArgument: ' . $message . "\n",
+            Report::TYPE_EMACS => 'somefile.php:3:5:error - InvalidArgument: ' . $message
+                . ' (see https://psalm.dev/004)' . "\n",
+            Report::TYPE_PYLINT => 'somefile.php:3: [E0001] InvalidArgument: ' . $message . ' (column 5)' . "\n",
+        ];
+
+        foreach ($expected_outputs as $format => $expected_output) {
+            $report_options = new ReportOptions();
+            $report_options->format = $format;
+            $report_options->use_color = false;
+
+            $this->assertSame(
+                $expected_output,
+                $this->toUnixLineEndings(IssueBuffer::getOutput($issues_data, $report_options)),
+            );
+        }
+
+        $checkstyle = self::loadXml(IssueBuffer::getOutput(
+            $issues_data,
+            ProjectAnalyzer::getFileReportOptions([__DIR__ . '/test-report.checkstyle.xml'])[0],
+        ));
+        $error = $checkstyle->getElementsByTagName('error')->item(0);
+        $this->assertNotNull($error);
+        $this->assertSame('InvalidArgument: ' . $message, $error->getAttribute('message'));
+    }
+
+    public function testTableReportStartsARowForEachLineOfAMessage(): void
+    {
+        $issues_data = ['somefile.php' => [self::getMismatchIssueData(
+            'Argument 1 of f expects array{a: int}, but array{a: \'x\'} provided'
+                . "\n  offset 'a' expects int, 'x' provided\n  extra key 'c'",
+        )]];
+
+        $table_report_options = new ReportOptions();
+        $table_report_options->format = Report::TYPE_TABLE;
+        $table_report_options->use_color = false;
+
+        $this->assertSame(
+            <<<'EOF'
+            FILE: somefile.php
+
+            +----------+------+-----------------+-------------------------------------------------------------------+
+            | SEVERITY | LINE | ISSUE           | DESCRIPTION                                                       |
+            +----------+------+-----------------+-------------------------------------------------------------------+
+            | ERROR    | 3    | InvalidArgument | Argument 1 of f expects array{a: int}, but array{a: 'x'} provided |
+            |          |      |                 |   offset 'a' expects int, 'x' provided                            |
+            |          |      |                 |   extra key 'c'                                                   |
+            +----------+------+-----------------+-------------------------------------------------------------------+
+
+            EOF,
+            $this->toUnixLineEndings(IssueBuffer::getOutput($issues_data, $table_report_options)),
+        );
+    }
+
+    public function testTableReportCutsALineOfAMessageBetweenCharacters(): void
+    {
+        // the 70th character of the reason line is the two-byte `é`
+        $key = str_repeat('a', 59) . 'é';
+        $issues_data = ['somefile.php' => [self::getMismatchIssueData(
+            'Argument 1 of f expects array{"' . $key . '": int}, but array{"' . $key . '": \'s\'} provided'
+                . "\n  offset '" . $key . "' expects int, 's' provided",
+        )]];
+
+        $table_report_options = new ReportOptions();
+        $table_report_options->format = Report::TYPE_TABLE;
+        $table_report_options->use_color = false;
+
+        $output = IssueBuffer::getOutput($issues_data, $table_report_options);
+
+        $this->assertTrue(mb_check_encoding($output, 'UTF-8'));
+        $this->assertStringContainsString("|   offset '" . $key . " |", $output);
+    }
+
+    public function testTableReportKeepsTheBlankLinesOfAMessage(): void
+    {
+        $table_report_options = new ReportOptions();
+        $table_report_options->format = Report::TYPE_TABLE;
+        $table_report_options->use_color = false;
+
+        $this->assertMatchesRegularExpression(
+            '/\| a +\|\n(\| +){4}\|\n(\| +){3}\| b +\|/',
+            $this->toUnixLineEndings(IssueBuffer::getOutput(
+                ['somefile.php' => [self::getMismatchIssueData("a\n\nb")]],
+                $table_report_options,
+            )),
+        );
+    }
+
+    public function testCodeClimateReportKeepsTheLinesThatExplainAMismatchOutOfTheFingerprintAndTheDescription(): void
+    {
+        $codeclimate_report_options = new ReportOptions();
+        $codeclimate_report_options->format = Report::TYPE_CODECLIMATE;
+
+        $message = 'Argument 1 of f expects array{a: int, b: int}, but array{a: \'x\'} provided';
+        $reasons = "\n  key 'b' is missing\n  offset 'a' expects int, 'x' provided";
+
+        /** @var list<array{description: string, fingerprint: string}> $report */
+        $report = json_decode(
+            IssueBuffer::getOutput(
+                ['somefile.php' => [
+                    self::getMismatchIssueData($message),
+                    self::getMismatchIssueData($message . $reasons, $message),
+                    // a plugin's message with lines of its own
+                    self::getMismatchIssueData($message . "\n  a line of a plugin"),
+                    self::getMismatchIssueData("plugin\n  indented\nnot indented\r\n\tmore"),
+                ]],
+                $codeclimate_report_options,
+            ),
+            true,
+            512,
+            JSON_THROW_ON_ERROR,
+        );
+
+        $this->assertSame($report[0]['fingerprint'], $report[1]['fingerprint']);
+        $this->assertNotSame($report[0]['fingerprint'], $report[2]['fingerprint']);
+        $this->assertSame(
+            $message . "; key 'b' is missing; offset 'a' expects int, 'x' provided",
+            $report[1]['description'],
+        );
+        $this->assertArrayNotHasKey('content', $report[1]);
+        $this->assertSame('plugin; indented; not indented; more', $report[3]['description']);
+    }
+
+    public function testSonarqubeReportPrintsAMessageOnOneLine(): void
+    {
+        $sonarqube_report_options = new ReportOptions();
+        $sonarqube_report_options->format = Report::TYPE_SONARQUBE;
+
+        /** @var array{issues: list<array{primaryLocation: array{message: string}}>} $report */
+        $report = json_decode(
+            IssueBuffer::getOutput(
+                ['somefile.php' => [self::getMismatchIssueData(
+                    "Argument 1 of f expects array{a: int}, but array{a: 'x'} provided"
+                        . "\n  offset 'a' expects int, 'x' provided",
+                    "Argument 1 of f expects array{a: int}, but array{a: 'x'} provided",
+                )]],
+                $sonarqube_report_options,
+            ),
+            true,
+            512,
+            JSON_THROW_ON_ERROR,
+        );
+
+        $this->assertSame(
+            "Argument 1 of f expects array{a: int}, but array{a: 'x'} provided; offset 'a' expects int, 'x' provided",
+            $report['issues'][0]['primaryLocation']['message'],
+        );
+    }
+
+    public function testSingleLineMessagesOfCodeClimateAndSonarqubeKeepTheCharactersOfTheMessage(): void
+    {
+        $issues_data = ['somefile.php' => [
+            self::getMismatchIssueData(
+                "Argument 1 of f expects array{a: int}, but array{a: 'Å'} provided"
+                    . "\n  offset 'a' expects int, 'Å' provided",
+                "Argument 1 of f expects array{a: int}, but array{a: 'Å'} provided",
+            ),
+            self::getMismatchIssueData("a plugin's line\r\nanother line"),
+        ]];
+        $expected = [
+            "Argument 1 of f expects array{a: int}, but array{a: 'Å'} provided; offset 'a' expects int, 'Å' provided",
+            "a plugin's line; another line",
+        ];
+
+        $codeclimate_report_options = new ReportOptions();
+        $codeclimate_report_options->format = Report::TYPE_CODECLIMATE;
+        /** @var list<array{description: string}> $codeclimate_report */
+        $codeclimate_report = json_decode(
+            IssueBuffer::getOutput($issues_data, $codeclimate_report_options),
+            true,
+            512,
+            JSON_THROW_ON_ERROR,
+        );
+
+        $sonarqube_report_options = new ReportOptions();
+        $sonarqube_report_options->format = Report::TYPE_SONARQUBE;
+        /** @var array{issues: list<array{primaryLocation: array{message: string}}>} $sonarqube_report */
+        $sonarqube_report = json_decode(
+            IssueBuffer::getOutput($issues_data, $sonarqube_report_options),
+            true,
+            512,
+            JSON_THROW_ON_ERROR,
+        );
+
+        $this->assertSame($expected, array_column($codeclimate_report, 'description'));
+        $this->assertSame(
+            $expected,
+            array_column(array_column($sonarqube_report['issues'], 'primaryLocation'), 'message'),
+        );
+    }
+
+    public function testConsoleReportLinksTheIssueAfterTheFirstLineOfAMessageThatExplainsAMismatch(): void
+    {
+        $console_report_options = new ReportOptions();
+        $console_report_options->use_color = false;
+        $console_report_options->show_snippet = false;
+
+        $this->assertSame(
+            "ERROR: InvalidArgument - somefile.php:3:5 - Argument 1 of f expects array{a: int}, but array{a: 'x'}"
+                . " provided (see https://psalm.dev/004)\n  offset 'a' expects int, 'x' provided\n\n\n",
+            $this->toUnixLineEndings(IssueBuffer::getOutput(
+                ['somefile.php' => [self::getMismatchIssueData(
+                    "Argument 1 of f expects array{a: int}, but array{a: 'x'} provided"
+                        . "\n  offset 'a' expects int, 'x' provided",
+                    "Argument 1 of f expects array{a: int}, but array{a: 'x'} provided",
+                )]],
+                $console_report_options,
+            )),
+        );
+    }
+
+    public function testCompactReportLeavesOutTheEntriesOfAShapeWhenTheReasonsNameEachKeyThatFails(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param array{a: int, b: int} $x */
+                function f(array $x): void {}
+
+                /** @param array{a: int, b: int, c: int, d: int, e: int, f: int} $x */
+                function g(array $x): void {}
+
+                /** @return array{a: int} */
+                function h(): array {
+                    return ["a" => "x"];
+                }
+
+                f(["a" => "x"]);
+                g(["a" => "x", "b" => "x", "c" => "x", "d" => "x", "e" => "x", "f" => "x"]);
+                f(1);',
+        );
+        $this->analyzeFile('somefile.php', new Context());
+
+        $compact_report_options = new ReportOptions();
+        $compact_report_options->format = Report::TYPE_COMPACT;
+        $compact_report_options->use_color = false;
+
+        $this->assertSame(
+            <<<'EOF'
+            ERROR somefile.php:10:28 InvalidReturnStatement: The inferred type 'array{…}' does not match the declared return type 'array{a: int}' for h; offset 'a' expects int, 'x' provided
+            ERROR somefile.php:8:29 InvalidReturnType: The declared return type 'array{a: int}' for h is incorrect, got 'array{…}'; offset 'a' expects int, 'x' provided
+            ERROR somefile.php:13:19 InvalidArgument: Argument 1 of f expects array{a: int, b: int}, but array{…} provided; key 'b' is missing; offset 'a' expects int, 'x' provided
+            ERROR somefile.php:14:19 InvalidArgument: Argument 1 of g expects array{a: int, b: int, c: int, d: int, e: int, f: int}, but array{a: 'x', b: 'x', c: 'x', d: 'x', e: 'x', f: 'x'} provided; offsets 'a', 'b', 'c', 'd', 'e' and 1 more expect int, 'x' provided
+            ERROR somefile.php:15:19 InvalidArgument: Argument 1 of f expects array{a: int, b: int}, but 1 provided
+
+            EOF,
+            $this->toUnixLineEndings(IssueBuffer::getOutput(IssueBuffer::getIssuesData(), $compact_report_options)),
+        );
+    }
+
+    public function testCompactReportPrintsTheProvidedShapeWhenTheReasonsAreOnlyThoseOfEveryShape(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param array{type: "a", a: int}|array{type: "b", b: string} $x */
+                function either(array $x): void {}
+
+                /** @param array{a: int, x: int}|array{a: int, y: int} $x */
+                function common(array $x): void {}
+
+                /** @param array{u: array{a: int, b: int}} $x */
+                function nested(array $x): void {}
+
+                /** @param array{u: list{int}|array{a: string}} $x */
+                function f(array $x): void {
+                    nested($x);
+                }
+
+                /** @param array{u: array{t: string, a: int, b: int}} $x */
+                function nestedTAB(array $x): void {}
+
+                function nestedEmptyOrShape(bool $c): void {
+                    $v = [];
+                    if ($c) {
+                        $v = ["t" => "x", "a" => 1];
+                    }
+                    nestedTAB(["u" => $v]);
+                }
+
+                /** @param array{u: array{a: int, b: int, t: string, x?: int, y?: int}} $x */
+                function nestedTABXY(array $x): void {}
+
+                /** @param array{u: array{}|array{a: int, t: "x", x: int}|array{a: int, t: "y", y: int}} $x */
+                function g(array $x): void {
+                    nestedTABXY($x);
+                }
+
+                /** @param array{a: int, t?: "x", x?: int}|array{a: int, t?: "y", y?: int} $x */
+                function eitherOptional(array $x): void {}
+
+                /** @param array{a: string} $x */
+                function h(array $x): void {
+                    eitherOptional($x);
+                }
+
+                either(["type" => "a", "a" => "1", "c" => true]);
+                common(["a" => "no"]);',
+        );
+        $this->analyzeFile('somefile.php', new Context());
+
+        $compact_report_options = new ReportOptions();
+        $compact_report_options->format = Report::TYPE_COMPACT;
+        $compact_report_options->use_color = false;
+
+        $this->assertSame(
+            <<<'EOF'
+            ERROR somefile.php:13:28 InvalidArgument: Argument 1 of nested expects array{u: array{a: int, b: int}}, but array{u: array{a: string}|list{int}} provided; key ['u']['b'] is missing
+            ERROR somefile.php:24:31 ArgumentTypeCoercion: Argument 1 of nestedTAB expects array{u: array{a: int, b: int, t: string}}, but parent type array{u: array<never, never>|array{a: 1, t: 'x'}} provided; key ['u']['b'] is missing
+            ERROR somefile.php:32:33 ArgumentTypeCoercion: Argument 1 of nestedTABXY expects array{u: array{a: int, b: int, t: string, x?: int, y?: int}}, but parent type array{u: array<never, never>|array{a: int, t: 'x', x: int}|array{a: int, t: 'y', y: int}} provided; key ['u']['b'] is missing
+            ERROR somefile.php:40:36 InvalidArgument: Argument 1 of eitherOptional expects array{a: int, t?: 'x', x?: int}|array{a: int, t?: 'y', y?: int}, but array{a: string} provided; offset 'a' expects int, string provided
+            ERROR somefile.php:43:24 InvalidArgument: Argument 1 of either expects array{a: int, type: 'a'}|array{b: string, type: 'b'}, but array{a: '1', c: true, type: 'a'} provided; extra key 'c'
+            ERROR somefile.php:44:24 InvalidArgument: Argument 1 of common expects array{a: int, x: int}|array{a: int, y: int}, but array{a: 'no'} provided; offset 'a' expects int, 'no' provided
+
+            EOF,
+            $this->toUnixLineEndings(IssueBuffer::getOutput(IssueBuffer::getIssuesData(), $compact_report_options)),
+        );
+    }
+
+    public function testThePropertiesOfAPluginIssueAreNotTheHeadlineOfItsMessage(): void
+    {
+        $this->addFile('somefile.php', '<?php f();');
+        $location = new CodeLocation\Raw('<?php f();', 'somefile.php', 'somefile.php', 6, 9);
+        $issue = new class ('message', $location) extends PluginIssue {
+            public ?string $headline = 'a property of the plugin';
+        };
+
+        $this->assertNull($issue->toIssueData(IssueData::SEVERITY_ERROR)->headline);
     }
 
     public function testCheckstyleReport(): void
@@ -1019,6 +1453,26 @@ final class ReportOutputTest extends TestCase
         );
     }
 
+    public function testGithubActionsOutputWithTaintTrace(): void
+    {
+        $this->analyzeTaintFlowFilesForReport();
+
+        $github_report_options = new ReportOptions();
+        $github_report_options->format = Report::TYPE_GITHUB_ACTIONS;
+        $expected_output = <<<'EOF'
+        ::error file=taintflow-test/vulnerable.php,line=10,col=56,title=PossiblyInvalidCast::taintflow-test/vulnerable.php:10:56: PossiblyInvalidCast: array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput> cannot be cast to string (see https://psalm.dev/190)
+        ::error file=taintflow-test/vulnerable.php,line=12,col=1,title=ForbiddenCode::taintflow-test/vulnerable.php:12:1: ForbiddenCode: Unsafe shell_exec (see https://psalm.dev/002)
+        ::error file=taintflow-test/vulnerable.php,line=14,col=1,title=TaintedHtml::taintflow-test/vulnerable.php:14:1: TaintedHtml: Detected tainted HTML (CWE-79) (see https://psalm.dev/245)%0A  $_POST - taintflow-test/vulnerable.php:10:56%0A  $_POST['cmd'] - taintflow-test/vulnerable.php:10:56%0A  coalesce - taintflow-test/vulnerable.php:10:56%0A  string-cast - taintflow-test/vulnerable.php:10:56%0A  call to addPrefixToInput - taintflow-test/vulnerable.php:10:46%0A  addPrefixToInput#2 - taintflow-test/vulnerable.php:6:43%0A  $input - taintflow-test/vulnerable.php:6:50%0A  concat - taintflow-test/vulnerable.php:7:12%0A  addPrefixToInput - taintflow-test/vulnerable.php:6:59%0A  $prefixedData - taintflow-test/vulnerable.php:10:1%0A  concat - taintflow-test/vulnerable.php:14:6%0A  call to echo - taintflow-test/vulnerable.php:14:6
+        ::error file=taintflow-test/vulnerable.php,line=14,col=1,title=TaintedTextWithQuotes::taintflow-test/vulnerable.php:14:1: TaintedTextWithQuotes: Detected tainted text with possible quotes (CWE-79) (see https://psalm.dev/274)%0A  $_POST - taintflow-test/vulnerable.php:10:56%0A  $_POST['cmd'] - taintflow-test/vulnerable.php:10:56%0A  coalesce - taintflow-test/vulnerable.php:10:56%0A  string-cast - taintflow-test/vulnerable.php:10:56%0A  call to addPrefixToInput - taintflow-test/vulnerable.php:10:46%0A  addPrefixToInput#2 - taintflow-test/vulnerable.php:6:43%0A  $input - taintflow-test/vulnerable.php:6:50%0A  concat - taintflow-test/vulnerable.php:7:12%0A  addPrefixToInput - taintflow-test/vulnerable.php:6:59%0A  $prefixedData - taintflow-test/vulnerable.php:10:1%0A  concat - taintflow-test/vulnerable.php:14:6%0A  call to echo - taintflow-test/vulnerable.php:14:6
+        ::error file=taintflow-test/vulnerable.php,line=12,col=1,title=TaintedShell::taintflow-test/vulnerable.php:12:1: TaintedShell: Detected tainted shell code (CWE-78) (see https://psalm.dev/246)%0A  $_POST - taintflow-test/vulnerable.php:10:56%0A  $_POST['cmd'] - taintflow-test/vulnerable.php:10:56%0A  coalesce - taintflow-test/vulnerable.php:10:56%0A  string-cast - taintflow-test/vulnerable.php:10:56%0A  call to addPrefixToInput - taintflow-test/vulnerable.php:10:46%0A  addPrefixToInput#2 - taintflow-test/vulnerable.php:6:43%0A  $input - taintflow-test/vulnerable.php:6:50%0A  concat - taintflow-test/vulnerable.php:7:12%0A  addPrefixToInput - taintflow-test/vulnerable.php:6:59%0A  $prefixedData - taintflow-test/vulnerable.php:10:1%0A  call to shell_exec - taintflow-test/vulnerable.php:12:12
+
+        EOF;
+        $this->assertSame(
+            $expected_output,
+            IssueBuffer::getOutput(IssueBuffer::getIssuesData(), $github_report_options),
+        );
+    }
+
     public function testCountOutput(): void
     {
         $this->analyzeFileForReport();
@@ -1035,6 +1489,81 @@ final class ReportOutputTest extends TestCase
         $this->assertSame(
             $expected_output,
             IssueBuffer::getOutput(IssueBuffer::getIssuesData(), $report_options),
+        );
+    }
+
+    public function testCountReportsSortByCountThenByType(): void
+    {
+        $issues_data = [
+            'a.php' => array_map(
+                self::createInfoIssue(...),
+                ['UnusedClass', 'MixedAssignment', 'UnusedClass', 'InvalidCast', 'MixedAssignment', 'TypeDoesNotContainType'],
+            ),
+        ];
+
+        $report_options = new ReportOptions();
+        $report_options->format = Report::TYPE_COUNT;
+        $this->assertSame(
+            "InvalidCast: 1\nTypeDoesNotContainType: 1\nMixedAssignment: 2\nUnusedClass: 2\n",
+            IssueBuffer::getOutput($issues_data, $report_options),
+        );
+
+        // the summary keeps the order of the issues
+        $report_options->format = Report::TYPE_JSON_SUMMARY;
+        $this->assertSame(
+            '{"issue_counts":{"UnusedClass":2,"MixedAssignment":2,"InvalidCast":1,"TypeDoesNotContainType":1},'
+                . '"mixed_expression_count":3,"total_expression_count":10}' . "\n",
+            IssueBuffer::getOutput($issues_data, $report_options, [3, 7]),
+        );
+    }
+
+    public function testAReportFileOfManyChunksHasEveryIssueOnce(): void
+    {
+        $issues_data = ['a.php' => []];
+        for ($i = 0; $i < 600; $i++) {
+            $issues_data['a.php'][] = self::createInfoIssue('MixedAssignment', $i + 1);
+        }
+
+        $report_options = $this->project_analyzer->generated_report_options[0];
+        $expected = IssueBuffer::getOutput($issues_data, $report_options);
+        $this->assertGreaterThan(2 * 65_536, strlen($expected));
+
+        $stdout_report_options = $this->project_analyzer->stdout_report_options;
+        assert($stdout_report_options !== null);
+        $stdout_report_options->show_info = false;
+        IssueBuffer::addIssues($issues_data);
+
+        ob_start();
+        IssueBuffer::finish($this->project_analyzer, true, 0);
+        ob_end_clean();
+
+        $written = file_get_contents(__DIR__ . '/test-report.json');
+        unlink(__DIR__ . '/test-report.json');
+
+        $this->assertSame($expected, $written);
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function createInfoIssue(string $type, int $line = 1): IssueData
+    {
+        return new IssueData(
+            IssueData::SEVERITY_INFO,
+            $line,
+            $line,
+            $type,
+            'message',
+            'a.php',
+            '/a.php',
+            '',
+            '',
+            0,
+            0,
+            0,
+            0,
+            1,
+            1,
         );
     }
 
@@ -1103,5 +1632,33 @@ final class ReportOutputTest extends TestCase
         self::assertTrue($document->loadXML($xml));
 
         return $document;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function getMismatchIssueData(string $message, ?string $headline = null): IssueData
+    {
+        $issue_data = new IssueData(
+            IssueData::SEVERITY_ERROR,
+            3,
+            3,
+            'InvalidArgument',
+            $message,
+            'somefile.php',
+            'somefile.php',
+            'f(["a" => "x"]);',
+            '["a" => "x"]',
+            30,
+            42,
+            28,
+            44,
+            5,
+            17,
+            4,
+        );
+        $issue_data->headline = $headline;
+
+        return $issue_data;
     }
 }

@@ -92,6 +92,170 @@ final class AttributeTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'getAttributesOfAReflectionFunctionOfAMethodReadsTheAttributesOfTheMethod' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_METHOD)]
+                    final class Command
+                    {
+                        public function __construct(public string $name) {}
+                    }
+
+                    final class Jobs
+                    {
+                        #[Command("purge")]
+                        public function purge(): void {}
+                    }
+
+                    function commandName(callable $code): string
+                    {
+                        $reflection = new ReflectionFunction($code(...));
+
+                        return $reflection->getAttributes(Command::class)[0]->newInstance()->name;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'getAttributesAsAFirstClassCallableIsAClosure' => [
+                'code' => '<?php
+                    final class Jobs
+                    {
+                        public function getAttributes(string $name): array
+                        {
+                            return [$name];
+                        }
+                    }
+
+                    /** @param ReflectionClass<object> $reflection */
+                    function readers(ReflectionClass $reflection, Jobs $jobs): array
+                    {
+                        $of_reflection = $reflection->getAttributes(...);
+                        $of_jobs = $jobs->getAttributes(...);
+
+                        return [$of_reflection, $of_jobs];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'getAttributesAppliedPartiallyIsAClosure' => [
+                'code' => '<?php
+                    /** @param ReflectionClass<object> $reflection */
+                    function reader(ReflectionClass $reflection): Closure
+                    {
+                        return $reflection->getAttributes(?);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.6',
+            ],
+            'getAttributesCalledStaticallyChecksOnlyTheReflectorsMethod' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_CLASS)]
+                    final class OnClass {}
+
+                    #[Attribute(Attribute::TARGET_METHOD)]
+                    final class OnMethod {}
+
+                    final class Registry
+                    {
+                        public static function getAttributes(string $name): int
+                        {
+                            return strlen($name);
+                        }
+                    }
+
+                    /** @extends ReflectionClass<object> */
+                    final class MyReflClass extends ReflectionClass
+                    {
+                        public function viaParent(): int
+                        {
+                            return count(parent::getAttributes(OnClass::class)) + Registry::getAttributes(OnMethod::class);
+                        }
+
+                        public function reader(): Closure
+                        {
+                            return parent::getAttributes(?);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.6',
+            ],
+            'getAttributesOfAUnionOfReflectorsOnlyNeedsOneMemberToAcceptTheAttribute' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_CLASS | Attribute::TARGET_METHOD)]
+                    final class Command {}
+
+                    /** @param ReflectionClass<object>|ReflectionProperty $reflection */
+                    function hasCommand(ReflectionClass|ReflectionProperty $reflection): bool
+                    {
+                        return $reflection->getAttributes(Command::class) !== [];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'getAttributesOfAUnionWithAnotherClassOrMixedMayAcceptTheAttribute' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_METHOD)]
+                    final class OnMethod {}
+
+                    final class Bag
+                    {
+                        /** @return list<string> */
+                        public function getAttributes(string $name): array
+                        {
+                            return [$name];
+                        }
+                    }
+
+                    /** @param ReflectionClass<object>|Bag $reflection */
+                    function viaBag(ReflectionClass|Bag $reflection): void
+                    {
+                        $reflection->getAttributes(OnMethod::class);
+                    }
+
+                    /** @param ReflectionClass<object> $reflection */
+                    function viaMixed(ReflectionClass $reflection, mixed $other): void
+                    {
+                        $reflector = rand(0, 1) ? $reflection : $other;
+                        $reflector->getAttributes(OnMethod::class);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment', 'MixedMethodCall'],
+                'php_version' => '8.1',
+            ],
+            'getAttributesOfAReceiverWhoseUnionIsHiddenInATemplateOrAConditionalType' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_CLASS | Attribute::TARGET_METHOD)]
+                    final class Command {}
+
+                    /**
+                     * @template T of ReflectionClass|ReflectionProperty
+                     * @param T $reflection
+                     */
+                    function ofATemplate(ReflectionClass|ReflectionProperty $reflection): int
+                    {
+                        return count($reflection->getAttributes(Command::class));
+                    }
+
+                    /**
+                     * @return ($isClass is true ? ReflectionClass<object> : ReflectionProperty)
+                     */
+                    function reflector(bool $isClass): ReflectionClass|ReflectionProperty
+                    {
+                        return $isClass ? new ReflectionClass(Command::class) : new ReflectionProperty(Command::class, "x");
+                    }
+
+                    function ofAConditional(bool $isClass): int
+                    {
+                        return count(reflector($isClass)->getAttributes(Command::class));
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'getAttributesOfAUnionOfAttributeClasses' => [
                 'code' => '<?php
                     #[Attribute(Attribute::TARGET_METHOD)]
@@ -109,6 +273,33 @@ final class AttributeTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'getAttributesWithNamedArguments' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_CLASS)]
+                    class Attr {}
+
+                    class Foo {}
+
+                    $r = new ReflectionClass(Foo::class);
+                    $r->getAttributes(name: Attr::class);
+                    $r->getAttributes(flags: ReflectionAttribute::IS_INSTANCEOF);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'getAttributesWithAClassNameAsNamedFlags' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_PROPERTY)]
+                    class Attr {}
+
+                    class Foo {}
+
+                    $r = new ReflectionClass(Foo::class);
+                    $r->getAttributes(flags: Attr::class);',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidScalarArgument'],
                 'php_version' => '8.0',
             ],
             'attributeOfTheClassConstantTargetOnClassConstants' => [
@@ -377,6 +568,43 @@ final class AttributeTest extends TestCase
                 'ignored_issues' => ['MissingOverrideAttribute', 'ImplementedReturnTypeMismatch'],
                 'php_version' => '8.1',
             ],
+            'allowDynamicPropertiesPolyfillOnTraitBeforePhp82' => [
+                'code' => '<?php
+                    namespace {
+                        #[Attribute(Attribute::TARGET_CLASS)]
+                        final class AllowDynamicProperties {}
+
+                        #[AllowDynamicProperties]
+                        trait T {}
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'deprecatedAttributeInAnotherCasingOnTrait' => [
+                'code' => '<?php
+                    /** @psalm-suppress InvalidClass */
+                    #[\deprecated("t")]
+                    trait T {}
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.5',
+            ],
+            'attributeAttributeInAnotherCasing' => [
+                'code' => '<?php
+                    /** @psalm-suppress InvalidClass */
+                    #[attribute(Attribute::TARGET_CLASS)]
+                    final class Foo {}
+
+                    #[Foo]
+                    final class Bar {}
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'allowDynamicProperties' => [
                 'code' => '<?php
 
@@ -529,6 +757,24 @@ final class AttributeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.5',
             ],
+            'delayedTargetValidationDefersTheChecksOfInternalAttributes' => [
+                'code' => '<?php
+                    #[\DelayedTargetValidation]
+                    #[\AllowDynamicProperties]
+                    trait T {}
+
+                    final class C {
+                        public int $x {
+                            #[\DelayedTargetValidation]
+                            #[\NoDiscard]
+                            get => 1;
+                        }
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.5',
+            ],
             'delayedTargetValidationDefersAttributeAttributeTarget' => [
                 'code' => '<?php
                     #[\DelayedTargetValidation]
@@ -608,6 +854,48 @@ final class AttributeTest extends TestCase
                     }
                 ',
             ],
+            'classNamesInTraitConstantAttribute' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_CLASS_CONSTANT)]
+                    final class SomeAttr {
+                        public function __construct(public string $value) {}
+                    }
+
+                    class P {
+                        public const IN_PARENT = "parent";
+                    }
+
+                    /** @psalm-require-extends P */
+                    trait T {
+                        public const IN_TRAIT = "trait";
+
+                        #[SomeAttr(self::IN_TRAIT)]
+                        public const A = 1;
+
+                        #[SomeAttr(self::IN_CLASS)]
+                        public const B = 2;
+
+                        #[SomeAttr(parent::IN_PARENT)]
+                        public const C = 3;
+
+                        #[SomeAttr(self::class)]
+                        public const D = 4;
+
+                        /** @psalm-suppress UndefinedAttributeClass */
+                        #[Missing]
+                        public const E = 5;
+                    }
+
+                    final class C extends P {
+                        use T;
+
+                        public const IN_CLASS = "class";
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
             'selfInInterfaceAttribute' => [
                 'code' => '<?php
                     #[Attribute]
@@ -674,6 +962,17 @@ final class AttributeTest extends TestCase
                     }
                 ',
             ],
+            'suppressionOfAFunctionWithAnAttributeOnAParam' => [
+                'code' => '<?php
+                    #[Attribute]
+                    class Attr {}
+
+                    /** @psalm-suppress UndefinedClass */
+                    function get(#[Attr] int $_a): object {
+                        return new Missing();
+                    }
+                ',
+            ],
             'invalidAttributeDoesntCrash' => [
                 'code' => '<?php
                     /** @psalm-suppress InvalidScalarArgument */
@@ -736,6 +1035,43 @@ final class AttributeTest extends TestCase
                 'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:27 - Attribute Override cannot be used on a class constant',
                 'error_levels' => [],
                 'php_version' => '8.5',
+            ],
+            'attributeOfAnotherTargetOnTraitConstant' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_PROPERTY)]
+                    final class OnlyProperties {}
+
+                    trait T {
+                        #[OnlyProperties]
+                        public const X = 1;
+                    }
+
+                    final class C {
+                        use T;
+                    }
+                ',
+                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:27 - Attribute OnlyProperties cannot be used on a class constant',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'undefinedAttributeOnConstantOfNestedTrait' => [
+                'code' => '<?php
+                    trait Inner {
+                        #[Missing]
+                        public const X = 1;
+                    }
+
+                    trait T {
+                        use Inner;
+                    }
+
+                    final class C {
+                        use T;
+                    }
+                ',
+                'error_message' => 'UndefinedAttributeClass',
+                'error_levels' => [],
+                'php_version' => '8.2',
             ],
             'attributeOfAnotherTargetOnClassConstant' => [
                 'code' => '<?php
@@ -853,6 +1189,25 @@ final class AttributeTest extends TestCase
 
                     function foo(#[Pure] string $str) : void {}',
                 'error_message' => 'UndefinedAttributeClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:36',
+            ],
+            'missingAttributeOnUntypedParam' => [
+                'code' => '<?php
+                    use Foo\Bar\Pure;
+
+                    /** @psalm-suppress MissingParamType */
+                    function foo(#[Pure] $str) : void {}',
+                'error_message' => 'UndefinedAttributeClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:36',
+            ],
+            'missingAttributeOnParamWithMismatchingDocblockType' => [
+                'code' => '<?php
+                    use Foo\Bar\Pure;
+
+                    /**
+                     * @param int $str
+                     * @psalm-suppress MismatchingDocblockParamType
+                     */
+                    function foo(#[Pure] string $str) : void {}',
+                'error_message' => 'UndefinedAttributeClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:36',
             ],
             'tooFewArgumentsToAttributeConstructor' => [
                 'code' => '<?php
@@ -1048,6 +1403,20 @@ final class AttributeTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'getAttributesWithNamedNameOnClassWithNonClassAttribute' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_PROPERTY)]
+                    class Attr {}
+
+                    class Foo {}
+
+                    $r = new ReflectionClass(Foo::class);
+                    $r->getAttributes(name: Attr::class);
+                ',
+                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:39 - Attribute Attr cannot be used on a class',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'getAttributesOnFunctionWithNonFunctionAttribute' => [
                 'code' => '<?php
                     #[Attribute(Attribute::TARGET_PROPERTY)]
@@ -1059,7 +1428,130 @@ final class AttributeTest extends TestCase
                     $r = new ReflectionFunction("foo");
                     $r->getAttributes(Attr::class);
                 ',
-                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:39 - Attribute Attr cannot be used on a function',
+                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:39 - Attribute Attr cannot be used on a function or method',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'getAttributesOfAUnionOfReflectorsThatNoneAcceptsIsStillReported' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_CLASS)]
+                    final class OnClass {}
+
+                    function f(ReflectionProperty|ReflectionParameter $reflection): void
+                    {
+                        $reflection->getAttributes(OnClass::class);
+                    }',
+                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:52 - Attribute OnClass cannot be used on a property or function/method parameter',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'getAttributesOfAUnionWithFalseIsStillReported' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_METHOD)]
+                    final class OnMethod {}
+
+                    function f(ReflectionClass $reflection): void
+                    {
+                        $reflection->getParentClass()->getAttributes(OnMethod::class);
+                    }',
+                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:70 - Attribute OnMethod cannot be used on a class',
+                'error_levels' => ['PossiblyFalseReference'],
+                'php_version' => '8.1',
+            ],
+            'getAttributesOfAUnionWithAReflectorThatInheritsTheMethodIsStillReported' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_METHOD)]
+                    final class OnMethod {}
+
+                    function f(ReflectionObject|ReflectionProperty $reflection): void
+                    {
+                        $reflection->getAttributes(OnMethod::class);
+                    }',
+                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:52 - Attribute OnMethod cannot be used on a class or property',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'getAttributesCalledThroughALiteralMethodNameIsReported' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_METHOD)]
+                    final class OnMethod {}
+
+                    function f(ReflectionClass $reflection): void
+                    {
+                        $m = "getAttributes";
+                        $reflection->$m(OnMethod::class);
+                    }',
+                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:41 - Attribute OnMethod cannot be used on a class',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'getAttributesAmongSeveralLiteralMethodNamesIsReported' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_METHOD)]
+                    final class OnMethod {}
+
+                    function f(ReflectionClass $reflection): void
+                    {
+                        $m = rand(0, 1) ? "getAttributes" : "getMethod";
+                        $reflection->$m(OnMethod::class);
+                    }',
+                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:41 - Attribute OnMethod cannot be used on a class',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'getAttributesCalledOnTheParentReflectorIsReported' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_METHOD)]
+                    final class OnMethod {}
+
+                    /** @extends ReflectionClass<object> */
+                    final class MyReflClass extends ReflectionClass
+                    {
+                        public function viaParent(): int
+                        {
+                            return count(parent::getAttributes(OnMethod::class));
+                        }
+                    }',
+                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:64 - Attribute OnMethod cannot be used on a class',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'getAttributesInATraitIsCheckedForEachClassUsingIt' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_CLASS)]
+                    final class OnClass {}
+
+                    trait Reads
+                    {
+                        public function go(): void
+                        {
+                            $this->reflector()->getAttributes(OnClass::class);
+                        }
+                    }
+
+                    final class A
+                    {
+                        use Reads;
+
+                        /** @return ReflectionClass<object>|ReflectionProperty */
+                        public function reflector(): ReflectionClass|ReflectionProperty
+                        {
+                            return new ReflectionClass($this);
+                        }
+                    }
+
+                    final class B
+                    {
+                        use Reads;
+
+                        public function reflector(): ReflectionProperty
+                        {
+                            return new ReflectionProperty($this, "x");
+                        }
+                    }',
+                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:63 - Attribute OnClass cannot be used on a property',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'getAttributesOnMethodWithNonMethodAttribute' => [
                 'code' => '<?php
@@ -1076,6 +1568,7 @@ final class AttributeTest extends TestCase
                 ',
                 'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:39 - Attribute Attr cannot be used on a method',
                 'error_levels' => ['DeprecatedMethod'],
+                'php_version' => '8.0',
             ],
             'getAttributesOnPropertyWithNonPropertyAttribute' => [
                 'code' => '<?php
@@ -1165,6 +1658,61 @@ final class AttributeTest extends TestCase
                 ',
                 'error_message' => 'InvalidScalarArgument',
             ],
+            'suppressionOfAClassWithAnAttributeEndsWithTheClass' => [
+                'code' => '<?php
+                    #[Attribute]
+                    class Attr {}
+
+                    /** @psalm-suppress UndefinedClass */
+                    #[Attr]
+                    class A {}
+
+                    class Other {
+                        public function get(): object {
+                            return new Missing();
+                        }
+                    }
+                ',
+                'error_message' => 'UndefinedClass',
+            ],
+            'suppressionOfAClassWithAnAttributeOnAPropertyEndsWithTheClass' => [
+                'code' => '<?php
+                    #[Attribute]
+                    class Attr {}
+
+                    /** @psalm-suppress UndefinedClass */
+                    class A {
+                        #[Attr]
+                        public int $a = 1;
+                    }
+
+                    class Other {
+                        public function get(): object {
+                            return new Missing();
+                        }
+                    }
+                ',
+                'error_message' => 'UndefinedClass',
+            ],
+            'suppressionOfAPropertyWithAnAttributeEndsWithTheProperty' => [
+                'code' => '<?php
+                    #[Attribute]
+                    class Attr {}
+
+                    class A {
+                        /** @psalm-suppress UndefinedClass */
+                        #[Attr]
+                        public int $a = 1;
+                    }
+
+                    class Other {
+                        public function get(): object {
+                            return new Missing();
+                        }
+                    }
+                ',
+                'error_message' => 'UndefinedClass',
+            ],
             'multipleAttributesShowErrors' => [
                 'code' => '<?php
                     #[Attribute(Attribute::TARGET_CLASS)]
@@ -1177,6 +1725,173 @@ final class AttributeTest extends TestCase
                     class Baz {}
                 ',
                 'error_message' => 'InvalidAttribute',
+            ],
+            'repeatNonRepeatableAttributeInAnotherCasing' => [
+                'code' => '<?php
+                    #[Attribute]
+                    class Foo {}
+
+                    /** @psalm-suppress InvalidClass */
+                    #[Foo, foo]
+                    class Baz {}
+                ',
+                'error_message' => 'Attribute foo is not repeatable',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'allowDynamicPropertiesOnTrait' => [
+                'code' => '<?php
+                    #[AllowDynamicProperties]
+                    trait T {}
+                ',
+                'error_message' => 'Attribute AllowDynamicProperties cannot be used on a trait',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'allowDynamicPropertiesOnInterface' => [
+                'code' => '<?php
+                    #[AllowDynamicProperties]
+                    interface I {}
+                ',
+                'error_message' => 'Attribute AllowDynamicProperties cannot be used on an interface',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'allowDynamicPropertiesOnEnum' => [
+                'code' => '<?php
+                    #[AllowDynamicProperties]
+                    enum E {}
+                ',
+                'error_message' => 'Attribute AllowDynamicProperties cannot be used on an enum',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'noDiscardOnConstructor' => [
+                'code' => '<?php
+                    final class C {
+                        #[\NoDiscard]
+                        public function __construct() {}
+                    }
+                ',
+                'error_message' => 'Attribute NoDiscard cannot be used on the magic method __construct',
+                'error_levels' => [],
+                'php_version' => '8.5',
+            ],
+            'noDiscardOnClone' => [
+                'code' => '<?php
+                    trait T {
+                        #[\NoDiscard]
+                        public function __clone() {}
+                    }
+
+                    final class C {
+                        use T;
+                    }
+                ',
+                'error_message' => 'Attribute NoDiscard cannot be used on the magic method __clone',
+                'error_levels' => [],
+                'php_version' => '8.5',
+            ],
+            'noDiscardOnDestruct' => [
+                'code' => '<?php
+                    final class C {
+                        #[\NoDiscard]
+                        public function __destruct() {}
+                    }
+                ',
+                'error_message' => 'Attribute NoDiscard cannot be used on the magic method __destruct',
+                'error_levels' => [],
+                'php_version' => '8.5',
+            ],
+            'noDiscardOnSet' => [
+                'code' => '<?php
+                    final class C {
+                        #[\NoDiscard]
+                        public function __set(string $name, mixed $value) {}
+                    }
+                ',
+                'error_message' => 'Attribute NoDiscard cannot be used on the magic method __set',
+                'error_levels' => [],
+                'php_version' => '8.5',
+            ],
+            'noDiscardOnUnset' => [
+                'code' => '<?php
+                    final class C {
+                        #[\NoDiscard]
+                        public function __unset(string $name) {}
+                    }
+                ',
+                'error_message' => 'Attribute NoDiscard cannot be used on the magic method __unset',
+                'error_levels' => [],
+                'php_version' => '8.5',
+            ],
+            'noDiscardOnUnserialize' => [
+                'code' => '<?php
+                    final class C {
+                        #[\NoDiscard]
+                        public function __unserialize(array $data) {}
+                    }
+                ',
+                'error_message' => 'Attribute NoDiscard cannot be used on the magic method __unserialize',
+                'error_levels' => [],
+                'php_version' => '8.5',
+            ],
+            'noDiscardOnWakeup' => [
+                'code' => '<?php
+                    /** @psalm-suppress DeprecatedSyntax */
+                    final class C {
+                        #[\NoDiscard]
+                        public function __wakeup() {}
+                    }
+                ',
+                'error_message' => 'Attribute NoDiscard cannot be used on the magic method __wakeup',
+                'error_levels' => [],
+                'php_version' => '8.5',
+            ],
+            'delayedTargetValidationKeepsNoDiscardOnConstructor' => [
+                'code' => '<?php
+                    final class C {
+                        #[\DelayedTargetValidation]
+                        #[\NoDiscard]
+                        public function __construct() {}
+                    }
+                ',
+                'error_message' => 'Attribute NoDiscard cannot be used on the magic method __construct',
+                'error_levels' => [],
+                'php_version' => '8.5',
+            ],
+            'delayedTargetValidationKeepsNoDiscardOnVoidFunction' => [
+                'code' => '<?php
+                    #[\DelayedTargetValidation]
+                    #[\NoDiscard]
+                    function f(): void {}
+                ',
+                'error_message' => 'with a void or never return type',
+                'error_levels' => [],
+                'php_version' => '8.5',
+            ],
+            'noDiscardOnPropertyHook' => [
+                'code' => '<?php
+                    final class C {
+                        public int $x {
+                            #[\NoDiscard]
+                            get => 1;
+                        }
+                    }
+                ',
+                'error_message' => 'Attribute NoDiscard cannot be used on a property hook',
+                'error_levels' => [],
+                'php_version' => '8.5',
+            ],
+            'noDiscardInAnotherCasingOnVoidFunction' => [
+                'code' => '<?php
+                    /** @psalm-suppress InvalidClass */
+                    #[\nodiscard]
+                    function f(): void {}
+                ',
+                'error_message' => 'with a void or never return type',
+                'error_levels' => [],
+                'php_version' => '8.5',
             ],
             'repeatNonRepeatableAttribute' => [
                 'code' => '<?php
