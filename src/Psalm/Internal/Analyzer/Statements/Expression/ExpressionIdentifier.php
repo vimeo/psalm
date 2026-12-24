@@ -763,7 +763,7 @@ final class ExpressionIdentifier
         if (array_any($args, static fn(PhpParser\Node\Arg $arg): bool => $arg->name !== null)) {
             $args = ArgumentsAnalyzer::getArgsByParam($args, $function_params);
 
-            // some are given to no parameter, or to a variadic one
+            // some are given to no parameter
             if (count($args) !== count($stmt->getArgs())) {
                 return null;
             }
@@ -772,8 +772,11 @@ final class ExpressionIdentifier
         $arguments = [];
 
         foreach ($args as $offset => $arg) {
-            // nor is the default value of a parameter before it known here
-            if ($arg->unpack || $offset !== count($arguments)) {
+            // the default value of a parameter before it isn't known here, and a variadic one keeps the name
+            if ($arg->unpack
+                || $offset !== count($arguments)
+                || ($arg->name !== null && $function_params[$offset]->is_variadic)
+            ) {
                 return null;
             }
 
