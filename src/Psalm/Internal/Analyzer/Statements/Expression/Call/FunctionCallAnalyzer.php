@@ -963,7 +963,12 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     null,
                     self::resolveStaticPropertyAssertionClasses(
                         self::getAssertionsOnArgs(
-                            self::markUnknownClasses($function_storage->assertions, $template_result, $written_stmt),
+                            self::markUnknownClasses(
+                                $function_storage->assertions,
+                                $template_result,
+                                $written_stmt,
+                                $function_storage,
+                            ),
                             $function_storage,
                             $stmt->getArgs(),
                             $statements_analyzer->node_data,
@@ -1061,7 +1066,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             static fn(Possibilities $assertion): Possibilities =>
                 $assertion->getUntemplatedCopy($template_result, null, $statements_analyzer->codebase),
             self::getAssertionsOnArgs(
-                self::markUnknownClasses($assertions, $template_result, $stmt),
+                self::markUnknownClasses($assertions, $template_result, $stmt, $function_storage),
                 $function_storage,
                 $stmt->getArgs(),
                 $statements_analyzer->node_data,
