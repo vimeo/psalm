@@ -21,6 +21,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ReturnsThisAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\ReturnTypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
@@ -236,7 +237,7 @@ final class ReturnAnalyzer
 
             return $type->isFromTypeVariable()
                 ? Type::getNever()->setParentNodes($type->parent_nodes)->setFromTypeVariable(true)
-                : Type::getNever();
+                : CastAnalyzer::getNeverFrom($type);
         }
 
         return $type->isVoid() ? Type::getNull() : $type;

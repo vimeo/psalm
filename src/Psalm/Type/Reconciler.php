@@ -716,7 +716,8 @@ class Reconciler
                     if ($result_type) {
                         if ($result_type_candidate->isNever()) {
                             $result_type_candidate = $result_type_candidate->setProperties([
-                                'kind_from_docblock' => self::isGivenByDocblock($result_type, $new_type_part_part),
+                                'kind_from_docblock' => self::isGivenByDocblock($result_type, $new_type_part_part)
+                                    || self::isCheckOfDocblockList($result_type, $new_type_part_part),
                             ]);
                         } elseif (!$result_type_candidate->kind_from_docblock
                             && self::narrowsOnlyValue($new_type_part_part)
@@ -3563,13 +3564,17 @@ class Reconciler
      */
     protected static function isGivenByDocblock(Union|MutableUnion $type, Assertion $assertion): bool
     {
-        if ($type->from_docblock
-            || ($type->kind_from_docblock && ($type->isNever() || self::isCheckOfKind($assertion)))
-        ) {
-            return true;
-        }
+        return $type->from_docblock
+            || ($type->kind_from_docblock && ($type->isNever() || self::isCheckOfKind($assertion)));
+    }
 
-        // that the array is a list is only the docblock's: a check of it is a guard of the docblock
+    /**
+     * Whether an assertion checks that an array is a list where only its docblock says so: a guard of the docblock
+     *
+     * @psalm-mutation-free
+     */
+    private static function isCheckOfDocblockList(Union $type, Assertion $assertion): bool
+    {
         return ($asserted_list = $assertion->getAtomicType()) instanceof TKeyedArray
             && $asserted_list->is_list
             && ($array_type = $type->getAtomicTypes()['array'] ?? null) instanceof TKeyedArray
@@ -3654,6 +3659,7 @@ class Reconciler
         $existing_var_atomic_types = $existing_var_type->getAtomicTypes();
 
         $from_docblock = self::isGivenByDocblock($existing_var_type, $assertion)
+            || self::isCheckOfDocblockList($existing_var_type, $assertion)
             || (isset($existing_var_atomic_types[$assertion_string])
                 && $existing_var_atomic_types[$assertion_string]->from_docblock);
 
