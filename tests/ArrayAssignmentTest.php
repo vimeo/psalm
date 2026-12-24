@@ -3132,6 +3132,18 @@ final class ArrayAssignmentTest extends TestCase
                         $a[$k]["n"] = 1;
 
                         /** @psalm-check-type-exact $a = array{x: array{i: int, n?: 1}, y: array{n?: 1, s: string}}|array{x?: array{n: 1}, y?: array{n: 1}} */;
+                    }
+
+                    /**
+                     * @template T of array{x: list<int>, y: list<string>}|null
+                     * @param T $a
+                     * @param "x"|"y" $k
+                     * @return list<int>
+                     */
+                    function ofATemplate($a, string $k): array {
+                        $a[$k][] = 1;
+
+                        return $a["x"] ?? [];
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['PossiblyNullArrayAssignment'],
