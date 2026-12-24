@@ -1600,8 +1600,7 @@ final class IssueBuffer
         }
 
         if ($printed_count > 0) {
-            echo 'Explain an issue: psalm --explain=<IssueType>, '
-                . 'or https://psalm.dev/docs/running_psalm/issues/<IssueType>.md' . "\n";
+            echo 'Explain an issue: psalm --explain=<IssueType>' . "\n";
         }
     }
 

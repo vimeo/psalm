@@ -309,7 +309,7 @@ ERROR src/Greeter.php:7:39 PossiblyNullArgument: Argument 1 of strtoupper cannot
 ERROR src/Greeter.php:12:16 UndefinedMethod: Method Greeter::sya does not exist
 3 issues
 [*] 1 fixable with --alter --issues=MissingReturnType (add --dry-run to preview)
-Explain an issue: psalm --explain=<IssueType>, or https://psalm.dev/docs/running_psalm/issues/<IssueType>.md
+Explain an issue: psalm --explain=<IssueType>
 ```
 
 * `[*]` marks the issues [`--alter`](#applying-fixes) can fix.
