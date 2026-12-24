@@ -31,7 +31,7 @@ Run Psalm on the PHP version CI uses: a Psalm installed in a tool directory (`to
   `pcntl` extension, whatever the flag says.
 - `--timeout=SECONDS` stops the run at the limit and exits `124`, with the issues of the files it analysed
   and no unused-code or taint issues. Only a file a worker analyses is interrupted: a hang is not with one
-  thread, on Windows, without `pcntl` or on fewer files than threads. Can't be combined with `--init`,
+  thread, on Windows, without `pcntl` or with no more files than threads. Can't be combined with `--init`,
   `--set-baseline`, `--update-baseline` or `--alter`.
 
 ## Seeing more
