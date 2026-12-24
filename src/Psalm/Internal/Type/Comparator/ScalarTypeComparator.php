@@ -93,6 +93,20 @@ final class ScalarTypeComparator
             return self::isIntContainedByInt($input_type_part, $container_type_part, $atomic_comparison_result);
         }
 
+        if ($container_type_part instanceof TNonspecificLiteralString
+            || $container_type_part instanceof TNonspecificLiteralInt
+        ) {
+            if ($atomic_comparison_result
+                && ($input_type_part instanceof TScalar
+                    || $input_type_part instanceof TArrayKey
+                    || $input_type_part instanceof TNumeric)
+            ) {
+                $atomic_comparison_result->type_coerced = true;
+            }
+
+            return false;
+        }
+
         // from https://wiki.php.net/rfc/scalar_type_hints_v5:
         //
         // > int types can resolve a parameter type of float
@@ -277,11 +291,7 @@ final class ScalarTypeComparator
      */
     private static function isLiteral(Scalar $type): bool
     {
-        return $type instanceof TLiteralInt
-            || $type instanceof TLiteralString
-            || $type instanceof TLiteralFloat
-            || $type instanceof TNonspecificLiteralInt
-            || $type instanceof TNonspecificLiteralString;
+        return $type instanceof TLiteralInt || $type instanceof TLiteralString || $type instanceof TLiteralFloat;
     }
 
     /**
@@ -297,12 +307,11 @@ final class ScalarTypeComparator
         }
 
         // a `bool` may be the `true` or `false` of the container
-        $atomic_comparison_result->type_coerced
-            = $atomic_comparison_result->type_coerced_from_scalar
-            = $input_type_part instanceof TScalar
-                || ($input_type_part::class === TBool::class && $container_type_part instanceof TBool);
+        $atomic_comparison_result->type_coerced = $input_type_part instanceof TScalar
+            || ($input_type_part::class === TBool::class && $container_type_part instanceof TBool);
 
         if (!self::isLiteral($container_type_part)) {
+            $atomic_comparison_result->type_coerced_from_scalar = $input_type_part instanceof TScalar;
             $atomic_comparison_result->scalar_type_match_found = !$container_type_part->from_docblock;
         }
     }
