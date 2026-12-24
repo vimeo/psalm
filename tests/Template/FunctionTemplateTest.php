@@ -319,7 +319,7 @@ final class FunctionTemplateTest extends TestCase
                     /**
                      * @template T
                      * @param iterable<T> $iterable
-                     * @return ($iterable is non-empty-array ? false : true)
+                     * @return ($iterable is non-empty-array ? false : bool)
                      */
                     function is_empty(iterable $iterable): bool {
                         if (is_array($iterable)) {

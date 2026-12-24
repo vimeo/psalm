@@ -4043,6 +4043,27 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 );
             }
 
+            // reported where the interface is implemented, not again for each child of that class
+            if ($interface_storage->extension_requirement !== null
+                && ($storage->parent_class === null
+                    || !$codebase->classImplements($storage->parent_class, $fq_interface_name))
+            ) {
+                $required_class = $codebase->classlikes->getUnAliasedName($interface_storage->extension_requirement);
+
+                if (strtolower($required_class) !== strtolower($fq_class_name)
+                    && !isset($storage->parent_classes[strtolower($required_class)])
+                ) {
+                    IssueBuffer::maybeAdd(
+                        new ExtensionRequirementViolation(
+                            $interface_storage->name . ' requires implementing class to extend ' . $required_class
+                                . ', but ' . $storage->name . ' does not',
+                            $code_location,
+                        ),
+                        $suppressed_issues,
+                    );
+                }
+            }
+
             if (($fq_interface_name_lc === 'unitenum'
                     || $fq_interface_name_lc === 'backedenum')
                 && !$storage->is_enum
