@@ -1415,8 +1415,8 @@ class Reconciler
      *
      * @param array<string, array<array<int, Assertion>>> $new_types
      * @param array<string, Union> $existing_types
-     * @return list<array{string, non-empty-list<Assertion>, string, int}> the id of `$a`, an assertion on it, and the
-     *         id and the offset of the one on `$type` it comes from
+     * @return list<array{string, non-empty-list<Assertion>, string, array-key}> the id of `$a`, an assertion on it,
+     *         and the id and the offset of the one on `$type` it comes from
      */
     private static function getAssertionsOnDependedVars(
         array $new_types,
