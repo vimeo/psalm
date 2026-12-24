@@ -115,32 +115,23 @@ final class InterpreterArguments
     }
 
     /**
-     * Whether the list is the command of an interpreter running a script, which gets all of the next arguments
+     * Whether the list is the command of an interpreter running a script, which gets all of the next arguments. The
+     * program and the script are always there.
      *
      * @psalm-pure
      */
     public static function runsScript(TKeyedArray $list): bool
     {
-        $program = $list->properties[0] ?? null;
-        $script = $list->properties[1] ?? null;
+        $names = self::getProgramNames($list->properties[0]);
 
-        if ($program === null
-            || $script === null
-            || $program->possibly_undefined
-            || $script->possibly_undefined
-            || self::mayMatch($list, 1, '/^[-+]/')
-        ) {
-            return false;
-        }
-
-        $names = self::getProgramNames($program);
-
-        return count($names) === count($program->getAtomicTypes())
+        return count($names) === count($list->properties[0]->getAtomicTypes())
             && array_all(
                 $names,
+                // `bun x` and `R CMD` run the next argument
                 static fn(string $name): bool => (isset(self::SHELLS[$name]) || isset(self::INTERPRETERS[$name]))
-                    && !in_array($name, self::WITHOUT_SCRIPT, true),
+                    && !in_array($name, [...self::WITHOUT_SCRIPT, 'bun', 'r'], true),
             )
+            && !self::mayMatch($list, 1, '/^[-+]/')
             && self::getSinks($list) === [];
     }
 
