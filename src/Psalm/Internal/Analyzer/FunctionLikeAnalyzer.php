@@ -114,6 +114,7 @@ use UnexpectedValueException;
 use function array_any;
 use function array_diff_key;
 use function array_filter;
+use function array_find_key;
 use function array_keys;
 use function array_map;
 use function array_slice;
@@ -3801,12 +3802,6 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             return;
         }
 
-        $manipulator = FunctionDocblockManipulator::getForFunction(
-            $project_analyzer,
-            $this->source->getFilePath(),
-            $this->function,
-        );
-
         $is_final = true;
         $fqcln = $this->source->getFQCLN();
 
@@ -3819,15 +3814,38 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             && $codebase->analysis_php_version_id >= 7_00_00
             && ($codebase->allow_backwards_incompatible_changes || $is_final);
 
+        $php_type = $allow_native_type
+            ? $inferred_return_type->toPhpString(
+                $this->source->getNamespace(),
+                $this->source->getAliasedClassesFlipped(),
+                $fqcln,
+                $codebase->analysis_php_version_id,
+            )
+            : null;
+
+        // `static` is not written as the type of a param
+        if ($this instanceof MethodAnalyzer
+            && $php_type !== null
+            && $php_type !== 'static'
+            && !self::canDeclareNativeParamType(
+                $codebase,
+                $this->getMethodId(),
+                $param_name,
+                ReturnTypeAnalyzer::getNativeType($codebase, $inferred_return_type, $fqcln),
+            )
+        ) {
+            return;
+        }
+
+        $manipulator = FunctionDocblockManipulator::getForFunction(
+            $project_analyzer,
+            $this->source->getFilePath(),
+            $this->function,
+        );
+
         $manipulator->setParamType(
             $param_name,
-            $allow_native_type
-                ? $inferred_return_type->toPhpString(
-                    $this->source->getNamespace(),
-                    $this->source->getAliasedClassesFlipped(),
-                    $this->source->getFQCLN(),
-                    $project_analyzer->getCodebase()->analysis_php_version_id,
-                ) : null,
+            $php_type,
             $inferred_return_type->toNamespacedString(
                 $this->source->getNamespace(),
                 $this->source->getAliasedClassesFlipped(),
@@ -3843,6 +3861,58 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $inferred_return_type->canBeFullyExpressedInPhp($codebase->analysis_php_version_id),
             $is_all_arguments_type,
         );
+    }
+
+    /**
+     * Whether PHP accepts $type as the native type of the param, given those of the methods that the method overrides,
+     * in every class having it, and of its overrides. A param and the one it overrides never both get a type in the
+     * same run: the overridden one has none yet, which only `mixed` satisfies.
+     */
+    private static function canDeclareNativeParamType(
+        Codebase $codebase,
+        MethodIdentifier $method_id,
+        string $param_name,
+        Union $type,
+    ): bool {
+        $method_name = $method_id->method_name;
+        $method_id_lc = strtolower((string) $method_id);
+        $offset = array_find_key(
+            $codebase->methods->getStorage($method_id)->params,
+            static fn(FunctionLikeParameter $param): bool => $param->name === $param_name,
+        );
+
+        if ($offset === null) {
+            return true;
+        }
+
+        foreach ($codebase->classlike_storage_provider->getAll() as $class_storage) {
+            $declaring_method_id = $class_storage->declaring_method_ids[$method_name] ?? null;
+
+            if ($declaring_method_id === null) {
+                continue;
+            }
+
+            $has_method = strtolower((string) $declaring_method_id) === $method_id_lc;
+
+            foreach ($class_storage->overridden_method_ids[$method_name] ?? [] as $overridden_method_id) {
+                // an abstract class overrides the interface method it has with itself
+                if ($has_method !== (strtolower((string) $overridden_method_id) === $method_id_lc)
+                    && !MethodComparator::canDeclareParamType(
+                        $codebase,
+                        $class_storage,
+                        $overridden_method_id,
+                        $declaring_method_id,
+                        $method_id,
+                        $offset,
+                        $type,
+                    )
+                ) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     /**

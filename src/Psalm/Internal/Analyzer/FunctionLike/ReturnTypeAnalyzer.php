@@ -1592,7 +1592,7 @@ final class ReturnTypeAnalyzer
     /**
      * The native type written for $type, which may be wider: `array` for a `list<int>`
      */
-    private static function getNativeType(Codebase $codebase, Union $type, ?string $fqcln): Union
+    public static function getNativeType(Codebase $codebase, Union $type, ?string $fqcln): Union
     {
         $php_type = (string) $type->toPhpString(null, [], $fqcln, $codebase->analysis_php_version_id);
 
