@@ -48,6 +48,12 @@ final class MutableUnion implements TypeNode
     public bool $from_docblock = false;
 
     /**
+     * Whether a condition that says nothing of the kind of the value narrowed a type that originated in a docblock, or
+     * an operation gave a kind of value that depends on such a type
+     */
+    public bool $kind_from_docblock = false;
+
+    /**
      * Whether the type originated from integer calculation
      */
     public bool $from_calculation = false;
@@ -367,6 +373,7 @@ final class MutableUnion implements TypeNode
     public function setFromDocblock(bool $fromDocblock = true): self
     {
         $this->from_docblock = $fromDocblock;
+        $this->kind_from_docblock = false;
 
         (new FromDocblockSetter($fromDocblock))->traverseArray($this->types);
 

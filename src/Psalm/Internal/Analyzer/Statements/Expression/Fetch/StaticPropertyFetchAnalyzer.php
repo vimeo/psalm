@@ -510,12 +510,15 @@ final class StaticPropertyFetchAnalyzer
             $fq_class_name . '::$' . $prop_name,
         );
 
-        return TypeExpander::expandUnion(
+        return AtomicPropertyFetchAnalyzer::evaluateUndecidedConditionals(
             $codebase,
-            $type,
-            $self_class_storage->name,
-            $self_class_storage->name,
-            $self_class_storage->parent_class,
+            TypeExpander::expandUnion(
+                $codebase,
+                $type,
+                $self_class_storage->name,
+                $self_class_storage->name,
+                $self_class_storage->parent_class,
+            ),
         );
     }
 

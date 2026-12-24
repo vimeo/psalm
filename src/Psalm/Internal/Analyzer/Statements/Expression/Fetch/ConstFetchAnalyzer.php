@@ -192,6 +192,7 @@ final class ConstFetchAnalyzer
      * namespace has none of that name. The imports of classes only apply to the first part of a qualified name.
      *
      * @return array{string, ?string}
+     * @psalm-capabilities read-props
      */
     public static function resolveName(PhpParser\Node\Name $name, Aliases $aliases): array
     {

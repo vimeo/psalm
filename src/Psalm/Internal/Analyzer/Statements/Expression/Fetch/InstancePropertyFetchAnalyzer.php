@@ -488,6 +488,9 @@ final class InstancePropertyFetchAnalyzer
         return true;
     }
 
+    /**
+     * @psalm-capabilities read-props|write-props
+     */
     private static function addNodeType(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\PropertyFetch $stmt,
