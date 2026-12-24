@@ -1740,7 +1740,7 @@ final class Populator
         }
 
 
-        $this->extendTemplateParams($storage, $trait_storage);
+        $this->extendTemplateParams($storage, $trait_storage, false);
         self::inheritMagicProperties($storage, $trait_storage);
 
         return $trait_storage;
@@ -1876,7 +1876,7 @@ final class Populator
 
         $storage->parent_classes = [...$storage->parent_classes, ...$parent_storage->parent_classes];
 
-        $this->extendTemplateParams($storage, $parent_storage);
+        $this->extendTemplateParams($storage, $parent_storage, true);
 
         // the empty constructor of a `@psalm-consistent-constructor` class without one stands for the lack of
         // it: where the parent has a constructor, that is the one the class has
@@ -2132,7 +2132,7 @@ final class Populator
             ...$interface_storage->invalid_dependencies,
         ];
 
-        $this->extendTemplateParams($storage, $interface_storage);
+        $this->extendTemplateParams($storage, $interface_storage, false);
 
         // the sources of the properties of the interfaces add up, whatever their order, unless the class chain declares
         // the property with `none` (an entry of 0), or the class or the trait declaring it declare its sources
@@ -2239,6 +2239,7 @@ final class Populator
     private function extendTemplateParams(
         ClassLikeStorage $storage,
         ClassLikeStorage $parent_storage,
+        bool $from_direct_parent,
     ): void {
         if ($parent_storage->yield && !$storage->yield) {
             $storage->yield = $parent_storage->yield;
@@ -2310,18 +2311,40 @@ final class Populator
                         = $type->setProperties(['from_docblock' => false]);
                 }
 
-                // what the class or another ancestor wrote wins over what this parent bound
-                foreach ($parent_storage->template_extended_params ?? [] as $t_storage_class => $type_map) {
+                $parent_extended_params = $parent_storage->template_extended_params ?? [];
+
+                foreach ($parent_extended_params as $t_storage_class => $type_map) {
+                    $needs_omitted_argument = false;
+
+                    foreach ($type_map as $type) {
+                        foreach ($type->getTemplateTypes() as $template) {
+                            if ($template->defining_class !== $parent_storage->name
+                                || !isset($parent_storage->template_defaults[$template->param_name])
+                            ) {
+                                $needs_omitted_argument = true;
+                            }
+                        }
+                    }
+
+                    // nothing is known of these templates, but the methods a class inherits name those of its parent
+                    if ($needs_omitted_argument && !$from_direct_parent) {
+                        continue;
+                    }
+
                     foreach ($type_map as $template_name => $type) {
                         $bound_type = $storage->template_extended_params[$t_storage_class][$template_name] ?? null;
 
-                        if ($bound_type === null || !$bound_type->from_docblock) {
-                            $storage->template_extended_params[$t_storage_class][$template_name] = self::extendType(
-                                $type,
-                                $storage,
-                                $parent_storage->template_extended_params,
-                            )->setProperties(['from_docblock' => $type->from_docblock]);
+                        // what the class or another ancestor wrote wins
+                        if ($bound_type !== null && $bound_type->from_docblock) {
+                            continue;
                         }
+
+                        $storage->template_extended_params[$t_storage_class][$template_name] = ($needs_omitted_argument
+                            ? $type
+                            : self::extendType($type, $storage, $parent_extended_params)
+                        )->setProperties([
+                            'from_docblock' => $type->from_docblock && $type->getTemplateTypes() === [],
+                        ]);
                     }
                 }
             }

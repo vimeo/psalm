@@ -9120,6 +9120,128 @@ final class ClassTemplateExtendsTest extends TestCase
                 'ignored_issues' => ['MissingTemplateParam'],
                 'php_version' => '8.0',
             ],
+            'interfaceBindingAParentWinsOverTheTemplateDefaultOfAnotherInterface' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    /** @template T */
+                    interface Reader {
+                        /** @return T */
+                        public function read(): mixed;
+                    }
+
+                    /**
+                     * @template O = string
+                     * @extends Reader<O>
+                     */
+                    interface Pipe extends Reader {
+                        /** @return O */
+                        public function out(): mixed;
+                    }
+
+                    /**
+                     * @template K = string
+                     * @extends Pipe<Foo>
+                     */
+                    interface FooPipe extends Pipe {}
+
+                    abstract class Both implements Pipe, FooPipe {}
+
+                    abstract class PlainPipe implements Pipe {}
+
+                    abstract class Child extends PlainPipe implements FooPipe {}
+
+                    interface BothPipes extends Pipe, FooPipe {}
+
+                    function f(Both $both, Child $child, BothPipes $pipes): void {
+                        $a = [$both->read(), $both->out()];
+                        /** @psalm-check-type-exact $a = list{Foo, Foo} */
+                        $b = [$child->read(), $child->out()];
+                        /** @psalm-check-type-exact $b = list{Foo, Foo} */
+                        $c = [$pipes->read(), $pipes->out()];
+                        /** @psalm-check-type-exact $c = list{Foo, Foo} */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'interfaceBindingAParentWinsOverAnotherLeavingItsTemplateOut' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    /** @template T */
+                    interface Reader {
+                        /** @return T */
+                        public function read(): mixed;
+                    }
+
+                    /**
+                     * @template K
+                     * @extends Reader<K>
+                     */
+                    interface Unbound extends Reader {}
+
+                    /**
+                     * @template K = string
+                     * @extends Reader<Foo>
+                     */
+                    interface FooReader extends Reader {}
+
+                    abstract class Both implements Unbound, FooReader {}
+
+                    function f(Both $both): void {
+                        $a = $both->read();
+                        /** @psalm-check-type-exact $a = Foo */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingTemplateParam'],
+                'php_version' => '8.0',
+            ],
+            'extendingWithoutArgumentsInheritsMethodsReturningAGenericStatic' => [
+                'code' => '<?php
+                    /**
+                     * @template K of array-key
+                     * @template-covariant V
+                     */
+                    interface Enumerable {
+                        /** @return static<int, V> */
+                        public function values(): static;
+                    }
+
+                    /**
+                     * @template K of array-key
+                     * @template-covariant V
+                     * @implements Enumerable<K, V>
+                     */
+                    class Collection implements Enumerable {
+                        /** @return static<int, V> */
+                        public function values(): static {
+                            throw new Exception();
+                        }
+                    }
+
+                    final class Sorted extends Collection {}',
+                'assertions' => [],
+                'ignored_issues' => ['MissingTemplateParam'],
+                'php_version' => '8.0',
+            ],
+            'implementingIteratorAggregateWithoutArgumentsFitsATypedTraversable' => [
+                'code' => '<?php
+                    final class Agg implements IteratorAggregate {
+                        /** @return ArrayIterator<int, string> */
+                        public function getIterator(): ArrayIterator {
+                            return new ArrayIterator(["a"]);
+                        }
+                    }
+
+                    /** @param Traversable<int, string> $strings */
+                    function takesStrings(Traversable $strings): void {}
+
+                    takesStrings(new Agg());',
+                'assertions' => [],
+                'ignored_issues' => ['MissingTemplateParam'],
+                'php_version' => '8.0',
+            ],
             'templateDefaultSyntaxForms' => [
                 'code' => '<?php
                     /**
