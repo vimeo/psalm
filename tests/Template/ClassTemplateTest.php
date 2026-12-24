@@ -1098,6 +1098,54 @@ final class ClassTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'closureReturningTheCallerOwnTemplateKeepsItOnAnotherInstanceOfTheClass' => [
+                'code' => '<?php
+                    /**
+                     * @template A
+                     */
+                    final class Monad {
+                        /** @param A $value */
+                        public function __construct(private mixed $value) {}
+
+                        /**
+                         * @template B
+                         * @param callable(A): Monad<B> $f
+                         * @return Monad<B>
+                         */
+                        public function chain(callable $f): Monad {
+                            return $f($this->value);
+                        }
+
+                        /**
+                         * @template B
+                         * @param callable(A): Monad<B> $f
+                         * @return Monad<A>
+                         */
+                        public function chainFirst(callable $f): Monad {
+                            return $this->chain($f)->chain(fn () => $this);
+                        }
+
+                        /**
+                         * @template B
+                         * @param callable(A): Monad<B> $f
+                         * @return (B is never ? never : Monad<B>)
+                         */
+                        public function chainOrNever(callable $f): Monad {
+                            return $f($this->value);
+                        }
+
+                        /** @param Monad<int> $ints */
+                        public function onInts(Monad $ints): void {
+                            $kept = $ints->chain(fn () => $this);
+                            /** @psalm-check-type-exact $kept = Monad<A> */
+                            $keptByABranch = $ints->chainOrNever(fn () => $this);
+                            /** @psalm-check-type-exact $keptByABranch = Monad<A> */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'methodTemplateBoundedByAClassTemplateTakesTheReceiverBindings' => [
                 'code' => '<?php
                     /**
