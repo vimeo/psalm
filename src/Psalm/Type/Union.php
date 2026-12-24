@@ -448,7 +448,6 @@ class Union implements TypeNode
         return $cloned;
     }
 
-    /** @return static */
     public function setByRef(bool $by_ref): static
     {
         if ($by_ref === $this->by_ref) {
