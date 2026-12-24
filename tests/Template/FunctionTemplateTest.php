@@ -10315,6 +10315,39 @@ final class FunctionTemplateTest extends TestCase
                     '$given===' => "'int'",
                 ],
             ],
+            'omittedArrayOrConstantDefaultOfAFunctionBindsTheTemplate' => [
+                'code' => '<?php
+                    const FALLBACK = 5;
+
+                    /**
+                     * @template T
+                     * @param list<T> $a
+                     * @param T $b
+                     * @return T
+                     */
+                    function firstOrArray(array $a, $b = []) {
+                        return $a[0] ?? $b;
+                    }
+
+                    /**
+                     * @template T
+                     * @param list<T> $a
+                     * @param T $b
+                     * @return T
+                     */
+                    function firstOrConstant(array $a, $b = FALLBACK) {
+                        return $a[0] ?? $b;
+                    }
+
+                    /** @var list<string> $l */
+                    $l = [];
+                    $array = firstOrArray($l);
+                    $constant = firstOrConstant($l);',
+                'assertions' => [
+                    '$array===' => 'array<never, never>|string',
+                    '$constant===' => '5|string',
+                ],
+            ],
             'omittedNullDefaultOfAFunctionParamThatIsATemplateOrNullDoesNotBindTheTemplate' => [
                 'code' => '<?php
                     /**
