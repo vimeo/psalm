@@ -1458,7 +1458,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                     && (!isset($use_context->vars_in_scope[$atomic_type->getVarId()])
                         || isset($use_context->captured_by_ref[$atomic_type->getVarId()]))
                 ) {
-                    $type = Context::getTypeIndependentOf($type, $atomic_type->getVarId());
+                    $type = Context::getTypeIndependentOf($type, $atomic_type->getVarId(), true);
                     $use_context->vars_in_scope[$var_id] = $type;
                 }
             }

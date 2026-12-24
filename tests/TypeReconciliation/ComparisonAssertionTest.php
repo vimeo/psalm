@@ -1419,6 +1419,60 @@ final class ComparisonAssertionTest extends TestCase
                 'ignored_issues' => ['PossiblyNullArrayAssignment'],
                 'php_version' => '8.0',
             ],
+            'typeOfAVariableOnlyNarrowedSince' => [
+                'code' => '<?php
+                    function iterated(mixed $a): string {
+                        $type = gettype($a);
+
+                        if (is_array($a)) {
+                            foreach ($a as $_) {
+                                echo 1;
+                            }
+                        }
+
+                        switch ($type) {
+                            case "string":
+                                return $a;
+                        }
+
+                        return "";
+                    }
+
+                    function leavingALoop(int|string|null $a): string {
+                        $type = gettype($a);
+
+                        while (rand(0, 1)) {
+                            if ($a === null) {
+                                break;
+                            }
+                        }
+
+                        switch ($type) {
+                            case "string":
+                                return $a;
+                        }
+
+                        return "";
+                    }
+
+                    function inTheConditionOfALoop(int|string|null $a): string {
+                        $type = gettype($a);
+
+                        while ($a !== null && rand(0, 1)) {
+                            echo $a;
+                        }
+
+                        switch ($type) {
+                            case "string":
+                                return $a;
+                        }
+
+                        return "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'classOfAVariableKeptInItself' => [
                 'code' => '<?php
                     class A {
@@ -1441,6 +1495,20 @@ final class ComparisonAssertionTest extends TestCase
 
                         return make($a)->name();
                     }',
+            ],
+            'classOfAGenericObjectKeptInItself' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class G {
+                        /** @param T $t */
+                        public function __construct(public mixed $t) {}
+                    }
+
+                    $g = new G(1);
+                    $g = get_class($g);',
+                'assertions' => ['$g===' => 'class-string<G>'],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'typeOfAVariableCapturedWithIt' => [
                 'code' => '<?php
@@ -1971,6 +2039,93 @@ final class ComparisonAssertionTest extends TestCase
                         }
 
                         return "";
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'typeOfAVariableReassignedLeftOfAnOr' => [
+                'code' => '<?php
+                    function f(int|string $a, int|string $b): string {
+                        $type = gettype($a);
+                        if (($a = $b) || $type === "string") {
+                            return $type === "string" ? $a : "";
+                        }
+
+                        return "";
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'typeOfAVariableReassignedRightOfAnOr' => [
+                'code' => '<?php
+                    function f(int|string $a, int|string $b): string {
+                        $type = gettype($a);
+                        return rand(0, 1) || ($a = $b) ? ($type === "string" ? $a : "") : "";
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'typeOfAVariableReassignedInAnAndLeftOfAnOr' => [
+                'code' => '<?php
+                    function f(int|string $a, int|string $b): string {
+                        $type = gettype($a);
+                        if ((rand(0, 1) && ($a = $b)) || $type === "string") {
+                            return $type === "string" ? $a : "";
+                        }
+
+                        return "";
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'typeOfAVariableReassignedInTheConditionOfACase' => [
+                'code' => '<?php
+                    function f(int|string $a, int|string $b): string {
+                        $type = gettype($a);
+                        switch (true) {
+                            case ($a = $b) && rand(0, 1):
+                                return "";
+                        }
+
+                        return $type === "string" ? $a : "";
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'typeOfAVariableReassignedInTheConditionOfThePreviousCase' => [
+                'code' => '<?php
+                    function f(int|string $a, int|string $b): string {
+                        $type = gettype($a);
+                        switch (true) {
+                            case ($a = $b) && rand(0, 1):
+                                return "";
+                            case $type === "string":
+                                return $a;
+                        }
+
+                        return "";
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'typeOfAVariableReassignedBeforeABreak' => [
+                'code' => '<?php
+                    function f(int|string $a, int|string $b): string {
+                        $type = gettype($a);
+                        while (rand(0, 1)) {
+                            if (rand(0, 1)) {
+                                $a = $b;
+                                break;
+                            }
+                        }
+
+                        return $type === "string" ? $a : "";
                     }',
                 'error_message' => 'InvalidReturnStatement',
                 'error_levels' => [],
