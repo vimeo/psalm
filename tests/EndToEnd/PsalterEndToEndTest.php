@@ -534,6 +534,63 @@ final class PsalterEndToEndTest extends PsalmEndToEndTestCase
         ];
     }
 
+    public function testRefactorRenamesAClassInAnUnusedTrait(): void
+    {
+        $this->runPsalmInit();
+        $psalmXml = file_get_contents(self::$tmpDir . '/psalm.xml');
+        $psalmXml = str_replace('<psalm', '<psalm runTaintAnalysis="false"', (string)$psalmXml);
+        file_put_contents(self::$tmpDir . '/psalm.xml', $psalmXml);
+        file_put_contents(
+            self::$tmpDir . '/src/A.php',
+            "<?php\n\nnamespace Ns;\n\nclass A\n{\n    use Used;\n\n    public const C = 1;\n\n"
+                . "    public static function make(): A\n    {\n        return new A();\n    }\n}\n",
+        );
+        file_put_contents(
+            self::$tmpDir . '/src/U.php',
+            "<?php\n\nnamespace Ns;\n\ntrait Used\n{\n    public function g(?A \$a): A\n    {\n        return \$a ?? new A();\n    }\n}\n",
+        );
+        $trait = "<?php\n\nnamespace Ns;\n\n/**\n * @property A \$p\n */\ntrait Unused\n{\n"
+            . "    public ?A \$x = null;\n\n"
+            . "    /**\n     * @param A \$a\n     * @return A\n     */\n"
+            . "    public function f(A \$a): A\n    {\n"
+            . "        if (\$a instanceof A) {\n            \$b = new A();\n        }\n"
+            . "        \$c = A::make();\n        \$d = A::C;\n        return \$a;\n    }\n}\n";
+        file_put_contents(self::$tmpDir . '/src/T.php', $trait);
+
+        $process = self::newProcess(
+            [
+                PHP_BINARY,
+                $this->psalmRefactor,
+                '--no-progress',
+                '--no-cache',
+                '--rename',
+                'Ns\\A',
+                '--to',
+                'Ns\\B',
+            ],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $this->assertSame(0, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
+        $this->assertSame('', $process->getErrorOutput());
+        $this->assertStringContainsString('class B', (string) file_get_contents(self::$tmpDir . '/src/A.php'));
+        $this->assertSame(
+            "<?php\n\nnamespace Ns;\n\n/**\n * @property B \$p\n */\ntrait Unused\n{\n"
+                . "    public ?B \$x = null;\n\n"
+                . "    /**\n     * @param B \$a\n     * @return B\n     */\n"
+                . "    public function f(B \$a): B\n    {\n"
+                . "        if (\$a instanceof B) {\n            \$b = new B();\n        }\n"
+                . "        \$c = B::make();\n        \$d = B::C;\n        return \$a;\n    }\n}\n",
+            (string) file_get_contents(self::$tmpDir . '/src/T.php'),
+        );
+        $this->assertSame(
+            "<?php\n\nnamespace Ns;\n\ntrait Used\n{\n    public function g(?B \$a): B\n    {\n        return \$a ?? new B();\n    }\n}\n",
+            (string) file_get_contents(self::$tmpDir . '/src/U.php'),
+        );
+    }
+
     public function testPsalmForwardsToPsalterWhenAlterFollowsAPath(): void
     {
         $source = $this->writeAFileWithAMissingReturnType();
