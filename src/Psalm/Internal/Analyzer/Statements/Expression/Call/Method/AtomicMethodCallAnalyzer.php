@@ -12,6 +12,7 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ByRefArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
@@ -62,7 +63,6 @@ use function array_merge;
 use function array_shift;
 use function array_values;
 use function count;
-use function is_string;
 use function strtolower;
 
 /**
@@ -1295,16 +1295,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                         );
                     }
 
-                    $checked_name = match (true) {
-                        $stmt->name instanceof PhpParser\Node\Identifier => $stmt->name->name,
-                        $stmt->name instanceof PhpParser\Node\Expr\Variable && is_string($stmt->name->name)
-                            => '$' . $stmt->name->name,
-                        default => '',
-                    };
-
-                    if ($context->check_methods
-                        && !isset($context->phantom_functions['::' . strtolower($checked_name)])
-                    ) {
+                    if ($context->check_methods && !GuardedClasses::isMethodChecked($context, $stmt->name)) {
                         // `object` and an object shape are known types that have no method table; the wording is
                         // that of the whole receiver, so that all its parts give one message
                         $known_type = $lhs_type_part instanceof TObject
