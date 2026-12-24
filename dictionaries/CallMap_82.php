@@ -14628,7 +14628,7 @@ return array (
   array (
     -1 => 'false|string',
     'key' => 'array<array-key, mixed>|string',
-    'skip' => 'resource',
+    'dba' => 'resource',
   ),
   'dba_firstkey' => 
   array (

@@ -25,11 +25,15 @@ use Psalm\Type\Union;
 
 use function array_all;
 use function array_any;
+use function array_search;
 use function count;
 use function is_array;
 use function is_int;
 use function is_string;
 use function ksort;
+use function min;
+
+use const PHP_INT_MAX;
 
 /**
  * The arguments of the calls of builtin functions by the position of their parameters: what is known of the builtins
@@ -181,30 +185,30 @@ final class BuiltinCallArguments
     }
 
     /**
-     * The position of the parameter of a name, null if no signature has one or two have it at different positions
+     * The position of the parameter of a name, null if no signature has one or if they name the parameters up to it
+     * differently: a variadic parameter takes no name, though Psalm gives some to the arguments it splits it into
      *
      * @param non-empty-list<TCallable> $callables the signatures of a builtin
      * @psalm-mutation-free
      */
     private static function getPositionOfParam(array $callables, string $name): ?int
     {
-        $position = null;
+        $names = [];
+        $agreed_count = PHP_INT_MAX;
 
         foreach ($callables as $callable) {
             foreach ($callable->params ?? [] as $offset => $param) {
-                if ($param->is_variadic || $param->name !== $name) {
-                    continue;
-                }
+                $names[$offset] ??= $param->name;
 
-                if ($position !== null && $position !== $offset) {
-                    return null;
+                if ($param->is_variadic || $names[$offset] !== $param->name) {
+                    $agreed_count = min($agreed_count, $offset);
                 }
-
-                $position = $offset;
             }
         }
 
-        return $position;
+        $position = array_search($name, $names, true);
+
+        return $position !== false && $position < $agreed_count ? $position : null;
     }
 
     /**
