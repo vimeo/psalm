@@ -1699,7 +1699,7 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
-            'carryOfAClosureBeforeTheLiteralItStartsAtIsWidened' => [
+            'carryOfATypedClosureBeforeTheLiteralItStartsAt' => [
                 'code' => '<?php
                     /**
                      * @template T
