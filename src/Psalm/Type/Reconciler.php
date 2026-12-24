@@ -684,14 +684,6 @@ class Reconciler
                             $negated,
                         );
 
-                    if ($result_type
-                        && !$result_type_candidate->kind_from_docblock
-                        && self::narrowsOnlyValue($new_type_part_part)
-                        && self::isKindFromDocblock($result_type)
-                    ) {
-                        $result_type_candidate = $result_type_candidate->setProperties(['kind_from_docblock' => true]);
-                    }
-
                     $all_alternatives_empty = $all_alternatives_empty
                         && $failed_alternative === self::RECONCILIATION_EMPTY;
                     $any_alternative_failed = $any_alternative_failed
@@ -719,6 +711,21 @@ class Reconciler
 
                     if ($result_type_candidate->isUnionEmpty()) {
                         $result_type_candidate = $result_type_candidate->getBuilder()->addType(new TNever)->freeze();
+                    }
+
+                    if ($result_type) {
+                        if ($result_type_candidate->isNever()) {
+                            $result_type_candidate = $result_type_candidate->setProperties([
+                                'kind_from_docblock' => self::isGivenByDocblock($result_type, $new_type_part_part),
+                            ]);
+                        } elseif (!$result_type_candidate->kind_from_docblock
+                            && self::narrowsOnlyValue($new_type_part_part)
+                            && self::isKindFromDocblock($result_type)
+                        ) {
+                            $result_type_candidate = $result_type_candidate->setProperties([
+                                'kind_from_docblock' => true,
+                            ]);
+                        }
                     }
 
                     // one of several alternatives is the property not being set: it has no value there, and the
@@ -3556,7 +3563,18 @@ class Reconciler
      */
     protected static function isGivenByDocblock(Union|MutableUnion $type, Assertion $assertion): bool
     {
-        return $type->from_docblock || ($type->kind_from_docblock && self::isCheckOfKind($assertion));
+        if ($type->from_docblock
+            || ($type->kind_from_docblock && ($type->isNever() || self::isCheckOfKind($assertion)))
+        ) {
+            return true;
+        }
+
+        // that the array is a list is only the docblock's: a check of it is a guard of the docblock
+        return ($asserted_list = $assertion->getAtomicType()) instanceof TKeyedArray
+            && $asserted_list->is_list
+            && ($array_type = $type->getAtomicTypes()['array'] ?? null) instanceof TKeyedArray
+            && $array_type->is_list
+            && $array_type->refines_native_array;
     }
 
     /**
@@ -3635,17 +3653,9 @@ class Reconciler
 
         $existing_var_atomic_types = $existing_var_type->getAtomicTypes();
 
-        $existing_array_type = $existing_var_atomic_types['array'] ?? null;
-
         $from_docblock = self::isGivenByDocblock($existing_var_type, $assertion)
             || (isset($existing_var_atomic_types[$assertion_string])
-                && $existing_var_atomic_types[$assertion_string]->from_docblock)
-            // that the array is a list is only the docblock's: a check of it is a guard of the docblock
-            || (($asserted_list = $assertion->getAtomicType()) instanceof TKeyedArray
-                && $asserted_list->is_list
-                && $existing_array_type instanceof TKeyedArray
-                && $existing_array_type->is_list
-                && $existing_array_type->refines_native_array);
+                && $existing_var_atomic_types[$assertion_string]->from_docblock);
 
         if ($redundant) {
             if ($existing_var_type->from_property
