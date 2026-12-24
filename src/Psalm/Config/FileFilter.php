@@ -176,9 +176,6 @@ class FileFilter
     {
     }
 
-    /**
-     * @return static
-     */
     public static function loadFromArray(
         array $config,
         string $base_dir,

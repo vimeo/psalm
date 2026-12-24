@@ -8,6 +8,7 @@ use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\PhpDeprecations;
@@ -217,11 +218,12 @@ final class MethodCallProhibitionAnalyzer
         array $args,
         CodeLocation $code_location,
     ): void {
+        $method_id = strtolower((string) $declaring_method_id);
         $types = [];
 
-        foreach ($args as $arg) {
-            // a named or unpacked argument has no known position
-            if ($arg->name !== null || $arg->unpack) {
+        foreach (ArgumentsAnalyzer::getCallMapArgs($method_id, $args) as $offset => $arg) {
+            // an unpacked argument has no known position, nor has a named one after a parameter that isn't given
+            if ($arg->unpack || $offset !== count($types)) {
                 return;
             }
 
@@ -229,7 +231,6 @@ final class MethodCallProhibitionAnalyzer
         }
 
         $count = count($types);
-        $method_id = strtolower((string) $declaring_method_id);
 
         [$subject, $since, $replacement] = match (true) {
             $method_id === 'intlcalendar::roll' && ($types[1] ?? null)?->hasBool() === true

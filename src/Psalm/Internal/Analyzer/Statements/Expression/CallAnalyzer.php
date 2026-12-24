@@ -25,6 +25,7 @@ use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\Clause;
 use Psalm\Internal\Codebase\AssertionsFromInheritanceResolver;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
+use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
@@ -112,6 +113,7 @@ use function assert;
 use function count;
 use function explode;
 use function implode;
+use function in_array;
 use function is_int;
 use function is_string;
 use function preg_match;
@@ -1281,10 +1283,12 @@ abstract class CallAnalyzer
     }
 
     /**
-     * @param PhpParser\Node\Scalar\String_|PhpParser\Node\Expr\Array_|PhpParser\Node\Expr\BinaryOp\Concat $callable_arg
+     * The functions and methods the name or pair written in the call names, none for any other expression
+     *
      * @param ?Context $context resolves the variable of an `[$object, 'method']` argument that is not analysed yet,
      *                          as in a params provider
      * @return list<non-empty-string>
+     * @psalm-capabilities read-props
      */
     public static function getFunctionIdsFromCallableArg(
         FileSource $file_source,
@@ -1313,17 +1317,10 @@ abstract class CallAnalyzer
         }
 
         if ($callable_arg instanceof PhpParser\Node\Scalar\String_) {
-            $potential_id = (string) preg_replace('/^\\\/', '', $callable_arg->value, 1);
-
-            if (preg_match('/^[A-Za-z0-9_]+(\\\[A-Za-z0-9_]+)*(::[A-Za-z0-9_]+)?$/', $potential_id)) {
-                assert($potential_id !== '');
-                return [$potential_id];
-            }
-
-            return [];
+            return self::getFunctionIdsFromString($callable_arg->value);
         }
 
-        if (count($callable_arg->items) !== 2) {
+        if (!$callable_arg instanceof PhpParser\Node\Expr\Array_ || count($callable_arg->items) !== 2) {
             return [];
         }
 
@@ -1334,9 +1331,8 @@ abstract class CallAnalyzer
         $class_arg = $callable_arg->items[0]->value;
         $method_name_arg = $callable_arg->items[1]->value;
 
-        // no identifier holds an empty name, and the ids are split on `::` and `&`
         if (!$method_name_arg instanceof PhpParser\Node\Scalar\String_
-            || preg_match('/^$|::|&/D', $method_name_arg->value)
+            || !self::canNameMethod($method_name_arg->value)
         ) {
             return [];
         }
@@ -1377,6 +1373,152 @@ abstract class CallAnalyzer
         }
 
         return self::getMethodIdsFromObjectType($class_arg_type, $method_name_arg->value);
+    }
+
+    /**
+     * The functions and methods a callable names, written in the call or held by what is given to it, as a variable
+     *
+     * @return list<non-empty-string>
+     */
+    public static function getFunctionIdsFromCallable(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $callable,
+        Union $callable_type,
+    ): array {
+        $function_ids = self::getFunctionIdsFromCallableArg($statements_analyzer, $callable);
+
+        if ($function_ids !== []) {
+            return $function_ids;
+        }
+
+        $function_ids = self::getFunctionIdsFromCallableType($callable_type);
+
+        foreach ($function_ids as $function_id) {
+            $class_name = explode('::', $function_id)[0];
+
+            // a class only a string names isn't scanned: it may exist
+            if ($class_name !== $function_id
+                && $function_id[0] !== '$'
+                && !in_array(strtolower($class_name), ['self', 'static', 'parent'], true)
+                && !$statements_analyzer->codebase->classlikes->classOrInterfaceOrEnumExists($class_name)
+            ) {
+                return [];
+            }
+        }
+
+        return $function_ids;
+    }
+
+    /**
+     * The functions and methods a value of the type names (`'f'`, `[$object, 'method']`): none when one of the
+     * callables it may be isn't known
+     *
+     * @return list<non-empty-string>
+     * @psalm-pure
+     */
+    private static function getFunctionIdsFromCallableType(Union $callable_type): array
+    {
+        $function_ids = [];
+
+        foreach ($callable_type->getAtomicTypes() as $atomic_type) {
+            $atomic_ids = match (true) {
+                $atomic_type instanceof TLiteralString => self::getFunctionIdsFromString($atomic_type->value),
+                $atomic_type instanceof TKeyedArray => self::getMethodIdsFromPair($atomic_type),
+                default => [],
+            };
+
+            if ($atomic_ids === []) {
+                return [];
+            }
+
+            $function_ids = [...$function_ids, ...$atomic_ids];
+        }
+
+        return $function_ids;
+    }
+
+    /**
+     * @return list<non-empty-string>
+     * @psalm-pure
+     */
+    private static function getMethodIdsFromPair(TKeyedArray $pair): array
+    {
+        $class_type = $pair->properties[0] ?? null;
+        $method_name_type = $pair->properties[1] ?? null;
+
+        if ($class_type === null
+            || $method_name_type === null
+            || count($pair->properties) !== 2
+            || $pair->fallback_params !== null
+            || $class_type->possibly_undefined
+            || $method_name_type->possibly_undefined
+            || !$method_name_type->allStringLiterals()
+            // `[$a, 'x']|[$b, 'y']` is one pair, which doesn't tell the method of each object
+            || (!$class_type->isSingleAtomic() && !$method_name_type->isSingleAtomic())
+        ) {
+            return [];
+        }
+
+        $method_ids = [];
+
+        foreach ($method_name_type->getLiteralStrings() as $method_name) {
+            if (!self::canNameMethod($method_name->value)) {
+                return [];
+            }
+
+            foreach ($class_type->getAtomicTypes() as $class_atomic_type) {
+                // a pair without an object is no callable
+                if ($class_atomic_type instanceof TNull) {
+                    continue;
+                }
+
+                if ($class_atomic_type instanceof TLiteralString) {
+                    $class_name = (string) preg_replace('/^\\\/', '', $class_atomic_type->value, 1);
+                    $atomic_ids = $class_name === '' ? [] : [$class_name . '::' . $method_name->value];
+                } else {
+                    $atomic_ids = self::getMethodIdsFromObjectType(
+                        new Union(
+                            $class_atomic_type instanceof TTemplateParam
+                                ? CastAnalyzer::getTemplateBoundAtomics($class_atomic_type)
+                                : [$class_atomic_type],
+                        ),
+                        $method_name->value,
+                    );
+                }
+
+                if ($atomic_ids === []) {
+                    return [];
+                }
+
+                $method_ids = [...$method_ids, ...$atomic_ids];
+            }
+        }
+
+        return $method_ids;
+    }
+
+    /**
+     * @return list<non-empty-string>
+     * @psalm-pure
+     */
+    private static function getFunctionIdsFromString(string $callable): array
+    {
+        $potential_id = (string) preg_replace('/^\\\/', '', $callable, 1);
+
+        return $potential_id !== ''
+            && preg_match('/^[A-Za-z0-9_]+(\\\[A-Za-z0-9_]+)*(::[A-Za-z0-9_]+)?$/', $potential_id)
+            ? [$potential_id]
+            : [];
+    }
+
+    /**
+     * No identifier holds an empty name, and the ids are split on `::` and `&`
+     *
+     * @psalm-pure
+     */
+    private static function canNameMethod(string $name): bool
+    {
+        return !preg_match('/^$|::|&/D', $name);
     }
 
     /**
@@ -2071,6 +2213,7 @@ abstract class CallAnalyzer
                 self::markUnknownTypeArguments($kind_assertions, $template_result, $class_storage, $codebase, $stmt),
                 $template_result,
                 $stmt,
+                $method_storage,
             ),
             $assertions_by_kind,
         );
@@ -2217,6 +2360,7 @@ abstract class CallAnalyzer
         array $assertions,
         TemplateResult $template_result,
         PhpParser\Node\Expr\CallLike $stmt,
+        FunctionLikeStorage $storage,
     ): array {
         if ($template_result->unknown_class_bindings === []) {
             return $assertions;
@@ -2230,7 +2374,7 @@ abstract class CallAnalyzer
             foreach ($possibilities->rule as $rule) {
                 if (($rule instanceof IsType || $rule instanceof IsNotType)
                     && $rule->comparand === null
-                    && self::namesUnknownClass($rule->type, $template_result, $possibilities->var_id, $stmt)
+                    && self::namesUnknownClass($rule->type, $template_result, $possibilities->var_id, $stmt, $storage)
                 ) {
                     $rules[] = $rule instanceof IsType
                         ? new IsType($rule->type, $call_id)
@@ -2254,6 +2398,7 @@ abstract class CallAnalyzer
         TemplateResult $template_result,
         int|string $var_id,
         PhpParser\Node\Expr\CallLike $stmt,
+        FunctionLikeStorage $storage,
     ): bool {
         // a template bounded by a marked one may still be known: `U` of `@template U of T` bound by an argument
         $collector = new TemplateTypeCollector(true, false);
@@ -2264,7 +2409,7 @@ abstract class CallAnalyzer
                 ?? null;
 
             if ($unknown_class === true
-                || ($unknown_class !== null && $unknown_class !== self::getAssertedVarId($var_id, $stmt))
+                || ($unknown_class !== null && $unknown_class !== self::getAssertedVarId($var_id, $stmt, $storage))
             ) {
                 return true;
             }
@@ -2274,10 +2419,13 @@ abstract class CallAnalyzer
     }
 
     /**
-     * The variable a call asserts something on: the object it is called on, or a positional argument
+     * The variable a call asserts something on: the object it is called on, or the argument given to a parameter
      */
-    private static function getAssertedVarId(int|string $var_id, PhpParser\Node\Expr\CallLike $stmt): ?string
-    {
+    private static function getAssertedVarId(
+        int|string $var_id,
+        PhpParser\Node\Expr\CallLike $stmt,
+        FunctionLikeStorage $storage,
+    ): ?string {
         if ($var_id === '$this') {
             return $stmt instanceof PhpParser\Node\Expr\MethodCall
                 ? ExpressionIdentifier::getExtendedVarId($stmt->var, null)
@@ -2288,15 +2436,9 @@ abstract class CallAnalyzer
             return null;
         }
 
-        $args = $stmt->getArgs();
+        $arg = TaintStore::getArgsByParam($storage, $stmt->getArgs())[$var_id][0] ?? null;
 
-        foreach ($args as $arg) {
-            if ($arg->name !== null || $arg->unpack) {
-                return null;
-            }
-        }
-
-        return isset($args[$var_id]) ? ExpressionIdentifier::getExtendedVarId($args[$var_id]->value, null) : null;
+        return $arg !== null ? ExpressionIdentifier::getExtendedVarId($arg->value, null) : null;
     }
 
     /**
@@ -2758,7 +2900,12 @@ abstract class CallAnalyzer
                         $statements_analyzer->removeMixedAssignments($context, $var_id);
                     }
 
-                    $op_vars_in_scope[$var_id] = $op_vars_in_scope[$var_id]->setFromDocblock(true);
+                    // a never keeps telling whether only a docblock rules the value out
+                    if (!$op_vars_in_scope[$var_id]->isNever()
+                        || !$op_vars_in_scope[$var_id]->kind_from_docblock
+                    ) {
+                        $op_vars_in_scope[$var_id] = $op_vars_in_scope[$var_id]->setFromDocblock(true);
+                    }
                 }
             }
 
@@ -2818,6 +2965,8 @@ abstract class CallAnalyzer
 
     /**
      * The rule of an assertion for the type its written type stands for
+     *
+     * @psalm-pure
      */
     private static function getRuleOfType(
         Assertion $rule,

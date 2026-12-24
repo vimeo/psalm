@@ -7,6 +7,7 @@ namespace Psalm\Internal\Analyzer\FunctionLike;
 use PhpParser;
 use PhpParser\NodeTraverser;
 use Psalm\Codebase;
+use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\PhpVisitor\YieldTypeCollector;
 use Psalm\Internal\Provider\NodeDataProvider;
@@ -83,7 +84,7 @@ final class ReturnTypeCollector
                 $expr_type = $nodes->getType($stmt->expr);
 
                 $never_returns = $expr_type !== null
-                    ? $expr_type->isNever()
+                    ? ScopeAnalyzer::neverReturns($expr_type)
                     : $has_unanalyzed_code
                         && ($stmt->expr instanceof PhpParser\Node\Expr\Exit_
                             || $stmt->expr instanceof PhpParser\Node\Expr\Throw_);

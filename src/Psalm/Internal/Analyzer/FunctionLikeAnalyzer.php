@@ -114,6 +114,7 @@ use UnexpectedValueException;
 use function array_any;
 use function array_diff_key;
 use function array_filter;
+use function array_find_key;
 use function array_keys;
 use function array_map;
 use function array_slice;
@@ -309,6 +310,13 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
      * @var array<string, list<PhpParser\Node\Expr>>|null
      */
     private ?array $foreach_values = null;
+
+    /**
+     * The variables the body passes by reference to a call, as its analysis finds them
+     *
+     * @var array<string, true>
+     */
+    private array $vars_passed_by_reference = [];
 
     /**
      * The docblock types of the parameters as written, or their native types, lazily computed.
@@ -3084,6 +3092,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         $graph->addStackTraceSink($sink, $arguments);
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private static function typeAllowsNull(
         PhpParser\Node\ComplexType|PhpParser\Node\Identifier|PhpParser\Node\Name $type,
     ): bool {
@@ -3794,12 +3805,6 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             return;
         }
 
-        $manipulator = FunctionDocblockManipulator::getForFunction(
-            $project_analyzer,
-            $this->source->getFilePath(),
-            $this->function,
-        );
-
         $is_final = true;
         $fqcln = $this->source->getFQCLN();
 
@@ -3812,15 +3817,38 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             && $codebase->analysis_php_version_id >= 7_00_00
             && ($codebase->allow_backwards_incompatible_changes || $is_final);
 
+        $php_type = $allow_native_type
+            ? $inferred_return_type->toPhpString(
+                $this->source->getNamespace(),
+                $this->source->getAliasedClassesFlipped(),
+                $fqcln,
+                $codebase->analysis_php_version_id,
+            )
+            : null;
+
+        // `static` is not written as the type of a param
+        if ($this instanceof MethodAnalyzer
+            && $php_type !== null
+            && $php_type !== 'static'
+            && !self::canDeclareNativeParamType(
+                $codebase,
+                $this->getMethodId(),
+                $param_name,
+                ReturnTypeAnalyzer::getNativeType($codebase, $inferred_return_type, $fqcln),
+            )
+        ) {
+            return;
+        }
+
+        $manipulator = FunctionDocblockManipulator::getForFunction(
+            $project_analyzer,
+            $this->source->getFilePath(),
+            $this->function,
+        );
+
         $manipulator->setParamType(
             $param_name,
-            $allow_native_type
-                ? $inferred_return_type->toPhpString(
-                    $this->source->getNamespace(),
-                    $this->source->getAliasedClassesFlipped(),
-                    $this->source->getFQCLN(),
-                    $project_analyzer->getCodebase()->analysis_php_version_id,
-                ) : null,
+            $php_type,
             $inferred_return_type->toNamespacedString(
                 $this->source->getNamespace(),
                 $this->source->getAliasedClassesFlipped(),
@@ -3836,6 +3864,58 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $inferred_return_type->canBeFullyExpressedInPhp($codebase->analysis_php_version_id),
             $is_all_arguments_type,
         );
+    }
+
+    /**
+     * Whether PHP accepts $type as the native type of the param, given those of the methods that the method overrides,
+     * in every class having it, and of its overrides. A param and the one it overrides never both get a type in the
+     * same run: the overridden one has none yet, which only `mixed` satisfies.
+     */
+    private static function canDeclareNativeParamType(
+        Codebase $codebase,
+        MethodIdentifier $method_id,
+        string $param_name,
+        Union $type,
+    ): bool {
+        $method_name = $method_id->method_name;
+        $method_id_lc = strtolower((string) $method_id);
+        $offset = array_find_key(
+            $codebase->methods->getStorage($method_id)->params,
+            static fn(FunctionLikeParameter $param): bool => $param->name === $param_name,
+        );
+
+        if ($offset === null) {
+            return true;
+        }
+
+        foreach ($codebase->classlike_storage_provider->getAll() as $class_storage) {
+            $declaring_method_id = $class_storage->declaring_method_ids[$method_name] ?? null;
+
+            if ($declaring_method_id === null) {
+                continue;
+            }
+
+            $has_method = strtolower((string) $declaring_method_id) === $method_id_lc;
+
+            foreach ($class_storage->overridden_method_ids[$method_name] ?? [] as $overridden_method_id) {
+                // an abstract class overrides the interface method it has with itself
+                if ($has_method !== (strtolower((string) $overridden_method_id) === $method_id_lc)
+                    && !MethodComparator::canDeclareParamType(
+                        $codebase,
+                        $class_storage,
+                        $overridden_method_id,
+                        $declaring_method_id,
+                        $method_id,
+                        $offset,
+                        $type,
+                    )
+                ) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -4111,6 +4191,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         return $leaving_stmts;
     }
 
+    /**
+     * @psalm-pure
+     */
     private static function containsPosition(PhpParser\Node $node, int $position): bool
     {
         return $node->getStartFilePos() <= $position && $node->getEndFilePos() >= $position;
@@ -4128,6 +4211,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         return null;
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     public function getCorrectlyCasedMethodId(?string $context_self = null): string
     {
         if ($this->function instanceof ClassMethod) {
@@ -4152,14 +4238,25 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * Whether the body may give the parameter another value than the argument: by assigning or
-     * unsetting it, iterating into it, or capturing it by reference.
+     * Whether the body may give the parameter another value than the argument: by assigning,
+     * incrementing or unsetting it, iterating into it, or capturing it by reference. A call taking it
+     * by reference counts once its analysis got to it.
      */
     public function isParamReassigned(string $param_name): bool
     {
         $this->findAssignments();
 
-        return isset($this->reassigned_params[$param_name]) || isset($this->foreach_values[$param_name]);
+        return isset($this->reassigned_params[$param_name])
+            || isset($this->foreach_values[$param_name])
+            || isset($this->vars_passed_by_reference[$param_name]);
+    }
+
+    /**
+     * @psalm-external-mutation-free
+     */
+    public function markPassedByReference(string $var_name): void
+    {
+        $this->vars_passed_by_reference[$var_name] = true;
     }
 
     /**
@@ -4255,6 +4352,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 || $node instanceof PhpParser\Node\Expr\AssignOp
                 || $node instanceof PhpParser\Node\Stmt\Foreach_
                 || $node instanceof PhpParser\Node\Stmt\Unset_
+                || $node instanceof PhpParser\Node\Expr\PreInc
+                || $node instanceof PhpParser\Node\Expr\PreDec
+                || $node instanceof PhpParser\Node\Expr\PostInc
+                || $node instanceof PhpParser\Node\Expr\PostDec
                 || ($node instanceof PhpParser\Node\ClosureUse && $node->byRef),
         ) as $node) {
             if ($node instanceof PhpParser\Node\Stmt\Foreach_) {
@@ -4280,13 +4381,64 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             } elseif ($node instanceof PhpParser\Node\Expr\Assign
                 || $node instanceof PhpParser\Node\Expr\AssignRef
                 || $node instanceof PhpParser\Node\Expr\AssignOp
+                || $node instanceof PhpParser\Node\Expr\PreInc
+                || $node instanceof PhpParser\Node\Expr\PreDec
+                || $node instanceof PhpParser\Node\Expr\PostInc
+                || $node instanceof PhpParser\Node\Expr\PostDec
                 || $node instanceof PhpParser\Node\ClosureUse
             ) {
                 $targets[] = $node->var;
+
+                // writing the reference writes the variable it refers into, not the keys it names
+                if ($node instanceof PhpParser\Node\Expr\AssignRef) {
+                    $referenced = $node->expr;
+
+                    while ($referenced instanceof PhpParser\Node\Expr\ArrayDimFetch
+                        || $referenced instanceof PhpParser\Node\Expr\PropertyFetch
+                    ) {
+                        $referenced = $referenced->var;
+                    }
+
+                    $targets[] = $referenced;
+                }
             }
         }
 
-        foreach ($finder->findInstanceOf($targets, PhpParser\Node\Expr\Variable::class) as $variable) {
+        foreach ($targets as $target) {
+            $this->markWrittenVariables($target);
+        }
+    }
+
+    /**
+     * Writing into an offset or a property changes the variable they are of, not the ones naming them
+     * (`$a[$k] = 1` doesn't change `$k`)
+     */
+    private function markWrittenVariables(PhpParser\Node\Expr $target): void
+    {
+        while ($target instanceof PhpParser\Node\Expr\ArrayDimFetch
+            || $target instanceof PhpParser\Node\Expr\PropertyFetch
+        ) {
+            $target = $target->var;
+        }
+
+        if ($target instanceof PhpParser\Node\Expr\List_ || $target instanceof PhpParser\Node\Expr\Array_) {
+            foreach ($target->items as $item) {
+                if ($item !== null) {
+                    $this->markWrittenVariables($item->value);
+                }
+            }
+
+            return;
+        }
+
+        if ($target instanceof PhpParser\Node\Expr\Variable && is_string($target->name)) {
+            $this->reassigned_params[$target->name] = true;
+
+            return;
+        }
+
+        // `$$name = ...` or `$class::$property = ...`
+        foreach ((new NodeFinder())->findInstanceOf($target, PhpParser\Node\Expr\Variable::class) as $variable) {
             if (is_string($variable->name)) {
                 $this->reassigned_params[$variable->name] = true;
             }
@@ -5033,6 +5185,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
     /**
      * @return array<int,CodeLocation>
+     * @psalm-capabilities read-props
      */
     private function detectUnusedParameters(
         StatementsAnalyzer $statements_analyzer,

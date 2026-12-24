@@ -2130,6 +2130,27 @@ final class PropertyTypeTest extends TestCase
                     '$k===' => '1',
                 ],
             ],
+            'keysOfTheObjectOfAPropertyWrittenFromItsValueAreEvaluatedOnce' => [
+                'code' => '<?php
+                    final class Node {
+                        public int $n = 0;
+                        /** @var array<int, int> */
+                        public array $list = [0];
+                        /** @var array<int, Node> */
+                        public array $nodes = [];
+                    }
+
+                    $node = new Node();
+                    $i = 0;
+                    $node->nodes[$i++]->list[0]++;
+
+                    $j = 0;
+                    $node->nodes[$j++]->nodes[$j++]->n += 1;',
+                'assertions' => [
+                    '$i===' => '1',
+                    '$j===' => '2',
+                ],
+            ],
             'nameOfAnIncrementedStaticPropertyIsEvaluatedOnce' => [
                 'code' => '<?php
                     final class Counter {
@@ -11612,6 +11633,48 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'uninitializedPropertyWithANativeTypeIsNotNull' => [
+                'code' => '<?php
+                    final class A {
+                        public string $foo;
+
+                        /** @param ArrayAccess<string, string> $bag */
+                        public function __construct(ArrayAccess $bag) {
+                            echo strlen($this->foo);
+                            echo strlen(string: $this->foo);
+                            echo strlen(...[$this->foo]);
+                            echo $bag[$this->foo];
+                            $bag["x"] = $this->foo;
+                            $this->foo = "foo";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UninitializedProperty'],
+                'php_version' => '8.0',
+            ],
+            'uninitializedPropertyWithANativeTypeOfAParentOrATraitIsNotNull' => [
+                'code' => '<?php
+                    abstract class Base {
+                        protected string $foo;
+                    }
+
+                    trait HasBar {
+                        private string $bar;
+                    }
+
+                    final class A extends Base {
+                        use HasBar;
+
+                        public function __construct() {
+                            echo strlen($this->foo);
+                            echo strlen($this->bar);
+                            $this->foo = "foo";
+                            $this->bar = "bar";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UninitializedProperty'],
+            ],
             'memoizePropertyAfterSetting' => [
                 'code' => '<?php
                     class A {
@@ -16910,6 +16973,68 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'UninitializedProperty',
                 'error_levels' => ['MixedArgument'],
+            ],
+            'uninitializedPropertyInANamedArgumentMayBeNull' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var string */
+                        public $foo;
+
+                        public function __construct() {
+                            echo strlen(string: $this->foo);
+                            $this->foo = "foo";
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => ['UninitializedProperty'],
+                'php_version' => '8.0',
+            ],
+            'uninitializedPropertyInAnUnpackedListMayBeNull' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var string */
+                        public $foo;
+
+                        public function __construct() {
+                            echo strlen(...[$this->foo]);
+                            $this->foo = "foo";
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => ['UninitializedProperty'],
+                'php_version' => '8.0',
+            ],
+            'uninitializedPropertyAsAnOffsetOfAnObjectMayBeNull' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var string */
+                        public $foo;
+
+                        /** @param ArrayAccess<string, string> $bag */
+                        public function __construct(ArrayAccess $bag) {
+                            echo $bag[$this->foo];
+                            $this->foo = "foo";
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => ['UninitializedProperty'],
+                'php_version' => '8.0',
+            ],
+            'uninitializedPropertyWrittenToAnOffsetOfAnObjectMayBeNull' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var string */
+                        public $foo;
+
+                        /** @param ArrayAccess<string, string> $bag */
+                        public function __construct(ArrayAccess $bag) {
+                            $bag["x"] = $this->foo;
+                            $this->foo = "foo";
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => ['UninitializedProperty'],
+                'php_version' => '8.0',
             ],
             'uninitializedObjectProperty' => [
                 'code' => '<?php
