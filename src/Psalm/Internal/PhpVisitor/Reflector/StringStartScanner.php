@@ -49,6 +49,7 @@ use function in_array;
 use function is_string;
 use function min;
 use function spl_object_id;
+use function str_starts_with;
 use function strlen;
 use function strpos;
 use function strtolower;
@@ -64,8 +65,8 @@ use function substr;
  *
  * A start is a list of parts: `L` and a literal, `C` and a class constant (`Class::NAME`), `R` and a property of
  * `$this`, `N` and the offset of an argument of the constructor, `F` and a method called on `$this`, `self` or
- * `static`, then `M` where something the scan doesn't know follows. The magic constants the scan knows the value of in
- * a method (see getMagicConstants()) are literals.
+ * `static`, then `M` where something the scan doesn't know follows. That of a named argument begins with `A` and its
+ * name. The magic constants the scan knows the value of in a method (see getMagicConstants()) are literals.
  *
  * @internal
  */
@@ -80,6 +81,9 @@ final class StringStartScanner
 
     /** What the scan doesn't know */
     private const MORE = 'M';
+
+    /** Before the name of a named argument, the first part of its start */
+    private const NAME = 'A';
 
     /** A `new` whose arguments the scan can't tell the parameters of */
     private const UNKNOWN_CALL = '?';
@@ -330,6 +334,7 @@ final class StringStartScanner
         self::$resolving[$resolving_id] = true;
         try {
             $default = $storage->string_starts['d:' . $offset] ?? '';
+            $param = $storage->methods['__construct']->params[$offset] ?? null;
             $common = null;
             foreach (self::getNews($codebase, $storage->name) as [$self, $call]) {
                 if ($call === self::UNKNOWN_CALL) {
@@ -337,9 +342,9 @@ final class StringStartScanner
                 }
 
                 // an argument is resolved in the class giving it, the default in the class created
-                $arguments = $call === '' ? [] : explode(self::ARGUMENT_SEPARATOR, $call);
-                $start = isset($arguments[$offset])
-                    ? self::resolve($codebase, $self, $arguments[$offset])
+                $argument = self::getNewArgument($call, $offset, $param?->name);
+                $start = $argument !== null
+                    ? self::resolve($codebase, $self, $argument)
                     : self::resolve($codebase, $storage->name, $default);
                 $common = $common === null ? $start : self::getCommonStart($common, $start);
             }
@@ -348,6 +353,31 @@ final class StringStartScanner
         } finally {
             unset(self::$resolving[$resolving_id]);
         }
+    }
+
+    /**
+     * The start of the argument a `new` gives to the parameter (see getNewArguments()), null when it gets its default
+     *
+     * @psalm-pure
+     */
+    private static function getNewArgument(string $call, int $offset, ?string $param_name): ?string
+    {
+        foreach ($call === '' ? [] : explode(self::ARGUMENT_SEPARATOR, $call) as $index => $argument) {
+            if (!str_starts_with($argument, self::NAME)) {
+                if ($index === $offset) {
+                    return $argument;
+                }
+
+                continue;
+            }
+
+            [$name, $start] = explode(self::PART_SEPARATOR, $argument, 2) + [1 => self::MORE];
+            if ($name === self::NAME . $param_name) {
+                return $start;
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -641,11 +671,16 @@ final class StringStartScanner
 
         $arguments = [];
         foreach ($call->getArgs() as $arg) {
-            if ($arg->unpack || $arg->name !== null) {
+            if ($arg->unpack) {
                 return self::UNKNOWN_CALL;
             }
 
-            $arguments[] = implode(self::PART_SEPARATOR, self::getStart($aliases, $self, $arg->value));
+            $start = self::getStart($aliases, $self, $arg->value);
+            if ($arg->name !== null) {
+                $start = [self::NAME . $arg->name->toString(), ...$start];
+            }
+
+            $arguments[] = implode(self::PART_SEPARATOR, $start);
         }
 
         return implode(self::ARGUMENT_SEPARATOR, $arguments);

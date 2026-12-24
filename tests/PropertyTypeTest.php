@@ -16932,6 +16932,34 @@ final class PropertyTypeTest extends TestCase
                 'error_message' => 'UninitializedProperty',
                 'error_levels' => ['MixedArgument'],
             ],
+            'uninitializedPropertyInANamedArgumentMayBeNull' => [
+                'code' => '<?php
+                    final class A {
+                        public string $foo;
+
+                        public function __construct() {
+                            echo strlen(string: $this->foo);
+                            $this->foo = "foo";
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => ['UninitializedProperty'],
+                'php_version' => '8.0',
+            ],
+            'uninitializedPropertyInAnUnpackedListMayBeNull' => [
+                'code' => '<?php
+                    final class A {
+                        public string $foo;
+
+                        public function __construct() {
+                            echo strlen(...[$this->foo]);
+                            $this->foo = "foo";
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => ['UninitializedProperty'],
+                'php_version' => '8.0',
+            ],
             'uninitializedObjectProperty' => [
                 'code' => '<?php
                     class Foo {

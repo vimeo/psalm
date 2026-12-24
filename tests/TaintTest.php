@@ -15162,6 +15162,32 @@ final class TaintTest extends TestCase
                     echo store_get("pf");
                     echo store_get("other");',
             ],
+            'keyedStoreNamedConstructorArgumentStartDoesNotReachOtherKeys' => [
+                'code' => '<?php
+                    /** @psalm-flow ($value) -> Store::$data[$key] */
+                    function store_set(string $key, string $value): void {}
+
+                    /** @psalm-flow Store::$data[$key] -> return */
+                    function store_get(string $key): string {}
+
+                    final class Prefixed {
+                        public function __construct(private string $suffix = "", private string $prefix = "pfx_all_") {}
+
+                        public function write(string $id, string $value): void {
+                            store_set($this->prefix . $id . $this->suffix, $value);
+                        }
+                    }
+
+                    final class Writer {
+                        public static function write(): void {
+                            (new Prefixed(prefix: "pfx_", suffix: "_a"))->write((string) $_GET["id"], (string) $_GET["x"]);
+                            (new Prefixed(suffix: "other"))->write((string) $_GET["id"], (string) $_GET["x"]);
+                        }
+                    }
+
+                    echo store_get("pf");
+                    echo store_get("other");',
+            ],
             'keyedStoreKeyStartsOfAppendedItemsDoNotReachOtherKeys' => [
                 'code' => '<?php
                     /** @psalm-flow ($value) -> Store::$data[$key] */
@@ -39519,6 +39545,32 @@ final class TaintTest extends TestCase
                     }
 
                     echo store_get("pfx_9");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'keyedStoreKeyStartFromNamedConstructorArguments' => [
+                'code' => '<?php
+                    /** @psalm-flow ($value) -> Store::$data[$key] */
+                    function store_set(string $key, string $value): void {}
+
+                    /** @psalm-flow Store::$data[$key] -> return */
+                    function store_get(string $key): string {}
+
+                    final class Prefixed {
+                        public function __construct(private string $suffix = "", private string $prefix = "all_") {}
+
+                        public function write(string $id, string $value): void {
+                            store_set($this->prefix . $id . $this->suffix, $value);
+                        }
+                    }
+
+                    final class Writer {
+                        public static function write(): void {
+                            // the key starts with the default of $prefix
+                            (new Prefixed(suffix: "pfx_"))->write((string) $_GET["id"], (string) $_GET["x"]);
+                        }
+                    }
+
+                    echo store_get("all_1");',
                 'error_message' => 'TaintedHtml',
             ],
             'keyedStoreListOfKeys' => [

@@ -4340,6 +4340,30 @@ final class AssertAnnotationTest extends TestCase
                         }
                     }',
             ],
+            'assertIfTrueOfATemplateOfTheClassOfAnotherObjectInNamedArgumentsIsACheck' => [
+                'code' => '<?php
+                    interface Node {}
+
+                    /**
+                     * @template T of Node
+                     * @param class-string<T> $class
+                     * @psalm-assert-if-true T $node
+                     */
+                    function isA(Node $node, string $class): bool {
+                        return $node instanceof $class;
+                    }
+
+                    function f(Node $node, Node $other): void {
+                        if (isA(class: get_class($other), node: $node)) {
+                            echo "matched";
+                        } else {
+                            echo "no";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'assertIfFalseOfATemplateOfAClassStringOfAFunctionIsACheck' => [
                 'code' => '<?php
                     interface Node {}
@@ -11005,6 +11029,52 @@ final class AssertAnnotationTest extends TestCase
                         }
                     }',
                 'error_message' => 'RedundantCondition',
+            ],
+            'assertIfTrueOfATemplateOfTheClassOfTheSameObjectInNamedArgumentsIsRedundant' => [
+                'code' => '<?php
+                    interface Node {}
+
+                    /**
+                     * @template T of Node
+                     * @param class-string<T> $class
+                     * @psalm-assert-if-true T $node
+                     */
+                    function isA(Node $node, string $class): bool {
+                        return $node instanceof $class;
+                    }
+
+                    function f(Node $node): void {
+                        if (isA(class: get_class($node), node: $node)) {
+                            echo "matched";
+                        }
+                    }',
+                'error_message' => 'RedundantCondition',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'assertIfTrueOfATemplateOfTheClassOfTheSameObjectInNamedArgumentsOfAMethodIsRedundant' => [
+                'code' => '<?php
+                    interface Node {}
+
+                    final class Nodes {
+                        /**
+                         * @template T of Node
+                         * @param class-string<T> $class
+                         * @psalm-assert-if-true T $node
+                         */
+                        public static function isA(Node $node, string $class): bool {
+                            return $node instanceof $class;
+                        }
+                    }
+
+                    function f(Node $node): void {
+                        if (Nodes::isA(class: get_class($node), node: $node)) {
+                            echo "matched";
+                        }
+                    }',
+                'error_message' => 'RedundantCondition',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'assertIfTrueThisOfATemplateOfTheClassOfTheSameObjectIsRedundant' => [
                 'code' => '<?php
