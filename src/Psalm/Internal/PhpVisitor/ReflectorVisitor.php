@@ -265,6 +265,10 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         }
 
         if ($node instanceof Expr && !$node instanceof PhpParser\Node\FunctionLike) {
+            if ($this->scan_string_starts && !$this->classlike_node_scanners && $node instanceof Expr\CallLike) {
+                StringStartScanner::scanCall($node, $this->file_storage, $this->aliases);
+            }
+
             ExpressionScanner::scan(
                 $this->codebase,
                 $this->file_scanner,

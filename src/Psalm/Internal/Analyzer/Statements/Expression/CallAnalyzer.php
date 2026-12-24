@@ -25,6 +25,7 @@ use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\Clause;
 use Psalm\Internal\Codebase\AssertionsFromInheritanceResolver;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
+use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
@@ -2212,6 +2213,7 @@ abstract class CallAnalyzer
                 self::markUnknownTypeArguments($kind_assertions, $template_result, $class_storage, $codebase, $stmt),
                 $template_result,
                 $stmt,
+                $method_storage,
             ),
             $assertions_by_kind,
         );
@@ -2358,6 +2360,7 @@ abstract class CallAnalyzer
         array $assertions,
         TemplateResult $template_result,
         PhpParser\Node\Expr\CallLike $stmt,
+        FunctionLikeStorage $storage,
     ): array {
         if ($template_result->unknown_class_bindings === []) {
             return $assertions;
@@ -2371,7 +2374,7 @@ abstract class CallAnalyzer
             foreach ($possibilities->rule as $rule) {
                 if (($rule instanceof IsType || $rule instanceof IsNotType)
                     && $rule->comparand === null
-                    && self::namesUnknownClass($rule->type, $template_result, $possibilities->var_id, $stmt)
+                    && self::namesUnknownClass($rule->type, $template_result, $possibilities->var_id, $stmt, $storage)
                 ) {
                     $rules[] = $rule instanceof IsType
                         ? new IsType($rule->type, $call_id)
@@ -2395,6 +2398,7 @@ abstract class CallAnalyzer
         TemplateResult $template_result,
         int|string $var_id,
         PhpParser\Node\Expr\CallLike $stmt,
+        FunctionLikeStorage $storage,
     ): bool {
         // a template bounded by a marked one may still be known: `U` of `@template U of T` bound by an argument
         $collector = new TemplateTypeCollector(true, false);
@@ -2405,7 +2409,7 @@ abstract class CallAnalyzer
                 ?? null;
 
             if ($unknown_class === true
-                || ($unknown_class !== null && $unknown_class !== self::getAssertedVarId($var_id, $stmt))
+                || ($unknown_class !== null && $unknown_class !== self::getAssertedVarId($var_id, $stmt, $storage))
             ) {
                 return true;
             }
@@ -2415,10 +2419,13 @@ abstract class CallAnalyzer
     }
 
     /**
-     * The variable a call asserts something on: the object it is called on, or a positional argument
+     * The variable a call asserts something on: the object it is called on, or the argument given to a parameter
      */
-    private static function getAssertedVarId(int|string $var_id, PhpParser\Node\Expr\CallLike $stmt): ?string
-    {
+    private static function getAssertedVarId(
+        int|string $var_id,
+        PhpParser\Node\Expr\CallLike $stmt,
+        FunctionLikeStorage $storage,
+    ): ?string {
         if ($var_id === '$this') {
             return $stmt instanceof PhpParser\Node\Expr\MethodCall
                 ? ExpressionIdentifier::getExtendedVarId($stmt->var, null)
@@ -2429,15 +2436,9 @@ abstract class CallAnalyzer
             return null;
         }
 
-        $args = $stmt->getArgs();
+        $arg = TaintStore::getArgsByParam($storage, $stmt->getArgs())[$var_id][0] ?? null;
 
-        foreach ($args as $arg) {
-            if ($arg->name !== null || $arg->unpack) {
-                return null;
-            }
-        }
-
-        return isset($args[$var_id]) ? ExpressionIdentifier::getExtendedVarId($args[$var_id]->value, null) : null;
+        return $arg !== null ? ExpressionIdentifier::getExtendedVarId($arg->value, null) : null;
     }
 
     /**
