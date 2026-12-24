@@ -5791,6 +5791,75 @@ final class MethodCallTest extends TestCase
                         }
                     }',
             ],
+            'methodExistsAndIsCallableGuardTheMethodOfARelatedClass' => [
+                'code' => '<?php
+                    interface I {}
+                    class A {}
+                    class Child extends A {}
+
+                    trait ParentCaller {
+                        public function get(): void {
+                            if (method_exists(get_parent_class(self::class) ?: "", __FUNCTION__)) {
+                                parent::get();
+                            }
+                        }
+                    }
+
+                    class UsesParentCaller extends A {
+                        use ParentCaller;
+
+                        public function run(): void {
+                            if (is_callable([$this, "parent::run"])) {
+                                parent::run();
+                            }
+
+                            if (is_callable([$this, "other"])) {
+                                self::other();
+                            }
+                        }
+                    }
+
+                    function of_a_subclass(A $a): void {
+                        if (method_exists(A::class, "guarded") && $a instanceof Child) {
+                            $a->guarded();
+                        }
+                    }
+
+                    function get_intersection(): I&A {
+                        throw new Exception();
+                    }
+
+                    function of_an_intersection(): void {
+                        if (method_exists(get_intersection(), "guarded")) {
+                            get_intersection()->guarded();
+                        }
+                    }
+
+                    function of_a_class_string(A $a): void {
+                        $class = get_class($a);
+
+                        if (is_callable([$class, "guarded"])) {
+                            $a::guarded();
+                        }
+                    }
+
+                    class Constraint {
+                        public string $method = "";
+                    }
+
+                    function of_an_unknown_name(object $service, Constraint $constraint, string $suffix): void {
+                        if (method_exists($service, $constraint->method)) {
+                            $service->{$constraint->method}();
+                        }
+
+                        if (is_callable([$service, "set" . $suffix])) {
+                            $service->{"set" . $suffix}();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ArgumentTypeCoercion'],
+                'php_version' => '8.1',
+            ],
             'staticReturnInheritedOrFromTheCallMapIsBoundToAPlainReceiver' => [
                 'code' => '<?php
                     interface WithX {

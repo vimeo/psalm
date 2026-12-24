@@ -12,6 +12,7 @@ use Psalm\Internal\Analyzer\ClassAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentMapPopulator;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ByRefArgumentAnalyzer;
@@ -1098,7 +1099,7 @@ final class AtomicStaticCallAnalyzer
             }
 
             if (!$context->check_methods
-                || (!$naive_method_exists && isset($context->phantom_functions[strtolower((string) $method_id)]))
+                || (!$naive_method_exists && GuardedClasses::isMethodChecked($context, $stmt_name))
             ) {
                 if (!$args_analyzed && ArgumentsAnalyzer::analyze(
                     $statements_analyzer,
