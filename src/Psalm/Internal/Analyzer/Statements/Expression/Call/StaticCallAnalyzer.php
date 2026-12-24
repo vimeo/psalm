@@ -488,7 +488,9 @@ final class StaticCallAnalyzer extends CallAnalyzer
 
             foreach ($bounds as $bound) {
                 // what the call returns of the object stays linked to the template; a class-string is no object of it
-                $expanded[] = $bound instanceof TNamedObject ? $bound->addIntersectionType($lhs_type_part) : $bound;
+                $expanded[] = $bound instanceof TNamedObject
+                    ? $bound->addIntersectionType($lhs_type_part->replaceAs(new Union([$bound])))
+                    : $bound;
             }
         }
 
