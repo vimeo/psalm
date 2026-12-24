@@ -240,6 +240,9 @@ final class ArrayCreationInfo
      */
     public array $lowest_int_keys = [];
 
+    /** Whether the array is the command of a call (see ShellCommandTaints) */
+    public bool $is_command = false;
+
     public bool $can_be_empty = true;
 
     /**
