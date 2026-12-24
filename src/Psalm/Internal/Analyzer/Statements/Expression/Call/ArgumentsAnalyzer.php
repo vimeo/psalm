@@ -94,6 +94,7 @@ use function array_all;
 use function array_any;
 use function array_diff_key;
 use function array_filter;
+use function array_find_key;
 use function array_intersect_key;
 use function array_key_exists;
 use function array_key_first;
@@ -616,32 +617,14 @@ final class ArgumentsAnalyzer
                     $high_order_callable_info,
                     $param->type ?? Type::getMixed(),
                 );
-            } elseif (($arg->value instanceof PhpParser\Node\Expr\Closure
-                    || $arg->value instanceof PhpParser\Node\Expr\ArrowFunction
-                    || $arg->value instanceof PhpParser\Node\Expr\Array_
-                        && !$arg->unpack
-                        && self::holdsClosure($arg->value))
-                && $param
-                && !$arg->value->getDocComment()
-            ) {
-                $closure_template_result = self::withClassTemplatesOfAConstructor(
-                    $statements_analyzer,
-                    $args,
-                    $function_params,
-                    $argument_offset,
-                    $context,
-                    $template_result ?? new TemplateResult([], []),
-                );
-            }
-
-            if ($closure_template_result && $param) {
-                self::handleClosureArg(
+            } elseif ($param) {
+                $closure_template_result = self::typeClosureArg(
                     $statements_analyzer,
                     $args,
                     $function_params,
                     $method_id,
                     $context,
-                    $closure_template_result,
+                    $template_result,
                     $argument_offset,
                     $arg,
                     $param,
@@ -658,12 +641,6 @@ final class ArgumentsAnalyzer
                 $param,
             );
 
-            $was_inside_call = $context->inside_call;
-            $context->inside_call = true;
-
-            $was_inside_isset = $context->inside_isset;
-            $context->inside_isset = false;
-
             if (self::analyzeArgumentValue(
                 $statements_analyzer,
                 $args,
@@ -676,14 +653,8 @@ final class ArgumentsAnalyzer
                 $closure_template_result,
                 $high_order_callable_info?->is_analysed_alone ? null : $high_order_template_result,
             ) === false) {
-                $context->inside_isset = $was_inside_isset;
-                $context->inside_call = $was_inside_call;
-
                 return false;
             }
-
-            $context->inside_isset = $was_inside_isset;
-            $context->inside_call = $was_inside_call;
 
             if ($high_order_callable_info && $high_order_template_result) {
                 HighOrderFunctionArgHandler::enhanceCallableArgType(
@@ -1414,20 +1385,11 @@ final class ArgumentsAnalyzer
         $needed_templates = [];
 
         foreach ($args as $offset => $arg) {
-            $param_offset = self::getParamOffsetOfArg($function_params, $arg, $offset);
-            $param = $param_offset === null ? null : $function_params[$param_offset];
-            $bound_templates[$offset] = [];
+            $param = self::getParamOfArg($function_params, $arg, $offset);
+            $bound_templates[$offset] = self::getTemplatesOfPassedParams($args, $function_params, $offset);
 
             if ($param?->by_ref) {
                 $by_ref_offsets[$offset] = true;
-            }
-
-            // an unpacked argument may go on to the parameters after the first one
-            foreach ($param_offset === null
-                ? []
-                : array_slice($function_params, $param_offset, $arg->unpack ? null : 1) as $given_param
-            ) {
-                $bound_templates[$offset] += $given_param->type ? self::getTemplateKeys($given_param->type) : [];
             }
 
             if (!$param || !$param->type || $arg->unpack || !self::mayBeAnalyzedAfterOtherArguments($arg->value)) {
@@ -1596,6 +1558,37 @@ final class ArgumentsAnalyzer
         }
 
         return $ordered;
+    }
+
+    /**
+     * The templates in the types of the parameters the argument may pass
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @param array<int, FunctionLikeParameter> $function_params
+     * @return array<string, true>
+     * @psalm-capabilities read-props
+     */
+    private static function getTemplatesOfPassedParams(array $args, array $function_params, int $offset): array
+    {
+        $unpack = $args[$offset]->unpack;
+
+        if ($unpack) {
+            // the unpacked arguments before may be empty
+            $offset = array_find_key($args, static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack) ?? $offset;
+        }
+
+        $param_offset = self::getParamOffsetOfArg($function_params, $args[$offset], $offset);
+        $templates = [];
+
+        // an unpacked argument may go on to the parameters after the first one
+        foreach ($param_offset === null
+            ? []
+            : array_slice($function_params, $param_offset, $unpack ? null : 1) as $param
+        ) {
+            $templates += $param->type ? self::getTemplateKeys($param->type) : [];
+        }
+
+        return $templates;
     }
 
     /**
@@ -2629,33 +2622,92 @@ final class ArgumentsAnalyzer
         ?TemplateResult $closure_template_result,
         ?TemplateResult $high_order_template_result,
     ): bool {
-        if ($closure_template_result && $param) {
-            $carry_types = self::getCarryTypes($statements_analyzer->codebase, $param, $closure_template_result);
+        $was_inside_call = $context->inside_call;
+        $context->inside_call = true;
 
-            if ($carry_types !== []) {
-                return self::analyzeClosureWithCarry(
-                    $statements_analyzer,
-                    $args,
-                    $function_params,
-                    $method_id,
-                    $context,
-                    $closure_template_result,
-                    $argument_offset,
-                    $arg,
-                    $param,
-                    $carry_types,
-                );
-            }
+        $was_inside_isset = $context->inside_isset;
+        $context->inside_isset = false;
+
+        $carry_types = $closure_template_result && $param
+            ? self::getCarryTypes($statements_analyzer->codebase, $param, $closure_template_result)
+            : [];
+
+        $analyzed = $closure_template_result && $param && $carry_types !== []
+            ? self::analyzeClosureWithCarry(
+                $statements_analyzer,
+                $args,
+                $function_params,
+                $method_id,
+                $context,
+                $closure_template_result,
+                $argument_offset,
+                $arg,
+                $param,
+                $carry_types,
+            )
+            : ExpressionAnalyzer::analyze(
+                $statements_analyzer,
+                $arg->value,
+                $context,
+                false,
+                null,
+                $high_order_template_result,
+            );
+
+        $context->inside_isset = $was_inside_isset;
+        $context->inside_call = $was_inside_call;
+
+        return $analyzed;
+    }
+
+    /**
+     * Types the closures of an argument by the callable expected and what the arguments before bound its templates to
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @param array<int, FunctionLikeParameter> $function_params
+     * @return ?TemplateResult what they were typed with, null when the argument holds none
+     */
+    private static function typeClosureArg(
+        StatementsAnalyzer $statements_analyzer,
+        array $args,
+        array $function_params,
+        ?string $method_id,
+        Context $context,
+        ?TemplateResult $template_result,
+        int $argument_offset,
+        PhpParser\Node\Arg $arg,
+        FunctionLikeParameter $param,
+    ): ?TemplateResult {
+        $holds_closure = $arg->value instanceof PhpParser\Node\Expr\Closure
+            || $arg->value instanceof PhpParser\Node\Expr\ArrowFunction
+            || ($arg->value instanceof PhpParser\Node\Expr\Array_ && !$arg->unpack && self::holdsClosure($arg->value));
+
+        if (!$holds_closure || $arg->value->getDocComment()) {
+            return null;
         }
 
-        return ExpressionAnalyzer::analyze(
+        $closure_template_result = self::withClassTemplatesOfAConstructor(
             $statements_analyzer,
-            $arg->value,
+            $args,
+            $function_params,
+            $argument_offset,
             $context,
-            false,
-            null,
-            $high_order_template_result,
+            $template_result ?? new TemplateResult([], []),
         );
+
+        self::handleClosureArg(
+            $statements_analyzer,
+            $args,
+            $function_params,
+            $method_id,
+            $context,
+            $closure_template_result,
+            $argument_offset,
+            $arg,
+            $param,
+        );
+
+        return $closure_template_result;
     }
 
     /**
