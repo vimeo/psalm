@@ -1167,8 +1167,13 @@ final class InstancePropertyAssignmentAnalyzer
         bool $modifies_value,
     ): bool {
         $codebase = $statements_analyzer->codebase;
+        [$fq_class_name, $prop_name] = Properties::splitPropertyId($property_id);
+        $class_storage = $codebase->classlikes->getStorageFor($fq_class_name) ?? $declaring_class_storage;
 
-        if (self::isReadOnlyVirtualProperty($property_storage, $declaring_class_storage)) {
+        if (self::isReadOnlyVirtualProperty($property_storage, $class_storage)
+            && PropertyAccessAnalyzer::findInterfaceWithInheritedHook($codebase, $class_storage, $prop_name, true)
+                === null
+        ) {
             IssueBuffer::maybeAdd(
                 new InaccessibleProperty(
                     'Cannot modify read-only virtual property ' . $property_id,
@@ -2054,7 +2059,11 @@ final class InstancePropertyAssignmentAnalyzer
                     $statements_analyzer,
                     $context,
                 )
-                    ? PropertyAccessAnalyzer::callsMagicMethod(
+                    ? PropertyAccessAnalyzer::isInheritedFromInterface(
+                        $codebase,
+                        $lhs_type_part->value,
+                        $prop_name,
+                    ) || PropertyAccessAnalyzer::callsMagicMethod(
                         $statements_analyzer,
                         $stmt,
                         $context,
@@ -2510,8 +2519,13 @@ final class InstancePropertyAssignmentAnalyzer
             }
         }
 
+        // the set hook may be the one of another interface than the get hook
+        $set_hook_interface = $property_storage !== null && $property_storage->hook_set === null
+            ? PropertyAccessAnalyzer::findInterfaceWithInheritedHook($codebase, $class_storage, $prop_name, true)
+            : null;
+
         $class_property_type = $codebase->properties->getPropertyType(
-            $property_id,
+            $set_hook_interface !== null ? $set_hook_interface . '::$' . $prop_name : $property_id,
             true,
             $statements_analyzer,
             $context,
@@ -2598,7 +2612,9 @@ final class InstancePropertyAssignmentAnalyzer
         $uses_hooks = $property_storage !== null
             && ($property_storage->hook_set !== null || $property_storage->hook_get !== null)
             && !Properties::isInHookOf($statements_analyzer, $declaring_property_class, $prop_name);
-        $set_hook_write = $interface_setter || ($uses_hooks && $property_storage->hook_set !== null);
+        $set_hook_write = $interface_setter
+            || $set_hook_interface !== null
+            || ($uses_hooks && $property_storage->hook_set !== null);
         $get_hook_read = $uses_hooks && $property_storage->hook_get !== null;
 
         $read_type = null;
@@ -2647,13 +2663,13 @@ final class InstancePropertyAssignmentAnalyzer
      */
     private static function isReadOnlyVirtualProperty(
         PropertyStorage $property_storage,
-        ClassLikeStorage $declaring_class_storage,
+        ClassLikeStorage $class_storage,
     ): bool {
         return $property_storage->is_virtual
             && $property_storage->hook_get !== null
             && $property_storage->hook_set === null
             && !$property_storage->is_abstract
-            && !$declaring_class_storage->is_interface;
+            && !$class_storage->is_interface;
     }
 
     /**
