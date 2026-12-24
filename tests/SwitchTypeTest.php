@@ -1858,6 +1858,138 @@ final class SwitchTypeTest extends TestCase
                         }
                     }',
             ],
+            'assignmentInCaseConditionIsSeenThroughAReferenceAfterTheSwitch' => [
+                'code' => '<?php
+                    function c(): bool {
+                        return (bool) random_int(0, 1);
+                    }
+
+                    function f(): void {
+                        $x = 1;
+                        $r = &$x;
+                        switch (true) {
+                            case ($x = "s") && c():
+                                return;
+                        }
+                        /** @psalm-check-type-exact $r = "s" */;
+                        $r = "t";
+                        /** @psalm-check-type-exact $x = "t" */;
+                        echo $x;
+                    }',
+            ],
+            'assignmentInCaseConditionIsSeenThroughAReferenceInALaterCase' => [
+                'code' => '<?php
+                    function c(): bool {
+                        return (bool) random_int(0, 1);
+                    }
+
+                    function f(): void {
+                        $x = 1;
+                        $r = &$x;
+                        switch (true) {
+                            case ($x = "s") && c():
+                                return;
+                            default:
+                                /** @psalm-check-type-exact $r = "s" */;
+                                $r = "u";
+                                /** @psalm-check-type-exact $x = "u" */;
+                                echo $x;
+                        }
+                    }',
+            ],
+            'assignmentsInCaseConditionsToAVariableAndItsReferenceKeepTheLastOne' => [
+                'code' => '<?php
+                    function c(): bool {
+                        return (bool) random_int(0, 1);
+                    }
+
+                    function f(): void {
+                        $x = 0;
+                        $r = &$x;
+                        switch (true) {
+                            case ($x = 1) && c():
+                                return;
+                            case ($r = 2) && c():
+                                return;
+                            case ($x = 3) && c():
+                                return;
+                        }
+                        /** @psalm-check-type-exact $r = 3 */;
+                        echo $x;
+                    }',
+            ],
+            'assignmentInCaseConditionIsNarrowedWhereNoCaseMatches' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function bar(): void {}
+                    }
+
+                    function foo(): ?Foo {
+                        return random_int(0, 1) ? new Foo : null;
+                    }
+
+                    function f(): void {
+                        $x = new Foo;
+                        switch (true) {
+                            case ($x = foo()) === null:
+                                return;
+                        }
+                        $x->bar();
+                    }',
+            ],
+            'variableDefinedInCaseConditionThatBreaksMayHoldWhatDidNotMatch' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function bar(): void {}
+                    }
+
+                    function foo(): ?Foo {
+                        return random_int(0, 1) ? new Foo : null;
+                    }
+
+                    function f(): void {
+                        switch (true) {
+                            case random_int(0, 1) === 1:
+                                break;
+                            case ($x = foo()) === null:
+                                break;
+                        }
+                        if (isset($x)) {
+                            $x->bar();
+                        }
+                    }',
+            ],
+            'propertyAssignedInCaseConditionThenWrittenByACallInALaterOne' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function bar(): void {}
+                    }
+
+                    function foo(): ?Foo {
+                        return random_int(0, 1) ? new Foo : null;
+                    }
+
+                    final class A {
+                        private ?Foo $foo = null;
+
+                        private function reset(): bool {
+                            $this->foo = foo();
+                            return (bool) random_int(0, 1);
+                        }
+
+                        public function f(): void {
+                            switch (true) {
+                                case ($this->foo = null) === null && random_int(0, 1):
+                                    return;
+                                case $this->reset():
+                                    return;
+                            }
+                            if ($this->foo !== null) {
+                                $this->foo->bar();
+                            }
+                        }
+                    }',
+            ],
             'groupedCasesThatContinueOrBreakALoop' => [
                 'code' => '<?php
                     /** @param list<string> $l */
