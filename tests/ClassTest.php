@@ -5533,6 +5533,17 @@ final class ClassTest extends TestCase
                 'error_message' => 'DeprecatedInterface',
                 'error_levels' => ['TypeDoesNotContainType'],
             ],
+            'interfaceAliasDeprecatedByTheDeclarationThatNeverRunsWithExtends' => [
+                'code' => '<?php
+                    if (false) {
+                        /** @deprecated */ interface OldI {}
+                    }
+                    interface NewI {}
+                    class_alias("NewI", "OldI");
+                    interface Child extends OldI {}',
+                'error_message' => 'DeprecatedInterface',
+                'error_levels' => ['TypeDoesNotContainType'],
+            ],
             'methodOfAnAliasedInterfaceNotImplemented' => [
                 'code' => '<?php
                     if (false) {
