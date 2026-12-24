@@ -1125,10 +1125,21 @@ final class ClassTemplateTest extends TestCase
                             return $this->chain($f)->chain(fn () => $this);
                         }
 
+                        /**
+                         * @template B
+                         * @param callable(A): Monad<B> $f
+                         * @return (B is never ? never : Monad<B>)
+                         */
+                        public function chainOrNever(callable $f): Monad {
+                            return $f($this->value);
+                        }
+
                         /** @param Monad<int> $ints */
                         public function onInts(Monad $ints): void {
                             $kept = $ints->chain(fn () => $this);
                             /** @psalm-check-type-exact $kept = Monad<A> */
+                            $keptByABranch = $ints->chainOrNever(fn () => $this);
+                            /** @psalm-check-type-exact $keptByABranch = Monad<A> */
                         }
                     }',
                 'assertions' => [],
