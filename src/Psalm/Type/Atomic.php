@@ -904,15 +904,24 @@ abstract class Atomic implements TypeNode, Stringable
      * @psalm-mutation-free
      * @param  array<lowercase-string, string> $aliased_classes
      */
-    abstract public function toPhpString(
+    public function toPhpString(
         ?string $namespace,
         array $aliased_classes,
         ?string $this_class,
         int $analysis_php_version_id,
-    ): ?string;
+    ): ?string {
+        return null;
+    }
 
-    /** @psalm-mutation-free */
-    abstract public function canBeFullyExpressedInPhp(int $analysis_php_version_id): bool;
+    /**
+     * Whether toPhpString() declares exactly the values of the type
+     *
+     * @psalm-mutation-free
+     */
+    public function canBeFullyExpressedInPhp(int $analysis_php_version_id): bool
+    {
+        return false;
+    }
 
     /**
      * @return static
