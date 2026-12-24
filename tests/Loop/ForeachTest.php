@@ -996,6 +996,59 @@ final class ForeachTest extends TestCase
                         }
                     }',
             ],
+            'foreachReturnReadsWhatThePreviousIterationLeft' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function r(): bool {
+                        return (bool) rand(0, 1);
+                    }
+
+                    function f(): ?string {
+                        $x = null;
+                        $z = null;
+                        foreach ([1, 2, 3] as $_) {
+                            if (r()) {
+                                /** @psalm-check-type-exact $z = 'a'|null */;
+                                return $z;
+                            }
+                            if (r()) {
+                                $x = 'a';
+                                continue;
+                            }
+                            $z = $x;
+                        }
+                        return null;
+                    }
+                    PHP,
+            ],
+            'nestedForeachReturnReadsWhatThePreviousIterationLeft' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function r(): bool {
+                        return (bool) rand(0, 1);
+                    }
+
+                    /** @param list<list<int>> $lists */
+                    function f(array $lists): ?string {
+                        foreach ($lists as $list) {
+                            $x = null;
+                            $z = null;
+                            foreach ($list as $_) {
+                                if (r()) {
+                                    /** @psalm-check-type-exact $z = 'a'|null */;
+                                    return $z;
+                                }
+                                if (r()) {
+                                    $x = 'a';
+                                    continue;
+                                }
+                                $z = $x;
+                            }
+                        }
+                        return null;
+                    }
+                    PHP,
+            ],
             'foreachOverAnIteratorAggregateGivenByACoalesceAssignment' => [
                 'code' => '<?php
                     /** @implements IteratorAggregate<int, string> */
