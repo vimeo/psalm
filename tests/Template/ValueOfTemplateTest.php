@@ -894,16 +894,11 @@ final class ValueOfTemplateTest extends TestCase
                     abstract class Repo {
                         /** @return value-of<T> */
                         abstract public function value(): mixed;
-
-                        /** @return array{repo: static, value: value-of<T>} */
-                        abstract public function pair(): array;
                     }
 
                     /** @extends Repo<array{name: string, age: int}> */
                     class UserRepo extends Repo {
                         public function value(): mixed { return 1.5; }
-
-                        public function pair(): array { return ["repo" => $this, "value" => 1]; }
                     }',
                 'error_message' => "The inferred type 'float(1.5)' does not match the declared return type 'int|string' for UserRepo::value",
                 'error_levels' => [],

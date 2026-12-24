@@ -2890,7 +2890,7 @@ final class MethodComparator
             );
         }
 
-        // `key-of<T>`, `value-of<T>` and `properties-of<T>` are known once T is
+        // `key-of<T>`, `value-of<T>` and `properties-of<T>` can only be expanded once T is replaced
         $templated_type = TypeExpander::expandUnion(
             $codebase,
             TemplateInferredTypeReplacer::replace(

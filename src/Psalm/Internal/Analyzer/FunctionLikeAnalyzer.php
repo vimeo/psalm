@@ -2804,7 +2804,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             );
 
             if ($found_generic_params !== null && $found_generic_params !== []) {
-                // `key-of<T>`, `value-of<T>` and `properties-of<T>` are known once T is
+                // `key-of<T>`, `value-of<T>` and `properties-of<T>` can only be expanded once T is replaced
                 $param_type = TypeExpander::expandUnion(
                     $codebase,
                     TemplateInferredTypeReplacer::replace(

@@ -543,7 +543,7 @@ final class ReturnAnalyzer
             return $local_return_type;
         }
 
-        // `key-of<T>`, `value-of<T>` and `properties-of<T>` are known once T is
+        // `key-of<T>`, `value-of<T>` and `properties-of<T>` can only be expanded once T is replaced
         return TypeExpander::expandUnion(
             $codebase,
             TemplateInferredTypeReplacer::replace(
