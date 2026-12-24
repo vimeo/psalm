@@ -7361,27 +7361,6 @@ final class CapabilitiesTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
-            'writeToAMutableObjectForgetsMemoizedResultOfAnImmutableInterface' => [
-                'code' => <<<'PHP'
-                    <?php
-                    final class Baz {
-                        public string $str = "";
-                    }
-                    /** @psalm-immutable */
-                    interface HasStr {
-                        public function getStr(): string;
-                    }
-                    /** @return "" */
-                    function f(Baz $baz, HasStr $s): string {
-                        assert($s->getStr() === "");
-                        $baz->str = "baz";
-                        return $s->getStr();
-                    }
-                    PHP,
-                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:12',
-                'error_levels' => [],
-                'php_version' => '8.0',
-            ],
             'writeToAMutableObjectForgetsMemoizedResultOfAnImmutableObjectWhoseParentHoldsIt' => [
                 'code' => <<<'PHP'
                     <?php

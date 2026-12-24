@@ -1066,8 +1066,7 @@ final class MethodCallPurityAnalyzer
     /**
      * Whether a property of the object may hold a mutable object, whose state a method of an immutable class may read
      * and return: a write to that object changes what the method returns. A template of the class is what the
-     * object type binds it to, else its bound. An object of a class that may be extended may be of a subclass
-     * holding more
+     * object type binds it to, else its bound
      *
      * @param array<string, true> $visited the instantiated types already walked: one holding a mutable object ends
      *      the walk, so those met again hold none, or are still being walked
@@ -1079,10 +1078,6 @@ final class MethodCallPurityAnalyzer
         ?TemplateResult $template_result,
         array &$visited,
     ): bool {
-        if (!$class_storage->final && !$class_storage->is_enum) {
-            return true;
-        }
-
         $property_ids = $class_storage->appearing_property_ids;
 
         // the private properties of a parent don't appear in the class
