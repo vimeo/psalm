@@ -439,7 +439,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
      *
      * @psalm-pure
      */
-    private static function isOfKind(Atomic $type, Atomic $kind): bool
+    public static function isOfKind(Atomic $type, Atomic $kind): bool
     {
         return match ($kind::class) {
             TObject::class => $type->isObjectType(),
