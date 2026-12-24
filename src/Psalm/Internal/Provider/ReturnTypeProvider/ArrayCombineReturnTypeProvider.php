@@ -19,6 +19,7 @@ use Psalm\Type\Union;
 
 use function array_any;
 use function array_combine;
+use function array_fill;
 use function count;
 
 /**
@@ -59,7 +60,7 @@ final class ArrayCombineReturnTypeProvider implements FunctionReturnTypeProvider
         }
 
         $keys = $keys_type->getArray();
-        $is_order_known = self::isOrderKnown($keys);
+        $are_keys_ordered = self::isOrderKnown($keys);
         if ($keys instanceof TArray && $keys->isEmptyArray()) {
             $keys = [];
         } elseif (!$keys instanceof TKeyedArray || $keys->fallback_params) {
@@ -76,7 +77,7 @@ final class ArrayCombineReturnTypeProvider implements FunctionReturnTypeProvider
         }
 
         $values = $values_type->getArray();
-        $is_order_known = $is_order_known && self::isOrderKnown($values);
+        $are_values_ordered = self::isOrderKnown($values);
         if ($values instanceof TArray && $values->isEmptyArray()) {
             $values = [];
         } elseif (!$values instanceof TKeyedArray || $values->fallback_params) {
@@ -130,8 +131,11 @@ final class ArrayCombineReturnTypeProvider implements FunctionReturnTypeProvider
                 : Type::getFalse();
         }
 
-        if (!$is_order_known) {
-            return null;
+        if (!$are_keys_ordered || !$are_values_ordered) {
+            // any value may be under any key
+            $value_type = Type::combineUnionTypeArray($values, $statements_source->getCodebase());
+            $values = array_fill(0, count($values), $value_type);
+            $is_list = $is_list && $are_keys_ordered;
         }
 
         $result = array_combine(

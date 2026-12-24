@@ -4491,6 +4491,39 @@ final class ArrayFunctionCallTest extends TestCase
                         if ($rows[0][0] === "John") {}
                     }',
             ],
+            'arrayCombineOfAShapeWhoseOrderIsNotKnownKeepsTheKeys' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a: int, b: int} $p
+                     * @return array{x: int, y: int}
+                     */
+                    function renameKeys(array $p): array {
+                        return array_combine(["x", "y"], $p);
+                    }
+                    $keys = array_combine(["a" => "x", "b" => "y"], [1, 2]);
+                    $list = array_combine([0, 1], ["a" => 1, "b" => "c"]);
+                    $not_a_list = array_combine(["a" => 0, "b" => 1], [1, "c"]);
+                    echo $keys["x"];',
+                'assertions' => [
+                    '$keys===' => 'array{x: 1|2, y: 1|2}',
+                    '$list===' => "list{'c'|1, 'c'|1}",
+                    '$not_a_list===' => "array{0: 'c'|1, 1: 'c'|1}",
+                ],
+            ],
+            'arrayMapZipOfShapesWhoseOrderIsNotKnownKeepsTheNumberOfRows' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a: int, b: int} $p
+                     * @param array{a: int, b: int} $q
+                     */
+                    function dot(array $p, array $q): int {
+                        $sum = 0;
+                        foreach (array_map(null, $p, $q) as [$i, $j]) {
+                            $sum += $i * $j;
+                        }
+                        return $sum;
+                    }',
+            ],
             'arrayCombineOfShapesOfOneKeyKeepsTheShape' => [
                 'code' => '<?php
                     $combined = array_combine(["a" => "x"], ["b" => 1]);',

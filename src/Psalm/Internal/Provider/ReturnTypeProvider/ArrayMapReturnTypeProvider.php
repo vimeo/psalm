@@ -60,6 +60,7 @@ use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
 
 use function array_diff;
+use function array_fill;
 use function array_filter;
 use function array_map;
 use function array_shift;
@@ -302,14 +303,16 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
         $array_arg_types = [];
 
         foreach ($call_arg_types as $call_arg_type) {
-            // the n-th element of an array is known only when the order of its keys is: a shape of several keys that is
-            // not a list doesn't fix it
+            // the n-th element of an array is known only when the keys before it are all set
             if ($call_arg_type->isSingleAtomic()
                 && ($call_arg_atomic = $call_arg_type->getSingleAtomic()) instanceof TKeyedArray
                 && $call_arg_atomic->fallback_params === null
-                && ($call_arg_atomic->is_list || count($call_arg_atomic->properties) === 1)
+                && ($call_arg_atomic->is_list || $call_arg_atomic->allShapeKeysAlwaysDefined())
             ) {
-                $array_arg_types []= array_values($call_arg_atomic->properties);
+                // a shape that is not a list doesn't fix the order of its keys
+                $array_arg_types []= $call_arg_atomic->is_list
+                    ? array_values($call_arg_atomic->properties)
+                    : array_fill(0, count($call_arg_atomic->properties), $call_arg_atomic->getGenericValueType());
             } elseif ($call_arg_type->isSingleAtomic()
                 && ($call_arg_atomic = $call_arg_type->getSingleAtomic()) instanceof TArray
                 && $call_arg_atomic->isEmptyArray()
