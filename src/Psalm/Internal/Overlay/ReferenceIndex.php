@@ -36,7 +36,7 @@ use function hash_file;
  * }
  * @internal
  */
-final class ReferenceIndex
+final readonly class ReferenceIndex
 {
     /**
      * @param array<string, array{i: list<string>, a: list<string>}> $files file => the files inheriting from its
@@ -48,12 +48,12 @@ final class ReferenceIndex
      * @param array<array-key, true> $issues what the run reported, see getIssueKey()
      */
     public function __construct(
-        public readonly array $files,
-        public readonly array $members,
-        public readonly array $stamps,
-        public readonly array $project_files,
-        public readonly array $functions,
-        public readonly array $issues,
+        public array $files,
+        public array $members,
+        public array $stamps,
+        public array $project_files,
+        public array $functions,
+        public array $issues,
     ) {
     }
 
