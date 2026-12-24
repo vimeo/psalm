@@ -12,14 +12,14 @@ use function in_array;
  * @psalm-immutable
  * @internal
  */
-final class PullRequest
+final readonly class PullRequest
 {
     /**
      * @param ?Repository $head the repository the pull request comes from, when it is known
      */
     public function __construct(
-        public readonly string $number,
-        public readonly ?Repository $head = null,
+        public string $number,
+        public ?Repository $head = null,
     ) {
     }
 
