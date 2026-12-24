@@ -191,6 +191,9 @@ final class PhpStormMetaScanner
             : null;
     }
 
+    /**
+     * @psalm-pure
+     */
     private static function getResolvedName(PhpParser\Node\Name $name): string
     {
         return $name->getAttribute('resolvedName') ?? $name->toString();

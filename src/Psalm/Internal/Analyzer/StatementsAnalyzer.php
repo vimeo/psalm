@@ -704,6 +704,9 @@ final class StatementsAnalyzer extends SourceAnalyzer
         }
     }
 
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
     public function addStoppingExpr(PhpParser\Node\Expr $expr): void
     {
         $last_expr = end($this->stopping_exprs);
@@ -973,6 +976,9 @@ final class StatementsAnalyzer extends SourceAnalyzer
         return null;
     }
 
+    /**
+     * @psalm-pure
+     */
     private static function contains(PhpParser\Node $node, PhpParser\Node $sub_node): bool
     {
         return $node->getStartFilePos() <= $sub_node->getStartFilePos()
@@ -1039,6 +1045,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
     /**
      * The first statement of the blocks of a statement that is after a position
+     *
+     * @psalm-capabilities read-props
      */
     private static function getFirstStatementAfter(PhpParser\Node\Stmt $stmt, int $position): ?PhpParser\Node\Stmt
     {
@@ -1091,6 +1099,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
     /**
      * @return list<PhpParser\Comment>
+     * @psalm-capabilities read-props
      */
     private static function getComments(PhpParser\Node\Stmt $stmt): array
     {
