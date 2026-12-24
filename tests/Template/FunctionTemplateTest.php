@@ -2776,6 +2776,29 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => ['MissingClosureParamType'],
                 'php_version' => '8.0',
             ],
+            'closureWaitsForTheSecondUnpackedArgumentAsTheFirstMayBeEmpty' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @template U
+                     * @param callable(T): void $callback
+                     * @param T $first
+                     * @param U $second
+                     */
+                    function each_of(callable $callback, mixed $first = 1, mixed $second = 2): void {
+                        $callback($first);
+                        echo $second ? "a" : "b";
+                    }
+
+                    /** @var list<int> $ints */
+                    $ints = [];
+                    /** @var list<string> $strings */
+                    $strings = [];
+                    each_of(function (int|string $x): void { echo $x; }, ...$ints, ...$strings);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'nullAnOutputParamHoldsBeforeTheCallDoesNotBindTheTemplate' => [
                 'code' => '<?php
                     final class Slot {
