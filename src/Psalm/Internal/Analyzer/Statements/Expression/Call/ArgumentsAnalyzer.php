@@ -3692,6 +3692,7 @@ final class ArgumentsAnalyzer
                     $in_call_map,
                     $static_is_called_class,
                     $param_offsets_known[$argument_offset],
+                    $function_params,
                 );
 
                 // a template only the branches a decision dropped name falls back to its constraint, as the check of
