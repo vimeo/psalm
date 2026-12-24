@@ -103,7 +103,6 @@ use function array_filter;
 use function array_intersect_key;
 use function array_key_exists;
 use function array_key_first;
-use function array_keys;
 use function array_map;
 use function array_merge;
 use function array_pop;
@@ -331,7 +330,9 @@ final class TypeParser
             $template_param_name = $parse_tree->condition->param_name;
         }
 
-        if (!isset($this->template_type_map[$template_param_name])) {
+        $first_class = array_key_first($this->template_type_map[$template_param_name] ?? []);
+
+        if ($first_class === null) {
             throw new TypeParseTreeException('Unrecognized template \'' . $template_param_name . '\'');
         }
 
@@ -342,8 +343,6 @@ final class TypeParser
         if (count($parse_tree->condition->children) !== 1) {
             throw new TypeParseTreeException('Invalid conditional, expected type after is');
         }
-
-        $first_class = array_keys($this->template_type_map[$template_param_name])[0];
 
         $condition_tree = $parse_tree->condition->children[0];
 
@@ -608,9 +607,10 @@ final class TypeParser
         if (strpos($parse_tree->value, '::')) {
             [$fq_classlike_name, $const_name] = explode('::', $parse_tree->value);
 
-            if (isset($this->template_type_map[$fq_classlike_name]) && $const_name === 'class') {
-                $first_class = array_keys($this->template_type_map[$fq_classlike_name])[0];
-
+            if ($const_name === 'class'
+                && isset($this->template_type_map[$fq_classlike_name])
+                && ($first_class = array_key_first($this->template_type_map[$fq_classlike_name])) !== null
+            ) {
                 return self::getGenericParamClass(
                     $fq_classlike_name,
                     $this->template_type_map[$fq_classlike_name][$first_class],
@@ -723,7 +723,7 @@ final class TypeParser
     }
 
     /**
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * @psalm-pure
      */
     public static function getGenericParamClass(
         string $param_name,
@@ -1215,9 +1215,9 @@ final class TypeParser
 
             $class_name = $generic_params[0]->getId(false);
 
-            if (isset($this->template_type_map[$class_name])) {
-                $first_class = array_keys($this->template_type_map[$class_name])[0];
-
+            if (isset($this->template_type_map[$class_name])
+                && ($first_class = array_key_first($this->template_type_map[$class_name])) !== null
+            ) {
                 return self::getGenericParamClass(
                     $class_name,
                     $this->template_type_map[$class_name][$first_class],
@@ -2847,7 +2847,7 @@ final class TypeParser
 
         $template_names = [];
         $templates = [];
-        $template_type_map = $this->template_type_map;
+        $parser = $this;
 
         // a template the callable declares hides a template of the same name around it
         foreach ($parse_tree->templates ?? [] as $template_tree) {
@@ -2858,12 +2858,13 @@ final class TypeParser
                 );
             }
 
-            if (isset($template_type_map[$template_tree->name])) {
-                $template_type_map[$template_tree->name] = [CallableTemplates::HIDDEN_OWNER => Type::getMixed()];
+            if (isset($this->template_type_map[$template_tree->name])) {
+                $parser = $parser->withTemplates([
+                    ...$parser->template_type_map,
+                    $template_tree->name => [CallableTemplates::HIDDEN_OWNER => Type::getMixed()],
+                ]);
             }
         }
-
-        $parser = $this->withTemplates($template_type_map);
 
         foreach ($parse_tree->templates ?? [] as $template_tree) {
             // a callable type's templates have no lower bound
@@ -2888,8 +2889,10 @@ final class TypeParser
 
             $as = $bounds[0] ?? Type::getMixed(false, $this->from_docblock);
 
-            $template_type_map[$template_tree->name] = [CallableTemplates::OWNER => $as];
-            $parser = $this->withTemplates($template_type_map);
+            $parser = $parser->withTemplates([
+                ...$parser->template_type_map,
+                $template_tree->name => [CallableTemplates::OWNER => $as],
+            ]);
             $template_names[] = $template_tree->name;
             $templates[] = new CallableTemplateParam($template_tree->name, $as, $bounds[1] ?? null);
         }
