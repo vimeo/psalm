@@ -6277,6 +6277,28 @@ final class MethodCallTest extends TestCase
                 'code' => '<?php
                     new DOMImplementation();',
             ],
+            'classOfTheProjectNamedLikeABuiltinOneTakesItsOwnParams' => [
+                'code' => '<?php
+                    final class Normalizer {
+                        public function normalize(array $arr): void {}
+                        public static function isNormalized(int $i): bool {
+                            return $i > 0;
+                        }
+                    }
+
+                    /** @param callable(array): void $f */
+                    function takesCallable(callable $f): void {
+                        $f([]);
+                    }
+
+                    $n = new Normalizer();
+                    $n->normalize([]);
+                    takesCallable([$n, "normalize"]);
+                    $normalized = Normalizer::isNormalized(1);',
+                'assertions' => [
+                    '$normalized' => 'bool',
+                ],
+            ],
             'mongoManagerCursorYieldsDocuments' => [
                 'code' => '<?php
                     $manager = new MongoDB\Driver\Manager("mongodb://localhost");
