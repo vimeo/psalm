@@ -5,28 +5,22 @@ declare(strict_types=1);
 namespace Psalm\Internal\Analyzer\Statements\Expression\BinaryOp;
 
 use PhpParser;
+use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Expression\Call\CallableStringResolver;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
-use Psalm\Type;
-use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralString;
-use Psalm\Type\Atomic\TNamedObject;
-use Psalm\Type\Atomic\TNull;
-use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
 use function array_diff_key;
 use function array_filter;
 use function array_intersect_key;
-use function array_map;
-use function array_values;
+use function end;
 use function explode;
 use function in_array;
-use function is_string;
 use function ltrim;
+use function str_contains;
 use function strtolower;
 
 use const ARRAY_FILTER_USE_BOTH;
@@ -144,7 +138,16 @@ final class GuardedClasses
             $right = self::whenResult($statements_analyzer, $expr->right, $result, $checks);
 
             // `a && b` is true when both are, false when either is; `a || b` is the other way round
-            return $is_and === $result ? [...$left, ...$right] : array_intersect_key($left, $right);
+            if ($is_and === $result) {
+                return [...$left, ...$right];
+            }
+
+            // one of the functions exists: the code is left to check which
+            if ($checks === self::FUNCTION_CHECKS) {
+                return $left && $right ? [...$left, ...$right] : [];
+            }
+
+            return array_intersect_key($left, $right);
         }
 
         // `class_exists(A::class) === true`, `false !== class_exists(A::class)`: the functions return a bool
@@ -218,7 +221,7 @@ final class GuardedClasses
         $first_expr = ($args[0] ?? null)?->value;
         $first_type = $first_expr ? $statements_analyzer->node_data->getType($first_expr) : null;
 
-        if ($first_expr === null || $first_type === null) {
+        if ($first_type === null) {
             return [];
         }
 
@@ -226,36 +229,23 @@ final class GuardedClasses
             $name_expr = ($args[1] ?? null)?->value;
             $name_type = $name_expr ? $statements_analyzer->node_data->getType($name_expr) : null;
 
-            return $name_expr === null
-                || $name_type === null
-                || self::isAssertedOnVariable($first_expr, $name_expr)
+            // the type of a variable holds the method itself (see HasMethod)
+            return $name_type === null
+                || ($first_expr instanceof PhpParser\Node\Expr\Variable
+                    && $name_expr instanceof PhpParser\Node\Scalar\String_)
                     ? []
-                    : self::getMethods($statements_analyzer, $first_type, $name_type, $name_expr);
-        }
-
-        if ($check === 'is_callable'
-            && $first_expr instanceof PhpParser\Node\Expr\Array_
-            && isset($first_expr->items[0], $first_expr->items[1])
-            && self::isAssertedOnVariable($first_expr->items[0]->value, $first_expr->items[1]->value)
-        ) {
-            return [];
+                    : self::getMethods($name_type, !$name_expr instanceof PhpParser\Node\Scalar\String_);
         }
 
         $functions = [];
 
         foreach ($first_type->getAtomicTypes() as $type) {
             if ($type instanceof TLiteralString) {
-                $names = explode('::', ltrim($type->value, '\\'), 2);
-                $functions += isset($names[1])
-                    ? self::getMethods($statements_analyzer, Type::getString($names[0]), Type::getString($names[1]))
-                    : [strtolower($names[0]) => true];
-            } elseif ($type instanceof TKeyedArray && isset($type->properties[0], $type->properties[1])) {
-                $functions += self::getMethods(
-                    $statements_analyzer,
-                    $type->properties[0],
-                    $type->properties[1],
-                    $first_expr instanceof PhpParser\Node\Expr\Array_ ? ($first_expr->items[1] ?? null)?->value : null,
-                );
+                $functions += str_contains($type->value, '::')
+                    ? self::getMethods(new Union([$type]), false)
+                    : [strtolower(ltrim($type->value, '\\')) => true];
+            } elseif ($type instanceof TKeyedArray && isset($type->properties[1])) {
+                $functions += self::getMethods($type->properties[1], true);
             }
         }
 
@@ -263,77 +253,31 @@ final class GuardedClasses
     }
 
     /**
-     * Whether the type of the variable holds the method where the check is true (see HasMethod)
-     *
-     * @psalm-pure
+     * Whether a method_exists() or is_callable() check that holds here is about a method of that name. The class isn't
+     * compared: the check may name a parent class, an interface, a class only known when the code runs...
      */
-    private static function isAssertedOnVariable(PhpParser\Node\Expr $object, PhpParser\Node\Expr $method_name): bool
+    public static function isMethodChecked(Context $context, PhpParser\Node $name): bool
     {
-        return $object instanceof PhpParser\Node\Expr\Variable
-            && $method_name instanceof PhpParser\Node\Scalar\String_;
+        return isset($context->phantom_functions[
+            '::' . ($name instanceof PhpParser\Node\Identifier ? $name->toLowerString() : '$')
+        ]);
     }
 
     /**
+     * @param bool $is_dynamic whether the call of the method may not write its name
      * @return array<lowercase-string, true>
+     * @psalm-pure
      */
-    private static function getMethods(
-        StatementsAnalyzer $statements_analyzer,
-        Union $class_type,
-        Union $name_type,
-        ?PhpParser\Node\Expr $name_expr = null,
-    ): array {
-        $methods = [];
-        $names = array_map(
-            static fn(TLiteralString $name): string => $name->value,
-            array_values($name_type->getLiteralStrings()),
-        );
+    private static function getMethods(Union $name_type, bool $is_dynamic): array
+    {
+        $methods = $is_dynamic ? ['::$' => true] : [];
 
-        if ($name_expr instanceof PhpParser\Node\Expr\Variable && is_string($name_expr->name)) {
-            $names[] = '$' . $name_expr->name;
-        }
-
-        foreach ($names as $name) {
-            foreach (self::getClassNames($class_type) as $class_name) {
-                $class_name = CallableStringResolver::getClassInScope(
-                    $statements_analyzer->codebase,
-                    $class_name,
-                    $statements_analyzer->getFQCLN(),
-                );
-                $methods[strtolower($class_name . '::' . $name)] = true;
-            }
+        foreach ($name_type->getLiteralStrings() as $name) {
+            // `A::foo`, `parent::foo`
+            $name_parts = explode('::', $name->value);
+            $methods['::' . strtolower(end($name_parts))] = true;
         }
 
         return $methods;
-    }
-
-    /**
-     * The classes of the objects and the class names of the type, with an empty name for those that aren't known
-     *
-     * @return list<string>
-     * @psalm-mutation-free
-     */
-    private static function getClassNames(Union $type): array
-    {
-        $class_names = [];
-
-        foreach ($type->getAtomicTypes() as $atomic) {
-            if ($atomic instanceof TTemplateParam) {
-                $class_names = [...$class_names, ...self::getClassNames($atomic->as)];
-            } elseif ($atomic instanceof TNamedObject) {
-                $class_names[] = $atomic->value;
-
-                foreach ($atomic->extra_types as $extra_type) {
-                    $class_names = [...$class_names, ...self::getClassNames(new Union([$extra_type]))];
-                }
-            } elseif ($atomic instanceof TLiteralString) {
-                $class_names[] = ltrim($atomic->value, '\\');
-            } elseif ($atomic instanceof TClassString && $atomic->as_type !== null) {
-                $class_names[] = $atomic->as_type->value;
-            } elseif (!$atomic instanceof TNull) {
-                $class_names[] = '';
-            }
-        }
-
-        return $class_names;
     }
 }
