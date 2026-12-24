@@ -3192,19 +3192,23 @@ final class Context
     }
 
     /**
-     * Where a negated `&&` holds, the functions, methods and constants its operands checked (`function_exists()`,
+     * Where a negated `&&` holds, the classes, functions, constants and files its operands checked (`class_exists()`,
      * `is_callable()`, `defined()`...) may be missing: they are checked again as they were in the context before it
      *
      * @internal
      * @psalm-external-mutation-free
      */
-    public function forgetSymbolChecksSince(Context $context_before): void
+    public function forgetSymbolAndFileChecksSince(Context $context_before): void
     {
         $this->check_classes = $context_before->check_classes;
         $this->check_methods = $context_before->check_methods;
         $this->check_functions = $context_before->check_functions;
         $this->check_consts = $context_before->check_consts;
+        $this->phantom_classes = $context_before->phantom_classes;
+        $this->negated_phantom_classes = $context_before->negated_phantom_classes;
         $this->phantom_functions = $context_before->phantom_functions;
+        $this->phantom_files = $context_before->phantom_files;
+        $this->negated_phantom_files = $context_before->negated_phantom_files;
 
         foreach (array_diff_key($this->constants, $context_before->constants) as $const_name => $_) {
             unset($this->constants[$const_name], $this->vars_in_scope[$const_name]);
