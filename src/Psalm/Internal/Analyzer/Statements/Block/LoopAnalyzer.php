@@ -47,6 +47,7 @@ use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
@@ -382,7 +383,11 @@ final class LoopAnalyzer
             $string_passes = 0;
             $growing_string_var_ids = [];
             $propagation_passes = 0;
-            $feeding_var_ids = $assignment_mapper->getFeedingVarIds();
+            // each pass starts over with the same type for these: they carry nothing to the next one
+            $feeding_var_ids = array_diff_key(
+                $assignment_mapper->getFeedingVarIds(),
+                array_flip($always_assigned_before_loop_body_vars),
+            );
             $max_propagation_passes = count($feeding_var_ids);
             $previously_changed_feeding_var_ids = [];
             $bitwise_var_ids = $assignment_mapper->getBitwiseVarIds();
@@ -861,10 +866,10 @@ final class LoopAnalyzer
                 }
 
                 // the passes counted from the assignment map don't cover every chain of copies (`$a = $b; $b = $c;
-                // $c = "s";`): a type still changing in the last pass is carried to the variables it goes into by
-                // one more pass. Along a chain, the variables a pass changes aren't those the previous one changed:
-                // the same ones changing again keep changing on their own (`$e[$k] = [$e[$k] ?? null]`) and would
-                // never settle.
+                // $c = "s";`): a type still changing in the last pass is carried by one more pass to the variables it
+                // goes into, to where it is read and to the breaks. Along a chain, the variables a pass changes aren't
+                // those the previous one changed: the same ones changing again keep changing on their own
+                // (`$e[$k] = [$e[$k] ?? null]`) and would never settle.
                 if ($i + 1 === $max_passes && $propagation_passes < $max_propagation_passes) {
                     $changed_feeding_var_ids = self::getChangedVarIds(
                         $feeding_var_ids,
@@ -3323,22 +3328,37 @@ final class LoopAnalyzer
             }
 
             if (!isset($vars_at_start[$var_id])) {
-                if (!self::isReadWithItsDeclaredType($var_id, $vars_at_start, $vars_at_end)) {
+                if (!$vars_at_end[$var_id]->isNever()
+                    && !self::isReadWithItsDeclaredType($var_id, $vars_at_start, $vars_at_end)
+                ) {
                     $changed_var_ids[$var_id] = true;
                 }
 
                 continue;
             }
 
-            if (self::differ(
-                Type::combineUnionTypes($vars_at_start[$var_id], $vars_at_end[$var_id]),
-                $vars_at_start[$var_id],
-            )) {
+            $combined = Type::combineUnionTypes($vars_at_start[$var_id], $vars_at_end[$var_id]);
+
+            if (self::differ($combined, $vars_at_start[$var_id])
+                && !($combined->isInt() && self::isUnboundedIntRange($vars_at_start[$var_id]))
+            ) {
                 $changed_var_ids[$var_id] = true;
             }
         }
 
         return $changed_var_ids;
+    }
+
+    /**
+     * What a range the passes keep shifting is widened to (`int<min, max>`), which is any int
+     *
+     * @psalm-pure
+     */
+    private static function isUnboundedIntRange(Union $type): bool
+    {
+        $range = $type->isSingleAtomic() ? $type->getSingleAtomic() : null;
+
+        return $range instanceof TIntRange && $range->min_bound === null && $range->max_bound === null;
     }
 
     /**
